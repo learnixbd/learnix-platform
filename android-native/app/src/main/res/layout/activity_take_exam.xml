@@ -2,19 +2,29 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_navy"
+    android:background="#F8FAFC"
     android:orientation="vertical">
 
-    <!-- Top Exam Timer Bar with Safe Area Inset -->
+    <!-- Sticky Top Exam Header (Chorcha-style single-page exam bar) -->
     <LinearLayout
         android:id="@+id/examTopBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/bg_surface"
+        android:background="#FFFFFF"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="16dp"
-        android:paddingVertical="12dp">
+        android:paddingHorizontal="14dp"
+        android:paddingVertical="10dp">
+
+        <ImageButton
+            android:id="@+id/btnExamBack"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/bg_bell_button"
+            android:contentDescription="Back"
+            android:padding="8dp"
+            android:src="@drawable/ic_back" />
 
         <LinearLayout
             android:layout_width="0dp"
@@ -28,8 +38,8 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="Exam"
-                android:textColor="@color/text_primary"
+                android:text="পরীক্ষা"
+                android:textColor="#0F172A"
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
@@ -37,115 +47,120 @@
                 android:id="@+id/tvQuestionProgress"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Question 1 of 10"
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
+                android:text="উত্তরিত: ০ / ০"
+                android:textColor="#475569"
+                android:textSize="12sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <TextView
             android:id="@+id/tvExamTimer"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:background="@drawable/bg_badge_premium"
-            android:paddingHorizontal="12dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_qb_badge_blue"
+            android:paddingHorizontal="10dp"
             android:paddingVertical="6dp"
             android:text="20:00"
-            android:textColor="@color/white"
-            android:textSize="14sp"
+            android:textColor="#4F46E5"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnTopSubmitExam"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_badge_free"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="7dp"
+            android:text="সাবমিট"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
             android:textStyle="bold" />
     </LinearLayout>
+
+    <!-- Thin Progress Indicator -->
+    <ProgressBar
+        android:id="@+id/examAnsweredProgress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="3dp"
+        android:max="100"
+        android:progress="0"
+        android:progressBackgroundTint="#E2E8F0"
+        android:progressTint="#4F46E5" />
+
+    <!-- Quick Question-Jump Strip -->
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/rvExamJumpStrip"
+        android:layout_width="match_parent"
+        android:layout_height="46dp"
+        android:background="#FFFFFF"
+        android:clipToPadding="false"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="6dp" />
 
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:background="@color/bg_card_stroke" />
+        android:background="#E2E8F0" />
 
-    <ScrollView
+    <!-- Main Single-Page All-Questions Scrollable List -->
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <LinearLayout
+        <ProgressBar
+            android:id="@+id/takeExamLoader"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:layout_gravity="center" />
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/rvExamQuestions"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:padding="16dp">
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:paddingHorizontal="14dp"
+            android:paddingTop="14dp"
+            android:paddingBottom="24dp"
+            android:visibility="gone" />
+    </FrameLayout>
 
-            <ProgressBar
-                android:id="@+id/takeExamLoader"
-                android:layout_width="36dp"
-                android:layout_height="36dp"
-                android:layout_gravity="center_horizontal"
-                android:layout_marginTop="48dp" />
-
-            <LinearLayout
-                android:id="@+id/questionCard"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:background="@drawable/bg_card_surface"
-                android:orientation="vertical"
-                android:padding="18dp"
-                android:visibility="gone">
-
-                <TextView
-                    android:id="@+id/tvQuestionPrompt"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:lineSpacingExtra="4dp"
-                    android:textColor="@color/text_primary"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
-
-                <RadioGroup
-                    android:id="@+id/rgOptions"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp" />
-            </LinearLayout>
-        </LinearLayout>
-    </ScrollView>
-
-    <!-- Bottom Controls with Navigation Bar Inset -->
+    <!-- Clean Bottom Submit Bar -->
     <LinearLayout
         android:id="@+id/examBottomBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/bg_surface"
+        android:background="#FFFFFF"
+        android:elevation="6dp"
+        android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="14dp">
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="12dp">
 
-        <Button
-            android:id="@+id/btnPrevQ"
+        <TextView
+            android:id="@+id/tvBottomSummary"
             android:layout_width="0dp"
-            android:layout_height="46dp"
-            android:layout_marginEnd="6dp"
+            android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:backgroundTint="@color/bg_surface_elevated"
-            android:text="Previous"
-            android:textAllCaps="false"
-            android:textColor="@color/text_primary" />
-
-        <Button
-            android:id="@+id/btnNextQ"
-            android:layout_width="0dp"
-            android:layout_height="46dp"
-            android:layout_marginHorizontal="4dp"
-            android:layout_weight="1"
-            android:backgroundTint="@color/brand_indigo"
-            android:text="Next"
-            android:textAllCaps="false"
-            android:textColor="@color/white" />
+            android:text="সব প্রশ্ন এক পেজে"
+            android:textColor="#475569"
+            android:textSize="13sp"
+            android:textStyle="bold" />
 
         <Button
             android:id="@+id/btnSubmitExam"
-            android:layout_width="0dp"
-            android:layout_height="46dp"
-            android:layout_marginStart="6dp"
-            android:layout_weight="1"
-            android:background="@drawable/bg_gradient_primary"
-            android:text="Submit"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:backgroundTint="#059669"
+            android:paddingHorizontal="20dp"
+            android:text="পরীক্ষা সাবমিট করুন"
             android:textAllCaps="false"
-            android:textColor="@color/white"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
             android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>

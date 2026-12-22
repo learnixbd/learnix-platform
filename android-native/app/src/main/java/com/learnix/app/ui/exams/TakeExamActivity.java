@@ -2,19 +2,24 @@ package com.learnix.app.ui.exams;
 
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.CountDownTimer;
+import android.view.Gravity;
+import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.content.ContextCompat;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 
 import com.learnix.app.BuildConfig;
 import com.learnix.app.LearnixNativeCore;
@@ -23,24 +28,32 @@ import com.learnix.app.core.ApiClient;
 import com.learnix.app.core.ForceUpdateManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
+import com.learnix.app.ui.widget.MathTextView;
 
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TimeZone;
 
 public class TakeExamActivity extends AppCompatActivity {
+    private static final String[] BN_DIGITS = {"০", "১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯"};
+    private static final String[] BN_OPTIONS = {"ক", "খ", "গ", "ঘ", "ঙ", "চ"};
+
     private String attemptId;
-    private List<Models.ExamQuestion> questions;
-    private int currentIndex = 0;
+    private double negativeMarking = 0;
+    private final List<Models.ExamQuestion> questions = new ArrayList<>();
     private CountDownTimer timer;
     private boolean submitted = false;
 
-    private TextView tvTitle, tvProgress, tvTimer, tvPrompt;
-    private RadioGroup rgOptions;
-    private ProgressBar loader;
-    private LinearLayout questionCard;
-    private Button btnPrev, btnNext, btnSubmit;
+    private TextView tvTitle, tvProgress, tvTimer, tvBottomSummary;
+    private ProgressBar loader, answeredProgress;
+    private RecyclerView rvQuestions, rvJumpStrip;
+    private QuestionsAdapter questionsAdapter;
+    private JumpStripAdapter jumpStripAdapter;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -57,33 +70,41 @@ public class TakeExamActivity extends AppCompatActivity {
         tvTitle = findViewById(R.id.tvTakeExamTitle);
         tvProgress = findViewById(R.id.tvQuestionProgress);
         tvTimer = findViewById(R.id.tvExamTimer);
-        tvPrompt = findViewById(R.id.tvQuestionPrompt);
-        rgOptions = findViewById(R.id.rgOptions);
+        tvBottomSummary = findViewById(R.id.tvBottomSummary);
         loader = findViewById(R.id.takeExamLoader);
-        questionCard = findViewById(R.id.questionCard);
-        btnPrev = findViewById(R.id.btnPrevQ);
-        btnNext = findViewById(R.id.btnNextQ);
-        btnSubmit = findViewById(R.id.btnSubmitExam);
+        answeredProgress = findViewById(R.id.examAnsweredProgress);
+        rvQuestions = findViewById(R.id.rvExamQuestions);
+        rvJumpStrip = findViewById(R.id.rvExamJumpStrip);
+        Button btnSubmit = findViewById(R.id.btnSubmitExam);
+        View btnTopSubmit = findViewById(R.id.btnTopSubmitExam);
+        View btnBack = findViewById(R.id.btnExamBack);
 
         String examId = getIntent().getStringExtra("examId");
+        String existingAttemptId = getIntent().getStringExtra("attemptId");
         String examTitle = getIntent().getStringExtra("examTitle");
-        if (examTitle != null) tvTitle.setText(examTitle);
+        if (examTitle != null && !examTitle.isEmpty()) tvTitle.setText(examTitle);
 
-        btnPrev.setOnClickListener(v -> {
-            if (currentIndex > 0) {
-                currentIndex--;
-                renderQuestion();
-            }
-        });
-        btnNext.setOnClickListener(v -> {
-            if (questions != null && currentIndex < questions.size() - 1) {
-                currentIndex++;
-                renderQuestion();
-            }
-        });
+        btnBack.setOnClickListener(v -> finish());
         btnSubmit.setOnClickListener(v -> confirmSubmit());
+        btnTopSubmit.setOnClickListener(v -> confirmSubmit());
 
-        startExam(examId);
+        rvQuestions.setLayoutManager(new LinearLayoutManager(this));
+        rvQuestions.setItemViewCacheSize(20);
+        questionsAdapter = new QuestionsAdapter();
+        rvQuestions.setAdapter(questionsAdapter);
+
+        rvJumpStrip.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false));
+        jumpStripAdapter = new JumpStripAdapter();
+        rvJumpStrip.setAdapter(jumpStripAdapter);
+
+        if (existingAttemptId != null && !existingAttemptId.isEmpty()) {
+            resumeExam(existingAttemptId);
+        } else if (examId != null && !examId.isEmpty()) {
+            startExam(examId);
+        } else {
+            Toast.makeText(this, "Exam not found", Toast.LENGTH_SHORT).show();
+            finish();
+        }
     }
 
     private void startExam(String examId) {
@@ -91,18 +112,7 @@ public class TakeExamActivity extends AppCompatActivity {
                 new ApiClient.Callback<Models.ExamStartResponse>() {
                     @Override
                     public void onSuccess(Models.ExamStartResponse data) {
-                        loader.setVisibility(View.GONE);
-                        if (data == null || data.questions == null || data.questions.isEmpty()) {
-                            Toast.makeText(TakeExamActivity.this, "No questions in this exam.", Toast.LENGTH_SHORT).show();
-                            finish();
-                            return;
-                        }
-                        attemptId = data.attemptId;
-                        questions = data.questions;
-                        if (data.exam != null && data.exam.title != null) tvTitle.setText(data.exam.title);
-                        questionCard.setVisibility(View.VISIBLE);
-                        startTimer(Math.max(30, data.remainingSeconds));
-                        renderQuestion();
+                        handleExamLoaded(data);
                     }
 
                     @Override
@@ -114,6 +124,71 @@ public class TakeExamActivity extends AppCompatActivity {
                 });
     }
 
+    private void resumeExam(String existingAttemptId) {
+        ApiClient.get("/exams/attempts/" + existingAttemptId + "/resume", Models.ExamStartResponse.class,
+                new ApiClient.Callback<Models.ExamStartResponse>() {
+                    @Override
+                    public void onSuccess(Models.ExamStartResponse data) {
+                        handleExamLoaded(data);
+                    }
+
+                    @Override
+                    public void onError(String message, int statusCode) {
+                        loader.setVisibility(View.GONE);
+                        Toast.makeText(TakeExamActivity.this, message, Toast.LENGTH_LONG).show();
+                        finish();
+                    }
+                });
+    }
+
+    private void handleExamLoaded(Models.ExamStartResponse data) {
+        if (isFinishing()) return;
+        loader.setVisibility(View.GONE);
+        if (data == null || data.questions == null || data.questions.isEmpty()) {
+            Toast.makeText(TakeExamActivity.this, "এই পরীক্ষায় কোনো প্রশ্ন নেই।", Toast.LENGTH_SHORT).show();
+            finish();
+            return;
+        }
+        attemptId = data.attemptId;
+        questions.clear();
+        questions.addAll(data.questions);
+        if (data.exam != null) {
+            if (data.exam.title != null && !data.exam.title.isEmpty()) {
+                tvTitle.setText(data.exam.title);
+            }
+            negativeMarking = data.exam.negativeMarking;
+        }
+
+        rvQuestions.setVisibility(View.VISIBLE);
+        questionsAdapter.notifyDataSetChanged();
+        jumpStripAdapter.notifyDataSetChanged();
+        updateProgressUi();
+
+        int remainingSec = computeRemainingSeconds(data);
+        startTimer(Math.max(10, remainingSec));
+    }
+
+    private int computeRemainingSeconds(Models.ExamStartResponse data) {
+        if (data.expiresAt != null && !data.expiresAt.isEmpty()) {
+            try {
+                String iso = data.expiresAt;
+                SimpleDateFormat sdf = new SimpleDateFormat(
+                        iso.contains(".") ? "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'" : "yyyy-MM-dd'T'HH:mm:ss'Z'",
+                        Locale.US
+                );
+                sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+                Date exp = sdf.parse(iso);
+                if (exp != null) {
+                    long diff = (exp.getTime() - System.currentTimeMillis()) / 1000L;
+                    if (diff > 0) return (int) diff;
+                }
+            } catch (Exception ignored) {}
+        }
+        if (data.remainingSeconds > 0) return data.remainingSeconds;
+        if (data.exam != null && data.exam.durationMinutes > 0) return data.exam.durationMinutes * 60;
+        return 1200;
+    }
+
     private void startTimer(int seconds) {
         if (timer != null) timer.cancel();
         timer = new CountDownTimer(seconds * 1000L, 1000L) {
@@ -121,6 +196,11 @@ public class TakeExamActivity extends AppCompatActivity {
             public void onTick(long millisUntilFinished) {
                 long sec = millisUntilFinished / 1000L;
                 tvTimer.setText(String.format(Locale.US, "%02d:%02d", sec / 60, sec % 60));
+                if (sec < 120) {
+                    tvTimer.setTextColor(Color.parseColor("#DC2626"));
+                } else {
+                    tvTimer.setTextColor(Color.parseColor("#4F46E5"));
+                }
             }
 
             @Override
@@ -131,68 +211,64 @@ public class TakeExamActivity extends AppCompatActivity {
         }.start();
     }
 
-    private void renderQuestion() {
-        Models.ExamQuestion q = questions.get(currentIndex);
-        tvProgress.setText("Question " + (currentIndex + 1) + " of " + questions.size());
-        tvPrompt.setText((currentIndex + 1) + ". " + q.prompt);
-
-        rgOptions.setOnCheckedChangeListener(null);
-        rgOptions.removeAllViews();
-
-        if (q.options != null) {
-            for (int i = 0; i < q.options.size(); i++) {
-                Models.ExamOption opt = q.options.get(i);
-                RadioButton rb = new RadioButton(this);
-                rb.setId(View.generateViewId());
-                rb.setTag(opt.key);
-                rb.setText(opt.key + ".  " + opt.text);
-                rb.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
-                rb.setTextSize(14f);
-                rb.setPadding(16, 20, 16, 20);
-                rb.setBackgroundResource(R.drawable.bg_input_field);
-                RadioGroup.LayoutParams lp = new RadioGroup.LayoutParams(
-                        RadioGroup.LayoutParams.MATCH_PARENT,
-                        RadioGroup.LayoutParams.WRAP_CONTENT
-                );
-                lp.bottomMargin = 18;
-                rb.setLayoutParams(lp);
-                if (opt.key != null && opt.key.equals(q.selectedOption)) {
-                    rb.setChecked(true);
-                }
-                rgOptions.addView(rb);
-            }
+    private void updateProgressUi() {
+        int total = questions.size();
+        int answered = 0;
+        int flagged = 0;
+        for (Models.ExamQuestion q : questions) {
+            if (q.selectedOption != null && !q.selectedOption.isEmpty()) answered++;
+            if (q.markedForReview) flagged++;
         }
-
-        rgOptions.setOnCheckedChangeListener((group, checkedId) -> {
-            RadioButton selected = group.findViewById(checkedId);
-            if (selected != null && selected.getTag() != null) {
-                String optionKey = selected.getTag().toString();
-                q.selectedOption = optionKey;
-                saveAnswer(q.id, optionKey);
-            }
-        });
-
-        btnPrev.setEnabled(currentIndex > 0);
-        btnNext.setEnabled(currentIndex < questions.size() - 1);
+        String negPart = negativeMarking > 0 ? " • নেগেটিভ -" + toBn(negativeMarking) : "";
+        tvProgress.setText("উত্তরিত: " + toBn(answered) + " / " + toBn(total) + negPart);
+        tvBottomSummary.setText(
+                "উত্তরিত " + toBn(answered) + "/" + toBn(total)
+                        + (flagged > 0 ? " • রিভিউ " + toBn(flagged) : "")
+        );
+        int pct = total > 0 ? (answered * 100 / total) : 0;
+        answeredProgress.setProgress(pct);
     }
 
-    private void saveAnswer(String questionId, String selectedOption) {
+    private void saveAnswer(String questionId, String selectedOption, Boolean markedForReview) {
         if (attemptId == null) return;
         Map<String, Object> body = new HashMap<>();
         body.put("questionId", questionId);
-        body.put("selectedOption", selectedOption);
+        if (selectedOption != null || markedForReview == null) {
+            body.put("selectedOption", selectedOption);
+        }
+        if (markedForReview != null) {
+            body.put("markedForReview", markedForReview);
+        }
         ApiClient.put("/exams/attempts/" + attemptId + "/answer", body, Void.class, new ApiClient.Callback<Void>() {
             @Override public void onSuccess(Void data) {}
-            @Override public void onError(String message, int statusCode) {}
+            @Override public void onError(String message, int statusCode) {
+                if (message != null && message.contains("Time expired")) {
+                    Intent i = new Intent(TakeExamActivity.this, ExamResultActivity.class);
+                    i.putExtra("attemptId", attemptId);
+                    startActivity(i);
+                    finish();
+                }
+            }
         });
     }
 
     private void confirmSubmit() {
+        int total = questions.size();
+        int answered = 0;
+        int flagged = 0;
+        for (Models.ExamQuestion q : questions) {
+            if (q.selectedOption != null && !q.selectedOption.isEmpty()) answered++;
+            if (q.markedForReview) flagged++;
+        }
+        String msg = "আপনি মোট " + toBn(total) + " টি প্রশ্নের মধ্যে " + toBn(answered) + " টির উত্তর দিয়েছেন"
+                + (flagged > 0 ? " (" + toBn(flagged) + " টি রিভিউতে)" : "")
+                + "। সাবমিট করার পর আর পরিবর্তন করা যাবে না।";
+
         new AlertDialog.Builder(this)
-                .setTitle("Submit Examination?")
-                .setMessage("Are you sure you want to submit your answers now?")
-                .setPositiveButton("Submit", (d, w) -> submitExamNow())
-                .setNegativeButton("Cancel", null)
+                .setTitle("পরীক্ষা সাবমিট করবেন?")
+                .setMessage(msg)
+                .setPositiveButton("নিশ্চিত সাবমিট", (d, w) -> submitExamNow())
+                .setNegativeButton("ফিরে যান", null)
                 .show();
     }
 
@@ -217,6 +293,243 @@ public class TakeExamActivity extends AppCompatActivity {
                         Toast.makeText(TakeExamActivity.this, message, Toast.LENGTH_LONG).show();
                     }
                 });
+    }
+
+    private static String toBn(int num) {
+        return toBn(String.valueOf(num));
+    }
+
+    private static String toBn(double num) {
+        if (num == Math.floor(num)) return toBn((int) num);
+        return toBn(String.valueOf(num));
+    }
+
+    private static String toBn(String s) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c >= '0' && c <= '9') sb.append(BN_DIGITS[c - '0']);
+            else sb.append(c);
+        }
+        return sb.toString();
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private GradientDrawable roundedBox(int fillColor, int strokeColor, int strokePx, int radiusDp) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(fillColor);
+        gd.setCornerRadius(dp(radiusDp));
+        if (strokePx > 0) gd.setStroke(strokePx, strokeColor);
+        return gd;
+    }
+
+    private GradientDrawable circleBadge(int fillColor, int strokeColor, int strokePx) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setShape(GradientDrawable.OVAL);
+        gd.setColor(fillColor);
+        if (strokePx > 0) gd.setStroke(strokePx, strokeColor);
+        return gd;
+    }
+
+    private class JumpStripAdapter extends RecyclerView.Adapter<JumpStripAdapter.JVH> {
+        @NonNull
+        @Override
+        public JVH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            TextView tv = new TextView(parent.getContext());
+            int size = dp(32);
+            RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(size, size);
+            lp.setMarginEnd(dp(6));
+            tv.setLayoutParams(lp);
+            tv.setGravity(Gravity.CENTER);
+            tv.setTextSize(12f);
+            tv.setTypeface(null, android.graphics.Typeface.BOLD);
+            return new JVH(tv);
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull JVH h, int position) {
+            Models.ExamQuestion q = questions.get(position);
+            h.tv.setText(toBn(position + 1));
+            if (q.markedForReview) {
+                h.tv.setBackground(roundedBox(Color.parseColor("#FEF3C7"), Color.parseColor("#F59E0B"), dp(1), 8));
+                h.tv.setTextColor(Color.parseColor("#92400E"));
+            } else if (q.selectedOption != null && !q.selectedOption.isEmpty()) {
+                h.tv.setBackground(roundedBox(Color.parseColor("#059669"), 0, 0, 8));
+                h.tv.setTextColor(Color.WHITE);
+            } else {
+                h.tv.setBackground(roundedBox(Color.parseColor("#F8FAFC"), Color.parseColor("#CBD5E1"), dp(1), 8));
+                h.tv.setTextColor(Color.parseColor("#475569"));
+            }
+            h.tv.setOnClickListener(v -> rvQuestions.smoothScrollToPosition(position));
+        }
+
+        @Override
+        public int getItemCount() {
+            return questions.size();
+        }
+
+        class JVH extends RecyclerView.ViewHolder {
+            final TextView tv;
+            JVH(@NonNull TextView v) {
+                super(v);
+                this.tv = v;
+            }
+        }
+    }
+
+    private class QuestionsAdapter extends RecyclerView.Adapter<QuestionsAdapter.QVH> {
+        @NonNull
+        @Override
+        public QVH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            View v = LayoutInflater.from(parent.getContext()).inflate(R.layout.item_exam_question, parent, false);
+            return new QVH(v);
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull QVH h, int position) {
+            Models.ExamQuestion q = questions.get(position);
+            boolean answered = q.selectedOption != null && !q.selectedOption.isEmpty();
+
+            h.tvNumber.setText("প্রশ্ন " + toBn(position + 1));
+            StringBuilder meta = new StringBuilder();
+            if (q.topic != null && !q.topic.isEmpty() && !"General".equalsIgnoreCase(q.topic)) {
+                meta.append(q.topic).append(" • ");
+            }
+            meta.append("মান +").append(toBn(q.marks > 0 ? q.marks : 1));
+            if (negativeMarking > 0) meta.append(" / -").append(toBn(negativeMarking));
+            h.tvMeta.setText(meta.toString());
+
+            // Clear button
+            h.btnClear.setVisibility(answered ? View.VISIBLE : View.GONE);
+            h.btnClear.setOnClickListener(v -> {
+                q.selectedOption = null;
+                saveAnswer(q.id, null, null);
+                int pos = h.getBindingAdapterPosition();
+                if (pos != RecyclerView.NO_POSITION) {
+                    notifyItemChanged(pos);
+                    jumpStripAdapter.notifyItemChanged(pos);
+                }
+                updateProgressUi();
+            });
+
+            // Flag for review button
+            if (q.markedForReview) {
+                h.btnFlag.setText("রিভিউতে আছে");
+                h.btnFlag.setBackground(roundedBox(Color.parseColor("#FEF3C7"), Color.parseColor("#F59E0B"), dp(1), 8));
+                h.btnFlag.setTextColor(Color.parseColor("#92400E"));
+            } else {
+                h.btnFlag.setText("রিভিউ");
+                h.btnFlag.setBackground(roundedBox(Color.parseColor("#F8FAFC"), Color.parseColor("#E2E8F0"), dp(1), 8));
+                h.btnFlag.setTextColor(Color.parseColor("#475569"));
+            }
+            h.btnFlag.setOnClickListener(v -> {
+                q.markedForReview = !q.markedForReview;
+                saveAnswer(q.id, q.selectedOption, q.markedForReview);
+                int pos = h.getBindingAdapterPosition();
+                if (pos != RecyclerView.NO_POSITION) {
+                    notifyItemChanged(pos);
+                    jumpStripAdapter.notifyItemChanged(pos);
+                }
+                updateProgressUi();
+            });
+
+            // Question prompt with KaTeX support
+            h.mtvPrompt.setTextColorInt(Color.parseColor("#0F172A"));
+            h.mtvPrompt.setTextSizeSp(15.5f);
+            h.mtvPrompt.setBold(true);
+            h.mtvPrompt.setMathText(q.prompt != null ? q.prompt : "");
+
+            // MCQ options
+            h.optionsContainer.removeAllViews();
+            if (q.options != null) {
+                for (int i = 0; i < q.options.size(); i++) {
+                    Models.ExamOption opt = q.options.get(i);
+                    String optId = opt.key != null ? opt.key : String.valueOf(i);
+                    String lbl = i < BN_OPTIONS.length ? BN_OPTIONS[i] : String.valueOf((char) ('A' + i));
+                    boolean isSelected = optId.equals(q.selectedOption);
+
+                    LinearLayout row = new LinearLayout(TakeExamActivity.this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(dp(12), dp(11), dp(12), dp(11));
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                    );
+                    rlp.bottomMargin = dp(8);
+                    row.setLayoutParams(rlp);
+                    row.setBackground(isSelected
+                            ? roundedBox(Color.parseColor("#EEF2FF"), Color.parseColor("#4F46E5"), dp(1), 12)
+                            : roundedBox(Color.parseColor("#F8FAFC"), Color.parseColor("#E2E8F0"), dp(1), 12));
+
+                    TextView badge = new TextView(TakeExamActivity.this);
+                    LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(28), dp(28));
+                    blp.setMarginEnd(dp(10));
+                    badge.setLayoutParams(blp);
+                    badge.setGravity(Gravity.CENTER);
+                    badge.setText(lbl);
+                    badge.setTextSize(12f);
+                    badge.setTypeface(null, android.graphics.Typeface.BOLD);
+                    if (isSelected) {
+                        badge.setBackground(circleBadge(Color.parseColor("#4F46E5"), 0, 0));
+                        badge.setTextColor(Color.WHITE);
+                    } else {
+                        badge.setBackground(circleBadge(Color.WHITE, Color.parseColor("#CBD5E1"), dp(1)));
+                        badge.setTextColor(Color.parseColor("#334155"));
+                    }
+                    row.addView(badge);
+
+                    MathTextView mtvOpt = new MathTextView(TakeExamActivity.this);
+                    LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
+                            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                    );
+                    mtvOpt.setLayoutParams(olp);
+                    mtvOpt.setTextColorInt(isSelected ? Color.parseColor("#1E1B4B") : Color.parseColor("#1E293B"));
+                    mtvOpt.setTextSizeSp(14.5f);
+                    mtvOpt.setBold(isSelected);
+                    mtvOpt.setPassThroughTouch(true);
+                    mtvOpt.setMathText(opt.text != null ? opt.text : "");
+                    row.addView(mtvOpt);
+
+                    row.setOnClickListener(v -> {
+                        q.selectedOption = optId;
+                        saveAnswer(q.id, optId, null);
+                        int pos = h.getBindingAdapterPosition();
+                        if (pos != RecyclerView.NO_POSITION) {
+                            notifyItemChanged(pos);
+                            jumpStripAdapter.notifyItemChanged(pos);
+                        }
+                        updateProgressUi();
+                    });
+
+                    h.optionsContainer.addView(row);
+                }
+            }
+        }
+
+        @Override
+        public int getItemCount() {
+            return questions.size();
+        }
+
+        class QVH extends RecyclerView.ViewHolder {
+            final TextView tvNumber, tvMeta, btnClear, btnFlag;
+            final MathTextView mtvPrompt;
+            final LinearLayout optionsContainer;
+
+            QVH(@NonNull View v) {
+                super(v);
+                tvNumber = v.findViewById(R.id.tvExamQNumber);
+                tvMeta = v.findViewById(R.id.tvExamQMeta);
+                btnClear = v.findViewById(R.id.btnExamQClear);
+                btnFlag = v.findViewById(R.id.btnExamQFlag);
+                mtvPrompt = v.findViewById(R.id.mtvExamPrompt);
+                optionsContainer = v.findViewById(R.id.examOptionsContainer);
+            }
+        }
     }
 
     @Override

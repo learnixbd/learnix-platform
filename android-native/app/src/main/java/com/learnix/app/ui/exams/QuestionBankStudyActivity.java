@@ -22,6 +22,7 @@ import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
+import com.learnix.app.ui.widget.MathTextView;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -198,14 +199,12 @@ public class QuestionBankStudyActivity extends AppCompatActivity {
 
             String basePrompt = toBn(q.number > 0 ? q.number : (position + 1)) + "। " + (q.prompt != null ? q.prompt : "");
             if (sourceTag != null && !sourceTag.isEmpty()) {
-                String tag = "  [" + sourceTag + "]";
-                SpannableString ss = new SpannableString(basePrompt + tag);
-                ss.setSpan(new ForegroundColorSpan(Color.parseColor("#64748B")),
-                        basePrompt.length(), basePrompt.length() + tag.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                h.tvPrompt.setText(ss);
-            } else {
-                h.tvPrompt.setText(basePrompt);
+                basePrompt = basePrompt + "  [" + sourceTag + "]";
             }
+            h.tvPrompt.setTextColorInt(Color.parseColor("#0F172A"));
+            h.tvPrompt.setTextSizeSp(15f);
+            h.tvPrompt.setBold(true);
+            h.tvPrompt.setMathText(basePrompt);
 
             // Options for MCQ
             h.optionsContainer.removeAllViews();
@@ -218,22 +217,24 @@ public class QuestionBankStudyActivity extends AppCompatActivity {
                     boolean isCorrectOpt = opt.key != null && opt.key.equals(q.correctOption);
                     if (isCorrectOpt) matchedBnLabel = lbl;
 
-                    TextView tvOpt = new TextView(h.itemView.getContext());
-                    tvOpt.setText("(" + lbl + ")  " + (opt.text != null ? opt.text : ""));
-                    tvOpt.setTextSize(14f);
-                    tvOpt.setPadding(24, 16, 24, 16);
+                    MathTextView mtvOpt = new MathTextView(h.itemView.getContext());
+                    mtvOpt.setPadding(24, 16, 24, 16);
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                     lp.bottomMargin = 12;
-                    tvOpt.setLayoutParams(lp);
+                    mtvOpt.setLayoutParams(lp);
                     if (isRevealed && isCorrectOpt) {
-                        tvOpt.setBackgroundColor(Color.parseColor("#ECFDF5"));
-                        tvOpt.setTextColor(Color.parseColor("#065F46"));
+                        mtvOpt.setBackgroundColor(Color.parseColor("#ECFDF5"));
+                        mtvOpt.setTextColorInt(Color.parseColor("#065F46"));
+                        mtvOpt.setBold(true);
                     } else {
-                        tvOpt.setBackgroundColor(Color.parseColor("#F8FAFC"));
-                        tvOpt.setTextColor(Color.parseColor("#1E293B"));
+                        mtvOpt.setBackgroundColor(Color.parseColor("#F8FAFC"));
+                        mtvOpt.setTextColorInt(Color.parseColor("#1E293B"));
+                        mtvOpt.setBold(false);
                     }
-                    h.optionsContainer.addView(tvOpt);
+                    mtvOpt.setTextSizeSp(14f);
+                    mtvOpt.setMathText("(" + lbl + ")  " + (opt.text != null ? opt.text : ""));
+                    h.optionsContainer.addView(mtvOpt);
                 }
             } else {
                 h.optionsContainer.setVisibility(View.GONE);
@@ -250,11 +251,17 @@ public class QuestionBankStudyActivity extends AppCompatActivity {
                 if (!matchedBnLabel.isEmpty() && !ans.isEmpty()) {
                     ans = "(" + matchedBnLabel + ") " + ans;
                 }
-                h.tvAnswerText.setText(ans);
+                h.tvAnswerText.setTextColorInt(Color.parseColor("#0F172A"));
+                h.tvAnswerText.setTextSizeSp(14f);
+                h.tvAnswerText.setBold(false);
+                h.tvAnswerText.setMathText(ans);
 
                 String exp = q.explanation != null ? q.explanation.trim() : "";
                 if (!exp.isEmpty() && !exp.equals(q.correctAnswerText != null ? q.correctAnswerText.trim() : "")) {
-                    h.tvExplanation.setText("ব্যাখ্যা: " + exp);
+                    h.tvExplanation.setTextColorInt(Color.parseColor("#475569"));
+                    h.tvExplanation.setTextSizeSp(13f);
+                    h.tvExplanation.setBold(false);
+                    h.tvExplanation.setMathText("ব্যাখ্যা: " + exp);
                     h.tvExplanation.setVisibility(View.VISIBLE);
                 } else {
                     h.tvExplanation.setVisibility(View.GONE);
@@ -283,7 +290,8 @@ public class QuestionBankStudyActivity extends AppCompatActivity {
         }
 
         static class VH extends RecyclerView.ViewHolder {
-            TextView tvBadge, tvPrompt, btnToggle, tvAnswerText, tvExplanation;
+            TextView tvBadge, btnToggle;
+            MathTextView tvPrompt, tvAnswerText, tvExplanation;
             LinearLayout optionsContainer, answerBox;
 
             VH(@NonNull View v) {

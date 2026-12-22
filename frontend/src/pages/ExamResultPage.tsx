@@ -3,6 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { CheckCircle2, XCircle, MinusCircle, Award, BarChart3, ArrowLeft } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Cell } from 'recharts';
 import { apiFetch } from '../lib/api';
+import { MathText } from '../components/MathText';
 
 interface ExamResultPayload {
   scheduled: boolean;
@@ -178,7 +179,7 @@ export const ExamResultPage: React.FC = () => {
                     Question {idx + 1} · {item.topic}
                   </span>
                   <h3 className="font-display text-base font-bold text-white mt-0.5">
-                    {item.prompt}
+                    <MathText text={item.prompt} />
                   </h3>
                 </div>
               </div>
@@ -204,7 +205,7 @@ export const ExamResultPage: React.FC = () => {
                 else if (isUserOpt && !isCorrectOpt) cls = 'border-rose-400/60 bg-rose-500/15 text-rose-100';
                 return (
                   <div key={opt.id} className={`rounded-xl border px-3.5 py-2.5 text-xs ${cls}`}>
-                    {opt.text}
+                    <MathText text={opt.text} />
                   </div>
                 );
               })}
@@ -212,7 +213,7 @@ export const ExamResultPage: React.FC = () => {
 
             <div className="rounded-xl bg-indigo-950/50 border border-indigo-500/20 p-3.5 text-xs text-slate-200 leading-relaxed">
               <strong className="text-violet-300">Explanation: </strong>
-              {item.explanation}
+              <MathText text={item.explanation} />
             </div>
           </div>
         ))}

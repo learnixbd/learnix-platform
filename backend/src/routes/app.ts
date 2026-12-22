@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 11;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.10';
-const LATEST_DEFAULT_SIZE_MB = 4.73;
+const LATEST_DEFAULT_VERSION_CODE = 12;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.11';
+const LATEST_DEFAULT_SIZE_MB = 5.07;
+
+const DEFAULT_V1_0_11_NOTES = [
+  '- All exam questions on a single scrollable page with quick jump navigator',
+  '- Full LaTeX math formula rendering across exams, question bank & results',
+  '- Smooth performance and UI refinements',
+].join('\n');
 
 const DEFAULT_V1_0_10_NOTES = [
   '- New Question Bank Study Mode with answer reveal & explanations',
@@ -113,7 +119,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: 1,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_10_NOTES,
+        releaseNotes: DEFAULT_V1_0_11_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -140,11 +146,11 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
             ? {
                 latestVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
-                releaseNotes: DEFAULT_V1_0_10_NOTES,
+                releaseNotes: DEFAULT_V1_0_11_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
-          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_10_NOTES } : {}),
+          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_11_NOTES } : {}),
           ...(needsUrlFix
             ? {
                 websiteDownloadUrl: defaultWebsiteUrl,

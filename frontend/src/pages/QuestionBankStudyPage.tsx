@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, CheckSquare, Eye, EyeOff, Lightbulb, Search } from 'lucide-react';
 import { apiFetch } from '../lib/api';
+import { MathText } from '../components/MathText';
 
 interface StudyOption {
   id: string;
@@ -226,7 +227,7 @@ export const QuestionBankStudyPage: React.FC = () => {
                   {/* Question Prompt + Source Tag */}
                   <h2 className="text-base sm:text-[17px] font-bold leading-relaxed text-slate-900">
                     <span className="mr-1.5">{toBnNumber(q.number)}।</span>
-                    <span>{q.prompt}</span>
+                    <MathText text={q.prompt} />
                     {data?.exam.sourceTag && (
                       <span className="ml-2 text-sm font-medium text-slate-500">
                         [{data.exam.sourceTag}]
@@ -258,7 +259,9 @@ export const QuestionBankStudyPage: React.FC = () => {
                             >
                               {label}
                             </span>
-                            <span className="pt-0.5 leading-snug">{opt.text}</span>
+                            <span className="pt-0.5 leading-snug">
+                              <MathText text={opt.text} />
+                            </span>
                           </div>
                         );
                       })}
@@ -301,14 +304,14 @@ export const QuestionBankStudyPage: React.FC = () => {
                       {q.correctAnswerText && (
                         <p className="text-sm sm:text-[15px] leading-relaxed font-medium text-slate-900">
                           {matchedLabel ? `(${matchedLabel}) ` : ''}
-                          {q.correctAnswerText}
+                          <MathText text={q.correctAnswerText} />
                         </p>
                       )}
 
                       {showExplanationSeparately && (
                         <div className="pt-1.5 border-t border-slate-200/80 text-xs sm:text-sm leading-relaxed text-slate-700">
                           <span className="font-bold text-slate-900">ব্যাখ্যা: </span>
-                          {q.explanation}
+                          <MathText text={q.explanation} />
                         </div>
                       )}
                     </div>

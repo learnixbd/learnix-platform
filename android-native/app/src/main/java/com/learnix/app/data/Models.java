@@ -269,6 +269,8 @@ public final class Models {
     public static class ExamStartResponse {
         public String attemptId;
         public ExamSummary exam;
+        public String startedAt;
+        public String expiresAt;
         public int remainingSeconds;
         public List<ExamQuestion> questions;
     }
@@ -284,6 +286,7 @@ public final class Models {
     }
 
     public static class ExamOption {
+        @SerializedName(value = "id", alternate = {"key"})
         public String key;
         public String text;
     }
@@ -315,11 +318,16 @@ public final class Models {
     }
 
     public static class ExamReviewItem {
+        @SerializedName(value = "id", alternate = {"questionId"})
         public String questionId;
         public String prompt;
+        public List<ExamOption> options;
         public String selectedOption;
         public String correctOption;
         public boolean isCorrect;
+        public double marksAwarded;
+        public double maxMarks;
+        public String topic;
         public String explanation;
     }
 

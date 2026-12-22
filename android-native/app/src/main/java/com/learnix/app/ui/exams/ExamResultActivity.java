@@ -16,6 +16,7 @@ import com.learnix.app.core.ApiClient;
 import com.learnix.app.core.ForceUpdateManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
+import com.learnix.app.ui.widget.MathTextView;
 
 public class ExamResultActivity extends AppCompatActivity {
     @Override
@@ -71,10 +72,11 @@ public class ExamResultActivity extends AppCompatActivity {
                                 lp.bottomMargin = 20;
                                 card.setLayoutParams(lp);
 
-                                TextView qTitle = new TextView(ExamResultActivity.this);
-                                qTitle.setText(idx++ + ". " + item.prompt);
-                                qTitle.setTextColor(ContextCompat.getColor(ExamResultActivity.this, R.color.text_primary));
-                                qTitle.setTextSize(14f);
+                                MathTextView qTitle = new MathTextView(ExamResultActivity.this);
+                                qTitle.setTextColorInt(ContextCompat.getColor(ExamResultActivity.this, R.color.text_primary));
+                                qTitle.setTextSizeSp(14.5f);
+                                qTitle.setBold(true);
+                                qTitle.setMathText(idx++ + ". " + (item.prompt != null ? item.prompt : ""));
                                 card.addView(qTitle);
 
                                 TextView ansLine = new TextView(ExamResultActivity.this);
@@ -87,10 +89,10 @@ public class ExamResultActivity extends AppCompatActivity {
                                 card.addView(ansLine);
 
                                 if (item.explanation != null && !item.explanation.isEmpty()) {
-                                    TextView exp = new TextView(ExamResultActivity.this);
-                                    exp.setText(item.explanation);
-                                    exp.setTextColor(ContextCompat.getColor(ExamResultActivity.this, R.color.text_secondary));
-                                    exp.setTextSize(12f);
+                                    MathTextView exp = new MathTextView(ExamResultActivity.this);
+                                    exp.setTextColorInt(ContextCompat.getColor(ExamResultActivity.this, R.color.text_secondary));
+                                    exp.setTextSizeSp(12.5f);
+                                    exp.setMathText(item.explanation);
                                     card.addView(exp);
                                 }
                                 reviewContainer.addView(card);

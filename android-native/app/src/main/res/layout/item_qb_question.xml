@@ -20,16 +20,12 @@
         android:textSize="11sp"
         android:textStyle="bold" />
 
-    <!-- Question Prompt -->
-    <TextView
+    <!-- Question Prompt (Full KaTeX + Bengali support) -->
+    <com.learnix.app.ui.widget.MathTextView
         android:id="@+id/tvQbPrompt"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:lineSpacingExtra="4dp"
-        android:textColor="#0F172A"
-        android:textSize="15sp"
-        android:textStyle="bold" />
+        android:layout_marginTop="10dp" />
 
     <!-- Optional MCQ Options Container -->
     <LinearLayout
@@ -77,23 +73,17 @@
             android:textSize="13sp"
             android:textStyle="bold" />
 
-        <TextView
+        <com.learnix.app.ui.widget.MathTextView
             android:id="@+id/tvQbAnswerText"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:lineSpacingExtra="4dp"
-            android:textColor="#0F172A"
-            android:textSize="14sp" />
+            android:layout_marginTop="6dp" />
 
-        <TextView
+        <com.learnix.app.ui.widget.MathTextView
             android:id="@+id/tvQbExplanation"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:lineSpacingExtra="3dp"
-            android:textColor="#475569"
-            android:textSize="13sp"
             android:visibility="gone" />
     </LinearLayout>
 
