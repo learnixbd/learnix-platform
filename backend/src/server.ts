@@ -9,6 +9,7 @@ import fs from 'fs';
 import { env, isR2Configured } from './config/env';
 import { errorHandler } from './middleware/errorHandler';
 import { bootstrapProduction } from './bootstrap';
+import { ensureSsc2027QbankSeededOnStartup } from './services/qbankImporter';
 import authRoutes from './routes/auth';
 import courseRoutes from './routes/courses';
 import couponRoutes from './routes/coupons';
@@ -154,6 +155,7 @@ async function start() {
   app.listen(env.port, () => {
     console.log(`[Learnix API] Running on port ${env.port}`);
     console.log(`[Learnix API] Storage Mode: ${isR2Configured ? 'Cloudflare R2 (Private)' : 'Local Fallback'}`);
+    void ensureSsc2027QbankSeededOnStartup();
   });
 }
 

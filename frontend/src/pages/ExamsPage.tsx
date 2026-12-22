@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Clock, FileCheck2, Award, AlertTriangle, CheckCircle2, Play } from 'lucide-react';
+import { Clock, FileCheck2, Award, AlertTriangle, CheckCircle2, Play, Search } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 
 interface ExamSummary {
@@ -20,16 +20,18 @@ interface ExamSummary {
 
 const EXAM_FILTERS = [
   { key: '', label: 'All Exams' },
-  { key: 'FULL_LENGTH', label: 'Full-Length' },
+  { key: 'CHAPTER', label: 'Chapter-wise' },
   { key: 'MODEL', label: 'Model Tests' },
   { key: 'PRACTICE', label: 'Practice' },
-  { key: 'CHAPTER', label: 'Chapter-wise' },
   { key: 'SUBJECT', label: 'Subject-wise' },
+  { key: 'FULL_LENGTH', label: 'Full-Length' },
 ];
 
 export const ExamsPage: React.FC = () => {
   const [exams, setExams] = useState<ExamSummary[]>([]);
   const [typeFilter, setTypeFilter] = useState('');
+  const [subjectFilter, setSubjectFilter] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -41,13 +43,34 @@ export const ExamsPage: React.FC = () => {
       .finally(() => setLoading(false));
   }, [typeFilter]);
 
+  const subjects = useMemo(() => {
+    const set = new Set<string>();
+    exams.forEach((e) => {
+      if (e.subject) set.add(e.subject);
+    });
+    return Array.from(set).sort();
+  }, [exams]);
+
+  const filteredExams = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return exams.filter((ex) => {
+      if (subjectFilter && ex.subject !== subjectFilter) return false;
+      if (!q) return true;
+      return (
+        ex.title.toLowerCase().includes(q) ||
+        ex.subject.toLowerCase().includes(q) ||
+        ex.description.toLowerCase().includes(q)
+      );
+    });
+  }, [exams, subjectFilter, searchQuery]);
+
   return (
-    <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 pb-20 space-y-8">
+    <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 pb-20 space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-3xl font-extrabold text-white">Examination Center</h1>
           <p className="text-sm text-slate-400 mt-1">
-            Timed MCQ assessments with randomized questions, negative marking, auto-submission, and deep analytics.
+            Class 10 (SSC Batch 2027) &amp; timed MCQ assessments with randomized questions, auto-submission, and detailed analytics.
           </p>
         </div>
 
@@ -68,20 +91,65 @@ export const ExamsPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Search & Subject Filter Bar */}
+      <div className="space-y-3">
+        <div className="relative max-w-md">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search chapter, subject, or SSC 2027 topic..."
+            className="w-full rounded-xl border border-indigo-500/20 bg-[#0d1430] py-2.5 pl-10 pr-4 text-sm text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
+          />
+        </div>
+
+        {subjects.length > 0 && (
+          <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1">
+            <button
+              onClick={() => setSubjectFilter('')}
+              className={`shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                subjectFilter === ''
+                  ? 'bg-indigo-500/30 border border-indigo-400/50 text-white'
+                  : 'border border-white/10 bg-white/[0.03] text-slate-300 hover:text-white'
+              }`}
+            >
+              All Subjects ({exams.length})
+            </button>
+            {subjects.map((subj) => {
+              const count = exams.filter((e) => e.subject === subj).length;
+              return (
+                <button
+                  key={subj}
+                  onClick={() => setSubjectFilter(subj)}
+                  className={`shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                    subjectFilter === subj
+                      ? 'bg-indigo-500/30 border border-indigo-400/50 text-white'
+                      : 'border border-white/10 bg-white/[0.03] text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {subj} ({count})
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {[1, 2, 3].map((n) => (
+          {[1, 2, 3, 4, 5, 6].map((n) => (
             <div key={n} className="h-64 rounded-2xl skeleton-shimmer" />
           ))}
         </div>
-      ) : exams.length === 0 ? (
+      ) : filteredExams.length === 0 ? (
         <div className="glass-panel rounded-2xl p-12 text-center">
           <p className="font-display text-lg font-bold text-white">No exams found in this category</p>
-          <p className="text-sm text-slate-400 mt-1">Try selecting "All Exams" to view available tests.</p>
+          <p className="text-sm text-slate-400 mt-1">Try clearing your search or selecting "All Subjects".</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {exams.map((ex) => (
+          {filteredExams.map((ex) => (
             <div
               key={ex.id}
               className="glass-card rounded-2xl p-6 flex flex-col justify-between space-y-5 hover:border-violet-400/40 transition-colors"

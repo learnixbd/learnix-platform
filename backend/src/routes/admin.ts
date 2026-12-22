@@ -8,6 +8,7 @@ import { requireAuth, requireRole } from '../middleware/auth';
 import { invalidateSessionCacheByUserId } from '../lib/deviceGuard';
 import { revokeAllBsaTicketsForUser } from '../lib/bsaSecurity';
 import { getAndroidReleaseConfig, getAndroidReleaseHistory, invalidateAppReleaseCache } from './app';
+import { getQbankSyncState, startSsc2027QbankSync } from '../services/qbankImporter';
 import {
   abortMultipartUpload,
   completeMultipartUpload,
@@ -884,6 +885,29 @@ router.put('/app-release', async (req, res, next) => {
       release,
       history,
       message: `Android APK v${trimmedName} published and added to website changelog.`,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ------------------------------------------------------------
+// SSC Batch 2027 (Class 10) Question Bank Sync
+// ------------------------------------------------------------
+router.get('/exams/sync-qbank/status', (_req, res) => {
+  res.json({ state: getQbankSyncState() });
+});
+
+router.post('/exams/sync-qbank', (req, res, next) => {
+  try {
+    const apiBase = typeof req.body?.apiBase === 'string' ? req.body.apiBase : undefined;
+    const apiKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey : undefined;
+    const result = startSsc2027QbankSync({ apiBase, apiKey });
+    return res.status(result.started ? 202 : 200).json({
+      message: result.started
+        ? 'SSC Batch 2027 question bank sync started in background.'
+        : 'Question bank sync is already running.',
+      ...result,
     });
   } catch (err) {
     next(err);
