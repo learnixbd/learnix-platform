@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
-import { optionalAuth, requireAuth, AuthRequest } from '../middleware/auth';
+import { requireAuth, AuthRequest } from '../middleware/auth';
 
 const router = Router();
 
@@ -125,7 +125,7 @@ async function finalizeAttempt(attemptId: string, status: 'SUBMITTED' | 'AUTO_SU
   });
 }
 
-router.get('/', optionalAuth, async (req: AuthRequest, res, next) => {
+router.get('/', requireAuth, async (req: AuthRequest, res, next) => {
   try {
     const type = (req.query.type as string)?.trim() || '';
     const subject = (req.query.subject as string)?.trim() || '';
@@ -144,27 +144,25 @@ router.get('/', optionalAuth, async (req: AuthRequest, res, next) => {
     });
 
     const userBestByExam = new Map<string, { bestScore: number; maxScore: number; passed: boolean; attempts: number }>();
-    if (req.user) {
-      const attempts = await prisma.examAttempt.findMany({
-        where: { userId: req.user.sub, status: { not: 'IN_PROGRESS' } },
-      });
-      for (const a of attempts) {
-        const cur = userBestByExam.get(a.examId);
-        if (!cur) {
-          userBestByExam.set(a.examId, {
-            bestScore: a.score,
-            maxScore: a.maxScore,
-            passed: a.passed,
-            attempts: 1,
-          });
-        } else {
-          userBestByExam.set(a.examId, {
-            bestScore: Math.max(cur.bestScore, a.score),
-            maxScore: a.maxScore,
-            passed: cur.passed || a.passed,
-            attempts: cur.attempts + 1,
-          });
-        }
+    const attempts = await prisma.examAttempt.findMany({
+      where: { userId: req.user!.sub, status: { not: 'IN_PROGRESS' } },
+    });
+    for (const a of attempts) {
+      const cur = userBestByExam.get(a.examId);
+      if (!cur) {
+        userBestByExam.set(a.examId, {
+          bestScore: a.score,
+          maxScore: a.maxScore,
+          passed: a.passed,
+          attempts: 1,
+        });
+      } else {
+        userBestByExam.set(a.examId, {
+          bestScore: Math.max(cur.bestScore, a.score),
+          maxScore: a.maxScore,
+          passed: cur.passed || a.passed,
+          attempts: cur.attempts + 1,
+        });
       }
     }
 
@@ -175,6 +173,10 @@ router.get('/', optionalAuth, async (req: AuthRequest, res, next) => {
         description: ex.description,
         examType: ex.examType,
         subject: ex.subject,
+        chapterName: ex.chapterName,
+        questionFormat: ex.questionFormat,
+        sourceTag: ex.sourceTag,
+        isLive: ex.isLive,
         course: ex.course,
         durationMinutes: ex.durationMinutes,
         totalMarks: ex.totalMarks,
@@ -186,6 +188,507 @@ router.get('/', optionalAuth, async (req: AuthRequest, res, next) => {
         totalAttempts: ex._count.attempts,
         userStats: userBestByExam.get(ex.id) || null,
       })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Personalized Question Bank & Subject -> Chapter -> Topic Tree (Login Required)
+router.get('/question-bank', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const userId = req.user!.sub;
+
+    const [exams, userAttempts, userAnswers] = await Promise.all([
+      prisma.exam.findMany({
+        where: { isPublished: true },
+        include: {
+          questions: {
+            select: {
+              id: true,
+              chapterName: true,
+              topic: true,
+              questionType: true,
+              marks: true,
+            },
+          },
+          _count: { select: { questions: true, attempts: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+      prisma.examAttempt.findMany({
+        where: { userId, status: { not: 'IN_PROGRESS' } },
+        orderBy: { submittedAt: 'desc' },
+      }),
+      prisma.examAnswer.findMany({
+        where: {
+          attempt: { userId, status: { not: 'IN_PROGRESS' } },
+          selectedOption: { not: null },
+        },
+        select: {
+          questionId: true,
+          isCorrect: true,
+        },
+      }),
+    ]);
+
+    const solvedQuestionIds = new Set<string>();
+    const wrongQuestionIds = new Set<string>();
+    for (const ans of userAnswers) {
+      solvedQuestionIds.add(ans.questionId);
+      if (ans.isCorrect === false) {
+        wrongQuestionIds.add(ans.questionId);
+      }
+    }
+
+    const userBestByExam = new Map<string, { bestScore: number; maxScore: number; passed: boolean; attempts: number }>();
+    let totalPoints = 0;
+    const activeDays = new Set<string>();
+    for (const a of userAttempts) {
+      totalPoints += Math.max(0, a.score);
+      if (a.submittedAt) {
+        activeDays.add(a.submittedAt.toISOString().slice(0, 10));
+      }
+      const cur = userBestByExam.get(a.examId);
+      if (!cur) {
+        userBestByExam.set(a.examId, {
+          bestScore: a.score,
+          maxScore: a.maxScore,
+          passed: a.passed,
+          attempts: 1,
+        });
+      } else {
+        userBestByExam.set(a.examId, {
+          bestScore: Math.max(cur.bestScore, a.score),
+          maxScore: a.maxScore,
+          passed: cur.passed || a.passed,
+          attempts: cur.attempts + 1,
+        });
+      }
+    }
+
+    interface TopicNode {
+      name: string;
+      totalQuestions: number;
+      solvedQuestions: number;
+      wrongQuestions: number;
+    }
+    interface ChapterNode {
+      name: string;
+      totalQuestions: number;
+      solvedQuestions: number;
+      wrongQuestions: number;
+      topicsMap: Map<string, TopicNode>;
+    }
+    interface SubjectNode {
+      name: string;
+      totalQuestions: number;
+      solvedQuestions: number;
+      wrongQuestions: number;
+      formats: Record<string, number>;
+      chaptersMap: Map<string, ChapterNode>;
+      exams: Array<{
+        id: string;
+        title: string;
+        description: string;
+        examType: string;
+        questionFormat: string;
+        sourceTag: string;
+        chapterName: string | null;
+        isLive: boolean;
+        durationMinutes: number;
+        totalMarks: number;
+        passingPercent: number;
+        negativeMarking: number;
+        questionCount: number;
+        userStats: { bestScore: number; maxScore: number; passed: boolean; attempts: number } | null;
+      }>;
+    }
+
+    const subjectsMap = new Map<string, SubjectNode>();
+    const modelTests: Array<{
+      id: string;
+      title: string;
+      description: string;
+      subject: string;
+      isLive: boolean;
+      durationMinutes: number;
+      questionCount: number;
+      totalMarks: number;
+      userStats: { bestScore: number; maxScore: number; passed: boolean; attempts: number } | null;
+    }> = [];
+
+    for (const ex of exams) {
+      const exSummary = {
+        id: ex.id,
+        title: ex.title,
+        description: ex.description,
+        examType: ex.examType,
+        questionFormat: ex.questionFormat || 'MCQ',
+        sourceTag: ex.sourceTag || 'BOARD',
+        chapterName: ex.chapterName,
+        isLive: ex.isLive || ex.examType === 'MODEL',
+        durationMinutes: ex.durationMinutes,
+        totalMarks: ex.totalMarks,
+        passingPercent: ex.passingPercent,
+        negativeMarking: ex.negativeMarking,
+        questionCount: ex._count.questions,
+        userStats: userBestByExam.get(ex.id) || null,
+      };
+
+      if (ex.examType === 'MODEL' || ex.isLive) {
+        modelTests.push({
+          id: ex.id,
+          title: ex.title,
+          description: ex.description,
+          subject: ex.subject,
+          isLive: true,
+          durationMinutes: ex.durationMinutes,
+          questionCount: ex._count.questions,
+          totalMarks: ex.totalMarks,
+          userStats: exSummary.userStats,
+        });
+      }
+
+      const subjectName = (ex.subject || 'General').trim();
+      let subj = subjectsMap.get(subjectName);
+      if (!subj) {
+        subj = {
+          name: subjectName,
+          totalQuestions: 0,
+          solvedQuestions: 0,
+          wrongQuestions: 0,
+          formats: { MCQ: 0, CQ: 0, KA_VANDAR: 0, KHA_VANDAR: 0, WRITTEN: 0 },
+          chaptersMap: new Map(),
+          exams: [],
+        };
+        subjectsMap.set(subjectName, subj);
+      }
+
+      subj.exams.push(exSummary);
+      const fmtKey = exSummary.questionFormat in subj.formats ? exSummary.questionFormat : 'MCQ';
+      subj.formats[fmtKey] += 1;
+
+      for (const q of ex.questions) {
+        const isSolved = solvedQuestionIds.has(q.id);
+        const isWrong = wrongQuestionIds.has(q.id);
+
+        subj.totalQuestions += 1;
+        if (isSolved) subj.solvedQuestions += 1;
+        if (isWrong) subj.wrongQuestions += 1;
+
+        const chapterLabel =
+          q.chapterName && q.chapterName !== 'General'
+            ? q.chapterName.trim()
+            : ex.chapterName?.trim() || (q.topic && q.topic !== 'General' ? q.topic.trim() : ex.title.trim());
+
+        let chap = subj.chaptersMap.get(chapterLabel);
+        if (!chap) {
+          chap = {
+            name: chapterLabel,
+            totalQuestions: 0,
+            solvedQuestions: 0,
+            wrongQuestions: 0,
+            topicsMap: new Map(),
+          };
+          subj.chaptersMap.set(chapterLabel, chap);
+        }
+        chap.totalQuestions += 1;
+        if (isSolved) chap.solvedQuestions += 1;
+        if (isWrong) chap.wrongQuestions += 1;
+
+        const topicLabel = (q.topic || chapterLabel).trim();
+        let top = chap.topicsMap.get(topicLabel);
+        if (!top) {
+          top = { name: topicLabel, totalQuestions: 0, solvedQuestions: 0, wrongQuestions: 0 };
+          chap.topicsMap.set(topicLabel, top);
+        }
+        top.totalQuestions += 1;
+        if (isSolved) top.solvedQuestions += 1;
+        if (isWrong) top.wrongQuestions += 1;
+      }
+    }
+
+    const subjects = Array.from(subjectsMap.values()).map((s) => ({
+      name: s.name,
+      totalQuestions: s.totalQuestions,
+      solvedQuestions: s.solvedQuestions,
+      wrongQuestions: s.wrongQuestions,
+      formats: s.formats,
+      exams: s.exams,
+      chapters: Array.from(s.chaptersMap.values()).map((c) => ({
+        name: c.name,
+        totalQuestions: c.totalQuestions,
+        solvedQuestions: c.solvedQuestions,
+        wrongQuestions: c.wrongQuestions,
+        topics: Array.from(c.topicsMap.values()),
+      })),
+    }));
+
+    return res.json({
+      userSummary: {
+        streakDays: activeDays.size,
+        points: Number(totalPoints.toFixed(1)),
+        totalSolved: solvedQuestionIds.size,
+        totalAttempts: userAttempts.length,
+      },
+      modelTests,
+      subjects,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Create a personalized Mock Exam / Quick Practice attempt from selected subjects/chapters/topics
+router.post('/custom-attempt', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const data = z
+      .object({
+        mode: z.enum(['MOCK', 'QUICK_PRACTICE']).default('MOCK'),
+        selections: z
+          .array(
+            z.object({
+              subject: z.string().min(1),
+              chapters: z.array(z.string()).default([]),
+            })
+          )
+          .min(1),
+        questionType: z.enum(['MCQ', 'CQ', 'WRITTEN']).default('MCQ'),
+        questionCount: z.number().int().min(1).max(100).default(25),
+        durationMinutes: z.number().int().min(1).max(180).default(25),
+        onlyWrong: z.boolean().default(false),
+      })
+      .parse(req.body);
+
+    const userId = req.user!.sub;
+    const selectedSubjects = data.selections.map((s) => s.subject);
+
+    const candidateExams = await prisma.exam.findMany({
+      where: {
+        isPublished: true,
+        subject: { in: selectedSubjects },
+      },
+      include: { questions: true },
+    });
+
+    let wrongIds: Set<string> | null = null;
+    if (data.onlyWrong) {
+      const wrongs = await prisma.examAnswer.findMany({
+        where: { attempt: { userId, status: { not: 'IN_PROGRESS' } }, isCorrect: false },
+        select: { questionId: true },
+      });
+      wrongIds = new Set(wrongs.map((w) => w.questionId));
+    }
+
+    const chapterFilterBySubject = new Map<string, Set<string>>();
+    for (const sel of data.selections) {
+      if (sel.chapters.length > 0) {
+        chapterFilterBySubject.set(sel.subject, new Set(sel.chapters));
+      }
+    }
+
+    const pool: Array<{
+      prompt: string;
+      optionsJson: string;
+      correctOption: string;
+      explanation: string;
+      marks: number;
+      chapterName: string;
+      topic: string;
+      questionType: string;
+      difficulty: string;
+    }> = [];
+
+    for (const ex of candidateExams) {
+      const allowedChapters = chapterFilterBySubject.get(ex.subject);
+      for (const q of ex.questions) {
+        if (wrongIds && !wrongIds.has(q.id)) continue;
+        if (data.questionType !== 'MCQ' && q.questionType !== data.questionType) {
+          // Allow fallback only if exact type matches when user specifically chose CQ/WRITTEN
+          continue;
+        }
+        const chapterLabel =
+          q.chapterName && q.chapterName !== 'General'
+            ? q.chapterName.trim()
+            : ex.chapterName?.trim() || (q.topic && q.topic !== 'General' ? q.topic.trim() : ex.title.trim());
+
+        if (allowedChapters && allowedChapters.size > 0 && !allowedChapters.has(chapterLabel) && !allowedChapters.has(q.topic)) {
+          continue;
+        }
+        pool.push({
+          prompt: q.prompt,
+          optionsJson: q.optionsJson,
+          correctOption: q.correctOption,
+          explanation: q.explanation,
+          marks: q.marks,
+          chapterName: chapterLabel,
+          topic: q.topic,
+          questionType: q.questionType,
+          difficulty: q.difficulty,
+        });
+      }
+    }
+
+    if (pool.length === 0) {
+      return res.status(400).json({
+        error: data.onlyWrong
+          ? 'সিলেক্টেড টপিকে কোনো পূর্বের ভুল করা প্রশ্ন পাওয়া যায়নি।'
+          : 'সিলেক্টেড বিষয় বা টপিকে এই ধরনের কোনো প্রশ্ন পাওয়া যায়নি।',
+      });
+    }
+
+    const chosen = shuffleArray(pool).slice(0, Math.min(data.questionCount, pool.length));
+    const totalMarks = chosen.reduce((sum, q) => sum + q.marks, 0);
+    const subjectTitle = selectedSubjects.slice(0, 2).join(', ') + (selectedSubjects.length > 2 ? ` +${selectedSubjects.length - 2}` : '');
+    const examTitle =
+      data.mode === 'QUICK_PRACTICE'
+        ? `দ্রুত প্র্যাকটিস — ${subjectTitle}`
+        : `মক পরীক্ষা — ${subjectTitle}`;
+
+    // Create private personalized exam (isPublished: false so it never leaks to other users)
+    const customExam = await prisma.exam.create({
+      data: {
+        title: examTitle,
+        description: `Personalized ${data.mode === 'MOCK' ? 'Mock Exam' : 'Quick Practice'} (${chosen.length} questions)`,
+        examType: data.mode === 'MOCK' ? 'MODEL' : 'PRACTICE',
+        subject: selectedSubjects[0],
+        questionFormat: data.questionType,
+        sourceTag: 'MODEL',
+        durationMinutes: data.durationMinutes,
+        totalMarks,
+        passingPercent: 60,
+        negativeMarking: data.mode === 'MOCK' ? 0.25 : 0,
+        randomizeQuestions: true,
+        randomizeOptions: true,
+        isPublished: false,
+        questions: {
+          create: chosen.map((q, idx) => ({
+            prompt: q.prompt,
+            optionsJson: q.optionsJson,
+            correctOption: q.correctOption,
+            explanation: q.explanation,
+            marks: q.marks,
+            chapterName: q.chapterName,
+            topic: q.topic,
+            questionType: q.questionType,
+            difficulty: q.difficulty,
+            sortOrder: idx + 1,
+          })),
+        },
+      },
+      include: { questions: { orderBy: { sortOrder: 'asc' } } },
+    });
+
+    const optionOrders: Record<string, string[]> = {};
+    const serializedQuestions = customExam.questions.map((q) => {
+      const rawOpts: Array<{ id: string; text: string }> = JSON.parse(q.optionsJson);
+      const opts = shuffleArray(rawOpts);
+      optionOrders[q.id] = opts.map((o) => o.id);
+      return {
+        id: q.id,
+        prompt: q.prompt,
+        marks: q.marks,
+        topic: q.topic,
+        difficulty: q.difficulty,
+        options: opts,
+        selectedOption: null,
+        markedForReview: false,
+      };
+    });
+
+    const startedAt = new Date();
+    const expiresAt = new Date(startedAt.getTime() + customExam.durationMinutes * 60 * 1000);
+
+    const attempt = await prisma.examAttempt.create({
+      data: {
+        examId: customExam.id,
+        userId,
+        questionOrderJson: JSON.stringify(customExam.questions.map((q) => q.id)),
+        optionOrdersJson: JSON.stringify(optionOrders),
+        startedAt,
+        expiresAt,
+      },
+    });
+
+    return res.status(201).json({
+      attemptId: attempt.id,
+      exam: {
+        id: customExam.id,
+        title: customExam.title,
+        examType: customExam.examType,
+        durationMinutes: customExam.durationMinutes,
+        negativeMarking: customExam.negativeMarking,
+        passingPercent: customExam.passingPercent,
+      },
+      startedAt,
+      expiresAt,
+      questions: serializedQuestions,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Resume any active attempt by attemptId (supports custom mock exams & standard exams)
+router.get('/attempts/:attemptId/resume', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const attempt = await prisma.examAttempt.findUnique({
+      where: { id: String(req.params.attemptId) },
+      include: {
+        exam: { include: { questions: true } },
+        answers: true,
+      },
+    });
+
+    if (!attempt || attempt.userId !== req.user!.sub) {
+      return res.status(404).json({ error: 'Exam attempt not found' });
+    }
+    if (attempt.status !== 'IN_PROGRESS') {
+      return res.status(409).json({ error: 'Attempt already submitted', attemptId: attempt.id });
+    }
+    if (attempt.expiresAt <= new Date()) {
+      await finalizeAttempt(attempt.id, 'AUTO_SUBMITTED');
+      return res.status(410).json({ error: 'Time expired. Exam auto-submitted.', attemptId: attempt.id });
+    }
+
+    const qOrder: string[] = JSON.parse(attempt.questionOrderJson);
+    const optOrders: Record<string, string[]> = JSON.parse(attempt.optionOrdersJson);
+    const qMap = new Map(attempt.exam.questions.map((q) => [q.id, q]));
+    const ansMap = new Map(attempt.answers.map((a) => [a.questionId, a]));
+
+    return res.json({
+      attemptId: attempt.id,
+      exam: {
+        id: attempt.exam.id,
+        title: attempt.exam.title,
+        examType: attempt.exam.examType,
+        durationMinutes: attempt.exam.durationMinutes,
+        negativeMarking: attempt.exam.negativeMarking,
+        passingPercent: attempt.exam.passingPercent,
+      },
+      startedAt: attempt.startedAt,
+      expiresAt: attempt.expiresAt,
+      questions: qOrder
+        .map((qid) => {
+          const q = qMap.get(qid);
+          if (!q) return null;
+          const rawOpts: Array<{ id: string; text: string }> = JSON.parse(q.optionsJson);
+          const orderedIds = optOrders[qid] || rawOpts.map((o) => o.id);
+          const optMap = new Map(rawOpts.map((o) => [o.id, o]));
+          const saved = ansMap.get(qid);
+          return {
+            id: q.id,
+            prompt: q.prompt,
+            marks: q.marks,
+            topic: q.topic,
+            difficulty: q.difficulty,
+            options: orderedIds.map((oid) => optMap.get(oid)!).filter(Boolean),
+            selectedOption: saved?.selectedOption || null,
+            markedForReview: saved?.markedForReview || false,
+          };
+        })
+        .filter(Boolean),
     });
   } catch (err) {
     next(err);

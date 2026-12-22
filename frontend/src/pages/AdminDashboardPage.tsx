@@ -144,9 +144,13 @@ export const AdminDashboardPage: React.FC = () => {
   const [newExam, setNewExam] = useState({
     title: '',
     description: '',
-    examType: 'PRACTICE' as 'PRACTICE' | 'MODEL' | 'CHAPTER' | 'SUBJECT' | 'FULL_LENGTH',
-    subject: 'AI & Machine Learning',
-    durationMinutes: 20,
+    examType: 'CHAPTER' as 'PRACTICE' | 'MODEL' | 'CHAPTER' | 'SUBJECT' | 'FULL_LENGTH',
+    subject: 'পদার্থবিজ্ঞান',
+    chapterName: '',
+    questionFormat: 'MCQ' as 'MCQ' | 'CQ' | 'KA_VANDAR' | 'KHA_VANDAR' | 'WRITTEN',
+    sourceTag: 'BOARD' as 'BOARD' | 'SCHOOL' | 'MADRASA' | 'TEST_PAPER' | 'MODEL',
+    isLive: false,
+    durationMinutes: 30,
     negativeMarking: 0.25,
   });
 
@@ -463,7 +467,11 @@ export const AdminDashboardPage: React.FC = () => {
       title: '',
       description: '',
       examType: 'PRACTICE',
-      subject: 'AI & Machine Learning',
+      subject: 'Physics 1st Paper',
+      chapterName: 'Chapter 1',
+      questionFormat: 'MCQ',
+      sourceTag: 'MODEL',
+      isLive: false,
       durationMinutes: 20,
       negativeMarking: 0.25,
     });
@@ -896,14 +904,29 @@ export const AdminDashboardPage: React.FC = () => {
       {/* TAB: Exams Builder */}
       {tab === 'exams' && (
         <form onSubmit={handleCreateExam} className="glass-card max-w-2xl rounded-3xl p-6 space-y-4">
-          <h2 className="font-display text-xl font-bold text-white">Create Timed Examination</h2>
+          <h2 className="font-display text-xl font-bold text-white">Create Subject / Chapter Exam & Question Bank Set</h2>
           <input
             required
-            placeholder="Exam Title"
+            placeholder="Exam Title (e.g. ঢাকা বোর্ড ২০২৬ / অধ্যায় ৩: বল)"
             value={newExam.title}
             onChange={(e) => setNewExam({ ...newExam, title: e.target.value })}
             className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2.5 text-sm text-white"
           />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input
+              required
+              placeholder="Subject (e.g. পদার্থবিজ্ঞান, বাংলা ১ম পত্র)"
+              value={newExam.subject}
+              onChange={(e) => setNewExam({ ...newExam, subject: e.target.value })}
+              className="rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2.5 text-sm text-white"
+            />
+            <input
+              placeholder="Chapter / Topic Name (optional)"
+              value={newExam.chapterName}
+              onChange={(e) => setNewExam({ ...newExam, chapterName: e.target.value })}
+              className="rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2.5 text-sm text-white"
+            />
+          </div>
           <textarea
             required
             rows={2}
@@ -912,18 +935,42 @@ export const AdminDashboardPage: React.FC = () => {
             onChange={(e) => setNewExam({ ...newExam, description: e.target.value })}
             className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2.5 text-sm text-white"
           />
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <select
               value={newExam.examType}
               onChange={(e) => setNewExam({ ...newExam, examType: e.target.value as typeof newExam.examType })}
               className="rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
             >
-              <option value="PRACTICE">Practice</option>
-              <option value="MODEL">Model Test</option>
               <option value="CHAPTER">Chapter-wise</option>
+              <option value="MODEL">Model Test</option>
               <option value="SUBJECT">Subject-wise</option>
+              <option value="PRACTICE">Practice</option>
               <option value="FULL_LENGTH">Full-Length</option>
             </select>
+            <select
+              value={newExam.questionFormat}
+              onChange={(e) => setNewExam({ ...newExam, questionFormat: e.target.value as typeof newExam.questionFormat })}
+              className="rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
+            >
+              <option value="MCQ">MCQ</option>
+              <option value="CQ">CQ</option>
+              <option value="KA_VANDAR">ক ভাণ্ডার</option>
+              <option value="KHA_VANDAR">খ ভাণ্ডার</option>
+              <option value="WRITTEN">WRITTEN</option>
+            </select>
+            <select
+              value={newExam.sourceTag}
+              onChange={(e) => setNewExam({ ...newExam, sourceTag: e.target.value as typeof newExam.sourceTag })}
+              className="rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
+            >
+              <option value="BOARD">বোর্ড (Board)</option>
+              <option value="SCHOOL">স্কুল (School)</option>
+              <option value="MADRASA">মাদ্রাসা (Madrasa)</option>
+              <option value="TEST_PAPER">টেস্ট পেপার (Test Paper)</option>
+              <option value="MODEL">মডেল টেস্ট (Model)</option>
+            </select>
+          </div>
+          <div className="grid grid-cols-3 gap-3 items-center">
             <input
               type="number"
               min={1}
@@ -941,6 +988,15 @@ export const AdminDashboardPage: React.FC = () => {
               placeholder="Negative Mark"
               className="rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
             />
+            <label className="flex items-center gap-2 text-xs font-semibold text-rose-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={newExam.isLive}
+                onChange={(e) => setNewExam({ ...newExam, isLive: e.target.checked })}
+                className="h-4 w-4 rounded accent-rose-500"
+              />
+              Live Model Test
+            </label>
           </div>
           <button type="submit" className="learnix-gradient-btn rounded-xl px-6 py-2.5 text-sm font-semibold text-white">
             Create & Publish Exam

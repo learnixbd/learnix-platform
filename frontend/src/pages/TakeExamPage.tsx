@@ -30,7 +30,7 @@ interface StartExamPayload {
 }
 
 export const TakeExamPage: React.FC = () => {
-  const { examId } = useParams<{ examId: string }>();
+  const { examId, attemptId } = useParams<{ examId?: string; attemptId?: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
 
@@ -47,9 +47,13 @@ export const TakeExamPage: React.FC = () => {
       navigate('/auth');
       return;
     }
-    if (!examId) return;
+    if (!examId && !attemptId) return;
 
-    apiFetch<StartExamPayload>(`/exams/${examId}/start`, { method: 'POST' })
+    const req = attemptId
+      ? apiFetch<StartExamPayload>(`/exams/attempts/${attemptId}/resume`)
+      : apiFetch<StartExamPayload>(`/exams/${examId}/start`, { method: 'POST' });
+
+    req
       .then((res) => {
         setSession(res);
         setQuestions(res.questions);
@@ -57,7 +61,7 @@ export const TakeExamPage: React.FC = () => {
         setRemainingSec(diff);
       })
       .catch((err) => setError(err instanceof Error ? err.message : 'Unable to start exam'));
-  }, [examId, user, navigate]);
+  }, [examId, attemptId, user, navigate]);
 
   const submitExam = useCallback(async () => {
     if (!session || submitting) return;

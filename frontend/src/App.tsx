@@ -22,7 +22,8 @@ import { apiFetch } from './lib/api';
 
 const AppShell: React.FC = () => {
   const location = useLocation();
-  const isDistractionFreeExam = /\/exams\/[^/]+\/take/.test(location.pathname);
+  const isDistractionFreeExam =
+    /\/exams\/[^/]+\/take/.test(location.pathname) || /\/exams\/attempt\/[^/]+/.test(location.pathname);
 
   return (
       <div className="min-h-screen bg-[#060918] text-slate-100 pb-24 md:pb-0">
@@ -38,6 +39,7 @@ const AppShell: React.FC = () => {
           <Route path="/downloads" element={<Navigate to="/" replace />} />
           <Route path="/exams" element={<ExamsPage />} />
           <Route path="/exams/:examId/take" element={<TakeExamPage />} />
+          <Route path="/exams/attempt/:attemptId" element={<TakeExamPage />} />
           <Route path="/exams/results/:attemptId" element={<ExamResultPage />} />
           <Route path="/dashboard" element={<StudentDashboardPage />} />
           <Route path="/admin" element={<AdminDashboardPage />} />

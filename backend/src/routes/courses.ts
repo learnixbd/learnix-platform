@@ -78,12 +78,14 @@ router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
         },
         orderBy: { createdAt: 'desc' },
       }),
-      prisma.exam.findMany({
-        where: { isPublished: true },
-        include: { _count: { select: { questions: true } } },
-        orderBy: { scheduledStartAt: 'asc' },
-        take: 6,
-      }),
+      req.user
+        ? prisma.exam.findMany({
+            where: { isPublished: true },
+            include: { _count: { select: { questions: true } } },
+            orderBy: { scheduledStartAt: 'asc' },
+            take: 6,
+          })
+        : Promise.resolve([]),
     ]);
 
     const enrollmentMap = new Map<string, { progressPercent: number; completedLessons: number }>();

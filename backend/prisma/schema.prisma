@@ -364,6 +364,10 @@ model Exam {
   description        String
   examType           String        // PRACTICE | MODEL | CHAPTER | SUBJECT | FULL_LENGTH
   subject            String
+  chapterName        String?
+  questionFormat     String        @default("MCQ") // MCQ | CQ | KA_VANDAR | KHA_VANDAR | WRITTEN
+  sourceTag          String        @default("BOARD") // BOARD | SCHOOL | MADRASA | TEST_PAPER | MODEL
+  isLive             Boolean       @default(false)
   courseId           String?
   course             Course?       @relation(fields: [courseId], references: [id], onDelete: SetNull)
   chapterId          String?
@@ -396,7 +400,9 @@ model Question {
   correctOption String       // Matching option id
   explanation   String
   marks         Float        @default(1)
+  chapterName   String       @default("General")
   topic         String       @default("General")
+  questionType  String       @default("MCQ") // MCQ | CQ | WRITTEN | KA | KHA
   difficulty    String       @default("Medium") // Easy | Medium | Hard
   sortOrder     Int          @default(0)
   answers       ExamAnswer[]
