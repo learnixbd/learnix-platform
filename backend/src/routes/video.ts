@@ -26,7 +26,7 @@ import {
   validateBsaTicketForRequest,
   verifyHardwareAttestation,
 } from '../lib/bsaSecurity';
-import { createPresignedPlaybackUrl } from '../lib/r2';
+import { createPresignedPlaybackUrl, OVERFLOW_KEY_PREFIX } from '../lib/r2';
 import { buildSignedCdnStreamUrl } from '../lib/hlsCdn';
 import { env, isCdnEdgeConfigured, isR2Configured } from '../config/env';
 import { optionalAuth, requireAuth, AuthRequest } from '../middleware/auth';
@@ -289,8 +289,13 @@ router.post('/bsa/unlock', playbackRateLimiter, antiBotStreamGuard, async (req, 
     const { ticket } = check;
     res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
 
-    // Fast Path: Production Cloudflare Custom Domain Edge CDN (0 Render proxy hops, shared Edge Cache HITs)
-    if (ticket.sourceMode === 'R2' && isR2Configured && isCdnEdgeConfigured) {
+    // Fast Path: Production Cloudflare Custom Domain Edge CDN (Primary R2 bucket only; overflow pool routes via Account 2 signed R2)
+    if (
+      ticket.sourceMode === 'R2' &&
+      isR2Configured &&
+      isCdnEdgeConfigured &&
+      !ticket.sourceTarget.startsWith(OVERFLOW_KEY_PREFIX)
+    ) {
       const signedCdn = buildSignedCdnStreamUrl(ticket.sourceTarget);
       if (signedCdn) {
         return res.json({

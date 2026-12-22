@@ -170,6 +170,7 @@ export const AdminDashboardPage: React.FC = () => {
   const [storageUsage, setStorageUsage] = useState<{
     provider: 'R2' | 'LOCAL';
     bucketName: string;
+    activePoolId?: 'primary' | 'overflow';
     usedBytes: number;
     limitBytes: number;
     remainingBytes: number;
@@ -178,6 +179,23 @@ export const AdminDashboardPage: React.FC = () => {
     remainingGb: number;
     usedPercent: number;
     objectCount: number;
+    maxSingleFileRemainingBytes?: number;
+    buckets?: Array<{
+      poolId: 'primary' | 'overflow';
+      label: string;
+      provider: 'R2' | 'LOCAL';
+      bucketName: string;
+      usedBytes: number;
+      limitBytes: number;
+      remainingBytes: number;
+      usedGb: number;
+      limitGb: number;
+      remainingGb: number;
+      usedPercent: number;
+      objectCount: number;
+      isFull: boolean;
+      isActiveTarget: boolean;
+    }>;
   } | null>(null);
   const [releaseHistory, setReleaseHistory] = useState<
     Array<{
@@ -773,10 +791,10 @@ export const AdminDashboardPage: React.FC = () => {
           </div>
 
           {storageUsage && (
-            <div className="rounded-2xl border border-emerald-500/25 bg-[#080d22] p-4 space-y-2">
+            <div className="rounded-2xl border border-emerald-500/25 bg-[#080d22] p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-semibold text-emerald-300">
-                  Free-Tier Safe Storage Cap ({storageUsage.limitGb.toFixed(2)} GB Max / 10 GB Free Limit)
+                  Free-Tier Auto-Failover Pool ({storageUsage.limitGb.toFixed(2)} GB Safe Total · 9.50 GB/Bucket)
                 </span>
                 <span className="font-mono text-slate-200">
                   {storageUsage.usedGb.toFixed(2)} GB used · {storageUsage.remainingGb.toFixed(2)} GB free ({storageUsage.objectCount} files)
@@ -794,8 +812,57 @@ export const AdminDashboardPage: React.FC = () => {
                   style={{ width: `${Math.min(100, storageUsage.usedPercent)}%` }}
                 />
               </div>
+
+              {storageUsage.buckets && storageUsage.buckets.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                  {storageUsage.buckets.map((b) => (
+                    <div
+                      key={b.poolId}
+                      className={`rounded-xl border p-3 space-y-1.5 ${
+                        b.isActiveTarget
+                          ? 'border-indigo-400/40 bg-indigo-500/10'
+                          : 'border-slate-700/60 bg-slate-900/50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-semibold text-white">{b.label}</span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            b.isFull
+                              ? 'bg-rose-500/20 text-rose-300'
+                              : b.isActiveTarget
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : 'bg-slate-700 text-slate-300'
+                          }`}
+                        >
+                          {b.isFull ? 'Full (9.5 GB Cap)' : b.isActiveTarget ? 'Active Target' : 'Standby Overflow'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] font-mono text-slate-300">
+                        <span>{b.bucketName}</span>
+                        <span>
+                          {b.usedGb.toFixed(2)} / {b.limitGb.toFixed(2)} GB
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                        <div
+                          className={`h-full transition-all ${
+                            b.usedPercent >= 90
+                              ? 'bg-rose-500'
+                              : b.usedPercent >= 75
+                                ? 'bg-amber-400'
+                                : 'bg-indigo-400'
+                          }`}
+                          style={{ width: `${Math.min(100, b.usedPercent)}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               <p className="text-[11px] text-slate-400">
-                Uploads automatically stop at {storageUsage.limitGb.toFixed(2)} GB so your Cloudflare R2 account stays strictly inside the 10 GB free tier with zero charges.
+                When Account 1 reaches 9.50 GB, uploads automatically route to Account 2 (also capped at 9.50 GB) so both Cloudflare R2 accounts stay strictly inside the 10 GB free tier.
               </p>
             </div>
           )}
@@ -889,12 +956,18 @@ export const AdminDashboardPage: React.FC = () => {
               !uploadFile ||
               !selectedLessonId ||
               uploadStatus === 'uploading' ||
-              Boolean(storageUsage && uploadFile && uploadFile.size > storageUsage.remainingBytes)
+              Boolean(
+                storageUsage &&
+                  uploadFile &&
+                  uploadFile.size > (storageUsage.maxSingleFileRemainingBytes ?? storageUsage.remainingBytes)
+              )
             }
             className="learnix-gradient-btn rounded-xl px-6 py-3 text-sm font-semibold text-white disabled:opacity-40"
           >
-            {storageUsage && uploadFile && uploadFile.size > storageUsage.remainingBytes
-              ? 'Blocked: Exceeds 9.5 GB Safe Free Limit'
+            {storageUsage &&
+            uploadFile &&
+            uploadFile.size > (storageUsage.maxSingleFileRemainingBytes ?? storageUsage.remainingBytes)
+              ? 'Blocked: Exceeds 9.5 GB Safe Free Limit on All Buckets'
               : uploadStatus === 'uploading'
                 ? 'Uploading...'
                 : 'Upload & Publish to Lesson'}

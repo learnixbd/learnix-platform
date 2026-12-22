@@ -15,10 +15,12 @@ import {
   completeMultipartUpload,
   createMultipartPartUrl,
   createPresignedUploadUrl,
+  encodePoolObjectKey,
   ensureLocalStorageDir,
   getStorageUsage,
   initiateMultipartUpload,
   invalidateStorageUsageCache,
+  selectUploadPool,
   StorageQuotaExceededError,
   verifyObjectExists,
 } from '../lib/r2';
@@ -328,10 +330,11 @@ router.post('/uploads/presign', async (req, res, next) => {
       })
       .parse(req.body);
 
-    const usage = await assertWithinSafeStorageQuota(data.fileSizeBytes);
+    const { poolId, usage } = await selectUploadPool(data.fileSizeBytes);
 
     const safeName = data.fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
-    const objectKey = `courses/${data.courseId}/${data.assetType}s/${Date.now()}-${safeName}`;
+    const rawKey = `courses/${data.courseId}/${data.assetType}s/${Date.now()}-${safeName}`;
+    const objectKey = encodePoolObjectKey(poolId, rawKey);
     const signed = await createPresignedUploadUrl(
       objectKey,
       data.contentType,
@@ -423,10 +426,11 @@ router.post('/uploads/multipart/init', async (req, res, next) => {
       })
       .parse(req.body);
 
-    const usage = await assertWithinSafeStorageQuota(data.fileSizeBytes);
+    const { poolId, usage } = await selectUploadPool(data.fileSizeBytes);
 
     const safeName = data.fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
-    const objectKey = `courses/${data.courseId}/videos/${Date.now()}-${safeName}`;
+    const rawKey = `courses/${data.courseId}/videos/${Date.now()}-${safeName}`;
+    const objectKey = encodePoolObjectKey(poolId, rawKey);
     const result = await initiateMultipartUpload(objectKey, data.contentType);
     return res.json({ ...result, usage });
   } catch (err) {

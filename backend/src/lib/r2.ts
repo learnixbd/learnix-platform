@@ -13,15 +13,35 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import fs from 'fs';
 import path from 'path';
-import { env, isR2Configured } from '../config/env';
+import { env, isR2Configured, isR2OverflowConfigured } from '../config/env';
 import { resolveMediaCacheControl, resolveMediaContentType } from './hlsCdn';
 
-let s3Client: S3Client | null = null;
+export type R2PoolId = 'primary' | 'overflow';
 
-export function getR2Client(): S3Client | null {
+export const OVERFLOW_KEY_PREFIX = 'r2p2::';
+
+let primaryClient: S3Client | null = null;
+let overflowClient: S3Client | null = null;
+
+export function getR2Client(poolId: R2PoolId = 'primary'): S3Client | null {
+  if (poolId === 'overflow') {
+    if (!isR2OverflowConfigured) return null;
+    if (!overflowClient) {
+      overflowClient = new S3Client({
+        region: 'auto',
+        endpoint: `https://${env.r2Overflow.accountId}.r2.cloudflarestorage.com`,
+        credentials: {
+          accessKeyId: env.r2Overflow.accessKeyId,
+          secretAccessKey: env.r2Overflow.secretAccessKey,
+        },
+      });
+    }
+    return overflowClient;
+  }
+
   if (!isR2Configured) return null;
-  if (!s3Client) {
-    s3Client = new S3Client({
+  if (!primaryClient) {
+    primaryClient = new S3Client({
       region: 'auto',
       endpoint: `https://${env.r2.accountId}.r2.cloudflarestorage.com`,
       credentials: {
@@ -30,7 +50,36 @@ export function getR2Client(): S3Client | null {
       },
     });
   }
-  return s3Client;
+  return primaryClient;
+}
+
+export function encodePoolObjectKey(poolId: R2PoolId, rawKey: string): string {
+  const clean = rawKey.startsWith(OVERFLOW_KEY_PREFIX)
+    ? rawKey.slice(OVERFLOW_KEY_PREFIX.length)
+    : rawKey;
+  return poolId === 'overflow' ? `${OVERFLOW_KEY_PREFIX}${clean}` : clean;
+}
+
+export function resolveR2Target(objectKey: string): {
+  poolId: R2PoolId;
+  client: S3Client | null;
+  bucketName: string;
+  rawKey: string;
+} {
+  if (objectKey.startsWith(OVERFLOW_KEY_PREFIX)) {
+    return {
+      poolId: 'overflow',
+      client: getR2Client('overflow'),
+      bucketName: env.r2Overflow.bucketName,
+      rawKey: objectKey.slice(OVERFLOW_KEY_PREFIX.length),
+    };
+  }
+  return {
+    poolId: 'primary',
+    client: getR2Client('primary'),
+    bucketName: env.r2.bucketName,
+    rawKey: objectKey,
+  };
 }
 
 export function ensureLocalStorageDir(subPath = ''): string {
@@ -39,7 +88,9 @@ export function ensureLocalStorageDir(subPath = ''): string {
   return full;
 }
 
-export interface StorageUsageSummary {
+export interface BucketUsageItem {
+  poolId: R2PoolId;
+  label: string;
   provider: 'R2' | 'LOCAL';
   bucketName: string;
   usedBytes: number;
@@ -50,6 +101,24 @@ export interface StorageUsageSummary {
   remainingGb: number;
   usedPercent: number;
   objectCount: number;
+  isFull: boolean;
+  isActiveTarget: boolean;
+}
+
+export interface StorageUsageSummary {
+  provider: 'R2' | 'LOCAL';
+  bucketName: string;
+  activePoolId: R2PoolId;
+  usedBytes: number;
+  limitBytes: number;
+  remainingBytes: number;
+  usedGb: number;
+  limitGb: number;
+  remainingGb: number;
+  usedPercent: number;
+  objectCount: number;
+  maxSingleFileRemainingBytes: number;
+  buckets: BucketUsageItem[];
 }
 
 let cachedUsage: { data: StorageUsageSummary; expiresAt: number } | null = null;
@@ -76,9 +145,34 @@ function walkLocalDirBytes(dirPath: string): { bytes: number; count: number } {
   return { bytes, count };
 }
 
+async function measureR2Bucket(
+  client: S3Client,
+  bucketName: string
+): Promise<{ bytes: number; count: number }> {
+  let bytes = 0;
+  let count = 0;
+  let continuationToken: string | undefined;
+  do {
+    const res = await client.send(
+      new ListObjectsV2Command({
+        Bucket: bucketName,
+        ContinuationToken: continuationToken,
+      })
+    );
+    for (const obj of res.Contents || []) {
+      bytes += Number(obj.Size || 0);
+      count += 1;
+    }
+    continuationToken = res.IsTruncated ? res.NextContinuationToken : undefined;
+  } while (continuationToken);
+  return { bytes, count };
+}
+
+const toGb = (b: number) => Number((b / (1024 * 1024 * 1024)).toFixed(3));
+
 /**
- * Calculates total bucket storage usage (R2 via ListObjectsV2 or local fallback)
- * and enforces the 9.5 GB safe free-tier cap so Cloudflare R2 never incurs billing charges.
+ * Calculates total storage usage across Primary R2 (9.5 GB cap) and optional Overflow R2 (9.5 GB cap)
+ * so every Cloudflare R2 account remains strictly inside the 10 GB free tier with zero billing risk.
  */
 export async function getStorageUsage(forceRefresh = false): Promise<StorageUsageSummary> {
   const now = Date.now();
@@ -86,47 +180,98 @@ export async function getStorageUsage(forceRefresh = false): Promise<StorageUsag
     return cachedUsage.data;
   }
 
-  const limitBytes = env.r2.maxStorageBytes;
-  const client = getR2Client();
-  let usedBytes = 0;
-  let objectCount = 0;
-  let provider: 'R2' | 'LOCAL' = 'LOCAL';
+  const buckets: BucketUsageItem[] = [];
+  const primary = getR2Client('primary');
+  const overflow = getR2Client('overflow');
 
-  if (client) {
-    provider = 'R2';
-    let continuationToken: string | undefined;
-    do {
-      const res = await client.send(
-        new ListObjectsV2Command({
-          Bucket: env.r2.bucketName,
-          ContinuationToken: continuationToken,
-        })
-      );
-      for (const obj of res.Contents || []) {
-        usedBytes += Number(obj.Size || 0);
-        objectCount += 1;
-      }
-      continuationToken = res.IsTruncated ? res.NextContinuationToken : undefined;
-    } while (continuationToken);
+  if (primary) {
+    const primaryStats = await measureR2Bucket(primary, env.r2.bucketName);
+    const limitBytes = env.r2.maxStorageBytes;
+    const remainingBytes = Math.max(0, limitBytes - primaryStats.bytes);
+    buckets.push({
+      poolId: 'primary',
+      label: 'Primary R2 (Account 1)',
+      provider: 'R2',
+      bucketName: env.r2.bucketName,
+      usedBytes: primaryStats.bytes,
+      limitBytes,
+      remainingBytes,
+      usedGb: toGb(primaryStats.bytes),
+      limitGb: toGb(limitBytes),
+      remainingGb: toGb(remainingBytes),
+      usedPercent: limitBytes > 0 ? Number(Math.min(100, (primaryStats.bytes / limitBytes) * 100).toFixed(2)) : 0,
+      objectCount: primaryStats.count,
+      isFull: remainingBytes <= 0,
+      isActiveTarget: false,
+    });
   } else {
     const local = walkLocalDirBytes(env.localStorageDir);
-    usedBytes = local.bytes;
-    objectCount = local.count;
+    const limitBytes = env.r2.maxStorageBytes;
+    const remainingBytes = Math.max(0, limitBytes - local.bytes);
+    buckets.push({
+      poolId: 'primary',
+      label: 'Local Storage Fallback',
+      provider: 'LOCAL',
+      bucketName: env.r2.bucketName,
+      usedBytes: local.bytes,
+      limitBytes,
+      remainingBytes,
+      usedGb: toGb(local.bytes),
+      limitGb: toGb(limitBytes),
+      remainingGb: toGb(remainingBytes),
+      usedPercent: limitBytes > 0 ? Number(Math.min(100, (local.bytes / limitBytes) * 100).toFixed(2)) : 0,
+      objectCount: local.count,
+      isFull: remainingBytes <= 0,
+      isActiveTarget: false,
+    });
   }
 
-  const remainingBytes = Math.max(0, limitBytes - usedBytes);
-  const toGb = (b: number) => Number((b / (1024 * 1024 * 1024)).toFixed(3));
+  if (overflow) {
+    const overflowStats = await measureR2Bucket(overflow, env.r2Overflow.bucketName);
+    const limitBytes = env.r2Overflow.maxStorageBytes;
+    const remainingBytes = Math.max(0, limitBytes - overflowStats.bytes);
+    buckets.push({
+      poolId: 'overflow',
+      label: 'Overflow R2 (Account 2)',
+      provider: 'R2',
+      bucketName: env.r2Overflow.bucketName,
+      usedBytes: overflowStats.bytes,
+      limitBytes,
+      remainingBytes,
+      usedGb: toGb(overflowStats.bytes),
+      limitGb: toGb(limitBytes),
+      remainingGb: toGb(remainingBytes),
+      usedPercent: limitBytes > 0 ? Number(Math.min(100, (overflowStats.bytes / limitBytes) * 100).toFixed(2)) : 0,
+      objectCount: overflowStats.count,
+      isFull: remainingBytes <= 0,
+      isActiveTarget: false,
+    });
+  }
+
+  // Pick default active target: primary if not full, otherwise overflow
+  const activeBucket = buckets.find((b) => !b.isFull) || buckets[buckets.length - 1];
+  activeBucket.isActiveTarget = true;
+
+  const totalUsedBytes = buckets.reduce((acc, b) => acc + b.usedBytes, 0);
+  const totalLimitBytes = buckets.reduce((acc, b) => acc + b.limitBytes, 0);
+  const totalRemainingBytes = buckets.reduce((acc, b) => acc + b.remainingBytes, 0);
+  const totalObjects = buckets.reduce((acc, b) => acc + b.objectCount, 0);
+  const maxSingleFileRemainingBytes = buckets.reduce((max, b) => Math.max(max, b.remainingBytes), 0);
+
   const summary: StorageUsageSummary = {
-    provider,
-    bucketName: env.r2.bucketName,
-    usedBytes,
-    limitBytes,
-    remainingBytes,
-    usedGb: toGb(usedBytes),
-    limitGb: toGb(limitBytes),
-    remainingGb: toGb(remainingBytes),
-    usedPercent: limitBytes > 0 ? Number(Math.min(100, (usedBytes / limitBytes) * 100).toFixed(2)) : 0,
-    objectCount,
+    provider: primary ? 'R2' : 'LOCAL',
+    bucketName: activeBucket.bucketName,
+    activePoolId: activeBucket.poolId,
+    usedBytes: totalUsedBytes,
+    limitBytes: totalLimitBytes,
+    remainingBytes: totalRemainingBytes,
+    usedGb: toGb(totalUsedBytes),
+    limitGb: toGb(totalLimitBytes),
+    remainingGb: toGb(totalRemainingBytes),
+    usedPercent: totalLimitBytes > 0 ? Number(Math.min(100, (totalUsedBytes / totalLimitBytes) * 100).toFixed(2)) : 0,
+    objectCount: totalObjects,
+    maxSingleFileRemainingBytes,
+    buckets,
   };
 
   cachedUsage = { data: summary, expiresAt: now + 15_000 };
@@ -143,21 +288,40 @@ export class StorageQuotaExceededError extends Error {
   }
 }
 
-export async function assertWithinSafeStorageQuota(incomingFileSizeBytes: number): Promise<StorageUsageSummary> {
+/**
+ * Selects the first R2 bucket that can safely fit `incomingFileSizeBytes` within its 9.5 GB free-tier cap.
+ * Automatically fails over from Primary R2 (Account 1) to Overflow R2 (Account 2) when Account 1 reaches 9.5 GB.
+ */
+export async function selectUploadPool(
+  incomingFileSizeBytes: number
+): Promise<{ poolId: R2PoolId; bucketName: string; usage: StorageUsageSummary }> {
   const usage = await getStorageUsage(true);
   const incoming = Math.max(0, Math.floor(incomingFileSizeBytes || 0));
-  if (usage.usedBytes + incoming > usage.limitBytes) {
-    const incomingGb = (incoming / (1024 * 1024 * 1024)).toFixed(2);
-    throw new StorageQuotaExceededError(
-      `Upload blocked to protect your 10 GB Cloudflare R2 Free Tier. Current usage: ${usage.usedGb.toFixed(2)} GB, file: ${incomingGb} GB, safe cap: ${usage.limitGb.toFixed(2)} GB (${usage.remainingGb.toFixed(2)} GB remaining). Delete old media first.`,
-      usage
-    );
+
+  for (const b of usage.buckets) {
+    if (b.usedBytes + incoming <= b.limitBytes) {
+      return { poolId: b.poolId, bucketName: b.bucketName, usage };
+    }
   }
+
+  const incomingGb = (incoming / (1024 * 1024 * 1024)).toFixed(2);
+  const breakdown = usage.buckets
+    .map((b) => `${b.label}: ${b.usedGb.toFixed(2)}/${b.limitGb.toFixed(2)} GB`)
+    .join(' | ');
+  throw new StorageQuotaExceededError(
+    `Upload blocked to protect your 10 GB Cloudflare R2 Free Tier per account. File (${incomingGb} GB) cannot fit in any bucket (${breakdown}).`,
+    usage
+  );
+}
+
+export async function assertWithinSafeStorageQuota(incomingFileSizeBytes: number): Promise<StorageUsageSummary> {
+  const { usage } = await selectUploadPool(incomingFileSizeBytes);
   return usage;
 }
 
 /**
- * Generates a short-lived presigned PUT URL for direct Admin uploads to private Cloudflare R2.
+ * Generates a short-lived presigned PUT URL for direct Admin uploads to private Cloudflare R2
+ * (supports both Primary and Overflow buckets via encoded objectKey).
  */
 export async function createPresignedUploadUrl(
   objectKey: string,
@@ -167,28 +331,33 @@ export async function createPresignedUploadUrl(
   expectedFileSizeBytes?: number
 ): Promise<{
   provider: 'R2' | 'LOCAL';
+  poolId: R2PoolId;
+  bucketName: string;
   uploadUrl: string;
   objectKey: string;
   contentType: string;
   cacheControl: string;
   expiresIn: number;
 }> {
-  const resolvedContentType = resolveMediaContentType(objectKey, contentType);
-  const resolvedCacheControl = cacheControl || resolveMediaCacheControl(objectKey);
-  const client = getR2Client();
-  if (client) {
+  const target = resolveR2Target(objectKey);
+  const resolvedContentType = resolveMediaContentType(target.rawKey, contentType);
+  const resolvedCacheControl = cacheControl || resolveMediaCacheControl(target.rawKey);
+
+  if (target.client) {
     const command = new PutObjectCommand({
-      Bucket: env.r2.bucketName,
-      Key: objectKey,
+      Bucket: target.bucketName,
+      Key: target.rawKey,
       ContentType: resolvedContentType,
       CacheControl: resolvedCacheControl,
       ...(expectedFileSizeBytes && expectedFileSizeBytes > 0
         ? { ContentLength: expectedFileSizeBytes }
         : {}),
     });
-    const uploadUrl = await getSignedUrl(client, command, { expiresIn });
+    const uploadUrl = await getSignedUrl(target.client, command, { expiresIn });
     return {
       provider: 'R2',
+      poolId: target.poolId,
+      bucketName: target.bucketName,
       uploadUrl,
       objectKey,
       contentType: resolvedContentType,
@@ -197,11 +366,12 @@ export async function createPresignedUploadUrl(
     };
   }
 
-  // Local development fallback endpoint when R2 env vars are not yet populated
   return {
     provider: 'LOCAL',
-    uploadUrl: `/api/admin/uploads/local-put?key=${encodeURIComponent(objectKey)}`,
-    objectKey,
+    poolId: 'primary',
+    bucketName: env.r2.bucketName,
+    uploadUrl: `/api/admin/uploads/local-put?key=${encodeURIComponent(target.rawKey)}`,
+    objectKey: target.rawKey,
     contentType: resolvedContentType,
     cacheControl: resolvedCacheControl,
     expiresIn,
@@ -209,24 +379,37 @@ export async function createPresignedUploadUrl(
 }
 
 /**
- * Initiates a Cloudflare R2 Multipart Upload for large HD/4K video files with optimal Cache-Control.
+ * Initiates a Cloudflare R2 Multipart Upload on the routed pool bucket.
  */
 export async function initiateMultipartUpload(objectKey: string, contentType: string) {
-  const resolvedContentType = resolveMediaContentType(objectKey, contentType);
-  const resolvedCacheControl = resolveMediaCacheControl(objectKey);
-  const client = getR2Client();
-  if (!client) {
-    return { provider: 'LOCAL' as const, uploadId: `local-${Date.now()}`, objectKey };
+  const target = resolveR2Target(objectKey);
+  const resolvedContentType = resolveMediaContentType(target.rawKey, contentType);
+  const resolvedCacheControl = resolveMediaCacheControl(target.rawKey);
+
+  if (!target.client) {
+    return {
+      provider: 'LOCAL' as const,
+      poolId: 'primary' as R2PoolId,
+      bucketName: env.r2.bucketName,
+      uploadId: `local-${Date.now()}`,
+      objectKey: target.rawKey,
+    };
   }
 
   const command = new CreateMultipartUploadCommand({
-    Bucket: env.r2.bucketName,
-    Key: objectKey,
+    Bucket: target.bucketName,
+    Key: target.rawKey,
     ContentType: resolvedContentType,
     CacheControl: resolvedCacheControl,
   });
-  const res = await client.send(command);
-  return { provider: 'R2' as const, uploadId: res.UploadId || '', objectKey };
+  const res = await target.client.send(command);
+  return {
+    provider: 'R2' as const,
+    poolId: target.poolId,
+    bucketName: target.bucketName,
+    uploadId: res.UploadId || '',
+    objectKey,
+  };
 }
 
 export async function createMultipartPartUrl(
@@ -235,18 +418,18 @@ export async function createMultipartPartUrl(
   partNumber: number,
   expiresIn = 900
 ) {
-  const client = getR2Client();
-  if (!client) {
-    return `/api/admin/uploads/local-put?key=${encodeURIComponent(objectKey)}&part=${partNumber}`;
+  const target = resolveR2Target(objectKey);
+  if (!target.client) {
+    return `/api/admin/uploads/local-put?key=${encodeURIComponent(target.rawKey)}&part=${partNumber}`;
   }
 
   const command = new UploadPartCommand({
-    Bucket: env.r2.bucketName,
-    Key: objectKey,
+    Bucket: target.bucketName,
+    Key: target.rawKey,
     UploadId: uploadId,
     PartNumber: partNumber,
   });
-  return getSignedUrl(client, command, { expiresIn });
+  return getSignedUrl(target.client, command, { expiresIn });
 }
 
 export async function completeMultipartUpload(
@@ -254,26 +437,26 @@ export async function completeMultipartUpload(
   uploadId: string,
   parts: Array<{ ETag: string; PartNumber: number }>
 ) {
-  const client = getR2Client();
-  if (!client) return { location: `local://${objectKey}` };
+  const target = resolveR2Target(objectKey);
+  if (!target.client) return { location: `local://${target.rawKey}` };
 
   const command = new CompleteMultipartUploadCommand({
-    Bucket: env.r2.bucketName,
-    Key: objectKey,
+    Bucket: target.bucketName,
+    Key: target.rawKey,
     UploadId: uploadId,
     MultipartUpload: { Parts: parts },
   });
-  const res = await client.send(command);
-  return { location: res.Location || `r2://${env.r2.bucketName}/${objectKey}` };
+  const res = await target.client.send(command);
+  return { location: res.Location || `r2://${target.bucketName}/${target.rawKey}` };
 }
 
 export async function abortMultipartUpload(objectKey: string, uploadId: string) {
-  const client = getR2Client();
-  if (!client) return;
-  await client.send(
+  const target = resolveR2Target(objectKey);
+  if (!target.client) return;
+  await target.client.send(
     new AbortMultipartUploadCommand({
-      Bucket: env.r2.bucketName,
-      Key: objectKey,
+      Bucket: target.bucketName,
+      Key: target.rawKey,
       UploadId: uploadId,
     })
   );
@@ -281,28 +464,28 @@ export async function abortMultipartUpload(objectKey: string, uploadId: string) 
 
 /**
  * Generates a short-lived signed GET URL for private R2 video/asset playback.
- * Never exposes permanent URLs or bucket credentials.
+ * Automatically routes to Primary or Overflow Cloudflare R2 account based on objectKey prefix.
  */
 export async function createPresignedPlaybackUrl(
   objectKey: string,
   expiresIn = env.signedUrlTtlSeconds
 ): Promise<string | null> {
-  const client = getR2Client();
-  if (!client) return null;
+  const target = resolveR2Target(objectKey);
+  if (!target.client) return null;
 
   const command = new GetObjectCommand({
-    Bucket: env.r2.bucketName,
-    Key: objectKey,
+    Bucket: target.bucketName,
+    Key: target.rawKey,
   });
-  return getSignedUrl(client, command, { expiresIn });
+  return getSignedUrl(target.client, command, { expiresIn });
 }
 
 export async function verifyObjectExists(objectKey: string): Promise<{ exists: boolean; size: number }> {
-  const client = getR2Client();
-  if (client) {
+  const target = resolveR2Target(objectKey);
+  if (target.client) {
     try {
-      const head = await client.send(
-        new HeadObjectCommand({ Bucket: env.r2.bucketName, Key: objectKey })
+      const head = await target.client.send(
+        new HeadObjectCommand({ Bucket: target.bucketName, Key: target.rawKey })
       );
       return { exists: true, size: Number(head.ContentLength || 0) };
     } catch {
@@ -310,7 +493,7 @@ export async function verifyObjectExists(objectKey: string): Promise<{ exists: b
     }
   }
 
-  const localPath = path.join(env.localStorageDir, objectKey);
+  const localPath = path.join(env.localStorageDir, target.rawKey);
   if (fs.existsSync(localPath)) {
     return { exists: true, size: fs.statSync(localPath).size };
   }
@@ -318,15 +501,15 @@ export async function verifyObjectExists(objectKey: string): Promise<{ exists: b
 }
 
 export async function deleteStorageObject(objectKey: string): Promise<void> {
-  const client = getR2Client();
-  if (client) {
-    await client.send(
-      new DeleteObjectCommand({ Bucket: env.r2.bucketName, Key: objectKey })
+  const target = resolveR2Target(objectKey);
+  if (target.client) {
+    await target.client.send(
+      new DeleteObjectCommand({ Bucket: target.bucketName, Key: target.rawKey })
     );
     invalidateStorageUsageCache();
     return;
   }
-  const localPath = path.join(env.localStorageDir, objectKey);
+  const localPath = path.join(env.localStorageDir, target.rawKey);
   if (fs.existsSync(localPath)) {
     fs.unlinkSync(localPath);
   }
