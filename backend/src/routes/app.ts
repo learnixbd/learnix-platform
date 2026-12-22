@@ -92,17 +92,37 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
       },
     });
-  } else if (row.latestVersionCode < LATEST_DEFAULT_VERSION_CODE) {
-    row = await prisma.appRelease.update({
-      where: { platform: 'ANDROID' },
-      data: {
-        latestVersionCode: LATEST_DEFAULT_VERSION_CODE,
-        latestVersionName: LATEST_DEFAULT_VERSION_NAME,
-        releaseNotes: DEFAULT_V1_0_2_NOTES,
-        apkSha256: LATEST_DEFAULT_SHA256,
-        fileSizeMb: LATEST_DEFAULT_SIZE_MB,
-      },
-    });
+  } else {
+    const isProdBase = !baseUrl.includes('localhost') && !baseUrl.includes('127.0.0.1');
+    const needsUrlFix =
+      isProdBase &&
+      (row.websiteDownloadUrl.includes('localhost') ||
+        row.websiteDownloadUrl.includes('127.0.0.1') ||
+        row.apkDownloadUrl.includes('localhost') ||
+        row.apkDownloadUrl.includes('127.0.0.1'));
+
+    if (row.latestVersionCode < LATEST_DEFAULT_VERSION_CODE || needsUrlFix) {
+      row = await prisma.appRelease.update({
+        where: { platform: 'ANDROID' },
+        data: {
+          ...(row.latestVersionCode < LATEST_DEFAULT_VERSION_CODE
+            ? {
+                latestVersionCode: LATEST_DEFAULT_VERSION_CODE,
+                latestVersionName: LATEST_DEFAULT_VERSION_NAME,
+                releaseNotes: DEFAULT_V1_0_2_NOTES,
+                apkSha256: LATEST_DEFAULT_SHA256,
+                fileSizeMb: LATEST_DEFAULT_SIZE_MB,
+              }
+            : {}),
+          ...(needsUrlFix
+            ? {
+                websiteDownloadUrl: defaultWebsiteUrl,
+                apkDownloadUrl: defaultApkUrl,
+              }
+            : {}),
+        },
+      });
+    }
   }
 
   cachedRelease = {
@@ -197,7 +217,10 @@ export async function getAndroidReleaseHistory(): Promise<AppReleaseHistoryItem[
     versionCode: r.versionCode,
     versionName: r.versionName,
     releaseNotes: r.releaseNotes,
-    apkDownloadUrl: r.apkDownloadUrl,
+    apkDownloadUrl:
+      r.apkDownloadUrl.includes('localhost') || r.apkDownloadUrl.includes('127.0.0.1')
+        ? release.apkDownloadUrl
+        : r.apkDownloadUrl,
     apkSha256: r.apkSha256,
     fileSizeMb: r.fileSizeMb,
     releasedAt: r.releasedAt.toISOString(),
