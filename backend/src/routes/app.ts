@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 5;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.4';
-const LATEST_DEFAULT_SIZE_MB = 4.67;
+const LATEST_DEFAULT_VERSION_CODE = 6;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.5';
+const LATEST_DEFAULT_SIZE_MB = 4.71;
+
+const DEFAULT_V1_0_5_NOTES = [
+  '- Custom Avatar Editor (skin, hair, outfits, glasses & backgrounds)',
+  '- Synced profile avatar across web & mobile',
+  '- UI polish & performance improvements',
+].join('\n');
 
 const DEFAULT_V1_0_4_NOTES = [
   '- Refreshed clean interface & smoother navigation',
@@ -101,7 +107,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: 1,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_4_NOTES,
+        releaseNotes: DEFAULT_V1_0_5_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -128,11 +134,11 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
             ? {
                 latestVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
-                releaseNotes: DEFAULT_V1_0_4_NOTES,
+                releaseNotes: DEFAULT_V1_0_5_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
-          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_4_NOTES } : {}),
+          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_5_NOTES } : {}),
           ...(needsUrlFix
             ? {
                 websiteDownloadUrl: defaultWebsiteUrl,
@@ -226,6 +232,20 @@ export async function getAndroidReleaseHistory(): Promise<AppReleaseHistoryItem[
         releaseNotes: DEFAULT_V1_0_3_NOTES,
         apkDownloadUrl: release.apkDownloadUrl,
         releasedAt: new Date(Date.now() - 21_600_000),
+      },
+    });
+
+    await prisma.appReleaseHistory.upsert({
+      where: { platform_versionCode: { platform: 'ANDROID', versionCode: 5 } },
+      update: { releaseNotes: DEFAULT_V1_0_4_NOTES },
+      create: {
+        platform: 'ANDROID',
+        versionCode: 5,
+        versionName: '1.0.4',
+        releaseNotes: DEFAULT_V1_0_4_NOTES,
+        apkDownloadUrl: release.apkDownloadUrl,
+        fileSizeMb: 4.67,
+        releasedAt: new Date(Date.now() - 10_800_000),
       },
     });
 

@@ -31,6 +31,14 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+import {
+  AvatarConfig,
+  isCustomAvatar,
+  LearnixAvatar,
+  parseAvatarConfig,
+  serializeAvatarConfig,
+} from '../components/LearnixAvatar';
+import { AvatarEditorModal } from '../components/AvatarEditorModal';
 
 interface DashboardData {
   stats: {
@@ -212,6 +220,25 @@ export const StudentDashboardPage: React.FC = () => {
       navigate('/auth');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'অ্যাকাউন্ট ডিলিট করা যায়নি');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveAvatar = async (config: AvatarConfig) => {
+    setSaving(true);
+    try {
+      await apiFetch('/auth/me', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          avatarUrl: serializeAvatarConfig(config),
+        }),
+      });
+      await refreshUser();
+      setActiveModal(null);
+      showToast('অ্যাভাটার আপডেট হয়েছে');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'অ্যাভাটার সেভ করা যায়নি');
     } finally {
       setSaving(false);
     }
@@ -451,11 +478,15 @@ export const StudentDashboardPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setActiveModal('avatar')}
-            className="flex h-[92px] w-[92px] items-center justify-center rounded-full text-[38px] font-medium text-white shadow-sm transition-transform active:scale-95"
+            className="flex h-[92px] w-[92px] items-center justify-center rounded-full overflow-hidden text-[38px] font-medium text-white shadow-sm transition-transform active:scale-95"
             style={{ backgroundColor: avatarBg }}
             aria-label="Edit avatar"
           >
-            {initial}
+            {isCustomAvatar(user.avatarUrl) ? (
+              <LearnixAvatar config={parseAvatarConfig(user.avatarUrl)} size={92} rounded />
+            ) : (
+              initial
+            )}
           </button>
 
           <h1 className="mt-4 text-[22px] font-bold tracking-tight text-[#111827] text-center">
@@ -577,8 +608,18 @@ export const StudentDashboardPage: React.FC = () => {
         </footer>
       </div>
 
+      {/* Fullscreen Avatar Editor */}
+      {activeModal === 'avatar' && (
+        <AvatarEditorModal
+          initialConfig={parseAvatarConfig(user.avatarUrl)}
+          saving={saving}
+          onClose={() => setActiveModal(null)}
+          onConfirm={handleSaveAvatar}
+        />
+      )}
+
       {/* Interactive Modal Sheet */}
-      {activeModal && (
+      {activeModal && activeModal !== 'avatar' && (
         <div
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 p-0 sm:p-4"
           onClick={() => setActiveModal(null)}
@@ -590,7 +631,6 @@ export const StudentDashboardPage: React.FC = () => {
             <div className="flex items-center justify-between pb-3 border-b border-[#F1F5F9]">
               <h2 className="text-[17px] font-bold">
                 {activeModal === 'personal' && 'ব্যক্তিগত তথ্য'}
-                {activeModal === 'avatar' && 'অ্যাভাটার এডিট'}
                 {activeModal === 'history' && 'হিস্ট্রি'}
                 {activeModal === 'subscription' && 'সাবস্ক্রিপশন ও এনরোল্ড কোর্স'}
                 {activeModal === 'activity' && 'অ্যাক্টিভিটি'}
@@ -667,43 +707,6 @@ export const StudentDashboardPage: React.FC = () => {
                     className="w-full rounded-xl bg-[#4F46E5] py-3 text-sm font-bold text-white hover:bg-[#4338CA] disabled:opacity-60"
                   >
                     {saving ? 'সেভ হচ্ছে...' : 'সংরক্ষণ করো'}
-                  </button>
-                </div>
-              )}
-
-              {activeModal === 'avatar' && (
-                <div className="space-y-5">
-                  <div className="flex justify-center">
-                    <div
-                      className="flex h-24 w-24 items-center justify-center rounded-full text-4xl font-semibold text-white"
-                      style={{ backgroundColor: avatarColorInput }}
-                    >
-                      {initial}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap justify-center gap-3">
-                    {AVATAR_PALETTE.map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        onClick={() => setAvatarColorInput(c)}
-                        className={`h-10 w-10 rounded-full transition-transform ${
-                          avatarColorInput === c ? 'scale-110 ring-2 ring-offset-2 ring-[#4F46E5]' : ''
-                        }`}
-                        style={{ backgroundColor: c }}
-                        aria-label={c}
-                      />
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() =>
-                      handleSaveProfile(fullNameInput, phoneInput, batchInput, avatarColorInput)
-                    }
-                    className="w-full rounded-xl bg-[#4F46E5] py-3 text-sm font-bold text-white hover:bg-[#4338CA] disabled:opacity-60"
-                  >
-                    {saving ? 'সেভ হচ্ছে...' : 'অ্যাভাটার সেভ করো'}
                   </button>
                 </div>
               )}

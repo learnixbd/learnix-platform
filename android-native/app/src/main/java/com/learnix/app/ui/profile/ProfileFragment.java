@@ -49,7 +49,9 @@ public class ProfileFragment extends Fragment {
     private LinearLayout guestBox;
     private LinearLayout contentBox;
     private LinearLayout menuContainer;
+    private View avatarWrap;
     private TextView tvAvatar;
+    private LearnixAvatarView customAvatarView;
     private TextView tvName;
     private TextView tvBatch;
     private TextView tvProfileCompleteTitle;
@@ -73,7 +75,10 @@ public class ProfileFragment extends Fragment {
         guestBox = view.findViewById(R.id.profileGuestBox);
         contentBox = view.findViewById(R.id.profileContentBox);
         menuContainer = view.findViewById(R.id.profileMenuContainer);
+        avatarWrap = view.findViewById(R.id.profileAvatarWrap);
         tvAvatar = view.findViewById(R.id.tvProfileAvatar);
+        customAvatarView = view.findViewById(R.id.customProfileAvatar);
+        if (customAvatarView != null) customAvatarView.setCircular(true);
         tvName = view.findViewById(R.id.tvProfileName);
         tvBatch = view.findViewById(R.id.tvProfileBatch);
         tvProfileCompleteTitle = view.findViewById(R.id.tvProfileCompleteTitle);
@@ -94,7 +99,10 @@ public class ProfileFragment extends Fragment {
         );
         btnLogin.setOnClickListener(v -> startActivity(new Intent(requireContext(), AuthActivity.class)));
 
-        tvAvatar.setOnClickListener(v -> showAvatarDialog());
+        View.OnClickListener openAvatarEditor = v ->
+                startActivity(new Intent(requireContext(), AvatarEditorActivity.class));
+        if (avatarWrap != null) avatarWrap.setOnClickListener(openAvatarEditor);
+        tvAvatar.setOnClickListener(openAvatarEditor);
         tvBatch.setOnClickListener(v -> showPersonalInfoDialog());
         cardStreakWidget.setOnClickListener(v -> showInfoDialog(
                 "স্ট্রিক উইজেট",
@@ -125,11 +133,19 @@ public class ProfileFragment extends Fragment {
                 ? user.fullName.trim()
                 : "Learnix Student";
         tvName.setText(displayName);
-        tvAvatar.setText(displayName.substring(0, 1).toUpperCase());
-        try {
-            tvAvatar.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor(currentAvatarColor)));
-        } catch (Exception ignored) {
-            tvAvatar.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#788B95")));
+        if (customAvatarView != null && AvatarConfig.isCustomAvatar(user.avatarUrl)) {
+            customAvatarView.setAvatarConfig(AvatarConfig.parse(user.avatarUrl));
+            customAvatarView.setVisibility(View.VISIBLE);
+            tvAvatar.setVisibility(View.GONE);
+        } else {
+            if (customAvatarView != null) customAvatarView.setVisibility(View.GONE);
+            tvAvatar.setVisibility(View.VISIBLE);
+            tvAvatar.setText(displayName.substring(0, 1).toUpperCase());
+            try {
+                tvAvatar.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor(currentAvatarColor)));
+            } catch (Exception ignored) {
+                tvAvatar.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#788B95")));
+            }
         }
         tvBatch.setText(currentBatch);
 
@@ -189,7 +205,7 @@ public class ProfileFragment extends Fragment {
                 hasPhone ? null : "+Add Phone number", this::showPersonalInfoDialog);
 
         addMenuRow(inflater, "অ্যাভাটার এডিট", "#EC4899", R.drawable.ic_profile,
-                null, this::showAvatarDialog);
+                null, () -> startActivity(new Intent(requireContext(), AvatarEditorActivity.class)));
 
         addMenuRow(inflater, "হিস্ট্রি", "#22C55E", R.drawable.ic_exams,
                 null, this::showHistoryDialog);

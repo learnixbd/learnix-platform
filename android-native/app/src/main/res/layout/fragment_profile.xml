@@ -126,16 +126,28 @@
                     android:paddingTop="4dp"
                     android:paddingBottom="20dp">
 
-                    <TextView
-                        android:id="@+id/tvProfileAvatar"
+                    <FrameLayout
+                        android:id="@+id/profileAvatarWrap"
                         android:layout_width="92dp"
-                        android:layout_height="92dp"
-                        android:background="@drawable/bg_profile_avatar_circle"
-                        android:gravity="center"
-                        android:text="L"
-                        android:textColor="#FFFFFF"
-                        android:textSize="36sp"
-                        android:textStyle="normal" />
+                        android:layout_height="92dp">
+
+                        <TextView
+                            android:id="@+id/tvProfileAvatar"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:background="@drawable/bg_profile_avatar_circle"
+                            android:gravity="center"
+                            android:text="L"
+                            android:textColor="#FFFFFF"
+                            android:textSize="36sp"
+                            android:textStyle="normal" />
+
+                        <com.learnix.app.ui.profile.LearnixAvatarView
+                            android:id="@+id/customProfileAvatar"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:visibility="gone" />
+                    </FrameLayout>
 
                     <TextView
                         android:id="@+id/tvProfileName"

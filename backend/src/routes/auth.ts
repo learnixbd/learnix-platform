@@ -825,8 +825,18 @@ router.patch('/me', requireAuth, async (req: AuthRequest, res, next) => {
     const data = z
       .object({
         fullName: z.string().min(2).max(120).optional(),
-        bio: z.string().max(400).optional(),
-        avatarUrl: z.string().url().optional().or(z.literal('')),
+        bio: z.string().max(1000).optional(),
+        avatarUrl: z
+          .string()
+          .max(1024)
+          .refine(
+            (val) =>
+              val === '' ||
+              val.startsWith('learnix-avatar:') ||
+              /^https?:\/\/.+/.test(val),
+            { message: 'Invalid avatar format' }
+          )
+          .optional(),
       })
       .parse(req.body);
 
