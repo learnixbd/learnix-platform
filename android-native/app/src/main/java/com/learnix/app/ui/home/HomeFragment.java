@@ -2,8 +2,10 @@ package com.learnix.app.ui.home;
 
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
+import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -19,6 +21,7 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -32,6 +35,7 @@ import com.learnix.app.data.Models;
 import com.learnix.app.ui.course.CourseDetailActivity;
 import com.learnix.app.ui.notifications.NotificationsActivity;
 
+import java.util.ArrayList;
 import java.util.List;
 
 public class HomeFragment extends Fragment {
@@ -50,8 +54,8 @@ public class HomeFragment extends Fragment {
     private ImageView ivHeroCover;
     private TextView tvHeroBadge, tvHeroTitle, tvHeroMeta;
 
-    private LinearLayout sectionContinue, sectionPopular, sectionFreeDemo, sectionPremium;
-    private CourseCardAdapter continueAdapter, popularAdapter, freeDemoAdapter, premiumAdapter, searchAdapter;
+    private LinearLayout sectionRecentlyAdded, platformSectionsContainer, sectionContinue, sectionPopular;
+    private CourseCardAdapter recentlyAddedAdapter, continueAdapter, popularAdapter, searchAdapter;
     private CategoryChipAdapter categoryAdapter;
 
     private String currentCategorySlug = "";
@@ -88,10 +92,10 @@ public class HomeFragment extends Fragment {
         tvHeroTitle = view.findViewById(R.id.tvHeroTitle);
         tvHeroMeta = view.findViewById(R.id.tvHeroMeta);
 
+        sectionRecentlyAdded = view.findViewById(R.id.sectionRecentlyAdded);
+        platformSectionsContainer = view.findViewById(R.id.platformSectionsContainer);
         sectionContinue = view.findViewById(R.id.sectionContinue);
         sectionPopular = view.findViewById(R.id.sectionPopular);
-        sectionFreeDemo = view.findViewById(R.id.sectionFreeDemo);
-        sectionPremium = view.findViewById(R.id.sectionPremium);
 
         RecyclerView rvCategories = view.findViewById(R.id.rvCategories);
         rvCategories.setLayoutManager(new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false));
@@ -106,10 +110,9 @@ public class HomeFragment extends Fragment {
         });
         rvCategories.setAdapter(categoryAdapter);
 
+        recentlyAddedAdapter = setupHorizontalList(view.findViewById(R.id.rvRecentlyAdded));
         continueAdapter = setupHorizontalList(view.findViewById(R.id.rvContinue));
         popularAdapter = setupHorizontalList(view.findViewById(R.id.rvPopular));
-        freeDemoAdapter = setupHorizontalList(view.findViewById(R.id.rvFreeDemo));
-        premiumAdapter = setupHorizontalList(view.findViewById(R.id.rvPremium));
 
         RecyclerView rvSearch = view.findViewById(R.id.rvSearchResults);
         rvSearch.setLayoutManager(new LinearLayoutManager(requireContext()));
@@ -210,10 +213,10 @@ public class HomeFragment extends Fragment {
 
                 categoryAdapter.setCategories(data.categories);
                 bindHero(data.featured);
+                bindSection(sectionRecentlyAdded, recentlyAddedAdapter, data.recentlyAdded);
+                bindPlatformSections(data);
                 bindSection(sectionContinue, continueAdapter, data.continueLearning);
                 bindSection(sectionPopular, popularAdapter, data.popular);
-                bindSection(sectionFreeDemo, freeDemoAdapter, data.freeDemo);
-                bindSection(sectionPremium, premiumAdapter, data.premium);
             }
 
             @Override
@@ -252,6 +255,88 @@ public class HomeFragment extends Fragment {
         }
         section.setVisibility(View.VISIBLE);
         adapter.setItems(list);
+    }
+
+    private void bindPlatformSections(Models.HomeResponse data) {
+        if (platformSectionsContainer == null || getContext() == null) return;
+        platformSectionsContainer.removeAllViews();
+
+        List<Models.PlatformSection> sections = data.platformSections;
+        if (sections == null || sections.isEmpty()) {
+            sections = buildFallbackPlatformSections(data);
+        }
+
+        Context ctx = requireContext();
+        int padH = dp(16);
+        int padTop = dp(20);
+        int padListTop = dp(10);
+
+        for (Models.PlatformSection sec : sections) {
+            LinearLayout block = new LinearLayout(ctx);
+            block.setOrientation(LinearLayout.VERTICAL);
+            block.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            TextView titleView = new TextView(ctx);
+            titleView.setText(sec.title != null ? sec.title : "");
+            titleView.setTextColor(ContextCompat.getColor(ctx, R.color.text_primary));
+            titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+            titleView.setTypeface(Typeface.DEFAULT_BOLD);
+            titleView.setPadding(padH, padTop, padH, 0);
+            block.addView(titleView);
+
+            if (sec.courses != null && !sec.courses.isEmpty()) {
+                RecyclerView rv = new RecyclerView(ctx);
+                rv.setLayoutParams(new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+                rv.setClipToPadding(false);
+                rv.setPadding(padH, padListTop, padH, 0);
+                rv.setNestedScrollingEnabled(false);
+                CourseCardAdapter adapter = setupHorizontalList(rv);
+                adapter.setItems(sec.courses);
+                block.addView(rv);
+            } else {
+                TextView emptyPill = new TextView(ctx);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.setMargins(padH, padListTop, padH, 0);
+                emptyPill.setLayoutParams(lp);
+                emptyPill.setBackgroundResource(R.drawable.bg_card_surface);
+                emptyPill.setPadding(dp(14), dp(14), dp(14), dp(14));
+                emptyPill.setText("Courses for " + (sec.title != null ? sec.title : "this track") + " coming soon.");
+                emptyPill.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary));
+                emptyPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                block.addView(emptyPill);
+            }
+
+            platformSectionsContainer.addView(block);
+        }
+    }
+
+    private List<Models.PlatformSection> buildFallbackPlatformSections(Models.HomeResponse data) {
+        List<Models.PlatformSection> list = new ArrayList<>();
+        list.add(makeSection("acs", "Acs", data.premium));
+        list.add(makeSection("fahads-tutorial", "Fahad's Tutorial", data.freeDemo));
+        list.add(makeSection("redwans-method", "Redwan's Method", null));
+        list.add(makeSection("hulkenistain", "Hulkenistain", null));
+        list.add(makeSection("10ms", "10MS", null));
+        list.add(makeSection("udvas", "Udvas", null));
+        return list;
+    }
+
+    private Models.PlatformSection makeSection(String slug, String title, List<Models.CourseCard> courses) {
+        Models.PlatformSection s = new Models.PlatformSection();
+        s.slug = slug;
+        s.title = title;
+        s.courses = courses;
+        return s;
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
     private void runSearch() {

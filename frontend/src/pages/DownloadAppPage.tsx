@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Smartphone,
   Download,
   ShieldCheck,
   CheckCircle2,
@@ -12,6 +11,7 @@ import {
   Tag,
 } from 'lucide-react';
 import { apiFetch, resolveApiUrl } from '../lib/api';
+import { LearnixLogo } from '../components/LearnixLogo';
 
 interface AppReleaseData {
   latestVersionCode: number;
@@ -120,8 +120,8 @@ export const DownloadAppPage: React.FC = () => {
             )}
           </div>
 
-          <div className="flex h-28 w-28 shrink-0 items-center justify-center rounded-3xl bg-gradient-to-br from-indigo-600/25 to-violet-600/25 border border-violet-400/30 shadow-xl">
-            <Smartphone className="h-14 w-14 text-violet-300" />
+          <div className="flex h-28 w-28 shrink-0 items-center justify-center rounded-3xl bg-gradient-to-br from-indigo-600/20 to-violet-600/20 border border-violet-400/30 shadow-xl p-2">
+            <LearnixLogo size={96} />
           </div>
         </div>
       </div>

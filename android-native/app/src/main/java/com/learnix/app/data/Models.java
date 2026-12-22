@@ -113,6 +113,13 @@ public final class Models {
         public String lastLessonId;
     }
 
+    public static class PlatformSection {
+        public String slug;
+        public String title;
+        public String subtitle;
+        public List<CourseCard> courses;
+    }
+
     public static class HomeResponse {
         public List<Category> categories;
         public List<CourseCard> featured;
@@ -122,6 +129,7 @@ public final class Models {
         public List<CourseCard> recommended;
         public List<CourseCard> freeDemo;
         public List<CourseCard> premium;
+        public List<PlatformSection> platformSections;
         public List<ExamSummary> upcomingExams;
     }
 

@@ -17,6 +17,13 @@ import { CourseCard, CourseCardData } from '../components/CourseCard';
 import { COURSE_BATCH_PILLS } from './CoursesPage';
 import { useAuth } from '../context/AuthContext';
 
+interface PlatformSection {
+  slug: string;
+  title: string;
+  subtitle?: string;
+  courses: CourseCardData[];
+}
+
 interface HomePayload {
   categories: Array<{ id: string; name: string; slug: string; description: string | null }>;
   featured: CourseCardData[];
@@ -26,6 +33,7 @@ interface HomePayload {
   recommended: CourseCardData[];
   freeDemo: CourseCardData[];
   premium: CourseCardData[];
+  platformSections?: PlatformSection[];
   upcomingExams: Array<{
     id: string;
     title: string;
@@ -40,13 +48,14 @@ interface HomePayload {
   }>;
 }
 
-const CourseRow: React.FC<{ title: string; subtitle?: string; courses: CourseCardData[] }> = ({
-  title,
-  subtitle,
-  courses,
-}) => {
+const CourseRow: React.FC<{
+  title: string;
+  subtitle?: string;
+  courses: CourseCardData[];
+  showWhenEmpty?: boolean;
+}> = ({ title, subtitle, courses, showWhenEmpty = false }) => {
   const rowRef = useRef<HTMLDivElement>(null);
-  if (!courses || courses.length === 0) return null;
+  if ((!courses || courses.length === 0) && !showWhenEmpty) return null;
 
   const scroll = (dir: 'left' | 'right') => {
     rowRef.current?.scrollBy({ left: dir === 'left' ? -340 : 340, behavior: 'smooth' });
@@ -59,31 +68,39 @@ const CourseRow: React.FC<{ title: string; subtitle?: string; courses: CourseCar
           <h2 className="font-display text-xl sm:text-2xl font-bold text-white">{title}</h2>
           {subtitle && <p className="text-sm text-slate-400 mt-0.5">{subtitle}</p>}
         </div>
-        <div className="hidden sm:flex items-center gap-2">
-          <button
-            onClick={() => scroll('left')}
-            className="rounded-full border border-indigo-500/20 bg-[#0d1430] p-2 text-slate-300 hover:border-violet-400/50 hover:text-white transition-colors"
-            aria-label="Scroll left"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
-          <button
-            onClick={() => scroll('right')}
-            className="rounded-full border border-indigo-500/20 bg-[#0d1430] p-2 text-slate-300 hover:border-violet-400/50 hover:text-white transition-colors"
-            aria-label="Scroll right"
-          >
-            <ChevronRight className="h-4 w-4" />
-          </button>
-        </div>
+        {courses && courses.length > 0 && (
+          <div className="hidden sm:flex items-center gap-2">
+            <button
+              onClick={() => scroll('left')}
+              className="rounded-full border border-indigo-500/20 bg-[#0d1430] p-2 text-slate-300 hover:border-violet-400/50 hover:text-white transition-colors"
+              aria-label="Scroll left"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button
+              onClick={() => scroll('right')}
+              className="rounded-full border border-indigo-500/20 bg-[#0d1430] p-2 text-slate-300 hover:border-violet-400/50 hover:text-white transition-colors"
+              aria-label="Scroll right"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        )}
       </div>
 
-      <div ref={rowRef} className="no-scrollbar flex gap-5 overflow-x-auto pb-2 snap-x">
-        {courses.map((course) => (
-          <div key={course.id} className="snap-start">
-            <CourseCard course={course} compact />
-          </div>
-        ))}
-      </div>
+      {courses && courses.length > 0 ? (
+        <div ref={rowRef} className="no-scrollbar flex gap-5 overflow-x-auto pb-2 snap-x">
+          {courses.map((course) => (
+            <div key={course.id} className="snap-start">
+              <CourseCard course={course} compact />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="glass-panel rounded-2xl border border-indigo-500/15 px-5 py-6 text-sm text-slate-400">
+          Courses for <span className="font-semibold text-slate-200">{title}</span> will appear here as soon as they are published.
+        </div>
+      )}
     </section>
   );
 };
@@ -433,6 +450,62 @@ export const HomePage: React.FC = () => {
       ) : (
         <>
           <CourseRow
+            title="Recently Added"
+            subtitle="Freshly published courses and updated modules"
+            courses={home.recentlyAdded}
+          />
+
+          {(home.platformSections && home.platformSections.length > 0
+            ? home.platformSections
+            : [
+                {
+                  slug: 'acs',
+                  title: 'Acs',
+                  subtitle: 'Structured academic mastery & HSC/Admission tracks',
+                  courses: home.premium,
+                },
+                {
+                  slug: 'fahads-tutorial',
+                  title: "Fahad's Tutorial",
+                  subtitle: 'Concept-first lessons & open demo tracks',
+                  courses: home.freeDemo,
+                },
+                {
+                  slug: 'redwans-method',
+                  title: "Redwan's Method",
+                  subtitle: 'Focused problem-solving & exam strategy tracks',
+                  courses: [],
+                },
+                {
+                  slug: 'hulkenistain',
+                  title: 'Hulkenistain',
+                  subtitle: 'High-impact science, math & admission preparation',
+                  courses: [],
+                },
+                {
+                  slug: '10ms',
+                  title: '10MS',
+                  subtitle: '10 Minute School academic & skill courses',
+                  courses: [],
+                },
+                {
+                  slug: 'udvas',
+                  title: 'Udvas',
+                  subtitle: 'Board & admission preparation programs',
+                  courses: [],
+                },
+              ]
+          ).map((section) => (
+            <CourseRow
+              key={section.slug}
+              title={section.title}
+              subtitle={section.subtitle}
+              courses={section.courses}
+              showWhenEmpty
+            />
+          ))}
+
+          <CourseRow
             title="Continue Learning"
             subtitle="Pick up right where you left off with synced playback positions"
             courses={home.continueLearning}
@@ -514,24 +587,6 @@ export const HomePage: React.FC = () => {
             title="Recommended For You"
             subtitle="Curated based on mastery paths and high completion scores"
             courses={home.recommended}
-          />
-
-          <CourseRow
-            title="Free Demo & Open Tracks"
-            subtitle="Preview real HD lessons before purchasing"
-            courses={home.freeDemo}
-          />
-
-          <CourseRow
-            title="Premium Mastery Catalog"
-            subtitle="Full certification curriculum with adaptive HD streaming and verified exams"
-            courses={home.premium}
-          />
-
-          <CourseRow
-            title="Recently Added"
-            subtitle="Freshly published courses and updated modules"
-            courses={home.recentlyAdded}
           />
         </>
       )}

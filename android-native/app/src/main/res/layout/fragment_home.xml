@@ -278,6 +278,40 @@
                         </LinearLayout>
                     </FrameLayout>
 
+                    <!-- Recently Added (First in serial order) -->
+                    <LinearLayout
+                        android:id="@+id/sectionRecentlyAdded"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:paddingHorizontal="16dp"
+                            android:paddingTop="20dp"
+                            android:text="Recently Added"
+                            android:textColor="@color/text_primary"
+                            android:textSize="17sp"
+                            android:textStyle="bold" />
+
+                        <androidx.recyclerview.widget.RecyclerView
+                            android:id="@+id/rvRecentlyAdded"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:clipToPadding="false"
+                            android:paddingHorizontal="16dp"
+                            android:paddingTop="10dp" />
+                    </LinearLayout>
+
+                    <!-- Platform Tracks (Acs, Fahad's Tutorial, Redwan's Method, Hulkenistain, 10MS, Udvas) -->
+                    <LinearLayout
+                        android:id="@+id/platformSectionsContainer"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+
                     <!-- Continue Learning -->
                     <LinearLayout
                         android:id="@+id/sectionContinue"
@@ -325,60 +359,6 @@
 
                         <androidx.recyclerview.widget.RecyclerView
                             android:id="@+id/rvPopular"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:clipToPadding="false"
-                            android:paddingHorizontal="16dp"
-                            android:paddingTop="10dp" />
-                    </LinearLayout>
-
-                    <!-- Free Demo Courses -->
-                    <LinearLayout
-                        android:id="@+id/sectionFreeDemo"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:visibility="gone">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:paddingHorizontal="16dp"
-                            android:paddingTop="20dp"
-                            android:text="Free &amp; Demo Courses"
-                            android:textColor="@color/text_primary"
-                            android:textSize="17sp"
-                            android:textStyle="bold" />
-
-                        <androidx.recyclerview.widget.RecyclerView
-                            android:id="@+id/rvFreeDemo"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:clipToPadding="false"
-                            android:paddingHorizontal="16dp"
-                            android:paddingTop="10dp" />
-                    </LinearLayout>
-
-                    <!-- Premium Courses -->
-                    <LinearLayout
-                        android:id="@+id/sectionPremium"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:visibility="gone">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:paddingHorizontal="16dp"
-                            android:paddingTop="20dp"
-                            android:text="Premium Masterclasses"
-                            android:textColor="@color/text_primary"
-                            android:textSize="17sp"
-                            android:textStyle="bold" />
-
-                        <androidx.recyclerview.widget.RecyclerView
-                            android:id="@+id/rvPremium"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:clipToPadding="false"

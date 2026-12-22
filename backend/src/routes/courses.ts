@@ -75,8 +75,86 @@ function formatCourseCard(
   };
 }
 
+const PLATFORM_TRACKS = [
+  {
+    slug: 'acs',
+    title: 'Acs',
+    subtitle: 'Structured academic mastery & HSC/Admission tracks',
+    keywords: ['acs', 'apars'],
+    fallback: 'premium' as const,
+    sortOrder: 1,
+  },
+  {
+    slug: 'fahads-tutorial',
+    title: "Fahad's Tutorial",
+    subtitle: 'Concept-first lessons & open demo tracks',
+    keywords: ['fahad', "fahad's"],
+    fallback: 'freeDemo' as const,
+    sortOrder: 2,
+  },
+  {
+    slug: 'redwans-method',
+    title: "Redwan's Method",
+    subtitle: 'Focused problem-solving & exam strategy tracks',
+    keywords: ['redwan', "redwan's"],
+    fallback: null,
+    sortOrder: 3,
+  },
+  {
+    slug: 'hulkenistain',
+    title: 'Hulkenistain',
+    subtitle: 'High-impact science, math & admission preparation',
+    keywords: ['hulkenistain', 'hulkenstein', 'hulken'],
+    fallback: null,
+    sortOrder: 4,
+  },
+  {
+    slug: '10ms',
+    title: '10MS',
+    subtitle: '10 Minute School academic & skill courses',
+    keywords: ['10ms', '10 minute', 'ten minute'],
+    fallback: null,
+    sortOrder: 5,
+  },
+  {
+    slug: 'udvas',
+    title: 'Udvas',
+    subtitle: 'Board & admission preparation programs',
+    keywords: ['udvas', 'udvash'],
+    fallback: null,
+    sortOrder: 6,
+  },
+];
+
+let platformCategoriesEnsured = false;
+
+async function ensurePlatformCategories(): Promise<void> {
+  if (platformCategoriesEnsured) return;
+  try {
+    await Promise.all(
+      PLATFORM_TRACKS.map((track) =>
+        prisma.category.upsert({
+          where: { slug: track.slug },
+          update: { name: track.title, sortOrder: track.sortOrder },
+          create: {
+            name: track.title,
+            slug: track.slug,
+            description: track.subtitle,
+            sortOrder: track.sortOrder,
+          },
+        })
+      )
+    );
+    platformCategoriesEnsured = true;
+  } catch (err) {
+    console.warn('Could not ensure platform categories:', err);
+  }
+}
+
 router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
   try {
+    await ensurePlatformCategories();
+
     const [categories, courses, upcomingExams] = await Promise.all([
       prisma.category.findMany({ orderBy: { sortOrder: 'asc' } }),
       prisma.course.findMany({
@@ -132,6 +210,38 @@ router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
     }
 
     const formatted = courses.map((c) => formatCourseCard(c, enrollmentMap));
+    const freeDemoList = formatted.filter((c) => !c.isPremium || c.demoLessons > 0);
+    const premiumList = formatted.filter((c) => c.isPremium);
+
+    const platformSections = PLATFORM_TRACKS.map((track) => {
+      const matched = formatted.filter((c) => {
+        if (c.category?.slug === track.slug) return true;
+        const haystack = [
+          c.category?.name || '',
+          c.instructorName || '',
+          c.title || '',
+          c.subtitle || '',
+          ...(Array.isArray(c.tags) ? c.tags : []),
+        ]
+          .join(' ')
+          .toLowerCase();
+        return track.keywords.some((kw) => haystack.includes(kw));
+      });
+      const resolvedCourses =
+        matched.length > 0
+          ? matched
+          : track.fallback === 'premium'
+            ? premiumList
+            : track.fallback === 'freeDemo'
+              ? freeDemoList
+              : [];
+      return {
+        slug: track.slug,
+        title: track.title,
+        subtitle: track.subtitle,
+        courses: resolvedCourses,
+      };
+    });
 
     return res.json({
       categories,
@@ -140,8 +250,9 @@ router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
       popular: formatted.filter((c) => c.isPopular),
       recentlyAdded: formatted.slice(0, 8),
       recommended: [...formatted].sort((a, b) => b.ratingAvg - a.ratingAvg).slice(0, 6),
-      freeDemo: formatted.filter((c) => !c.isPremium || c.demoLessons > 0),
-      premium: formatted.filter((c) => c.isPremium),
+      freeDemo: freeDemoList,
+      premium: premiumList,
+      platformSections,
       upcomingExams: upcomingExams.map((ex) => ({
         id: ex.id,
         title: ex.title,

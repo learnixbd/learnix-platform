@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 16;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.15';
+const LATEST_DEFAULT_VERSION_CODE = 17;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.16';
 const LATEST_DEFAULT_SIZE_MB = 5.16;
+
+const DEFAULT_V1_0_16_NOTES = [
+  "- Reorganized home catalog with Recently Added first, followed by Acs, Fahad's Tutorial, Redwan's Method, Hulkenistain, 10MS & Udvas",
+  '- Updated Learnix brand icon on the app download page',
+  '- General UI polish and performance improvements',
+].join('\n');
 
 const DEFAULT_V1_0_15_NOTES = [
   '- Refreshed app update experience and visual polish',
@@ -142,7 +148,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: 1,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_15_NOTES,
+        releaseNotes: DEFAULT_V1_0_16_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -169,11 +175,11 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
             ? {
                 latestVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
-                releaseNotes: DEFAULT_V1_0_15_NOTES,
+                releaseNotes: DEFAULT_V1_0_16_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
-          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_15_NOTES } : {}),
+          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_16_NOTES } : {}),
           ...(needsUrlFix
             ? {
                 websiteDownloadUrl: defaultWebsiteUrl,
