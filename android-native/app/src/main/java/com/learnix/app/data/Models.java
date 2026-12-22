@@ -1,0 +1,352 @@
+package com.learnix.app.data;
+
+import java.util.List;
+
+/**
+ * Strongly typed API response & request models matching Learnix Express/Prisma backend.
+ */
+public final class Models {
+    private Models() {}
+
+    public static class AppVersionResponse {
+        public AppReleaseInfo release;
+    }
+
+    public static class AppReleaseInfo {
+        public String platform;
+        public int latestVersionCode;
+        public String latestVersionName;
+        public int minSupportedVersionCode;
+        public boolean forceUpdate;
+        public String releaseNotes;
+        public String websiteDownloadUrl;
+        public String apkDownloadUrl;
+        public String apkSha256;
+        public Double fileSizeMb;
+    }
+
+    public static class AuthConfigResponse {
+        public boolean googleEnabled;
+        public String googleClientId;
+    }
+
+    public static class DeviceChallengeResponse {
+        public String challengeId;
+        public String challenge;
+        public int expiresInSeconds;
+        public long serverTimeMs;
+    }
+
+    public static class AuthResponse {
+        public User user;
+        public String accessToken;
+        public String message;
+    }
+
+    public static class MeResponse {
+        public User user;
+    }
+
+    public static class User {
+        public String id;
+        public String email;
+        public String fullName;
+        public String avatarUrl;
+        public String role;
+        public String boundPlatform;
+        public String boundExpiresAt;
+    }
+
+    public static class Category {
+        public String id;
+        public String name;
+        public String slug;
+        public String icon;
+    }
+
+    public static class CourseCard {
+        public String id;
+        public String slug;
+        public String title;
+        public String subtitle;
+        public String thumbnailUrl;
+        public String coverUrl;
+        public String instructorName;
+        public String instructorTitle;
+        public String level;
+        public int priceCents;
+        public Integer originalCents;
+        public boolean isPremium;
+        public boolean isFeatured;
+        public boolean isPopular;
+        public int totalDurationSec;
+        public int totalLessons;
+        public int demoLessons;
+        public double ratingAvg;
+        public int ratingCount;
+        public Category category;
+        public boolean isEnrolled;
+        public int progressPercent;
+        public int completedLessons;
+        public String lastLessonId;
+    }
+
+    public static class HomeResponse {
+        public List<Category> categories;
+        public List<CourseCard> featured;
+        public List<CourseCard> continueLearning;
+        public List<CourseCard> popular;
+        public List<CourseCard> recentlyAdded;
+        public List<CourseCard> recommended;
+        public List<CourseCard> freeDemo;
+        public List<CourseCard> premium;
+        public List<ExamSummary> upcomingExams;
+    }
+
+    public static class CoursesSearchResponse {
+        public List<CourseCard> courses;
+    }
+
+    public static class CourseDetailResponse {
+        public CourseDetail course;
+    }
+
+    public static class CourseDetail {
+        public String id;
+        public String slug;
+        public String title;
+        public String subtitle;
+        public String description;
+        public String thumbnailUrl;
+        public String coverUrl;
+        public String instructorName;
+        public String instructorTitle;
+        public String level;
+        public int priceCents;
+        public Integer originalCents;
+        public boolean isPremium;
+        public int totalDurationSec;
+        public int totalLessons;
+        public double ratingAvg;
+        public int ratingCount;
+        public boolean isEnrolled;
+        public int progressPercent;
+        public List<String> features;
+        public List<Chapter> chapters;
+    }
+
+    public static class Chapter {
+        public String id;
+        public String title;
+        public int sortOrder;
+        public List<Lesson> lessons;
+    }
+
+    public static class Lesson {
+        public String id;
+        public String title;
+        public String description;
+        public int durationSec;
+        public boolean isDemo;
+        public boolean allowDownload;
+        public boolean canWatch;
+        public boolean completed;
+        public int watchedSec;
+    }
+
+    public static class CouponValidateResponse {
+        public boolean valid;
+        public String code;
+        public int originalCents;
+        public int discountCents;
+        public int finalCents;
+        public String message;
+    }
+
+    public static class CheckoutResponse {
+        public String message;
+        public boolean enrolled;
+    }
+
+    public static class VideoAuthorizeResponse {
+        public AuthorizedLesson lesson;
+        public PlaybackInfo playback;
+        public int resumePositionSec;
+        public float savedPlaybackRate;
+        public NavigationInfo navigation;
+    }
+
+    public static class AuthorizedLesson {
+        public String id;
+        public String title;
+        public String description;
+        public int durationSec;
+        public boolean isDemo;
+        public boolean allowDownload;
+        public String courseId;
+        public String courseSlug;
+        public String courseTitle;
+        public String chapterTitle;
+    }
+
+    public static class PlaybackInfo {
+        public String bsaHash;
+        public String proofSeed;
+        public String unlockEndpoint;
+        public String streamType;
+        public int expiresInSeconds;
+        public ProtectionPolicy protectionPolicy;
+    }
+
+    public static class ProtectionPolicy {
+        public String watermarkText;
+        public boolean blockScreenshotsOnNative;
+    }
+
+    public static class NavigationInfo {
+        public NavLesson prevLesson;
+        public NavLesson nextLesson;
+    }
+
+    public static class NavLesson {
+        public String id;
+        public String title;
+        public int durationSec;
+    }
+
+    public static class BsaUnlockResponse {
+        public String gatewayPath;
+        public String streamType;
+    }
+
+    public static class ExamsListResponse {
+        public List<ExamSummary> exams;
+    }
+
+    public static class ExamSummary {
+        public String id;
+        public String title;
+        public String description;
+        public String examType;
+        public String subject;
+        public int durationMinutes;
+        public double negativeMarking;
+        public double passingPercent;
+        public int questionCount;
+    }
+
+    public static class ExamStartResponse {
+        public String attemptId;
+        public ExamSummary exam;
+        public int remainingSeconds;
+        public List<ExamQuestion> questions;
+    }
+
+    public static class ExamQuestion {
+        public String id;
+        public String prompt;
+        public List<ExamOption> options;
+        public double marks;
+        public String topic;
+        public String selectedOption;
+        public boolean markedForReview;
+    }
+
+    public static class ExamOption {
+        public String key;
+        public String text;
+    }
+
+    public static class ExamSubmitResponse {
+        public String attemptId;
+        public double score;
+        public double maxScore;
+        public double accuracyPercent;
+        public boolean passed;
+    }
+
+    public static class ExamResultResponse {
+        public ExamResultAttempt attempt;
+        public List<ExamReviewItem> review;
+    }
+
+    public static class ExamResultAttempt {
+        public String id;
+        public double score;
+        public double maxScore;
+        public double accuracyPercent;
+        public int correctCount;
+        public int incorrectCount;
+        public int unansweredCount;
+        public double negativeDeducted;
+        public boolean passed;
+        public ExamSummary exam;
+    }
+
+    public static class ExamReviewItem {
+        public String questionId;
+        public String prompt;
+        public String selectedOption;
+        public String correctOption;
+        public boolean isCorrect;
+        public String explanation;
+    }
+
+    public static class DashboardResponse {
+        public DashboardStats stats;
+        public List<EnrolledCourseItem> enrolledCourses;
+        public List<ExamHistoryItem> examHistory;
+        public List<NotificationItem> notifications;
+    }
+
+    public static class DashboardStats {
+        public int enrolledCourses;
+        public int completedLessons;
+        public int downloadedLessons;
+        public int examsTaken;
+        public double averageExamScore;
+        public int averageCourseProgress;
+        public int certificatesEarned;
+    }
+
+    public static class EnrolledCourseItem {
+        public String courseId;
+        public String slug;
+        public String title;
+        public String thumbnailUrl;
+        public String instructorName;
+        public String categoryName;
+        public int progressPercent;
+        public int completedLessons;
+        public int totalLessons;
+    }
+
+    public static class ExamHistoryItem {
+        public String id;
+        public String examTitle;
+        public double score;
+        public double maxScore;
+        public double accuracyPercent;
+        public boolean passed;
+    }
+
+    public static class NotificationItem {
+        public String id;
+        public String title;
+        public String message;
+        public boolean isRead;
+    }
+
+    public static String formatPrice(int cents) {
+        if (cents <= 0) return "Free";
+        return String.format("$%.2f", cents / 100.0);
+    }
+
+    public static String formatDuration(int totalSec) {
+        if (totalSec <= 0) return "0m";
+        int hrs = totalSec / 3600;
+        int mins = (totalSec % 3600) / 60;
+        if (hrs > 0) return hrs + "h " + mins + "m";
+        return Math.max(1, mins) + "m";
+    }
+}

@@ -40,9 +40,16 @@ model User {
   emailVerifyToken    String?   @unique
   passwordResetToken  String?   @unique
   passwordResetExpiry DateTime?
-  isActive            Boolean   @default(true)
-  createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
+  isActive             Boolean   @default(true)
+  boundDeviceKeyHash   String?
+  boundDevicePublicKey String?
+  boundPlatform        String?   // WEB | APK
+  boundDeviceName      String?
+  boundAt              DateTime?
+  boundExpiresAt       DateTime?
+  sessionVersion       Int       @default(1)
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
 
   sessions          UserSession[]
   enrollments       Enrollment[]
@@ -62,21 +69,26 @@ model User {
 }
 
 model UserSession {
-  id               String    @id @default(cuid())
-  userId           String
-  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  refreshTokenHash String    @unique
-  deviceId         String
-  deviceName       String
-  userAgent        String?
-  ipAddress        String?
-  expiresAt        DateTime
-  revokedAt        DateTime?
-  lastActiveAt     DateTime  @default(now())
-  createdAt        DateTime  @default(now())
+  id                  String    @id @default(cuid())
+  userId              String
+  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokenHash    String    @unique
+  deviceId            String
+  deviceName          String
+  devicePublicKeyHash String?
+  devicePublicKeySpki String?
+  platform            String    @default("WEB") // WEB | APK
+  sessionVersion      Int       @default(1)
+  userAgent           String?
+  ipAddress           String?
+  expiresAt           DateTime
+  revokedAt           DateTime?
+  lastActiveAt        DateTime  @default(now())
+  createdAt           DateTime  @default(now())
 
   @@index([userId])
   @@index([deviceId])
+  @@index([devicePublicKeyHash])
 }
 
 // ------------------------------------------------------------
@@ -462,4 +474,24 @@ model Notification {
   createdAt DateTime @default(now())
 
   @@index([userId, isRead])
+}
+
+// ------------------------------------------------------------
+// 7. Mobile App Release & Force Update Configuration
+// ------------------------------------------------------------
+
+model AppRelease {
+  id                      String   @id @default(cuid())
+  platform                String   @unique @default("ANDROID") // ANDROID
+  latestVersionCode       Int      @default(1)
+  latestVersionName       String   @default("1.0.0")
+  minSupportedVersionCode Int      @default(1)
+  forceUpdate             Boolean  @default(true)
+  releaseNotes            String   @default("Security hardening, native liblearnix_core.so protection, and performance improvements.")
+  websiteDownloadUrl      String   @default("https://learnix-platform.onrender.com/download-app")
+  apkDownloadUrl          String   @default("/downloads/learnix-latest.apk")
+  apkSha256               String?
+  fileSizeMb              Float?
+  updatedAt               DateTime @updatedAt
+  createdAt               DateTime @default(now())
 }

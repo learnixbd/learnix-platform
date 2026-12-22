@@ -10,9 +10,11 @@ import {
   Menu,
   X,
   Compass,
+  Smartphone,
 } from 'lucide-react';
 import { LearnixLogo } from './LearnixLogo';
 import { useAuth } from '../context/AuthContext';
+import { isNativeMobile } from '../lib/nativeSecurity';
 
 export const Navbar: React.FC = () => {
   const { user, logout } = useAuth();
@@ -30,7 +32,7 @@ export const Navbar: React.FC = () => {
   const navLinks = [
     { to: '/', label: 'Explore', icon: Compass },
     { to: '/exams', label: 'Exams', icon: FileCheck2 },
-    { to: '/downloads', label: 'Offline Vault', icon: Download },
+    { to: '/download-app', label: 'Get App', icon: Smartphone },
     ...(user ? [{ to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard }] : []),
     ...(user?.role === 'ADMIN' ? [{ to: '/admin', label: 'Admin Studio', icon: ShieldCheck }] : []),
   ];

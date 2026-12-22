@@ -5,6 +5,9 @@ import path from 'path';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { requireAuth, requireRole } from '../middleware/auth';
+import { invalidateSessionCacheByUserId } from '../lib/deviceGuard';
+import { revokeAllBsaTicketsForUser } from '../lib/bsaSecurity';
+import { getAndroidReleaseConfig, invalidateAppReleaseCache } from './app';
 import {
   abortMultipartUpload,
   completeMultipartUpload,
@@ -452,10 +455,17 @@ router.post('/lessons/:lessonId/attach-video', async (req, res, next) => {
 // ------------------------------------------------------------
 router.get('/students', async (_req, res, next) => {
   try {
+    const now = new Date();
     const students = await prisma.user.findMany({
       include: {
         role: true,
         enrollments: { include: { course: { select: { id: true, title: true } } } },
+        sessions: {
+          where: { revokedAt: null, expiresAt: { gt: now } },
+          select: { id: true, platform: true, deviceName: true, lastActiveAt: true },
+          take: 1,
+          orderBy: { lastActiveAt: 'desc' },
+        },
         _count: { select: { examAttempts: true, certificates: true } },
       },
       orderBy: { createdAt: 'desc' },
@@ -472,7 +482,53 @@ router.get('/students', async (_req, res, next) => {
         enrollments: s.enrollments,
         examCount: s._count.examAttempts,
         certificateCount: s._count.certificates,
+        deviceLock: {
+          locked: Boolean(s.boundDeviceKeyHash && s.sessions.length > 0 && (!s.boundExpiresAt || s.boundExpiresAt > now)),
+          platform: s.boundPlatform,
+          deviceName: s.boundDeviceName,
+          boundAt: s.boundAt,
+          boundExpiresAt: s.boundExpiresAt,
+          lastActiveAt: s.sessions[0]?.lastActiveAt || null,
+        },
       })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/students/:userId/reset-device', async (req, res, next) => {
+  try {
+    const userId = String(req.params.userId);
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, email: true } });
+    if (!user) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+
+    await prisma.$transaction([
+      prisma.userSession.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      }),
+      prisma.user.update({
+        where: { id: userId },
+        data: {
+          boundDeviceKeyHash: null,
+          boundDevicePublicKey: null,
+          boundPlatform: null,
+          boundDeviceName: null,
+          boundAt: null,
+          boundExpiresAt: null,
+          sessionVersion: { increment: 1 },
+        },
+      }),
+    ]);
+
+    invalidateSessionCacheByUserId(userId);
+    revokeAllBsaTicketsForUser(userId);
+
+    return res.json({
+      message: `Device lock cleared and all active sessions revoked for ${user.email}.`,
     });
   } catch (err) {
     next(err);
@@ -665,6 +721,68 @@ router.post('/exams/:examId/questions', async (req, res, next) => {
     });
 
     return res.status(201).json({ question });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ------------------------------------------------------------
+// 7. Mobile APK Force Update & Release Manager
+// ------------------------------------------------------------
+router.get('/app-release', async (_req, res, next) => {
+  try {
+    const release = await getAndroidReleaseConfig();
+    return res.json({ release });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/app-release', async (req, res, next) => {
+  try {
+    const data = z
+      .object({
+        latestVersionCode: z.number().int().min(1),
+        latestVersionName: z.string().min(1).max(32),
+        minSupportedVersionCode: z.number().int().min(1),
+        forceUpdate: z.boolean().default(true),
+        releaseNotes: z.string().min(1).max(2000),
+        websiteDownloadUrl: z.string().url(),
+        apkDownloadUrl: z.string().min(1).max(1000),
+        apkSha256: z.string().max(128).nullable().optional(),
+        fileSizeMb: z.number().positive().nullable().optional(),
+      })
+      .parse(req.body);
+
+    const release = await prisma.appRelease.upsert({
+      where: { platform: 'ANDROID' },
+      update: {
+        latestVersionCode: data.latestVersionCode,
+        latestVersionName: data.latestVersionName.trim(),
+        minSupportedVersionCode: data.minSupportedVersionCode,
+        forceUpdate: data.forceUpdate,
+        releaseNotes: data.releaseNotes.trim(),
+        websiteDownloadUrl: data.websiteDownloadUrl.trim(),
+        apkDownloadUrl: data.apkDownloadUrl.trim(),
+        apkSha256: data.apkSha256?.trim() || null,
+        fileSizeMb: data.fileSizeMb ?? null,
+      },
+      create: {
+        platform: 'ANDROID',
+        latestVersionCode: data.latestVersionCode,
+        latestVersionName: data.latestVersionName.trim(),
+        minSupportedVersionCode: data.minSupportedVersionCode,
+        forceUpdate: data.forceUpdate,
+        releaseNotes: data.releaseNotes.trim(),
+        websiteDownloadUrl: data.websiteDownloadUrl.trim(),
+        apkDownloadUrl: data.apkDownloadUrl.trim(),
+        apkSha256: data.apkSha256?.trim() || null,
+        fileSizeMb: data.fileSizeMb ?? null,
+      },
+    });
+
+    invalidateAppReleaseCache();
+    return res.json({ release, message: 'Android APK release updated and broadcast to all devices.' });
   } catch (err) {
     next(err);
   }

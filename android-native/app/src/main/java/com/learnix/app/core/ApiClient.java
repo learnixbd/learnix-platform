@@ -1,0 +1,424 @@
+package com.learnix.app.core;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+
+import androidx.annotation.NonNull;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.learnix.app.BuildConfig;
+import com.learnix.app.LearnixNativeCore;
+import com.learnix.app.data.Models;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import okhttp3.Cookie;
+import okhttp3.CookieJar;
+import okhttp3.HttpUrl;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+
+/**
+ * Production API client for Learnix Native Android.
+ * - Reads obfuscated API base URL from liblearnix_core.so
+ * - Persists HttpOnly session cookies (__lx_at, __lx_rt, __lx_bsa)
+ * - Signs every request with ECDSA P-256 DPoP headers + native liblearnix_core.so HMAC proof
+ * - Intercepts HTTP 426 APP_UPDATE_REQUIRED to trigger unclosable ForceUpdateManager dialog
+ */
+public final class ApiClient {
+    public static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
+    private static final String PREFS_NAME = "learnix_native_session_v2";
+    private static final String KEY_COOKIES = "cookies_json";
+    private static final String KEY_USER_JSON = "user_json";
+    private static final String KEY_ACCESS_TOKEN = "access_token";
+
+    private static final Gson GSON = new Gson();
+    private static final ExecutorService IO_EXECUTOR = Executors.newFixedThreadPool(4);
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+
+    private static Context appContext;
+    private static SharedPreferences prefs;
+    private static OkHttpClient client;
+    private static PersistentCookieJar cookieJar;
+    private static String apiBaseUrl;
+
+    private ApiClient() {}
+
+    public static synchronized void init(Context context) {
+        if (client != null) return;
+        appContext = context.getApplicationContext();
+        prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        apiBaseUrl = LearnixNativeCore.getApiBaseUrl();
+        if (apiBaseUrl == null || apiBaseUrl.isEmpty()) {
+            apiBaseUrl = "https://learnix-platform.onrender.com/api";
+        }
+        if (apiBaseUrl.endsWith("/")) {
+            apiBaseUrl = apiBaseUrl.substring(0, apiBaseUrl.length() - 1);
+        }
+
+        cookieJar = new PersistentCookieJar(prefs);
+        String userAgent = "LearnixAndroid/" + BuildConfig.VERSION_NAME
+                + " (Linux; Android " + Build.VERSION.RELEASE + "; " + Build.MODEL + ")";
+
+        client = new OkHttpClient.Builder()
+                .cookieJar(cookieJar)
+                .connectTimeout(25, TimeUnit.SECONDS)
+                .readTimeout(40, TimeUnit.SECONDS)
+                .writeTimeout(40, TimeUnit.SECONDS)
+                .addInterceptor(chain -> {
+                    Request original = chain.request();
+                    Request.Builder builder = original.newBuilder()
+                            .header("User-Agent", userAgent)
+                            .header("X-Learnix-Client", "android-native")
+                            .header("X-Learnix-App-Version", String.valueOf(BuildConfig.VERSION_CODE));
+
+                    String token = getAccessToken();
+                    if (token != null && !token.isEmpty() && original.header("Authorization") == null) {
+                        builder.header("Authorization", "Bearer " + token);
+                    }
+
+                    // Attach DPoP & native proof headers for API calls
+                    String path = original.url().encodedPath();
+                    String ts = String.valueOf(System.currentTimeMillis());
+                    String nonce = DeviceCrypto.randomNonceHex(16);
+                    try {
+                        String dpop = DeviceCrypto.signDpopProof(original.method(), path, ts, nonce);
+                        builder.header("X-Learnix-Ts", ts);
+                        builder.header("X-Learnix-Nonce", nonce);
+                        builder.header("X-Learnix-DPoP", dpop);
+                        String nativeSig = LearnixNativeCore.computeRequestProof(
+                                original.method() + ":" + path + ":" + ts + ":" + BuildConfig.VERSION_CODE
+                        );
+                        if (nativeSig != null && !nativeSig.isEmpty()) {
+                            builder.header("X-Learnix-Native-Sig", nativeSig);
+                        }
+                    } catch (Exception ignored) {
+                    }
+
+                    Response response = chain.proceed(builder.build());
+
+                    // Detect server-enforced mandatory APK update (HTTP 426)
+                    if (response.code() == 426) {
+                        try {
+                            String bodyStr = response.peekBody(8192).string();
+                            JsonObject obj = JsonParser.parseString(bodyStr).getAsJsonObject();
+                            if (obj.has("release")) {
+                                Models.AppReleaseInfo rel = GSON.fromJson(obj.get("release"), Models.AppReleaseInfo.class);
+                                ForceUpdateManager.showUnclosableDialogOnCurrentActivity(rel);
+                            } else {
+                                ForceUpdateManager.showUnclosableDialogOnCurrentActivity(null);
+                            }
+                        } catch (Exception ignored) {
+                            ForceUpdateManager.showUnclosableDialogOnCurrentActivity(null);
+                        }
+                    }
+                    return response;
+                })
+                .build();
+    }
+
+    public static OkHttpClient getOkHttpClient() {
+        return client;
+    }
+
+    public static String getApiBaseUrl() {
+        return apiBaseUrl;
+    }
+
+    public static String getOriginUrl() {
+        if (apiBaseUrl.endsWith("/api")) {
+            return apiBaseUrl.substring(0, apiBaseUrl.length() - 4);
+        }
+        return apiBaseUrl;
+    }
+
+    public static String resolveUrl(String pathOrUrl) {
+        if (pathOrUrl == null) return "";
+        if (pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://")) return pathOrUrl;
+        if (pathOrUrl.startsWith("/api/")) return getOriginUrl() + pathOrUrl;
+        if (pathOrUrl.startsWith("/")) return getOriginUrl() + pathOrUrl;
+        return apiBaseUrl + "/" + pathOrUrl;
+    }
+
+    public static Gson gson() {
+        return GSON;
+    }
+
+    public static void saveSession(Models.User user, String accessToken) {
+        SharedPreferences.Editor ed = prefs.edit();
+        if (user != null) {
+            ed.putString(KEY_USER_JSON, GSON.toJson(user));
+        }
+        if (accessToken != null && !accessToken.isEmpty()) {
+            ed.putString(KEY_ACCESS_TOKEN, accessToken);
+        }
+        ed.apply();
+    }
+
+    public static Models.User getCachedUser() {
+        String raw = prefs.getString(KEY_USER_JSON, null);
+        if (raw == null || raw.isEmpty()) return null;
+        try {
+            return GSON.fromJson(raw, Models.User.class);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public static String getAccessToken() {
+        return prefs.getString(KEY_ACCESS_TOKEN, null);
+    }
+
+    public static boolean isLoggedIn() {
+        return getCachedUser() != null;
+    }
+
+    public static void clearSession() {
+        prefs.edit()
+                .remove(KEY_USER_JSON)
+                .remove(KEY_ACCESS_TOKEN)
+                .apply();
+        if (cookieJar != null) {
+            cookieJar.clearAll();
+        }
+    }
+
+    public interface Callback<T> {
+        void onSuccess(T data);
+        void onError(String message, int statusCode);
+    }
+
+    public static <T> void get(String endpoint, Class<T> clazz, Callback<T> callback) {
+        IO_EXECUTOR.execute(() -> {
+            try {
+                Request req = new Request.Builder()
+                        .url(apiBaseUrl + endpoint)
+                        .get()
+                        .build();
+                executeJson(req, clazz, callback);
+            } catch (Exception e) {
+                postError(callback, e.getMessage() != null ? e.getMessage() : "Network error", 0);
+            }
+        });
+    }
+
+    public static <T> void post(String endpoint, Object bodyObj, Class<T> clazz, Callback<T> callback) {
+        IO_EXECUTOR.execute(() -> {
+            try {
+                String json = bodyObj == null ? "{}" : GSON.toJson(bodyObj);
+                Request req = new Request.Builder()
+                        .url(apiBaseUrl + endpoint)
+                        .post(RequestBody.create(json, JSON))
+                        .build();
+                executeJson(req, clazz, callback);
+            } catch (Exception e) {
+                postError(callback, e.getMessage() != null ? e.getMessage() : "Network error", 0);
+            }
+        });
+    }
+
+    public static <T> void put(String endpoint, Object bodyObj, Class<T> clazz, Callback<T> callback) {
+        IO_EXECUTOR.execute(() -> {
+            try {
+                String json = bodyObj == null ? "{}" : GSON.toJson(bodyObj);
+                Request req = new Request.Builder()
+                        .url(apiBaseUrl + endpoint)
+                        .put(RequestBody.create(json, JSON))
+                        .build();
+                executeJson(req, clazz, callback);
+            } catch (Exception e) {
+                postError(callback, e.getMessage() != null ? e.getMessage() : "Network error", 0);
+            }
+        });
+    }
+
+    public static <T> void delete(String endpoint, Class<T> clazz, Callback<T> callback) {
+        IO_EXECUTOR.execute(() -> {
+            try {
+                Request req = new Request.Builder()
+                        .url(apiBaseUrl + endpoint)
+                        .delete()
+                        .build();
+                executeJson(req, clazz, callback);
+            } catch (Exception e) {
+                postError(callback, e.getMessage() != null ? e.getMessage() : "Network error", 0);
+            }
+        });
+    }
+
+    public static void runBackground(Runnable runnable) {
+        IO_EXECUTOR.execute(runnable);
+    }
+
+    public static void runMain(Runnable runnable) {
+        MAIN_HANDLER.post(runnable);
+    }
+
+    private static <T> void executeJson(Request req, Class<T> clazz, Callback<T> callback) throws IOException {
+        try (Response resp = client.newCall(req).execute()) {
+            String bodyStr = resp.body() != null ? resp.body().string() : "";
+            if (!resp.isSuccessful()) {
+                String msg = "Request failed (" + resp.code() + ")";
+                try {
+                    JsonObject errObj = JsonParser.parseString(bodyStr).getAsJsonObject();
+                    if (errObj.has("error") && !errObj.get("error").isJsonNull()) {
+                        msg = errObj.get("error").getAsString();
+                    }
+                } catch (Exception ignored) {
+                }
+                postError(callback, msg, resp.code());
+                return;
+            }
+            if (clazz == Void.class) {
+                MAIN_HANDLER.post(() -> callback.onSuccess(null));
+                return;
+            }
+            T parsed = GSON.fromJson(bodyStr, clazz);
+            MAIN_HANDLER.post(() -> callback.onSuccess(parsed));
+        }
+    }
+
+    private static <T> void postError(Callback<T> callback, String message, int code) {
+        MAIN_HANDLER.post(() -> callback.onError(message, code));
+    }
+
+    /**
+     * Builds a dedicated OkHttpClient for BSA video streaming (Media3 ExoPlayer) that shares
+     * the session CookieJar and attaches ephemeral HMAC-SHA256 BSA proof headers on every manifest/chunk.
+     */
+    public static OkHttpClient createBsaStreamClient(String proofSeed) {
+        return client.newBuilder()
+                .addInterceptor(chain -> {
+                    Request orig = chain.request();
+                    String path = orig.url().encodedPath();
+                    String ts = String.valueOf(System.currentTimeMillis());
+                    String nonce = DeviceCrypto.randomNonceHex(12);
+                    Request.Builder b = orig.newBuilder();
+                    try {
+                        String proof = DeviceCrypto.signBsaProof(proofSeed, orig.method(), path, ts, nonce);
+                        b.header("X-Learnix-Ts", ts);
+                        b.header("X-Learnix-Nonce", nonce);
+                        b.header("X-Learnix-Proof", proof);
+                    } catch (Exception ignored) {
+                    }
+                    return chain.proceed(b.build());
+                })
+                .build();
+    }
+
+    /**
+     * Simple persistent CookieJar storing cookies per host in SharedPreferences.
+     */
+    private static final class PersistentCookieJar implements CookieJar {
+        private final SharedPreferences prefs;
+        private final Map<String, Map<String, Cookie>> store = new HashMap<>();
+
+        PersistentCookieJar(SharedPreferences prefs) {
+            this.prefs = prefs;
+            load();
+        }
+
+        @Override
+        public synchronized void saveFromResponse(@NonNull HttpUrl url, @NonNull List<Cookie> cookies) {
+            String host = url.host();
+            Map<String, Cookie> hostMap = store.computeIfAbsent(host, k -> new HashMap<>());
+            long now = System.currentTimeMillis();
+            for (Cookie c : cookies) {
+                if (c.expiresAt() < now) {
+                    hostMap.remove(c.name());
+                } else {
+                    hostMap.put(c.name(), c);
+                }
+            }
+            persist();
+        }
+
+        @NonNull
+        @Override
+        public synchronized List<Cookie> loadForRequest(@NonNull HttpUrl url) {
+            Map<String, Cookie> hostMap = store.get(url.host());
+            if (hostMap == null || hostMap.isEmpty()) return Collections.emptyList();
+            long now = System.currentTimeMillis();
+            List<Cookie> valid = new ArrayList<>();
+            List<String> expired = new ArrayList<>();
+            for (Map.Entry<String, Cookie> e : hostMap.entrySet()) {
+                if (e.getValue().expiresAt() < now) {
+                    expired.add(e.getKey());
+                } else if (e.getValue().matches(url)) {
+                    valid.add(e.getValue());
+                }
+            }
+            for (String k : expired) hostMap.remove(k);
+            return valid;
+        }
+
+        synchronized void clearAll() {
+            store.clear();
+            prefs.edit().remove(KEY_COOKIES).apply();
+        }
+
+        private void persist() {
+            JsonObject root = new JsonObject();
+            for (Map.Entry<String, Map<String, Cookie>> e : store.entrySet()) {
+                JsonObject h = new JsonObject();
+                for (Map.Entry<String, Cookie> ce : e.getValue().entrySet()) {
+                    Cookie c = ce.getValue();
+                    JsonObject co = new JsonObject();
+                    co.addProperty("name", c.name());
+                    co.addProperty("value", c.value());
+                    co.addProperty("domain", c.domain());
+                    co.addProperty("path", c.path());
+                    co.addProperty("expiresAt", c.expiresAt());
+                    co.addProperty("secure", c.secure());
+                    co.addProperty("httpOnly", c.httpOnly());
+                    h.add(ce.getKey(), co);
+                }
+                root.add(e.getKey(), h);
+            }
+            prefs.edit().putString(KEY_COOKIES, root.toString()).apply();
+        }
+
+        private void load() {
+            String raw = prefs.getString(KEY_COOKIES, null);
+            if (raw == null || raw.isEmpty()) return;
+            try {
+                JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
+                for (Map.Entry<String, JsonElement> e : root.entrySet()) {
+                    Map<String, Cookie> map = new HashMap<>();
+                    JsonObject h = e.getValue().getAsJsonObject();
+                    for (Map.Entry<String, JsonElement> ce : h.entrySet()) {
+                        JsonObject co = ce.getValue().getAsJsonObject();
+                        Cookie.Builder cb = new Cookie.Builder()
+                                .name(co.get("name").getAsString())
+                                .value(co.get("value").getAsString())
+                                .domain(co.get("domain").getAsString())
+                                .path(co.get("path").getAsString())
+                                .expiresAt(co.get("expiresAt").getAsLong());
+                        if (co.get("secure").getAsBoolean()) cb.secure();
+                        if (co.get("httpOnly").getAsBoolean()) cb.httpOnly();
+                        map.put(ce.getKey(), cb.build());
+                    }
+                    store.put(e.getKey(), map);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+    }
+}

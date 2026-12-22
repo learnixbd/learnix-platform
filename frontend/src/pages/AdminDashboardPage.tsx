@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Eye,
   EyeOff,
+  Smartphone,
 } from 'lucide-react';
 import { apiFetch, formatPrice, resolveApiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -87,13 +88,21 @@ interface AdminStudent {
   role: string;
   enrollments: Array<{ id: string; course: { title: string } }>;
   examCount: number;
+  deviceLock?: {
+    locked: boolean;
+    platform: 'WEB' | 'APK' | null;
+    deviceName: string | null;
+    boundAt: string | null;
+    boundExpiresAt: string | null;
+    lastActiveAt: string | null;
+  };
 }
 
 export const AdminDashboardPage: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
 
-  const [tab, setTab] = useState<'analytics' | 'courses' | 'r2-upload' | 'coupons' | 'exams' | 'students'>('analytics');
+  const [tab, setTab] = useState<'analytics' | 'courses' | 'r2-upload' | 'coupons' | 'exams' | 'students' | 'app-updates'>('analytics');
   const [analytics, setAnalytics] = useState<AdminAnalytics | null>(null);
   const [courses, setCourses] = useState<AdminCourse[]>([]);
   const [categories, setCategories] = useState<Array<{ id: string; name: string }>>([]);
@@ -141,20 +150,60 @@ export const AdminDashboardPage: React.FC = () => {
     negativeMarking: 0.25,
   });
 
+  // Android APK Release & Force-Update State
+  const [appRelease, setAppRelease] = useState({
+    latestVersionCode: 1,
+    latestVersionName: '1.0.0',
+    minSupportedVersionCode: 1,
+    forceUpdate: true,
+    releaseNotes: '',
+    websiteDownloadUrl: 'https://learnix-platform.onrender.com/download-app',
+    apkDownloadUrl: '',
+    apkSha256: '',
+    fileSizeMb: '',
+  });
+  const [savingRelease, setSavingRelease] = useState(false);
+
   const loadAdminData = async () => {
     try {
-      const [an, co, cat, cp, st] = await Promise.all([
+      const [an, co, cat, cp, st, rel] = await Promise.all([
         apiFetch<AdminAnalytics>('/admin/analytics'),
         apiFetch<{ courses: AdminCourse[] }>('/admin/courses'),
         apiFetch<{ categories: Array<{ id: string; name: string }> }>('/admin/categories'),
         apiFetch<{ coupons: AdminCoupon[] }>('/admin/coupons'),
         apiFetch<{ students: AdminStudent[] }>('/admin/students'),
+        apiFetch<{
+          release: {
+            latestVersionCode: number;
+            latestVersionName: string;
+            minSupportedVersionCode: number;
+            forceUpdate: boolean;
+            releaseNotes: string;
+            websiteDownloadUrl: string;
+            apkDownloadUrl: string;
+            apkSha256: string | null;
+            fileSizeMb: number | null;
+          };
+        }>('/admin/app-release').catch(() => null),
       ]);
       setAnalytics(an);
       setCourses(co.courses);
       setCategories(cat.categories);
       setCoupons(cp.coupons);
       setStudents(st.students);
+      if (rel?.release) {
+        setAppRelease({
+          latestVersionCode: rel.release.latestVersionCode,
+          latestVersionName: rel.release.latestVersionName,
+          minSupportedVersionCode: rel.release.minSupportedVersionCode,
+          forceUpdate: rel.release.forceUpdate,
+          releaseNotes: rel.release.releaseNotes || '',
+          websiteDownloadUrl: rel.release.websiteDownloadUrl || '',
+          apkDownloadUrl: rel.release.apkDownloadUrl || '',
+          apkSha256: rel.release.apkSha256 || '',
+          fileSizeMb: rel.release.fileSizeMb != null ? String(rel.release.fileSizeMb) : '',
+        });
+      }
       if (cat.categories[0] && !newCourse.categoryId) {
         setNewCourse((prev) => ({ ...prev, categoryId: cat.categories[0].id }));
       }
@@ -220,6 +269,34 @@ export const AdminDashboardPage: React.FC = () => {
       body: JSON.stringify({ isDemo: !current }),
     });
     await loadAdminData();
+  };
+
+  const handleSaveAppRelease = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingRelease(true);
+    setFeedback('');
+    try {
+      await apiFetch('/admin/app-release', {
+        method: 'PUT',
+        body: JSON.stringify({
+          latestVersionCode: Number(appRelease.latestVersionCode),
+          latestVersionName: appRelease.latestVersionName.trim(),
+          minSupportedVersionCode: Number(appRelease.minSupportedVersionCode),
+          forceUpdate: appRelease.forceUpdate,
+          releaseNotes: appRelease.releaseNotes.trim(),
+          websiteDownloadUrl: appRelease.websiteDownloadUrl.trim(),
+          apkDownloadUrl: appRelease.apkDownloadUrl.trim(),
+          apkSha256: appRelease.apkSha256.trim() || null,
+          fileSizeMb: appRelease.fileSizeMb ? Number(appRelease.fileSizeMb) : null,
+        }),
+      });
+      setFeedback('APK release config saved. Older Android apps will immediately show the unclosable update popup.');
+      await loadAdminData();
+    } catch (err: any) {
+      setFeedback(err?.message || 'Failed to update APK release settings.');
+    } finally {
+      setSavingRelease(false);
+    }
   };
 
   const handleR2Upload = async () => {
@@ -350,6 +427,18 @@ export const AdminDashboardPage: React.FC = () => {
     await loadAdminData();
   };
 
+  const handleResetDeviceLock = async (student: AdminStudent) => {
+    try {
+      const res = await apiFetch<{ message: string }>(`/admin/students/${student.id}/reset-device`, {
+        method: 'POST',
+      });
+      setFeedback(res.message);
+      await loadAdminData();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to reset device lock');
+    }
+  };
+
   if (!analytics) {
     return (
       <div className="mx-auto max-w-7xl px-4 py-10 space-y-6">
@@ -382,6 +471,7 @@ export const AdminDashboardPage: React.FC = () => {
             { id: 'coupons', label: 'Coupons' },
             { id: 'exams', label: 'Exams' },
             { id: 'students', label: 'Students' },
+            { id: 'app-updates', label: 'APK Updates' },
           ].map((t) => (
             <button
               key={t.id}
@@ -823,8 +913,10 @@ export const AdminDashboardPage: React.FC = () => {
                 <th className="py-3 pr-4">Name</th>
                 <th className="py-3 pr-4">Email</th>
                 <th className="py-3 pr-4">Role</th>
+                <th className="py-3 pr-4">Device Lock (1 ID = 1 Device)</th>
                 <th className="py-3 pr-4">Enrollments</th>
-                <th className="py-3">Exams Taken</th>
+                <th className="py-3 pr-4">Exams</th>
+                <th className="py-3">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/5">
@@ -837,13 +929,178 @@ export const AdminDashboardPage: React.FC = () => {
                       {s.role}
                     </span>
                   </td>
+                  <td className="py-3.5 pr-4">
+                    {s.deviceLock?.locked ? (
+                      <div className="space-y-0.5">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">
+                          {s.deviceLock.platform === 'APK' ? 'APK Locked' : 'Web Locked'}
+                        </span>
+                        {s.deviceLock.boundExpiresAt && (
+                          <div className="text-[11px] text-slate-400">
+                            Exp: {new Date(s.deviceLock.boundExpiresAt).toLocaleDateString()}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="rounded-full bg-slate-700/50 px-2.5 py-0.5 text-xs text-slate-400">
+                        Unlocked
+                      </span>
+                    )}
+                  </td>
                   <td className="py-3.5 pr-4 text-slate-300">{s.enrollments.length}</td>
-                  <td className="py-3.5 text-slate-300">{s.examCount}</td>
+                  <td className="py-3.5 pr-4 text-slate-300">{s.examCount}</td>
+                  <td className="py-3.5">
+                    {s.deviceLock?.locked && (
+                      <button
+                        onClick={() => handleResetDeviceLock(s)}
+                        className="rounded-xl bg-rose-500/20 border border-rose-500/30 px-3 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/30 transition"
+                      >
+                        Reset Device
+                      </button>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+      )}
+
+      {/* TAB: Android APK Force Updates */}
+      {tab === 'app-updates' && (
+        <form onSubmit={handleSaveAppRelease} className="glass-card rounded-3xl p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-xl font-bold text-white flex items-center gap-2">
+                <Smartphone className="h-5 w-5 text-violet-400" /> Android APK Release &amp; Mandatory Force-Update
+              </h2>
+              <p className="text-xs text-slate-400 mt-1">
+                When Latest Version Code or Min Supported Version Code exceeds an installed APK&apos;s versionCode, the app displays an unclosable native update dialog and redirects to your website download page. The backend also rejects outdated APKs with HTTP 426.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5">Latest Version Code (int)</label>
+              <input
+                type="number"
+                min={1}
+                required
+                value={appRelease.latestVersionCode}
+                onChange={(e) => setAppRelease((p) => ({ ...p, latestVersionCode: Number(e.target.value) }))}
+                className="w-full rounded-xl border border-indigo-500/20 bg-[#0b1026] px-3.5 py-2.5 text-sm text-white focus:border-violet-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5">Latest Version Name</label>
+              <input
+                type="text"
+                required
+                placeholder="1.0.1"
+                value={appRelease.latestVersionName}
+                onChange={(e) => setAppRelease((p) => ({ ...p, latestVersionName: e.target.value }))}
+                className="w-full rounded-xl border border-indigo-500/20 bg-[#0b1026] px-3.5 py-2.5 text-sm text-white focus:border-violet-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5">Min Supported Version Code</label>
+              <input
+                type="number"
+                min={1}
+                required
+                value={appRelease.minSupportedVersionCode}
+                onChange={(e) => setAppRelease((p) => ({ ...p, minSupportedVersionCode: Number(e.target.value) }))}
+                className="w-full rounded-xl border border-indigo-500/20 bg-[#0b1026] px-3.5 py-2.5 text-sm text-white focus:border-violet-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                Website Update Page URL (opened by Update Now button)
+              </label>
+              <input
+                type="url"
+                required
+                placeholder="https://learnix-platform.onrender.com/download-app"
+                value={appRelease.websiteDownloadUrl}
+                onChange={(e) => setAppRelease((p) => ({ ...p, websiteDownloadUrl: e.target.value }))}
+                className="w-full rounded-xl border border-indigo-500/20 bg-[#0b1026] px-3.5 py-2.5 text-sm text-white focus:border-violet-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                Direct Signed APK Download URL (used on /download-app)
+              </label>
+              <input
+                type="text"
+                required
+                placeholder="https://.../Learnix-v1.0.1.apk"
+                value={appRelease.apkDownloadUrl}
+                onChange={(e) => setAppRelease((p) => ({ ...p, apkDownloadUrl: e.target.value }))}
+                className="w-full rounded-xl border border-indigo-500/20 bg-[#0b1026] px-3.5 py-2.5 text-sm text-white focus:border-violet-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="md:col-span-2">
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5">APK SHA-256 Checksum (optional)</label>
+              <input
+                type="text"
+                placeholder="64-character hex SHA-256"
+                value={appRelease.apkSha256}
+                onChange={(e) => setAppRelease((p) => ({ ...p, apkSha256: e.target.value }))}
+                className="w-full rounded-xl border border-indigo-500/20 bg-[#0b1026] px-3.5 py-2.5 font-mono text-xs text-white focus:border-violet-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5">File Size (MB)</label>
+              <input
+                type="number"
+                step="0.1"
+                min={0}
+                placeholder="12.5"
+                value={appRelease.fileSizeMb}
+                onChange={(e) => setAppRelease((p) => ({ ...p, fileSizeMb: e.target.value }))}
+                className="w-full rounded-xl border border-indigo-500/20 bg-[#0b1026] px-3.5 py-2.5 text-sm text-white focus:border-violet-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-300 mb-1.5">Release Notes</label>
+            <textarea
+              rows={3}
+              required
+              value={appRelease.releaseNotes}
+              onChange={(e) => setAppRelease((p) => ({ ...p, releaseNotes: e.target.value }))}
+              className="w-full rounded-xl border border-indigo-500/20 bg-[#0b1026] px-3.5 py-2.5 text-sm text-white focus:border-violet-500 focus:outline-none"
+            />
+          </div>
+
+          <label className="flex items-center gap-3 rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-xs text-amber-100 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={appRelease.forceUpdate}
+              onChange={(e) => setAppRelease((p) => ({ ...p, forceUpdate: e.target.checked }))}
+              className="h-4 w-4 accent-violet-500"
+            />
+            <span>
+              <strong>Enforce Unclosable Force-Update:</strong> Block older APKs from dismissing the update popup and return HTTP 426 from all API endpoints until updated.
+            </span>
+          </label>
+
+          <button
+            type="submit"
+            disabled={savingRelease}
+            className="learnix-gradient-btn rounded-xl px-6 py-2.5 text-sm font-semibold text-white disabled:opacity-60"
+          >
+            {savingRelease ? 'Saving Release Config...' : 'Publish APK Update Config'}
+          </button>
+        </form>
       )}
     </div>
   );

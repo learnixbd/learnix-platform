@@ -468,7 +468,7 @@ export const HomePage: React.FC = () => {
 
           <CourseRow
             title="Premium Mastery Catalog"
-            subtitle="Full certification curriculum with encrypted offline downloads"
+            subtitle="Full certification curriculum with adaptive HD streaming and verified exams"
             courses={home.premium}
           />
 

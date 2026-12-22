@@ -86,7 +86,7 @@ export const AuthPage: React.FC = () => {
             {mode === 'login'
               ? 'Sign in with your Google account or verified credentials.'
               : mode === 'register'
-              ? 'Stream HD courses, encrypted offline lessons, and timed exams.'
+              ? 'Stream HD courses, interactive curricula, and timed certification exams.'
               : 'Enter your registered email to receive a password reset token.'}
           </p>
         </div>

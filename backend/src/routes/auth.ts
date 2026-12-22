@@ -1,28 +1,72 @@
-import { Router } from 'express';
+import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { OAuth2Client } from 'google-auth-library';
 import { prisma } from '../lib/prisma';
 import { generateOpaqueToken, sha256, signAccessToken } from '../lib/crypto';
+import {
+  ACCESS_COOKIE_NAME,
+  BSA_COOKIE_NAME,
+  REFRESH_COOKIE_NAME,
+  getCookieOptions,
+  isNativeAndroidClient,
+  revokeAllBsaTicketsForUser,
+} from '../lib/bsaSecurity';
+import {
+  invalidateSessionCacheBySessionId,
+  invalidateSessionCacheByUserId,
+  issueDeviceBindingChallenge,
+  parseEcP256PublicKey,
+  verifyDeviceBindingProof,
+  verifyRequestDpopProof,
+  VerifiedDeviceIdentity,
+} from '../lib/deviceGuard';
 import { env } from '../config/env';
 import { requireAuth, AuthRequest } from '../middleware/auth';
 
 const router = Router();
 const googleClient = new OAuth2Client();
 
+function attachHiddenAuthCookies(
+  req: Request,
+  res: Response,
+  accessToken: string,
+  refreshToken: string
+) {
+  res.cookie(ACCESS_COOKIE_NAME, accessToken, getCookieOptions(req, 15 * 60 * 1000));
+  res.cookie(
+    REFRESH_COOKIE_NAME,
+    refreshToken,
+    getCookieOptions(req, env.jwtRefreshExpiresDays * 24 * 60 * 60 * 1000)
+  );
+}
+
+function clearHiddenAuthCookies(req: Request, res: Response) {
+  const opts = getCookieOptions(req, 0);
+  res.clearCookie(ACCESS_COOKIE_NAME, opts);
+  res.clearCookie(REFRESH_COOKIE_NAME, opts);
+  res.clearCookie(BSA_COOKIE_NAME, opts);
+}
+
+const deviceProofSchema = z.object({
+  challengeId: z.string().min(10).max(120),
+  publicKeySpkiB64: z.string().min(48).max(512),
+  signatureB64: z.string().min(48).max(512),
+});
+
 const registerSchema = z.object({
   email: z.string().email().max(160),
   password: z.string().min(8).max(128),
   fullName: z.string().min(2).max(120),
-  deviceId: z.string().min(4).max(120).optional(),
   deviceName: z.string().max(120).optional(),
+  deviceProof: deviceProofSchema,
 });
 
 const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(1),
-  deviceId: z.string().min(4).max(120).optional(),
   deviceName: z.string().max(120).optional(),
+  deviceProof: deviceProofSchema,
 });
 
 function serializeUser(user: {
@@ -33,6 +77,8 @@ function serializeUser(user: {
   bio: string | null;
   emailVerified: boolean;
   role: { name: string };
+  boundPlatform?: string | null;
+  boundExpiresAt?: Date | null;
   createdAt: Date;
 }) {
   return {
@@ -43,48 +89,170 @@ function serializeUser(user: {
     bio: user.bio,
     emailVerified: user.emailVerified,
     role: user.role.name,
+    boundPlatform: user.boundPlatform ?? null,
+    boundExpiresAt: user.boundExpiresAt ?? null,
     createdAt: user.createdAt,
   };
 }
 
-async function createSessionTokens(
-  user: { id: string; email: string; role: { name: string } },
-  deviceId: string,
+/**
+ * Enforces strict 1-ID = 1-Device (APK OR Web, NEVER both) cryptographic binding.
+ * - If another device currently holds an active, non-expired cryptographic lock on this account,
+ *   login is REJECTED (403 DEVICE_LOCKED). Changing browser/deviceId or spoofing headers cannot bypass this.
+ * - When binding succeeds, ALL previous sessions and BSA stream tickets are atomically revoked
+ *   and sessionVersion is incremented so no prior token can ever be reused.
+ */
+async function bindSingleDeviceSession(
+  user: {
+    id: string;
+    email: string;
+    role: { name: string };
+    boundDeviceKeyHash: string | null;
+    boundPlatform: string | null;
+    boundDeviceName: string | null;
+    boundExpiresAt: Date | null;
+    sessionVersion: number;
+  },
+  identity: VerifiedDeviceIdentity,
   deviceName: string,
   userAgent?: string,
   ipAddress?: string
-) {
+): Promise<
+  | {
+      ok: true;
+      accessToken: string;
+      refreshToken: string;
+      sessionId: string;
+      expiresAt: Date;
+      boundExpiresAt: Date;
+    }
+  | {
+      ok: false;
+      status: number;
+      code: string;
+      error: string;
+      boundPlatform: string | null;
+      boundDeviceName: string | null;
+      boundExpiresAt: Date | null;
+    }
+> {
+  const now = new Date();
+
+  // Check if user currently has an active bound device lock on a DIFFERENT cryptographic key
+  if (
+    user.boundDeviceKeyHash &&
+    user.boundDeviceKeyHash !== identity.deviceKeyHash &&
+    (!user.boundExpiresAt || user.boundExpiresAt > now)
+  ) {
+    const activeOtherSession = await prisma.userSession.findFirst({
+      where: {
+        userId: user.id,
+        revokedAt: null,
+        expiresAt: { gt: now },
+      },
+      select: { id: true, platform: true, deviceName: true },
+    });
+
+    // Strict single-device lock for all non-admin accounts (APK or Web, only 1 device allowed)
+    if (activeOtherSession && user.role.name !== 'ADMIN') {
+      const lockedOn = user.boundPlatform === 'APK' ? 'Android APK' : 'Web Browser';
+      return {
+        ok: false,
+        status: 403,
+        code: 'DEVICE_LOCKED',
+        error: `This account is already locked to another device (${lockedOn}). Sign out from that device first or ask an administrator to reset your device lock.`,
+        boundPlatform: user.boundPlatform,
+        boundDeviceName: user.boundDeviceName,
+        boundExpiresAt: user.boundExpiresAt,
+      };
+    }
+  }
+
   const rawRefresh = generateOpaqueToken(48);
   const refreshHash = sha256(rawRefresh);
   const expiresAt = new Date(Date.now() + env.jwtRefreshExpiresDays * 24 * 60 * 60 * 1000);
+  const boundExpiresAt = new Date(Date.now() + env.deviceBindingTtlDays * 24 * 60 * 60 * 1000);
+  const nextSessionVersion = (user.sessionVersion || 1) + 1;
 
-  const session = await prisma.userSession.create({
-    data: {
-      userId: user.id,
-      refreshTokenHash: refreshHash,
-      deviceId,
-      deviceName,
-      userAgent: userAgent?.slice(0, 255),
-      ipAddress: ipAddress?.slice(0, 64),
-      expiresAt,
-    },
-  });
+  // Derived purely server-side from verified ECDSA public key — client cannot spoof deviceId
+  const derivedDeviceId = `${identity.platform.toLowerCase()}-${identity.deviceKeyHash.slice(0, 24)}`;
+
+  const [, , session] = await prisma.$transaction([
+    prisma.userSession.updateMany({
+      where: { userId: user.id, revokedAt: null },
+      data: { revokedAt: now },
+    }),
+    prisma.user.update({
+      where: { id: user.id },
+      data: {
+        boundDeviceKeyHash: identity.deviceKeyHash,
+        boundDevicePublicKey: identity.publicKeySpkiB64,
+        boundPlatform: identity.platform,
+        boundDeviceName: deviceName.slice(0, 120),
+        boundAt: now,
+        boundExpiresAt,
+        sessionVersion: nextSessionVersion,
+      },
+    }),
+    prisma.userSession.create({
+      data: {
+        userId: user.id,
+        refreshTokenHash: refreshHash,
+        deviceId: derivedDeviceId,
+        deviceName: deviceName.slice(0, 120),
+        devicePublicKeyHash: identity.deviceKeyHash,
+        devicePublicKeySpki: identity.publicKeySpkiB64,
+        platform: identity.platform,
+        sessionVersion: nextSessionVersion,
+        userAgent: userAgent?.slice(0, 255),
+        ipAddress: ipAddress?.slice(0, 64),
+        expiresAt,
+      },
+    }),
+  ]);
+
+  // Immediately invalidate any cached old sessions & active video stream tickets for this user
+  invalidateSessionCacheByUserId(user.id);
+  revokeAllBsaTicketsForUser(user.id);
 
   const accessToken = signAccessToken({
     sub: user.id,
     email: user.email,
     role: user.role.name,
     sessionId: session.id,
+    deviceKeyHash: identity.deviceKeyHash,
+    platform: identity.platform,
+    sessionVersion: nextSessionVersion,
   });
 
-  return { accessToken, refreshToken: rawRefresh, sessionId: session.id, expiresAt };
+  return {
+    ok: true,
+    accessToken,
+    refreshToken: rawRefresh,
+    sessionId: session.id,
+    expiresAt,
+    boundExpiresAt,
+  };
 }
+
+/**
+ * Step 1 of cryptographic device binding:
+ * Returns a 60s single-use challenge + server timestamp (for client clock-skew sync).
+ * No secrets are ever sent to or stored in the client.
+ */
+router.post('/device-challenge', (_req, res) => {
+  return res.json(issueDeviceBindingChallenge());
+});
 
 router.post('/register', async (req, res, next) => {
   try {
     const data = registerSchema.parse(req.body);
-    const email = data.email.toLowerCase().trim();
+    const proofCheck = verifyDeviceBindingProof(req, data.deviceProof);
+    if (!proofCheck.ok) {
+      return res.status(403).json({ code: 'DEVICE_PROOF_INVALID', error: proofCheck.reason });
+    }
 
+    const email = data.email.toLowerCase().trim();
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing) {
       return res.status(409).json({ error: 'An account with this email already exists' });
@@ -115,27 +283,35 @@ router.post('/register', async (req, res, next) => {
       data: {
         userId: user.id,
         title: 'Welcome to Learnix',
-        message: 'Verify your email and explore free demo courses or timed certification exams.',
+        message: 'Your account is cryptographically bound to this device. Sign out before switching devices.',
         type: 'SYSTEM',
         linkUrl: '/dashboard',
       },
     });
 
-    const deviceId = data.deviceId || `web-${generateOpaqueToken(8)}`;
-    const deviceName = data.deviceName || 'Web Browser';
-    const tokens = await createSessionTokens(
+    const deviceName = data.deviceName || (proofCheck.identity.platform === 'APK' ? 'Android Device' : 'Web Browser');
+    const bound = await bindSingleDeviceSession(
       user,
-      deviceId,
+      proofCheck.identity,
       deviceName,
       req.headers['user-agent'],
       req.ip
     );
+    if (!bound.ok) {
+      return res.status(bound.status).json(bound);
+    }
+
+    attachHiddenAuthCookies(req, res, bound.accessToken, bound.refreshToken);
+    const native = isNativeAndroidClient(req);
 
     return res.status(201).json({
-      user: serializeUser(user),
-      accessToken: tokens.accessToken,
-      refreshToken: tokens.refreshToken,
-      // Returned in development for local verification without SMTP
+      user: serializeUser({
+        ...user,
+        boundPlatform: proofCheck.identity.platform,
+        boundExpiresAt: bound.boundExpiresAt,
+      }),
+      deviceKeyHash: proofCheck.identity.deviceKeyHash,
+      ...(native ? { accessToken: bound.accessToken, refreshToken: bound.refreshToken } : {}),
       ...(env.nodeEnv !== 'production' ? { devEmailVerifyToken: verifyToken } : {}),
     });
   } catch (err) {
@@ -146,8 +322,12 @@ router.post('/register', async (req, res, next) => {
 router.post('/login', async (req, res, next) => {
   try {
     const data = loginSchema.parse(req.body);
-    const email = data.email.toLowerCase().trim();
+    const proofCheck = verifyDeviceBindingProof(req, data.deviceProof);
+    if (!proofCheck.ok) {
+      return res.status(403).json({ code: 'DEVICE_PROOF_INVALID', error: proofCheck.reason });
+    }
 
+    const email = data.email.toLowerCase().trim();
     const user = await prisma.user.findUnique({
       where: { email },
       include: { role: true },
@@ -166,20 +346,36 @@ router.post('/login', async (req, res, next) => {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
 
-    const deviceId = data.deviceId || `web-${generateOpaqueToken(8)}`;
-    const deviceName = data.deviceName || 'Web Browser';
-    const tokens = await createSessionTokens(
+    const deviceName = data.deviceName || (proofCheck.identity.platform === 'APK' ? 'Android Device' : 'Web Browser');
+    const bound = await bindSingleDeviceSession(
       user,
-      deviceId,
+      proofCheck.identity,
       deviceName,
       req.headers['user-agent'],
       req.ip
     );
 
+    if (!bound.ok) {
+      return res.status(bound.status).json({
+        code: bound.code,
+        error: bound.error,
+        boundPlatform: bound.boundPlatform,
+        boundDeviceName: bound.boundDeviceName,
+        boundExpiresAt: bound.boundExpiresAt,
+      });
+    }
+
+    attachHiddenAuthCookies(req, res, bound.accessToken, bound.refreshToken);
+    const native = isNativeAndroidClient(req);
+
     return res.json({
-      user: serializeUser(user),
-      accessToken: tokens.accessToken,
-      refreshToken: tokens.refreshToken,
+      user: serializeUser({
+        ...user,
+        boundPlatform: proofCheck.identity.platform,
+        boundExpiresAt: bound.boundExpiresAt,
+      }),
+      deviceKeyHash: proofCheck.identity.deviceKeyHash,
+      ...(native ? { accessToken: bound.accessToken, refreshToken: bound.refreshToken } : {}),
     });
   } catch (err) {
     next(err);
@@ -190,6 +386,8 @@ router.get('/config', (_req, res) => {
   res.json({
     googleSignInEnabled: env.googleClientIds.length > 0,
     googleWebClientId: env.googleWebClientId || env.googleClientIds[0] || '',
+    singleDeviceEnforced: true,
+    serverTimeMs: Date.now(),
   });
 });
 
@@ -198,14 +396,19 @@ router.post('/google', async (req, res, next) => {
     const data = z
       .object({
         idToken: z.string().min(20),
-        deviceId: z.string().min(4).max(120).optional(),
         deviceName: z.string().max(120).optional(),
+        deviceProof: deviceProofSchema,
       })
       .parse(req.body);
 
+    const proofCheck = verifyDeviceBindingProof(req, data.deviceProof);
+    if (!proofCheck.ok) {
+      return res.status(403).json({ code: 'DEVICE_PROOF_INVALID', error: proofCheck.reason });
+    }
+
     if (env.googleClientIds.length === 0) {
       return res.status(503).json({
-        error: 'Google Sign-In is not configured on the server yet. Set GOOGLE_WEB_CLIENT_ID in Render environment variables.',
+        error: 'Google Sign-In is not configured on the server yet. Set GOOGLE_WEB_CLIENT_ID in environment variables.',
       });
     }
 
@@ -272,27 +475,43 @@ router.post('/google', async (req, res, next) => {
         data: {
           userId: user.id,
           title: 'Welcome to Learnix',
-          message: 'Your Google account is connected. Browse courses, stream securely, and take timed exams.',
+          message: 'Your Google account is connected and cryptographically bound to this device.',
           type: 'SYSTEM',
           linkUrl: '/dashboard',
         },
       });
     }
 
-    const deviceId = data.deviceId || `android-${generateOpaqueToken(8)}`;
-    const deviceName = data.deviceName || 'Mobile Device';
-    const tokens = await createSessionTokens(
+    const deviceName = data.deviceName || (proofCheck.identity.platform === 'APK' ? 'Android Device' : 'Web Browser');
+    const bound = await bindSingleDeviceSession(
       user,
-      deviceId,
+      proofCheck.identity,
       deviceName,
       req.headers['user-agent'],
       req.ip
     );
 
+    if (!bound.ok) {
+      return res.status(bound.status).json({
+        code: bound.code,
+        error: bound.error,
+        boundPlatform: bound.boundPlatform,
+        boundDeviceName: bound.boundDeviceName,
+        boundExpiresAt: bound.boundExpiresAt,
+      });
+    }
+
+    attachHiddenAuthCookies(req, res, bound.accessToken, bound.refreshToken);
+    const native = isNativeAndroidClient(req);
+
     return res.json({
-      user: serializeUser(user),
-      accessToken: tokens.accessToken,
-      refreshToken: tokens.refreshToken,
+      user: serializeUser({
+        ...user,
+        boundPlatform: proofCheck.identity.platform,
+        boundExpiresAt: bound.boundExpiresAt,
+      }),
+      deviceKeyHash: proofCheck.identity.deviceKeyHash,
+      ...(native ? { accessToken: bound.accessToken, refreshToken: bound.refreshToken } : {}),
     });
   } catch (err) {
     next(err);
@@ -301,7 +520,12 @@ router.post('/google', async (req, res, next) => {
 
 router.post('/refresh', async (req, res, next) => {
   try {
-    const { refreshToken } = z.object({ refreshToken: z.string().min(10) }).parse(req.body);
+    const rawFromCookie = req.cookies?.[REFRESH_COOKIE_NAME];
+    const rawFromBody = typeof req.body?.refreshToken === 'string' ? req.body.refreshToken : '';
+    const refreshToken = rawFromCookie || rawFromBody;
+    if (!refreshToken || refreshToken.length < 10) {
+      return res.status(401).json({ code: 'MISSING_REFRESH', error: 'Missing refresh session' });
+    }
     const tokenHash = sha256(refreshToken);
 
     const session = await prisma.userSession.findUnique({
@@ -310,20 +534,52 @@ router.post('/refresh', async (req, res, next) => {
     });
 
     if (!session) {
-      return res.status(401).json({ error: 'Invalid refresh token' });
+      return res.status(401).json({ code: 'INVALID_REFRESH', error: 'Invalid refresh token' });
     }
 
-    // Reuse detection: if a revoked token is presented again, revoke all user sessions
+    // Reuse detection: if a revoked token is presented again, revoke all user sessions & lock
     if (session.revokedAt) {
       await prisma.userSession.updateMany({
         where: { userId: session.userId, revokedAt: null },
         data: { revokedAt: new Date() },
       });
-      return res.status(401).json({ error: 'Refresh token reuse detected. All sessions revoked.' });
+      invalidateSessionCacheByUserId(session.userId);
+      revokeAllBsaTicketsForUser(session.userId);
+      return res.status(401).json({
+        code: 'REFRESH_REUSE',
+        error: 'Refresh token reuse detected. All sessions revoked.',
+      });
     }
 
-    if (session.expiresAt < new Date() || !session.user.isActive) {
-      return res.status(401).json({ error: 'Refresh token expired' });
+    const now = new Date();
+    const requestPlatform = isNativeAndroidClient(req) ? 'APK' : 'WEB';
+    if (
+      session.expiresAt <= now ||
+      !session.user.isActive ||
+      !session.devicePublicKeyHash ||
+      !session.devicePublicKeySpki ||
+      session.user.boundDeviceKeyHash !== session.devicePublicKeyHash ||
+      session.user.sessionVersion !== session.sessionVersion ||
+      session.platform !== requestPlatform ||
+      (session.user.boundExpiresAt && session.user.boundExpiresAt <= now)
+    ) {
+      return res.status(401).json({
+        code: 'SESSION_INVALIDATED',
+        error: 'Device session expired or invalidated. Please sign in again.',
+      });
+    }
+
+    // Require valid DPoP cryptographic signature from the bound device's private key to refresh
+    let pubKeyObj;
+    try {
+      pubKeyObj = parseEcP256PublicKey(session.devicePublicKeySpki).keyObj;
+    } catch {
+      return res.status(401).json({ code: 'INVALID_DEVICE_KEY', error: 'Corrupted device key' });
+    }
+
+    const dpop = verifyRequestDpopProof(req, session.id, session.devicePublicKeyHash, pubKeyObj);
+    if (!dpop.ok) {
+      return res.status(401).json({ code: 'DPOP_VERIFICATION_FAILED', error: dpop.reason });
     }
 
     // Rotate refresh token atomically
@@ -336,20 +592,28 @@ router.post('/refresh', async (req, res, next) => {
       data: {
         refreshTokenHash: newHash,
         expiresAt: newExpiry,
-        lastActiveAt: new Date(),
+        lastActiveAt: now,
       },
     });
+
+    invalidateSessionCacheBySessionId(session.id);
 
     const accessToken = signAccessToken({
       sub: session.user.id,
       email: session.user.email,
       role: session.user.role.name,
       sessionId: session.id,
+      deviceKeyHash: session.devicePublicKeyHash,
+      platform: requestPlatform,
+      sessionVersion: session.sessionVersion,
     });
 
+    attachHiddenAuthCookies(req, res, accessToken, newRawRefresh);
+    const native = isNativeAndroidClient(req);
+
     return res.json({
-      accessToken,
-      refreshToken: newRawRefresh,
+      ...(native ? { accessToken, refreshToken: newRawRefresh } : {}),
+      deviceKeyHash: session.devicePublicKeyHash,
       user: serializeUser(session.user),
     });
   } catch (err) {
@@ -359,11 +623,31 @@ router.post('/refresh', async (req, res, next) => {
 
 router.post('/logout', requireAuth, async (req: AuthRequest, res, next) => {
   try {
-    await prisma.userSession.update({
-      where: { id: req.user!.sessionId },
-      data: { revokedAt: new Date() },
-    });
-    return res.json({ message: 'Signed out successfully' });
+    const userId = req.user!.sub;
+    const now = new Date();
+    await prisma.$transaction([
+      prisma.userSession.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: now },
+      }),
+      prisma.user.update({
+        where: { id: userId },
+        data: {
+          boundDeviceKeyHash: null,
+          boundDevicePublicKey: null,
+          boundPlatform: null,
+          boundDeviceName: null,
+          boundAt: null,
+          boundExpiresAt: null,
+          sessionVersion: { increment: 1 },
+        },
+      }),
+    ]);
+
+    invalidateSessionCacheByUserId(userId);
+    revokeAllBsaTicketsForUser(userId);
+    clearHiddenAuthCookies(req, res);
+    return res.json({ message: 'Signed out and released device lock successfully' });
   } catch (err) {
     next(err);
   }
@@ -435,7 +719,18 @@ router.post('/reset-password', async (req, res, next) => {
     await prisma.$transaction([
       prisma.user.update({
         where: { id: user.id },
-        data: { passwordHash, passwordResetToken: null, passwordResetExpiry: null },
+        data: {
+          passwordHash,
+          passwordResetToken: null,
+          passwordResetExpiry: null,
+          boundDeviceKeyHash: null,
+          boundDevicePublicKey: null,
+          boundPlatform: null,
+          boundDeviceName: null,
+          boundAt: null,
+          boundExpiresAt: null,
+          sessionVersion: { increment: 1 },
+        },
       }),
       prisma.userSession.updateMany({
         where: { userId: user.id, revokedAt: null },
@@ -443,7 +738,12 @@ router.post('/reset-password', async (req, res, next) => {
       }),
     ]);
 
-    return res.json({ message: 'Password updated. All previous sessions have been revoked.' });
+    invalidateSessionCacheByUserId(user.id);
+    revokeAllBsaTicketsForUser(user.id);
+
+    return res.json({
+      message: 'Password updated. All previous sessions and device locks have been cleared.',
+    });
   } catch (err) {
     next(err);
   }
@@ -456,7 +756,10 @@ router.get('/me', requireAuth, async (req: AuthRequest, res, next) => {
       include: { role: true },
     });
     if (!user) return res.status(404).json({ error: 'User not found' });
-    return res.json({ user: serializeUser(user) });
+    return res.json({
+      user: serializeUser(user),
+      deviceKeyHash: req.user!.deviceKeyHash,
+    });
   } catch (err) {
     next(err);
   }
@@ -497,9 +800,11 @@ router.get('/sessions', requireAuth, async (req: AuthRequest, res, next) => {
         id: true,
         deviceId: true,
         deviceName: true,
+        platform: true,
         userAgent: true,
         ipAddress: true,
         lastActiveAt: true,
+        expiresAt: true,
         createdAt: true,
       },
     });
@@ -513,10 +818,35 @@ router.get('/sessions', requireAuth, async (req: AuthRequest, res, next) => {
 
 router.delete('/sessions/:sessionId', requireAuth, async (req: AuthRequest, res, next) => {
   try {
+    const targetId = String(req.params.sessionId);
+    const userId = req.user!.sub;
+    const isCurrent = targetId === req.user!.sessionId;
+
     await prisma.userSession.updateMany({
-      where: { id: String(req.params.sessionId), userId: req.user!.sub },
+      where: { id: targetId, userId },
       data: { revokedAt: new Date() },
     });
+
+    if (isCurrent) {
+      await prisma.user.update({
+        where: { id: userId },
+        data: {
+          boundDeviceKeyHash: null,
+          boundDevicePublicKey: null,
+          boundPlatform: null,
+          boundDeviceName: null,
+          boundAt: null,
+          boundExpiresAt: null,
+          sessionVersion: { increment: 1 },
+        },
+      });
+      invalidateSessionCacheByUserId(userId);
+      revokeAllBsaTicketsForUser(userId);
+      clearHiddenAuthCookies(req, res);
+    } else {
+      invalidateSessionCacheBySessionId(targetId);
+    }
+
     return res.json({ message: 'Device session revoked' });
   } catch (err) {
     next(err);

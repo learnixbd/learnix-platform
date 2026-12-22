@@ -4,6 +4,7 @@ import { ArrowLeft, ShieldCheck, Download, CheckCircle2, Lock } from 'lucide-rea
 import { apiFetch, getDeviceId } from '../lib/api';
 import { PremiumVideoPlayer, PlayerSubtitle } from '../components/PremiumVideoPlayer';
 import { downloadEncryptedLesson, DownloadProgressState } from '../lib/offlineVault';
+import { isNativeMobile } from '../lib/nativeSecurity';
 import { useAuth } from '../context/AuthContext';
 
 interface AuthPlaybackResponse {
@@ -20,7 +21,9 @@ interface AuthPlaybackResponse {
     chapterTitle: string;
   };
   playback: {
-    streamUrl: string;
+    bsaHash: string;
+    proofSeed: string;
+    unlockEndpoint: string;
     streamType: 'HLS' | 'MP4';
     expiresInSeconds: number;
     subtitles: PlayerSubtitle[];
@@ -44,6 +47,7 @@ export const WatchPage: React.FC = () => {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [dlState, setDlState] = useState<DownloadProgressState | null>(null);
+  const nativeApp = isNativeMobile();
 
   useEffect(() => {
     if (!lessonId) return;
@@ -125,10 +129,11 @@ export const WatchPage: React.FC = () => {
         <div className="flex items-center gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
             <ShieldCheck className="h-3.5 w-3.5" />
-            Short-Lived Signed Stream ({Math.round(data.playback.expiresInSeconds / 60)}m TTL)
+            BSA Hash Protected ({Math.round(data.playback.expiresInSeconds / 60)}m TTL)
           </span>
 
-          {user && data.lesson.allowDownload && (
+          {/* Strictly Android App ONLY — ZERO download button on website */}
+          {nativeApp && user && data.lesson.allowDownload && (
             <button
               onClick={() =>
                 downloadEncryptedLesson(data.lesson.id, data.lesson.courseSlug, setDlState).catch(() => {})
@@ -137,10 +142,10 @@ export const WatchPage: React.FC = () => {
             >
               {dlState?.status === 'completed' ? (
                 <>
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" /> Encrypted in Vault
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" /> Hardware Vault Saved
                 </>
               ) : dlState?.status === 'downloading' ? (
-                <>Encrypting {dlState.progress}%</>
+                <>Verifying & Sealing {dlState.progress}%</>
               ) : (
                 <>
                   <Download className="h-3.5 w-3.5" /> Save Offline
@@ -151,8 +156,15 @@ export const WatchPage: React.FC = () => {
         </div>
       </div>
 
+      {dlState?.status === 'error' && dlState.error && (
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
+          {dlState.error}
+        </div>
+      )}
+
       <PremiumVideoPlayer
-        streamUrl={data.playback.streamUrl}
+        bsaHash={data.playback.bsaHash}
+        proofSeed={data.playback.proofSeed}
         streamType={data.playback.streamType}
         title={`${data.lesson.chapterTitle} — ${data.lesson.title}`}
         subtitleTrack={data.playback.subtitles}

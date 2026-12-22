@@ -9,6 +9,14 @@ frontend/.env.production
 frontend/android/.gradle/
 frontend/android/build/
 frontend/android/app/build/
+frontend/android/app/.cxx/
+android-native/.gradle/
+android-native/build/
+android-native/app/build/
+android-native/app/.cxx/
+android-native/local.properties
+frontend/tsconfig.tsbuildinfo
+releases/
 *.jks
 *.keystore
 *.apk

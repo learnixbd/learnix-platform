@@ -10,8 +10,14 @@ export const env = {
 
   jwtAccessSecret: process.env.JWT_ACCESS_SECRET || 'learnix_dev_access_secret_change_in_prod',
   jwtRefreshSecret: process.env.JWT_REFRESH_SECRET || 'learnix_dev_refresh_secret_change_in_prod',
+  sessionEncryptionSecret:
+    process.env.SESSION_ENCRYPTION_SECRET ||
+    process.env.JWT_ACCESS_SECRET ||
+    'learnix_dev_e2e_session_enc_secret_change_in_prod',
   jwtAccessExpiresIn: process.env.JWT_ACCESS_EXPIRES_IN || '15m',
   jwtRefreshExpiresDays: Number(process.env.JWT_REFRESH_EXPIRES_DAYS || 30),
+  deviceBindingTtlDays: Number(process.env.DEVICE_BINDING_TTL_DAYS || 30),
+  dpopMaxSkewMs: Number(process.env.DPOP_MAX_SKEW_MS || 60_000),
 
   videoSigningSecret: process.env.VIDEO_SIGNING_SECRET || 'learnix_video_hmac_secret',
   offlineLicenseSecret:

@@ -17,6 +17,7 @@ import {
   FileCheck2,
 } from 'lucide-react';
 import { apiFetch, formatDuration, formatPrice } from '../lib/api';
+import { isNativeMobile } from '../lib/nativeSecurity';
 import { useAuth } from '../context/AuthContext';
 import {
   downloadEncryptedLesson,
@@ -86,6 +87,7 @@ export const CourseDetailsPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const nativeApp = isNativeMobile();
 
   const [course, setCourse] = useState<CourseDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -171,7 +173,7 @@ export const CourseDetailsPage: React.FC = () => {
           couponCode: couponResult?.code || undefined,
         }),
       });
-      setStatusMessage('Enrollment confirmed! All premium lessons & offline vault unlocked.');
+      setStatusMessage('Enrollment confirmed! All premium HD lessons are now unlocked.');
       await loadCourse();
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : 'Enrollment failed');
@@ -278,7 +280,7 @@ export const CourseDetailsPage: React.FC = () => {
               </span>
               <span className="flex items-center gap-1.5">
                 <ShieldCheck className="h-4 w-4 text-emerald-400" />
-                Encrypted Offline Vault Ready
+                BSA Encrypted Streaming
               </span>
             </div>
 
@@ -458,28 +460,6 @@ export const CourseDetailsPage: React.FC = () => {
                               <span className="text-xs text-slate-400">
                                 {formatDuration(lesson.durationSec)}
                               </span>
-
-                              {lesson.allowDownload && lesson.canWatch && (
-                                <button
-                                  onClick={() => handleDownloadLesson(lesson.id)}
-                                  title="Save to Encrypted Offline Vault"
-                                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/25 bg-[#0a1026] px-2.5 py-1 text-xs text-violet-200 hover:border-violet-400/60"
-                                >
-                                  {dl?.status === 'downloading' ? (
-                                    <>
-                                      <Pause className="h-3 w-3" /> {dl.progress}%
-                                    </>
-                                  ) : dl?.status === 'completed' ? (
-                                    <>
-                                      <CheckCircle2 className="h-3 w-3 text-emerald-400" /> Saved
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Download className="h-3 w-3" /> Offline
-                                    </>
-                                  )}
-                                </button>
-                              )}
 
                               {lesson.canWatch ? (
                                 <Link

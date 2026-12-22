@@ -1,0 +1,32 @@
+-optimizationpasses 5
+-dontusemixedcaseclassnames
+-repackageclasses 'o'
+-allowaccessmodification
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+
+# Strip debug logs in release
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+    public static int w(...);
+    public static int e(...);
+}
+
+# Preserve JNI native bridge
+-keep class com.learnix.app.LearnixNativeCore {
+    native <methods>;
+    public static *** *(...);
+}
+
+# Keep Gson models
+-keep class com.learnix.app.data.Models** { *; }
+
+# Keep OkHttp / Glide / Media3 / CredentialManager
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn com.bumptech.glide.**
+-keep class androidx.media3.** { *; }
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }

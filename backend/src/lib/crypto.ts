@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import jwt, { SignOptions } from 'jsonwebtoken';
+import jwt from 'jsonwebtoken';
 import { env } from '../config/env';
 
 export interface AccessTokenPayload {
@@ -7,6 +7,11 @@ export interface AccessTokenPayload {
   email: string;
   role: string;
   sessionId: string;
+  deviceKeyHash: string;
+  platform: 'WEB' | 'APK';
+  sessionVersion: number;
+  iat?: number;
+  exp?: number;
 }
 
 export interface StreamTokenPayload {
@@ -17,21 +22,108 @@ export interface StreamTokenPayload {
   exp: number;
 }
 
+// Pre-derived 256-bit AES-GCM master key (computed once at startup via HKDF-SHA256 — zero runtime overhead)
+const SESSION_AES_KEY: Buffer = Buffer.from(
+  crypto.hkdfSync(
+    'sha256',
+    Buffer.from(env.sessionEncryptionSecret, 'utf8'),
+    Buffer.from('learnix-e2e-session-salt-v2', 'utf8'),
+    Buffer.from('learnix-aes256gcm-token-v2', 'utf8'),
+    32
+  )
+);
+
+const TOKEN_AAD = Buffer.from('learnix-e2e-access-v2', 'utf8');
+
+function parseDurationToSeconds(spec: string): number {
+  const m = String(spec).trim().match(/^(\d+)([smhd]?)$/i);
+  if (!m) return 900;
+  const val = Number(m[1]);
+  switch (m[2].toLowerCase()) {
+    case 's':
+      return val;
+    case 'h':
+      return val * 3600;
+    case 'd':
+      return val * 86400;
+    case 'm':
+    default:
+      return val * 60;
+  }
+}
+
 export function sha256(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+export function sha256Buffer(buf: Buffer): string {
+  return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
 export function generateOpaqueToken(bytes = 32): string {
   return crypto.randomBytes(bytes).toString('base64url');
 }
 
-export function signAccessToken(payload: AccessTokenPayload): string {
-  const options: SignOptions = { expiresIn: env.jwtAccessExpiresIn as SignOptions['expiresIn'] };
-  return jwt.sign(payload, env.jwtAccessSecret, options);
+/**
+ * Server-side End-to-End Encrypted Access Token (AES-256-GCM authenticated encryption).
+ * Format: lx2.<iv_b64u>.<tag_b64u>.<ciphertext_b64u>
+ * - Zero plaintext claims exposed to client or network observers.
+ * - Authenticated with AAD so any bit flip or tampering fails instantly.
+ * - Strict server-enforced exp timestamp.
+ */
+export function signAccessToken(payload: Omit<AccessTokenPayload, 'iat' | 'exp'>): string {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const ttlSec = parseDurationToSeconds(env.jwtAccessExpiresIn);
+  const fullPayload: AccessTokenPayload = {
+    ...payload,
+    iat: nowSec,
+    exp: nowSec + ttlSec,
+  };
+
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', SESSION_AES_KEY, iv);
+  cipher.setAAD(TOKEN_AAD);
+  const plaintext = Buffer.from(JSON.stringify(fullPayload), 'utf8');
+  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const tag = cipher.getAuthTag();
+
+  return `lx2.${iv.toString('base64url')}.${tag.toString('base64url')}.${ciphertext.toString('base64url')}`;
 }
 
 export function verifyAccessToken(token: string): AccessTokenPayload {
-  return jwt.verify(token, env.jwtAccessSecret) as AccessTokenPayload;
+  if (!token || !token.startsWith('lx2.')) {
+    throw new Error('Invalid encrypted session token format');
+  }
+
+  const parts = token.split('.');
+  if (parts.length !== 4) {
+    throw new Error('Malformed encrypted session token');
+  }
+
+  const iv = Buffer.from(parts[1], 'base64url');
+  const tag = Buffer.from(parts[2], 'base64url');
+  const ciphertext = Buffer.from(parts[3], 'base64url');
+
+  if (iv.length !== 12 || tag.length !== 16 || ciphertext.length === 0) {
+    throw new Error('Invalid encrypted session token envelope');
+  }
+
+  const decipher = crypto.createDecipheriv('aes-256-gcm', SESSION_AES_KEY, iv);
+  decipher.setAAD(TOKEN_AAD);
+  decipher.setAuthTag(tag);
+
+  const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+  const payload = JSON.parse(decrypted) as AccessTokenPayload;
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!payload.exp || payload.exp <= nowSec) {
+    throw new Error('Encrypted session token expired');
+  }
+  if (!payload.sub || !payload.sessionId || !payload.deviceKeyHash) {
+    throw new Error('Incomplete encrypted session claims');
+  }
+
+  return payload;
 }
 
 export function signStreamToken(

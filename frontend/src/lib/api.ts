@@ -1,3 +1,11 @@
+import { isNativeMobile, getNativeAppVersion, getNativeRequestProof } from './nativeSecurity';
+import { secureFetch } from './webShield';
+import {
+  buildDpopHeaders,
+  signDeviceBindingChallenge,
+  syncServerClock,
+} from './deviceCrypto';
+
 function resolveApiBase(): string {
   if (import.meta.env.VITE_API_URL) {
     return import.meta.env.VITE_API_URL.replace(/\/$/, '');
@@ -10,52 +18,129 @@ function resolveApiBase(): string {
 
 const API_BASE = resolveApiBase();
 
-export function getDeviceId(): string {
-  const key = 'learnix_device_id';
-  let id = localStorage.getItem(key);
-  if (!id) {
-    id = `web-${crypto.randomUUID()}`;
-    localStorage.setItem(key, id);
+function extractCanonicalPath(fullUrl: string): string {
+  try {
+    const base = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:4000';
+    return new URL(fullUrl, base).pathname;
+  } catch {
+    return fullUrl.split('?')[0];
   }
-  return id;
 }
 
+// Ephemeral in-memory device fingerprint (server-side cryptographic public key is authoritative)
+let memoryDeviceId: string | null = null;
+
+export function getDeviceId(): string {
+  if (isNativeMobile()) {
+    const key = 'learnix_native_device_id';
+    let id = localStorage.getItem(key);
+    if (!id) {
+      id = `android-${crypto.randomUUID()}`;
+      localStorage.setItem(key, id);
+    }
+    return id;
+  }
+  if (!memoryDeviceId) {
+    memoryDeviceId = `web-${crypto.randomUUID()}`;
+  }
+  return memoryDeviceId;
+}
+
+// On Web: encrypted auth tokens live ONLY in hidden HttpOnly cookies (invisible to JS & DevTools).
+// On Native Android App: Capacitor uses Bearer tokens as fallback alongside cookies.
 export function getAccessToken(): string | null {
+  if (!isNativeMobile()) return null;
   return localStorage.getItem('learnix_access_token');
 }
 
 export function getRefreshToken(): string | null {
+  if (!isNativeMobile()) return null;
   return localStorage.getItem('learnix_refresh_token');
 }
 
-export function setAuthTokens(accessToken: string, refreshToken: string) {
-  localStorage.setItem('learnix_access_token', accessToken);
-  localStorage.setItem('learnix_refresh_token', refreshToken);
+export function setAuthTokens(accessToken?: string, refreshToken?: string) {
+  if (!isNativeMobile()) return;
+  if (accessToken) localStorage.setItem('learnix_access_token', accessToken);
+  if (refreshToken) localStorage.setItem('learnix_refresh_token', refreshToken);
 }
 
 export function clearAuthTokens() {
-  localStorage.removeItem('learnix_access_token');
-  localStorage.removeItem('learnix_refresh_token');
+  try {
+    localStorage.removeItem('learnix_access_token');
+    localStorage.removeItem('learnix_refresh_token');
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Fetches a 60s single-use cryptographic challenge from the server and signs it
+ * using this device's non-extractable WebCrypto ECDSA P-256 private key.
+ */
+export async function createSignedDeviceProof(): Promise<{
+  challengeId: string;
+  publicKeySpkiB64: string;
+  signatureB64: string;
+}> {
+  const native = isNativeMobile();
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (native) headers['X-Learnix-Client'] = 'android-native';
+
+  const res = await secureFetch(`${API_BASE}/auth/device-challenge`, {
+    method: 'POST',
+    credentials: 'include',
+    headers,
+    body: '{}',
+  });
+  if (!res.ok) {
+    throw new Error('Failed to initialize cryptographic device challenge');
+  }
+  const data = (await res.json()) as {
+    challengeId: string;
+    challenge: string;
+    serverTimeMs?: number;
+  };
+  if (data.serverTimeMs) {
+    syncServerClock(data.serverTimeMs);
+  }
+  return signDeviceBindingChallenge(data.challengeId, data.challenge, native ? 'APK' : 'WEB');
 }
 
 let refreshPromise: Promise<boolean> | null = null;
 
 async function attemptTokenRefresh(): Promise<boolean> {
+  const native = isNativeMobile();
   const rt = getRefreshToken();
-  if (!rt) return false;
+  if (native && !rt) return false;
+
   if (!refreshPromise) {
-    refreshPromise = fetch(`${API_BASE}/auth/refresh`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken: rt }),
-    })
+    const refreshUrl = `${API_BASE}/auth/refresh`;
+    const canonicalPath = extractCanonicalPath(refreshUrl);
+
+    refreshPromise = buildDpopHeaders('POST', canonicalPath)
+      .then((dpopHeaders) => {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          ...dpopHeaders,
+        };
+        if (native) headers['X-Learnix-Client'] = 'android-native';
+
+        return secureFetch(refreshUrl, {
+          method: 'POST',
+          credentials: 'include',
+          headers,
+          body: JSON.stringify(native && rt ? { refreshToken: rt } : {}),
+        });
+      })
       .then(async (res) => {
         if (!res.ok) {
           clearAuthTokens();
           return false;
         }
         const data = await res.json();
-        setAuthTokens(data.accessToken, data.refreshToken);
+        if (native && data.accessToken && data.refreshToken) {
+          setAuthTokens(data.accessToken, data.refreshToken);
+        }
         return true;
       })
       .catch(() => false)
@@ -71,24 +156,45 @@ export async function apiFetch<T = unknown>(
   options: RequestInit = {},
   retry = true
 ): Promise<T> {
+  const native = isNativeMobile();
   const token = getAccessToken();
+  const fullUrl = `${API_BASE}${endpoint}`;
+  const method = (options.method || 'GET').toUpperCase();
+  const canonicalPath = extractCanonicalPath(fullUrl);
+
+  // Attach per-request ECDSA-SHA256 DPoP proof signed by non-extractable device key
+  const dpopHeaders = await buildDpopHeaders(method, canonicalPath);
+
   const headers: Record<string, string> = {
+    ...dpopHeaders,
     ...(options.headers as Record<string, string>),
   };
 
+  if (native) {
+    headers['X-Learnix-Client'] = 'android-native';
+    const appVer = await getNativeAppVersion();
+    if (appVer?.versionCode) {
+      headers['X-Learnix-App-Version'] = String(appVer.versionCode);
+    }
+    const nativeSig = await getNativeRequestProof(`${method}:${canonicalPath}:${headers['X-Learnix-Ts'] || ''}`);
+    if (nativeSig) {
+      headers['X-Learnix-Native-Sig'] = nativeSig;
+    }
+  }
   if (!(options.body instanceof FormData) && !(options.body instanceof Blob) && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json';
   }
-  if (token) {
+  if (native && token) {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(`${API_BASE}${endpoint}`, {
+  const res = await secureFetch(fullUrl, {
     ...options,
+    credentials: 'include',
     headers,
   });
 
-  if (res.status === 401 && retry && getRefreshToken()) {
+  if (res.status === 401 && retry && endpoint !== '/auth/refresh') {
     const refreshed = await attemptTokenRefresh();
     if (refreshed) {
       return apiFetch<T>(endpoint, options, false);
@@ -97,6 +203,10 @@ export async function apiFetch<T = unknown>(
 
   const text = await res.text();
   const data = text ? JSON.parse(text) : {};
+  if (res.status === 426 && data.code === 'APP_UPDATE_REQUIRED' && data.release) {
+    window.dispatchEvent(new CustomEvent('learnix:force-update', { detail: data.release }));
+    throw new Error(data.error || 'App update required');
+  }
   if (!res.ok) {
     throw new Error(data.error || `Request failed (${res.status})`);
   }

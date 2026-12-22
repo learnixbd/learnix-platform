@@ -1,20 +1,23 @@
 import React, { useEffect, useState } from 'react';
-import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { SplashScreen } from './components/SplashScreen';
 import { Navbar } from './components/Navbar';
 import { MobileBottomNav } from './components/MobileBottomNav';
+import { ForceUpdateModal, MandatoryUpdateInfo } from './components/ForceUpdateModal';
 import { HomePage } from './pages/HomePage';
 import { CourseDetailsPage } from './pages/CourseDetailsPage';
 import { WatchPage } from './pages/WatchPage';
-import { DownloadsPage } from './pages/DownloadsPage';
+import { DownloadAppPage } from './pages/DownloadAppPage';
 import { ExamsPage } from './pages/ExamsPage';
 import { TakeExamPage } from './pages/TakeExamPage';
 import { ExamResultPage } from './pages/ExamResultPage';
 import { StudentDashboardPage } from './pages/StudentDashboardPage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { AuthPage } from './pages/AuthPage';
-import { initNativeSecurity } from './lib/nativeSecurity';
+import { getNativeAppVersion, initNativeSecurity, isNativeMobile } from './lib/nativeSecurity';
+import { initWebShield } from './lib/webShield';
+import { apiFetch } from './lib/api';
 
 const AppShell: React.FC = () => {
   const location = useLocation();
@@ -29,7 +32,8 @@ const AppShell: React.FC = () => {
           <Route path="/auth" element={<AuthPage />} />
           <Route path="/courses/:slug" element={<CourseDetailsPage />} />
           <Route path="/watch/:lessonId" element={<WatchPage />} />
-          <Route path="/downloads" element={<DownloadsPage />} />
+          <Route path="/download-app" element={<DownloadAppPage />} />
+          <Route path="/downloads" element={<Navigate to="/" replace />} />
           <Route path="/exams" element={<ExamsPage />} />
           <Route path="/exams/:examId/take" element={<TakeExamPage />} />
           <Route path="/exams/results/:attemptId" element={<ExamResultPage />} />
@@ -44,11 +48,43 @@ const AppShell: React.FC = () => {
 
 export const App: React.FC = () => {
   const [showSplash, setShowSplash] = useState(() => !sessionStorage.getItem('learnix_splash_seen'));
+  const [mandatoryUpdate, setMandatoryUpdate] = useState<MandatoryUpdateInfo | null>(null);
 
   useEffect(() => {
-    initNativeSecurity().catch(() => {
-      // Running in web browser; native Android protections are skipped
-    });
+    initWebShield();
+
+    const onForceUpdate = (evt: Event) => {
+      const detail = (evt as CustomEvent<MandatoryUpdateInfo>).detail;
+      if (detail) setMandatoryUpdate(detail);
+    };
+    window.addEventListener('learnix:force-update', onForceUpdate);
+
+    initNativeSecurity()
+      .then(async () => {
+        if (!isNativeMobile()) return;
+        const ver = await getNativeAppVersion();
+        if (!ver) return;
+        const res = await apiFetch<{
+          release: MandatoryUpdateInfo & {
+            minSupportedVersionCode: number;
+            forceUpdate: boolean;
+          };
+        }>('/app/version');
+        const r = res.release;
+        const mustUpdate =
+          ver.versionCode < r.minSupportedVersionCode ||
+          (r.forceUpdate && ver.versionCode < r.latestVersionCode);
+        if (mustUpdate) {
+          setMandatoryUpdate(r);
+        }
+      })
+      .catch(() => {
+        // Running in web browser or offline
+      });
+
+    return () => {
+      window.removeEventListener('learnix:force-update', onForceUpdate);
+    };
   }, []);
 
   const handleSplashComplete = () => {
@@ -58,7 +94,8 @@ export const App: React.FC = () => {
 
   return (
     <AuthProvider>
-      <SplashScreen visible={showSplash} onComplete={handleSplashComplete} />
+      <ForceUpdateModal updateInfo={mandatoryUpdate} />
+      <SplashScreen visible={showSplash && !mandatoryUpdate} onComplete={handleSplashComplete} />
       <BrowserRouter>
         <AppShell />
       </BrowserRouter>

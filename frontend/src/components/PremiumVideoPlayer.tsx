@@ -19,7 +19,9 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { LearnixLogo } from './LearnixLogo';
-import { resolveApiUrl } from '../lib/api';
+import { apiFetch, resolveApiUrl } from '../lib/api';
+import { isNativeMobile } from '../lib/nativeSecurity';
+import { buildBsaProofHeaders, onTamperDetected, secureFetch } from '../lib/webShield';
 
 const SPEED_OPTIONS = [0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 
@@ -30,7 +32,8 @@ export interface PlayerSubtitle {
 }
 
 export interface PremiumVideoPlayerProps {
-  streamUrl: string;
+  bsaHash: string;
+  proofSeed: string;
   streamType?: 'HLS' | 'MP4';
   title: string;
   subtitleTrack?: PlayerSubtitle[];
@@ -54,7 +57,8 @@ function fmtTime(sec: number): string {
 }
 
 export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
-  streamUrl,
+  bsaHash,
+  proofSeed,
   streamType = 'HLS',
   title,
   subtitleTrack = [],
@@ -95,6 +99,8 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
   const [activeQuality, setActiveQuality] = useState(-1);
   const [seekFeedback, setSeekFeedback] = useState<{ side: 'left' | 'right'; text: string } | null>(null);
   const [gestureHud, setGestureHud] = useState<{ type: 'volume' | 'brightness'; value: number } | null>(null);
+  const [securityLocked, setSecurityLocked] = useState<string | null>(null);
+  const [streamError, setStreamError] = useState<string | null>(null);
 
   const scheduleHideControls = useCallback(() => {
     setShowControls(true);
@@ -107,12 +113,37 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
     }, 3200);
   }, []);
 
-  // Attach HLS or native video source
+  // Anti-Inspect / Tamper listener: immediately kills MSE buffer & revokes BSA hash on server
+  useEffect(() => {
+    return onTamperDetected((reason) => {
+      setSecurityLocked(reason);
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+      if (videoRef.current) {
+        videoRef.current.pause();
+        videoRef.current.removeAttribute('src');
+        videoRef.current.load();
+      }
+      if (bsaHash) {
+        apiFetch('/video/bsa/revoke', {
+          method: 'POST',
+          body: JSON.stringify({ bsaHash }),
+        }).catch(() => {});
+      }
+    });
+  }, [bsaHash]);
+
+  // Unlock video via BSA hash & attach authenticated HLS.js MSE loader (zero raw URLs in DOM)
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !streamUrl) return;
+    if (!video || !bsaHash || !proofSeed || securityLocked) return;
 
+    let cancelled = false;
+    let objectBlobUrl: string | null = null;
     setBuffering(true);
+    setStreamError(null);
     setNextCountdown(null);
 
     if (hlsRef.current) {
@@ -120,58 +151,157 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
       hlsRef.current = null;
     }
 
-    const resolvedUrl = resolveApiUrl(streamUrl);
-    const isHls = streamType === 'HLS' || resolvedUrl.includes('.m3u8');
+    (async () => {
+      try {
+        const unlockPath = '/api/video/bsa/unlock';
+        const unlockHeaders = await buildBsaProofHeaders('POST', unlockPath, proofSeed);
+        const unlocked = await apiFetch<{ gatewayPath: string; streamType: 'HLS' | 'MP4' }>(
+          '/video/bsa/unlock',
+          {
+            method: 'POST',
+            headers: unlockHeaders,
+            body: JSON.stringify({ bsaHash }),
+          }
+        );
 
-    if (isHls && Hls.isSupported()) {
-      const hls = new Hls({
-        enableWorker: true,
-        lowLatencyMode: false,
-        maxBufferLength: 30,
-        backBufferLength: 60,
-      });
-      hlsRef.current = hls;
-      hls.loadSource(resolvedUrl);
-      hls.attachMedia(video);
+        if (cancelled) return;
 
-      hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
-        const levels = data.levels
-          .map((lvl, idx) => ({
-            index: idx,
-            label: lvl.height ? `${lvl.height}p` : `Level ${idx + 1}`,
-          }))
-          .reverse();
-        setQualities([{ index: -1, label: 'Auto' }, ...levels]);
-        setActiveQuality(-1);
-        if (resumePositionSec > 2) {
-          video.currentTime = resumePositionSec;
+        const gatewayUrl = resolveApiUrl(unlocked.gatewayPath);
+        const isHls = unlocked.streamType === 'HLS' || streamType === 'HLS';
+
+        if (isHls && Hls.isSupported()) {
+          // Custom authenticated FetchLoader that signs EVERY manifest & chunk request with BSA proof
+          const BaseLoader = Hls.DefaultConfig.loader;
+          class BsaSecureLoader extends BaseLoader {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            load(context: any, config: any, callbacks: any) {
+              const targetUrl = resolveApiUrl(context.url);
+              buildBsaProofHeaders('GET', targetUrl, proofSeed)
+                .then((proofHeaders) => {
+                  const hdrs: Record<string, string> = { ...proofHeaders };
+                  if (isNativeMobile()) hdrs['X-Learnix-Client'] = 'android-native';
+                  if (context.rangeStart !== undefined && context.rangeEnd !== undefined) {
+                    hdrs.Range = `bytes=${context.rangeStart}-${context.rangeEnd - 1}`;
+                  }
+                  const startTime = performance.now();
+                  return secureFetch(targetUrl, {
+                    method: 'GET',
+                    credentials: 'include',
+                    headers: hdrs,
+                  }).then(async (resp) => {
+                    if (!resp.ok) {
+                      callbacks.onError(
+                        { code: resp.status, text: `BSA stream error (${resp.status})` },
+                        context,
+                        resp
+                      );
+                      return;
+                    }
+                    const data =
+                      context.responseType === 'arraybuffer'
+                        ? await resp.arrayBuffer()
+                        : await resp.text();
+                    const loaded =
+                      data instanceof ArrayBuffer ? data.byteLength : new Blob([data]).size;
+                    const now = performance.now();
+                    callbacks.onSuccess(
+                      { url: targetUrl, data },
+                      {
+                        aborted: false,
+                        loaded,
+                        total: loaded,
+                        chunkCount: 1,
+                        bwEstimate: 0,
+                        loading: { start: startTime, first: now, end: now },
+                        parsing: { start: now, end: now },
+                        buffering: { start: 0, first: 0, end: 0 },
+                      },
+                      context,
+                      resp
+                    );
+                  });
+                })
+                .catch((err) => {
+                  callbacks.onError(
+                    { code: 0, text: err instanceof Error ? err.message : 'Network error' },
+                    context,
+                    null
+                  );
+                });
+            }
+          }
+
+          const hls = new Hls({
+            enableWorker: true,
+            lowLatencyMode: false,
+            maxBufferLength: 30,
+            backBufferLength: 60,
+            loader: BsaSecureLoader as unknown as typeof Hls.DefaultConfig.loader,
+          });
+          hlsRef.current = hls;
+          hls.loadSource(gatewayUrl);
+          hls.attachMedia(video);
+
+          hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
+            const levels = data.levels
+              .map((lvl, idx) => ({
+                index: idx,
+                label: lvl.height ? `${lvl.height}p` : `Level ${idx + 1}`,
+              }))
+              .reverse();
+            setQualities([{ index: -1, label: 'Auto' }, ...levels]);
+            setActiveQuality(-1);
+            if (resumePositionSec > 2) {
+              video.currentTime = resumePositionSec;
+            }
+            video.playbackRate = playbackRate;
+            setBuffering(false);
+          });
+
+          hls.on(Hls.Events.ERROR, (_evt, data) => {
+            if (data.fatal) {
+              if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
+              else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+            }
+          });
+        } else {
+          // Authenticated chunked Blob fallback for non-HLS MP4 (never puts server URL in DOM)
+          const proofHeaders = await buildBsaProofHeaders('GET', gatewayUrl, proofSeed);
+          const hdrs: Record<string, string> = { ...proofHeaders };
+          if (isNativeMobile()) hdrs['X-Learnix-Client'] = 'android-native';
+          const resp = await secureFetch(gatewayUrl, {
+            method: 'GET',
+            credentials: 'include',
+            headers: hdrs,
+          });
+          if (!resp.ok) throw new Error('Unable to unlock protected stream chunk');
+          const blob = await resp.blob();
+          if (cancelled) return;
+          objectBlobUrl = URL.createObjectURL(blob);
+          video.src = objectBlobUrl;
+          video.onloadedmetadata = () => {
+            if (resumePositionSec > 2) video.currentTime = resumePositionSec;
+            video.playbackRate = playbackRate;
+            setBuffering(false);
+          };
         }
-        video.playbackRate = playbackRate;
-        setBuffering(false);
-      });
-
-      hls.on(Hls.Events.ERROR, (_evt, data) => {
-        if (data.fatal) {
-          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
-          else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+      } catch (err) {
+        if (!cancelled) {
+          setBuffering(false);
+          setStreamError(err instanceof Error ? err.message : 'Unable to unlock BSA video stream');
         }
-      });
-    } else {
-      video.src = resolvedUrl;
-      video.onloadedmetadata = () => {
-        if (resumePositionSec > 2) video.currentTime = resumePositionSec;
-        video.playbackRate = playbackRate;
-        setBuffering(false);
-      };
-    }
+      }
+    })();
 
     return () => {
+      cancelled = true;
+      if (objectBlobUrl) URL.revokeObjectURL(objectBlobUrl);
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
       }
     };
-  }, [streamUrl, streamType, resumePositionSec]);
+  }, [bsaHash, proofSeed, streamType, resumePositionSec, securityLocked]);
 
   // Periodic playback progress sync to backend
   useEffect(() => {
@@ -389,7 +519,9 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
       <video
         ref={videoRef}
         playsInline
-        crossOrigin="anonymous"
+        controlsList="nodownload noplaybackrate"
+        disableRemotePlayback
+        crossOrigin="use-credentials"
         style={{ filter: `brightness(${brightness})` }}
         className="h-full w-full object-contain"
         onPlay={() => {
@@ -456,8 +588,25 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
         </div>
       )}
 
+      {/* Security Shield Lock Overlay when DevTools / Inspect is detected */}
+      {(securityLocked || streamError) && (
+        <div className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-[#060918]/95 backdrop-blur-xl p-6 text-center">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-500/15 border border-rose-500/35 mb-3">
+            <Shield className="h-7 w-7 text-rose-400" />
+          </div>
+          <h4 className="font-display text-lg font-bold text-white">
+            {securityLocked ? 'Learnix Security Shield Active' : 'Stream Authorization Error'}
+          </h4>
+          <p className="mt-1.5 max-w-md text-xs text-slate-300 leading-relaxed">
+            {securityLocked
+              ? `${securityLocked}. Playback was halted and the BSA stream session was revoked to protect course content.`
+              : streamError}
+          </p>
+        </div>
+      )}
+
       {/* Custom Learnix Buffering Spinner */}
-      {buffering && (
+      {buffering && !securityLocked && !streamError && (
         <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/35 backdrop-blur-[2px]">
           <div className="relative flex items-center justify-center">
             <div className="h-16 w-16 rounded-full border-2 border-violet-500/20 border-t-violet-400 animate-spin" />

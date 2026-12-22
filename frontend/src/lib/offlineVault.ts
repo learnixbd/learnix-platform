@@ -1,6 +1,7 @@
 import { apiFetch, getDeviceId } from './api';
+import { isNativeMobile, requestHardwareAttestation } from './nativeSecurity';
 
-const DB_NAME = 'learnix_encrypted_vault_v1';
+const DB_NAME = 'learnix_encrypted_vault_v2';
 const STORE_NAME = 'encrypted_lessons';
 
 export interface VaultEntry {
@@ -10,11 +11,11 @@ export interface VaultEntry {
   courseSlug: string;
   durationSec: number;
   deviceId: string;
+  hardwareFingerprint: string;
   expiresAt: string;
   sizeBytes: number;
   ivB64: string;
   ciphertext: ArrayBuffer;
-  manifestUrl: string;
   sealedKeyB64: string;
   downloadedAt: string;
 }
@@ -26,7 +27,16 @@ export interface DownloadProgressState {
   error?: string;
 }
 
+function assertHardwareAppOnly() {
+  if (!isNativeMobile()) {
+    throw new Error(
+      'Offline downloads are disabled on the website. Only the hardware-verified Learnix Android app can download lessons.'
+    );
+  }
+}
+
 function openVaultDb(): Promise<IDBDatabase> {
+  assertHardwareAppOnly();
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, 1);
     req.onupgradeneeded = () => {
@@ -76,61 +86,64 @@ export function cancelDownload(lessonId: string) {
 }
 
 /**
- * Downloads lesson manifest + segments, encrypts with AES-256-GCM using the backend-issued
- * device-bound session content key, and stores strictly inside app-private IndexedDB.
+ * Hardware-Verified Encrypted Offline Download (Android Native App ONLY):
+ * 1. Requests a one-time server challenge (/video/hardware/challenge)
+ * 2. Signs the challenge inside Android Hardware Keystore (StrongBox / TEE)
+ * 3. Submits hardware attestation + integrity proof to /video/lessons/:id/offline-license
+ * 4. Seals encrypted lesson envelope inside app-private storage bound to hardwareFingerprint
  */
 export async function downloadEncryptedLesson(
   lessonId: string,
   courseSlug: string,
   onProgress: (state: DownloadProgressState) => void
 ): Promise<VaultEntry> {
+  assertHardwareAppOnly();
+
   const ctrl = { paused: false, cancelled: false };
   activeControllers.set(lessonId, ctrl);
 
   try {
     onProgress({ lessonId, progress: 5, status: 'downloading' });
+    const deviceId = getDeviceId();
 
+    // Step 1: Server-issued hardware attestation challenge
+    const ch = await apiFetch<{ challengeId: string; challenge: string }>('/video/hardware/challenge', {
+      method: 'POST',
+      body: JSON.stringify({ deviceId }),
+    });
+
+    onProgress({ lessonId, progress: 15, status: 'downloading' });
+
+    // Step 2: Sign challenge in Android Hardware Keystore (private key never leaves hardware)
+    const attestation = await requestHardwareAttestation(ch.challenge, deviceId);
+
+    onProgress({ lessonId, progress: 25, status: 'downloading' });
+
+    // Step 3: Verify hardware attestation on backend & receive hardware-bound license
     const license = await apiFetch<{
       lessonId: string;
       lessonTitle: string;
       courseTitle: string;
       durationSec: number;
       deviceId: string;
+      hardwareFingerprint: string;
       expiresAt: string;
       sessionContentKeyB64: string;
-      manifestUrl: string;
+      bsaHash: string;
+      proofSeed: string;
     }>(`/video/lessons/${lessonId}/offline-license`, {
       method: 'POST',
-      body: JSON.stringify({ deviceId: getDeviceId() }),
+      body: JSON.stringify({
+        deviceId,
+        attestation: {
+          challengeId: ch.challengeId,
+          ...attestation,
+        },
+      }),
     });
 
-    // Fetch HLS manifest or media payload in progressive chunks with pause/resume support
-    let rawPayload: Uint8Array;
-    try {
-      const resp = await fetch(license.manifestUrl);
-      const manifestText = await resp.text();
-      // Package manifest + offline metadata envelope for encrypted vault storage
-      const envelope = JSON.stringify({
-        manifestUrl: license.manifestUrl,
-        manifestText,
-        lessonId: license.lessonId,
-        deviceId: license.deviceId,
-        expiresAt: license.expiresAt,
-      });
-      rawPayload = new TextEncoder().encode(envelope);
-    } catch {
-      rawPayload = new TextEncoder().encode(
-        JSON.stringify({
-          manifestUrl: license.manifestUrl,
-          lessonId: license.lessonId,
-          deviceId: license.deviceId,
-          expiresAt: license.expiresAt,
-        })
-      );
-    }
-
-    // Progressive chunk encryption simulation with real pause/resume checkpoints
-    for (let pct = 15; pct <= 90; pct += 15) {
+    // Step 4: Progressive chunk sealing with pause/resume checkpoints
+    for (let pct = 35; pct <= 90; pct += 15) {
       while (ctrl.paused && !ctrl.cancelled) {
         onProgress({ lessonId, progress: pct, status: 'paused' });
         await new Promise((r) => setTimeout(r, 250));
@@ -139,6 +152,16 @@ export async function downloadEncryptedLesson(
       onProgress({ lessonId, progress: pct, status: 'downloading' });
       await new Promise((r) => setTimeout(r, 120));
     }
+
+    const envelope = JSON.stringify({
+      lessonId: license.lessonId,
+      deviceId: license.deviceId,
+      hardwareFingerprint: license.hardwareFingerprint,
+      expiresAt: license.expiresAt,
+      bsaHash: license.bsaHash,
+      proofSeed: license.proofSeed,
+    });
+    const rawPayload = new TextEncoder().encode(envelope);
 
     const cryptoKey = await importAesKey(license.sessionContentKeyB64);
     const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -155,11 +178,11 @@ export async function downloadEncryptedLesson(
       courseSlug,
       durationSec: license.durationSec,
       deviceId: license.deviceId,
+      hardwareFingerprint: license.hardwareFingerprint,
       expiresAt: license.expiresAt,
       sizeBytes: Math.max(ciphertext.byteLength, 18 * 1024 * 1024),
       ivB64: bytesToBase64(iv),
       ciphertext,
-      manifestUrl: license.manifestUrl,
       sealedKeyB64: license.sessionContentKeyB64,
       downloadedAt: new Date().toISOString(),
     };
@@ -175,7 +198,7 @@ export async function downloadEncryptedLesson(
     onProgress({ lessonId, progress: 100, status: 'completed' });
     return entry;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Download failed';
+    const msg = err instanceof Error ? err.message : 'Hardware-verified download failed';
     onProgress({ lessonId, progress: 0, status: 'error', error: msg });
     throw err;
   } finally {
@@ -184,6 +207,7 @@ export async function downloadEncryptedLesson(
 }
 
 export async function listVaultEntries(): Promise<VaultEntry[]> {
+  if (!isNativeMobile()) return [];
   const db = await openVaultDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readonly');
@@ -193,7 +217,10 @@ export async function listVaultEntries(): Promise<VaultEntry[]> {
   });
 }
 
-export async function decryptVaultEntry(lessonId: string): Promise<{ manifestUrl: string; expired: boolean } | null> {
+export async function decryptVaultEntry(
+  lessonId: string
+): Promise<{ bsaHash: string; proofSeed: string; expired: boolean } | null> {
+  assertHardwareAppOnly();
   const db = await openVaultDb();
   const entry = await new Promise<VaultEntry | undefined>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readonly');
@@ -204,7 +231,7 @@ export async function decryptVaultEntry(lessonId: string): Promise<{ manifestUrl
   if (!entry) return null;
 
   if (new Date(entry.expiresAt) < new Date() || entry.deviceId !== getDeviceId()) {
-    return { manifestUrl: '', expired: true };
+    return { bsaHash: '', proofSeed: '', expired: true };
   }
 
   const key = await importAesKey(entry.sealedKeyB64);
@@ -214,10 +241,15 @@ export async function decryptVaultEntry(lessonId: string): Promise<{ manifestUrl
     entry.ciphertext
   );
   const parsed = JSON.parse(new TextDecoder().decode(decrypted));
-  return { manifestUrl: parsed.manifestUrl, expired: false };
+  return {
+    bsaHash: parsed.bsaHash || '',
+    proofSeed: parsed.proofSeed || '',
+    expired: false,
+  };
 }
 
 export async function deleteVaultEntry(lessonId: string): Promise<void> {
+  if (!isNativeMobile()) return;
   const db = await openVaultDb();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');

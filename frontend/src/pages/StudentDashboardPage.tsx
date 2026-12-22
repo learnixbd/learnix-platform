@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip } from 'recharts';
 import { apiFetch } from '../lib/api';
+import { isNativeMobile } from '../lib/nativeSecurity';
 import { useAuth } from '../context/AuthContext';
 
 interface DashboardData {
@@ -90,6 +91,7 @@ interface DeviceSession {
 
 export const StudentDashboardPage: React.FC = () => {
   const { user, refreshUser } = useAuth();
+  const nativeApp = isNativeMobile();
   const navigate = useNavigate();
 
   const [data, setData] = useState<DashboardData | null>(null);
@@ -339,21 +341,6 @@ export const StudentDashboardPage: React.FC = () => {
                   </div>
                 ))}
               </div>
-            </div>
-
-            <div className="glass-card rounded-3xl p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Download className="h-4 w-4 text-emerald-400" />
-                  <h3 className="font-display text-base font-bold text-white">Offline Downloads</h3>
-                </div>
-                <Link to="/downloads" className="text-xs font-semibold text-violet-300">
-                  Manage →
-                </Link>
-              </div>
-              <p className="text-xs text-slate-400">
-                {data.stats.downloadedLessons} active encrypted offline licenses on your account.
-              </p>
             </div>
 
             <div className="glass-card rounded-3xl p-5 space-y-3">

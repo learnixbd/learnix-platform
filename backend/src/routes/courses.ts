@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
+import { isNativeAndroidClient } from '../lib/bsaSecurity';
 import { optionalAuth, requireAuth, AuthRequest } from '../middleware/auth';
 
 const router = Router();
@@ -312,7 +313,7 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
               description: l.description,
               durationSec: l.durationSec,
               isDemo: l.isDemo,
-              allowDownload: l.allowDownload && canWatch,
+              allowDownload: isNativeAndroidClient(req) && l.allowDownload && canWatch,
               canWatch,
               resources: canWatch ? JSON.parse(l.resourcesJson || '[]') : [],
               videoStatus: l.videoAsset?.processingStatus || 'READY',

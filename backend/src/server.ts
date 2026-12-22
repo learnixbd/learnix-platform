@@ -16,6 +16,7 @@ import examRoutes from './routes/exams';
 import videoRoutes from './routes/video';
 import studentRoutes from './routes/student';
 import adminRoutes from './routes/admin';
+import appRoutes, { enforceAndroidMinVersion } from './routes/app';
 
 const app = express();
 
@@ -23,8 +24,23 @@ app.set('trust proxy', 1);
 
 app.use(
   helmet({
-    crossOriginResourcePolicy: { policy: 'cross-origin' },
-    contentSecurityPolicy: false,
+    crossOriginResourcePolicy: { policy: 'same-site' },
+    referrerPolicy: { policy: 'no-referrer' },
+    frameguard: { action: 'deny' },
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", 'https://accounts.google.com'],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+        fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+        mediaSrc: ["'self'", 'blob:'],
+        connectSrc: ["'self'", 'https:', 'http://localhost:*', 'capacitor://localhost'],
+        frameSrc: ["'self'", 'https://accounts.google.com'],
+        frameAncestors: ["'none'"],
+        objectSrc: ["'none'"],
+      },
+    },
   })
 );
 
@@ -43,10 +59,21 @@ app.use(
       if (!origin || allowedOrigins.has(origin) || origin.endsWith('.onrender.com')) {
         return callback(null, true);
       }
-      return callback(null, true);
+      return callback(new Error('Origin not allowed by Learnix security policy'));
     },
     credentials: true,
-    exposedHeaders: ['Content-Range', 'Accept-Ranges'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'X-Learnix-Client',
+      'X-Learnix-Ts',
+      'X-Learnix-Nonce',
+      'X-Learnix-Proof',
+      'X-Learnix-DPoP',
+      'X-Learnix-App-Version',
+      'X-Learnix-Native-Sig',
+    ],
+    exposedHeaders: ['Content-Range'],
   })
 );
 
@@ -70,6 +97,8 @@ const authLimiter = rateLimit({
 });
 
 app.use('/api', globalLimiter);
+app.use('/api', enforceAndroidMinVersion);
+app.use('/api/app', appRoutes);
 app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/register', authLimiter);
 app.use('/api/auth/google', authLimiter);

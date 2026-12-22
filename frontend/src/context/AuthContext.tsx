@@ -1,5 +1,10 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
-import { apiFetch, clearAuthTokens, getAccessToken, getDeviceId, setAuthTokens } from '../lib/api';
+import {
+  apiFetch,
+  clearAuthTokens,
+  createSignedDeviceProof,
+  setAuthTokens,
+} from '../lib/api';
 
 export interface UserProfile {
   id: string;
@@ -9,6 +14,8 @@ export interface UserProfile {
   bio: string | null;
   emailVerified: boolean;
   role: 'STUDENT' | 'ADMIN' | 'INSTRUCTOR';
+  boundPlatform?: 'WEB' | 'APK' | null;
+  boundExpiresAt?: string | null;
   createdAt: string;
 }
 
@@ -29,12 +36,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [loading, setLoading] = useState(true);
 
   const refreshUser = useCallback(async () => {
-    if (!getAccessToken()) {
-      setUser(null);
-      setLoading(false);
-      return;
-    }
     try {
+      // Restores session via encrypted HttpOnly cookie + DPoP device signature
       const data = await apiFetch<{ user: UserProfile }>('/auth/me');
       setUser(data.user);
     } catch {
@@ -50,17 +53,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [refreshUser]);
 
   const login = async (email: string, password: string) => {
+    const deviceProof = await createSignedDeviceProof();
     const data = await apiFetch<{
       user: UserProfile;
-      accessToken: string;
-      refreshToken: string;
+      accessToken?: string;
+      refreshToken?: string;
     }>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({
         email,
         password,
-        deviceId: getDeviceId(),
         deviceName: navigator.userAgent.slice(0, 80),
+        deviceProof,
       }),
     });
     setAuthTokens(data.accessToken, data.refreshToken);
@@ -69,16 +73,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const loginWithGoogle = async (idToken: string) => {
+    const deviceProof = await createSignedDeviceProof();
     const data = await apiFetch<{
       user: UserProfile;
-      accessToken: string;
-      refreshToken: string;
+      accessToken?: string;
+      refreshToken?: string;
     }>('/auth/google', {
       method: 'POST',
       body: JSON.stringify({
         idToken,
-        deviceId: getDeviceId(),
         deviceName: navigator.userAgent.slice(0, 80),
+        deviceProof,
       }),
     });
     setAuthTokens(data.accessToken, data.refreshToken);
@@ -87,18 +92,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const register = async (fullName: string, email: string, password: string) => {
+    const deviceProof = await createSignedDeviceProof();
     const data = await apiFetch<{
       user: UserProfile;
-      accessToken: string;
-      refreshToken: string;
+      accessToken?: string;
+      refreshToken?: string;
     }>('/auth/register', {
       method: 'POST',
       body: JSON.stringify({
         fullName,
         email,
         password,
-        deviceId: getDeviceId(),
         deviceName: navigator.userAgent.slice(0, 80),
+        deviceProof,
       }),
     });
     setAuthTokens(data.accessToken, data.refreshToken);
