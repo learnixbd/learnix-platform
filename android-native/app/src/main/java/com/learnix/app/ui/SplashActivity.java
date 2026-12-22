@@ -95,7 +95,14 @@ public class SplashActivity extends AppCompatActivity {
     private void goMain() {
         if (navigated || isFinishing()) return;
         navigated = true;
-        startActivity(new Intent(this, MainActivity.class));
+        Intent next;
+        if (ApiClient.isLoggedIn()) {
+            next = new Intent(this, MainActivity.class);
+        } else {
+            next = new Intent(this, com.learnix.app.ui.auth.AuthActivity.class);
+            next.putExtra(com.learnix.app.ui.auth.AuthActivity.EXTRA_FORCE_GATE, true);
+        }
+        startActivity(next);
         overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
         finish();
     }

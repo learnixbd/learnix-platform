@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import { SplashScreen } from './components/SplashScreen';
 import { Navbar } from './components/Navbar';
 import { MobileBottomNav } from './components/MobileBottomNav';
@@ -23,14 +23,34 @@ import { apiFetch } from './lib/api';
 
 const AppShell: React.FC = () => {
   const location = useLocation();
+  const { user, loading } = useAuth();
+  const isAuthPage = location.pathname === '/auth';
+  const isPublicDownloadPage = location.pathname === '/download-app';
   const isDistractionFreeExam =
     /\/exams\/[^/]+\/take/.test(location.pathname) || /\/exams\/attempt\/[^/]+/.test(location.pathname);
   const isNotificationsPage = location.pathname === '/notifications';
   const isProfilePage = location.pathname === '/dashboard';
-  const isLightFullScreen = isNotificationsPage || isProfilePage;
+  const isLightFullScreen = isAuthPage || isNotificationsPage || isProfilePage;
+
+  // Mandatory Login-First Gate: prevent accessing any app screen without signing in
+  if (loading && !isPublicDownloadPage) {
+    return (
+      <div className="min-h-screen bg-white flex items-center justify-center">
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#0D7A48] border-t-transparent" />
+      </div>
+    );
+  }
+
+  if (!user && !isAuthPage && !isPublicDownloadPage) {
+    return <Navigate to="/auth" replace />;
+  }
+
+  if (user && isAuthPage) {
+    return <Navigate to={user.role === 'ADMIN' ? '/admin' : '/'} replace />;
+  }
 
   return (
-      <div className={`min-h-screen ${isLightFullScreen ? 'bg-white text-[#0F172A]' : 'bg-[#060918] text-slate-100'} pb-24 md:pb-0`}>
+      <div className={`min-h-screen ${isLightFullScreen ? 'bg-white text-[#0F172A]' : 'bg-[#060918] text-slate-100'} ${isAuthPage ? '' : 'pb-24 md:pb-0'}`}>
       {!isDistractionFreeExam && !isLightFullScreen && <Navbar />}
       <main>
         <Routes>
@@ -48,9 +68,10 @@ const AppShell: React.FC = () => {
           <Route path="/exams/results/:attemptId" element={<ExamResultPage />} />
           <Route path="/dashboard" element={<StudentDashboardPage />} />
           <Route path="/admin" element={<AdminDashboardPage />} />
+          <Route path="*" element={<Navigate to={user ? '/' : '/auth'} replace />} />
         </Routes>
       </main>
-      {!isDistractionFreeExam && <MobileBottomNav />}
+      {!isDistractionFreeExam && !isAuthPage && <MobileBottomNav />}
     </div>
   );
 };

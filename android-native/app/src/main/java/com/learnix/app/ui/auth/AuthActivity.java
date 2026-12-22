@@ -1,5 +1,10 @@
 package com.learnix.app.ui.auth;
 
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Typeface;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.text.method.HideReturnsTransformationMethod;
@@ -11,6 +16,7 @@ import android.widget.ImageButton;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.credentials.Credential;
@@ -33,17 +39,30 @@ import com.learnix.app.core.DeviceCrypto;
 import com.learnix.app.core.ForceUpdateManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
+import com.learnix.app.ui.MainActivity;
 
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.Executors;
 
 public class AuthActivity extends AppCompatActivity {
+    public static final String EXTRA_FORCE_GATE = "extra_force_gate";
+
     private boolean isRegisterMode = false;
     private boolean isPasswordVisible = false;
+    private boolean isBangla = true;
+    private boolean isForceGate = false;
     private String googleClientId = null;
 
+    private TextView tvLangBn;
+    private TextView tvLangEn;
     private TextView tvAuthTitle;
+    private TextView tvFullNameLabel;
+    private TextView tvEmailLabel;
+    private TextView tvPasswordLabel;
+    private TextView tvOrWith;
+    private TextView tvGoogleSignInLabel;
+    private TextView tvSupportLink;
     private EditText etFullName;
     private EditText etEmail;
     private EditText etPassword;
@@ -62,11 +81,26 @@ public class AuthActivity extends AppCompatActivity {
         LearnixNativeCore.verifyOrDie(this, BuildConfig.DEBUG);
         ForceUpdateManager.setCurrentActivity(this);
 
+        // If already signed in, proceed straight to MainActivity
+        if (ApiClient.isLoggedIn()) {
+            openMainAndFinish();
+            return;
+        }
+
+        isForceGate = getIntent().getBooleanExtra(EXTRA_FORCE_GATE, true);
+
         setContentView(R.layout.activity_auth);
         UiInsets.applyAllSystemBarInsets(findViewById(R.id.authRoot));
 
-        ImageButton btnBack = findViewById(R.id.btnAuthBack);
+        tvLangBn = findViewById(R.id.tvLangBn);
+        tvLangEn = findViewById(R.id.tvLangEn);
         tvAuthTitle = findViewById(R.id.tvAuthTitle);
+        tvFullNameLabel = findViewById(R.id.tvFullNameLabel);
+        tvEmailLabel = findViewById(R.id.tvEmailLabel);
+        tvPasswordLabel = findViewById(R.id.tvPasswordLabel);
+        tvOrWith = findViewById(R.id.tvOrWith);
+        tvGoogleSignInLabel = findViewById(R.id.tvGoogleSignInLabel);
+        tvSupportLink = findViewById(R.id.tvSupportLink);
         etFullName = findViewById(R.id.etFullName);
         etEmail = findViewById(R.id.etEmail);
         etPassword = findViewById(R.id.etPassword);
@@ -77,17 +111,111 @@ public class AuthActivity extends AppCompatActivity {
         authProgress = findViewById(R.id.authProgress);
         tvToggleMode = findViewById(R.id.tvToggleMode);
 
+        // Underlines matching reference design
+        tvToggleMode.setPaintFlags(tvToggleMode.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
+        tvSupportLink.setPaintFlags(tvSupportLink.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
+
         // Fallback to Firebase google-services.json default_web_client_id if bundled
         googleClientId = resolveBundledWebClientId();
 
-        btnBack.setOnClickListener(v -> finish());
+        tvLangBn.setOnClickListener(v -> setLanguage(true));
+        tvLangEn.setOnClickListener(v -> setLanguage(false));
         tvToggleMode.setOnClickListener(v -> toggleMode());
         btnTogglePassword.setOnClickListener(v -> togglePasswordVisibility());
         btnSubmitAuth.setOnClickListener(v -> submitEmailAuth());
         btnGoogleSignIn.setOnClickListener(v -> startGoogleSignIn());
+        tvSupportLink.setOnClickListener(v -> showSupportDialog());
+
+        // Prevent bypassing the mandatory login gate via hardware Back button
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (isForceGate) {
+                    finishAffinity();
+                } else {
+                    finish();
+                }
+            }
+        });
+
+        applyCopy();
 
         // Fetch Google Web Client ID dynamically from backend (zero hardcoded secrets)
         fetchAuthConfig(null);
+    }
+
+    private void setLanguage(boolean bangla) {
+        if (isBangla == bangla) return;
+        isBangla = bangla;
+        applyCopy();
+    }
+
+    private void applyCopy() {
+        if (isBangla) {
+            tvLangBn.setBackgroundResource(R.drawable.bg_lang_toggle_active);
+            tvLangBn.setTextColor(Color.parseColor("#111827"));
+            tvLangBn.setTypeface(null, Typeface.BOLD);
+            tvLangEn.setBackground(null);
+            tvLangEn.setTextColor(Color.parseColor("#6B7280"));
+            tvLangEn.setTypeface(null, Typeface.NORMAL);
+
+            tvAuthTitle.setText("লগইন/রেজিস্টার");
+            tvFullNameLabel.setText("পূর্ণ নাম");
+            etFullName.setHint("তোমার নাম লেখো");
+            tvEmailLabel.setText("ইমেইল");
+            etEmail.setHint("you@example.com");
+            tvPasswordLabel.setText("পাসওয়ার্ড");
+            btnSubmitAuth.setText(isRegisterMode ? "রেজিস্টার করো" : "এগিয়ে যাও");
+            tvOrWith.setText("Login / Registration with");
+            tvGoogleSignInLabel.setText("Google");
+            tvToggleMode.setText(isRegisterMode
+                    ? "ইতিমধ্যেই অ্যাকাউন্ট আছে? লগইন করো"
+                    : "নতুন অ্যাকাউন্ট তৈরি করো");
+            tvSupportLink.setText("সাহায্য দরকার? সাপোর্টে জানাও");
+        } else {
+            tvLangEn.setBackgroundResource(R.drawable.bg_lang_toggle_active);
+            tvLangEn.setTextColor(Color.parseColor("#111827"));
+            tvLangEn.setTypeface(null, Typeface.BOLD);
+            tvLangBn.setBackground(null);
+            tvLangBn.setTextColor(Color.parseColor("#6B7280"));
+            tvLangBn.setTypeface(null, Typeface.NORMAL);
+
+            tvAuthTitle.setText("Login / Register");
+            tvFullNameLabel.setText("Full Name");
+            etFullName.setHint("Enter your full name");
+            tvEmailLabel.setText("Email");
+            etEmail.setHint("you@example.com");
+            tvPasswordLabel.setText("Password");
+            btnSubmitAuth.setText(isRegisterMode ? "Create Account" : "Continue");
+            tvOrWith.setText("Login / Registration with");
+            tvGoogleSignInLabel.setText("Google");
+            tvToggleMode.setText(isRegisterMode
+                    ? "Already have an account? Sign in"
+                    : "Create a new account");
+            tvSupportLink.setText("Need help? Contact support");
+        }
+
+        int regVis = isRegisterMode ? View.VISIBLE : View.GONE;
+        tvFullNameLabel.setVisibility(regVis);
+        etFullName.setVisibility(regVis);
+    }
+
+    private void showSupportDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle(isBangla ? "সাপোর্ট" : "Support")
+                .setMessage(isBangla
+                        ? "Learnix হেল্প ডেস্ক\nইমেইল: support@learnix.app\nসময়: প্রতিদিন সকাল ৯টা - রাত ১০টা"
+                        : "Learnix Help Desk\nEmail: support@learnix.app\nHours: Daily 9:00 AM - 10:00 PM")
+                .setPositiveButton(isBangla ? "ঠিক আছে" : "OK", null)
+                .show();
+    }
+
+    private void openMainAndFinish() {
+        Intent intent = new Intent(this, MainActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        startActivity(intent);
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+        finish();
     }
 
     private String resolveBundledWebClientId() {
@@ -147,22 +275,13 @@ public class AuthActivity extends AppCompatActivity {
     private void toggleMode() {
         isRegisterMode = !isRegisterMode;
         tvAuthError.setVisibility(View.GONE);
-        if (isRegisterMode) {
-            tvAuthTitle.setText("Create your Learnix account");
-            etFullName.setVisibility(View.VISIBLE);
-            btnSubmitAuth.setText("Create Account");
-            tvToggleMode.setText("Already have an account? Sign in");
-        } else {
-            tvAuthTitle.setText("Welcome back to Learnix");
-            etFullName.setVisibility(View.GONE);
-            btnSubmitAuth.setText("Sign In");
-            tvToggleMode.setText("New to Learnix? Create an account");
-        }
+        applyCopy();
     }
 
     private void setLoading(boolean loading) {
         authProgress.setVisibility(loading ? View.VISIBLE : View.GONE);
         btnSubmitAuth.setEnabled(!loading);
+        btnSubmitAuth.setAlpha(loading ? 0.65f : 1.0f);
         btnGoogleSignIn.setEnabled(!loading);
         btnGoogleSignIn.setAlpha(loading ? 0.65f : 1.0f);
     }
@@ -178,11 +297,15 @@ public class AuthActivity extends AppCompatActivity {
         String fullName = etFullName.getText().toString().trim();
 
         if (email.isEmpty() || password.isEmpty()) {
-            showError("Please enter your email and password.");
+            showError(isBangla
+                    ? "ইমেইল এবং পাসওয়ার্ড দিন।"
+                    : "Please enter your email and password.");
             return;
         }
         if (isRegisterMode && fullName.length() < 2) {
-            showError("Please enter your full name (at least 2 characters).");
+            showError(isBangla
+                    ? "কমপক্ষে ২ অক্ষরের পূর্ণ নাম লিখুন।"
+                    : "Please enter your full name (at least 2 characters).");
             return;
         }
 
@@ -217,9 +340,9 @@ public class AuthActivity extends AppCompatActivity {
                                     if (resp != null && resp.user != null) {
                                         ApiClient.saveSession(resp.user, resp.accessToken);
                                         setResult(RESULT_OK);
-                                        finish();
+                                        openMainAndFinish();
                                     } else {
-                                        showError("Unexpected server response.");
+                                        showError(isBangla ? "সার্ভার থেকে সঠিক তথ্য আসেনি।" : "Unexpected server response.");
                                     }
                                 }
 
@@ -231,7 +354,7 @@ public class AuthActivity extends AppCompatActivity {
                             });
                         } catch (Exception e) {
                             setLoading(false);
-                            showError("Unable to sign in right now. Please try again.");
+                            showError(isBangla ? "লগইন সম্পন্ন করা যায়নি। আবার চেষ্টা করো।" : "Unable to sign in right now. Please try again.");
                         }
                     }
 
@@ -250,7 +373,9 @@ public class AuthActivity extends AppCompatActivity {
             fetchAuthConfig(() -> {
                 if (googleClientId == null || googleClientId.isEmpty()) {
                     setLoading(false);
-                    showError("Google Sign-In is temporarily unavailable. Please sign in with email and password.");
+                    showError(isBangla
+                            ? "Google সাইন-ইন সাময়িকভাবে বন্ধ আছে। ইমেইল দিয়ে লগইন করো।"
+                            : "Google Sign-In is temporarily unavailable. Please sign in with email and password.");
                 } else {
                     launchGoogleCredentialFlow(true);
                 }
@@ -352,9 +477,9 @@ public class AuthActivity extends AppCompatActivity {
                                     if (resp != null && resp.user != null) {
                                         ApiClient.saveSession(resp.user, resp.accessToken);
                                         setResult(RESULT_OK);
-                                        finish();
+                                        openMainAndFinish();
                                     } else {
-                                        showError("Google login returned empty user.");
+                                        showError(isBangla ? "Google লগইন সম্পন্ন হয়নি।" : "Google login returned empty user.");
                                     }
                                 }
 
@@ -366,7 +491,7 @@ public class AuthActivity extends AppCompatActivity {
                             });
                         } catch (Exception e) {
                             setLoading(false);
-                            showError("Unable to complete Google Sign-In. Please try again.");
+                            showError(isBangla ? "Google সাইন-ইন সম্পন্ন করা যায়নি।" : "Unable to complete Google Sign-In. Please try again.");
                         }
                     }
 

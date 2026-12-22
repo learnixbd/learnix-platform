@@ -1,17 +1,17 @@
 import React, { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Lock, Mail, User, ArrowRight, Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff } from 'lucide-react';
 import { LearnixLogo } from '../components/LearnixLogo';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../lib/api';
 import { signInWithDeviceGoogle } from '../lib/googleAuth';
-import { isNativeMobile } from '../lib/nativeSecurity';
 
 export const AuthPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { login, loginWithGoogle, register } = useAuth();
 
+  const [lang, setLang] = useState<'bn' | 'en'>('bn');
   const [mode, setMode] = useState<'login' | 'register' | 'forgot'>(
     searchParams.get('mode') === 'register' ? 'register' : 'login'
   );
@@ -23,6 +23,9 @@ export const AuthPage: React.FC = () => {
   const [notice, setNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [showSupport, setShowSupport] = useState(false);
+
+  const isBn = lang === 'bn';
 
   const handleGoogleSignIn = async () => {
     setError('');
@@ -31,7 +34,7 @@ export const AuthPage: React.FC = () => {
     try {
       const idToken = await signInWithDeviceGoogle();
       const user = await loginWithGoogle(idToken);
-      navigate(user.role === 'ADMIN' ? '/admin' : '/');
+      navigate(user.role === 'ADMIN' ? '/admin' : '/', { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Google Sign-In failed');
     } finally {
@@ -47,10 +50,10 @@ export const AuthPage: React.FC = () => {
     try {
       if (mode === 'login') {
         const user = await login(email, password);
-        navigate(user.role === 'ADMIN' ? '/admin' : '/dashboard');
+        navigate(user.role === 'ADMIN' ? '/admin' : '/', { replace: true });
       } else if (mode === 'register') {
         await register(fullName, email, password);
-        navigate('/dashboard');
+        navigate('/', { replace: true });
       } else {
         const res = await apiFetch<{ message: string; devResetToken?: string }>('/auth/forgot-password', {
           method: 'POST',
@@ -70,35 +73,168 @@ export const AuthPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] flex items-center justify-center px-4 py-12 pb-24">
-      <div className="glass-card w-full max-w-md rounded-3xl p-8 space-y-6">
-        <div className="text-center space-y-2">
-          <div className="flex justify-center">
-            <LearnixLogo size={54} />
+    <div className="min-h-screen bg-white text-[#111827] flex flex-col items-center px-6 pt-5 pb-8">
+      <div className="w-full max-w-md flex flex-col flex-1">
+        {/* Top Right Language Toggle (বাং | Eng) */}
+        <div className="flex justify-end">
+          <div className="inline-flex items-center rounded-[10px] border border-[#E5E7EB] bg-[#F1F3F5] p-[3px]">
+            <button
+              type="button"
+              onClick={() => setLang('bn')}
+              className={`min-w-[46px] rounded-[8px] px-3 py-1.5 text-xs transition ${
+                isBn
+                  ? 'bg-white text-[#111827] font-bold shadow-sm border border-[#E2E8F0]'
+                  : 'text-[#6B7280] font-medium'
+              }`}
+            >
+              বাং
+            </button>
+            <button
+              type="button"
+              onClick={() => setLang('en')}
+              className={`min-w-[46px] rounded-[8px] px-3 py-1.5 text-xs transition ${
+                !isBn
+                  ? 'bg-white text-[#111827] font-bold shadow-sm border border-[#E2E8F0]'
+                  : 'text-[#6B7280] font-medium'
+              }`}
+            >
+              Eng
+            </button>
           </div>
-          <h1 className="font-display text-2xl font-extrabold text-white">
-            {mode === 'login'
-              ? 'Sign in to Learnix'
-              : mode === 'register'
-              ? 'Create Your Learnix Account'
-              : 'Reset Your Password'}
-          </h1>
-          <p className="text-xs text-slate-400">
-            {mode === 'login'
-              ? 'Sign in with your Google account or email & password.'
-              : mode === 'register'
-              ? 'Stream HD courses, interactive curricula, and timed certification exams.'
-              : 'Enter your registered email to receive a password reset token.'}
-          </p>
         </div>
 
+        {/* Center Brand Logo + Title */}
+        <div className="mt-7 flex flex-col items-center text-center">
+          <LearnixLogo size={72} />
+          <h1 className="mt-4 text-2xl font-extrabold tracking-tight text-[#111827]">
+            {mode === 'forgot'
+              ? isBn
+                ? 'পাসওয়ার্ড রিসেট'
+                : 'Reset Password'
+              : isBn
+              ? 'লগইন/রেজিস্টার'
+              : 'Login / Register'}
+          </h1>
+        </div>
+
+        {/* Email + Password Form (No Phone Number) */}
+        <form onSubmit={handleSubmit} className="mt-8 space-y-4">
+          {mode === 'register' && (
+            <div className="space-y-1.5">
+              <label className="block text-sm font-semibold text-[#374151]">
+                {isBn ? 'পূর্ণ নাম' : 'Full Name'}
+              </label>
+              <input
+                type="text"
+                required
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder={isBn ? 'তোমার নাম লেখো' : 'Enter your full name'}
+                className="w-full h-[52px] rounded-xl border border-[#E2E8F0] bg-white px-4 text-[15px] text-[#111827] placeholder-[#9CA3AF] outline-none focus:border-[#0D7A48] transition"
+              />
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <label className="block text-sm font-semibold text-[#374151]">
+              {isBn ? 'ইমেইল' : 'Email'}
+            </label>
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@example.com"
+              className="w-full h-[52px] rounded-xl border border-[#E2E8F0] bg-white px-4 text-[15px] text-[#111827] placeholder-[#9CA3AF] outline-none focus:border-[#0D7A48] transition"
+            />
+          </div>
+
+          {mode !== 'forgot' && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label className="block text-sm font-semibold text-[#374151]">
+                  {isBn ? 'পাসওয়ার্ড' : 'Password'}
+                </label>
+                {mode === 'login' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setError('');
+                      setNotice('');
+                      setMode('forgot');
+                    }}
+                    className="text-xs font-medium text-[#0D7A48] hover:underline"
+                  >
+                    {isBn ? 'পাসওয়ার্ড ভুলে গেছো?' : 'Forgot password?'}
+                  </button>
+                )}
+              </div>
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  minLength={8}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full h-[52px] rounded-xl border border-[#E2E8F0] bg-white pl-4 pr-12 text-[15px] text-[#111827] placeholder-[#9CA3AF] outline-none focus:border-[#0D7A48] transition"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#6B7280] hover:text-[#111827] transition"
+                >
+                  {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {error && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+              {error}
+            </div>
+          )}
+          {notice && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-700">
+              {notice}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={submitting || googleLoading}
+            className="w-full h-[52px] rounded-xl bg-[#0D7A48] hover:bg-[#0A643B] active:scale-[0.99] text-white text-base font-bold transition disabled:opacity-60"
+          >
+            {submitting
+              ? isBn
+                ? 'অপেক্ষা করো...'
+                : 'Please wait...'
+              : mode === 'login'
+              ? isBn
+                ? 'এগিয়ে যাও'
+                : 'Continue'
+              : mode === 'register'
+              ? isBn
+                ? 'রেজিস্টার করো'
+                : 'Create Account'
+              : isBn
+              ? 'রিসেট লিংক পাঠাও'
+              : 'Send Reset Link'}
+          </button>
+        </form>
+
+        {/* Divider + Google Sign-In */}
         {mode !== 'forgot' && (
           <>
+            <div className="mt-7 border-t border-[#E5E7EB]" />
+            <p className="mt-4 text-center text-sm text-[#374151]">Login / Registration with</p>
             <button
               type="button"
               onClick={handleGoogleSignIn}
               disabled={googleLoading || submitting}
-              className="flex w-full items-center justify-center gap-3 rounded-xl border border-white/15 bg-white text-[#0b1026] py-3 px-4 text-sm font-semibold shadow-lg transition hover:bg-slate-100 active:scale-[0.99] disabled:opacity-60"
+              className="mt-3.5 flex w-full h-[52px] items-center justify-center gap-3 rounded-xl border border-[#E2E8F0] bg-white text-[#1F2937] text-base font-bold transition hover:bg-[#F9FAFB] active:scale-[0.99] disabled:opacity-60"
             >
               <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
                 <path
@@ -119,139 +255,75 @@ export const AuthPage: React.FC = () => {
                 />
               </svg>
               <span>
-                {googleLoading
-                  ? 'Connecting Google Account...'
-                  : isNativeMobile()
-                  ? 'Continue with Device Google Account'
-                  : 'Continue with Google'}
+                {googleLoading ? (isBn ? 'কানেক্ট হচ্ছে...' : 'Connecting...') : 'Google'}
               </span>
             </button>
-
-            <div className="relative flex items-center py-1">
-              <div className="flex-grow border-t border-white/10" />
-              <span className="mx-3 flex-shrink text-[11px] uppercase tracking-wider text-slate-400">
-                or use email &amp; password
-              </span>
-              <div className="flex-grow border-t border-white/10" />
-            </div>
           </>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {mode === 'register' && (
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-300">Full Name</label>
-              <div className="relative">
-                <User className="absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
-                <input
-                  type="text"
-                  required
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder="Your full name"
-                  className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] py-2.5 pl-10 pr-3.5 text-sm text-white outline-none focus:border-violet-400"
-                />
-              </div>
-            </div>
-          )}
-
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-slate-300">Email Address</label>
-            <div className="relative">
-              <Mail className="absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@domain.com"
-                className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] py-2.5 pl-10 pr-3.5 text-sm text-white outline-none focus:border-violet-400"
-              />
-            </div>
-          </div>
-
-          {mode !== 'forgot' && (
-            <div className="space-y-1">
-              <div className="flex justify-between">
-                <label className="text-xs font-medium text-slate-300">Password</label>
-                {mode === 'login' && (
-                  <button
-                    type="button"
-                    onClick={() => setMode('forgot')}
-                    className="text-xs text-violet-300 hover:text-violet-200"
-                  >
-                    Forgot password?
-                  </button>
-                )}
-              </div>
-              <div className="relative">
-                <Lock className="absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  minLength={8}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] py-2.5 pl-10 pr-10 text-sm text-white outline-none focus:border-violet-400"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  className="absolute right-3 top-2.5 rounded-md p-0.5 text-slate-400 hover:text-white transition-colors"
-                >
-                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {error && (
-            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
-              {error}
-            </div>
-          )}
-          {notice && (
-            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-200">
-              {notice}
-            </div>
-          )}
-
+        {/* Mode toggle underline link */}
+        <div className="mt-6 text-center">
           <button
-            type="submit"
-            disabled={submitting || googleLoading}
-            className="learnix-gradient-btn flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-semibold text-white disabled:opacity-60"
+            type="button"
+            onClick={() => {
+              setError('');
+              setNotice('');
+              setMode(mode === 'login' ? 'register' : 'login');
+            }}
+            className="text-sm text-[#374151] underline underline-offset-4 hover:text-[#111827]"
           >
-            {submitting
-              ? 'Authenticating...'
-              : mode === 'login'
-              ? 'Sign In'
-              : mode === 'register'
-              ? 'Create Account'
-              : 'Request Reset Link'}
-            <ArrowRight className="h-4 w-4" />
+            {mode === 'login'
+              ? isBn
+                ? 'নতুন অ্যাকাউন্ট তৈরি করো'
+                : 'Create a new account'
+              : isBn
+              ? 'ইতিমধ্যেই অ্যাকাউন্ট আছে? লগইন করো'
+              : 'Already have an account? Sign in'}
           </button>
-        </form>
+        </div>
 
-        <div className="text-center text-xs text-slate-400 pt-2 border-t border-white/10">
-          {mode === 'login' ? (
-            <>
-              New to Learnix?{' '}
-              <button onClick={() => setMode('register')} className="font-semibold text-violet-300">
-                Create an account
-              </button>
-            </>
-          ) : (
-            <>
-              Already have an account?{' '}
-              <button onClick={() => setMode('login')} className="font-semibold text-violet-300">
-                Sign in
-              </button>
-            </>
-          )}
+        {/* Push support link to bottom */}
+        <div className="flex-1 min-h-[32px]" />
+
+        <div className="text-center pt-4">
+          <button
+            type="button"
+            onClick={() => setShowSupport(true)}
+            className="text-sm text-[#374151] underline underline-offset-4 hover:text-[#111827]"
+          >
+            {isBn ? 'সাহায্য দরকার? সাপোর্টে জানাও' : 'Need help? Contact support'}
+          </button>
         </div>
       </div>
+
+      {/* Support Dialog */}
+      {showSupport && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4"
+          onClick={() => setShowSupport(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl border border-[#E5E7EB]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="text-lg font-bold text-[#111827]">{isBn ? 'সাপোর্ট' : 'Support'}</h2>
+            <p className="mt-2 text-sm text-[#4B5563] whitespace-pre-line">
+              {isBn
+                ? 'Learnix হেল্প ডেস্ক\nইমেইল: support@learnix.app\nসময়: প্রতিদিন সকাল ৯টা - রাত ১০টা'
+                : 'Learnix Help Desk\nEmail: support@learnix.app\nHours: Daily 9:00 AM - 10:00 PM'}
+            </p>
+            <div className="mt-5 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowSupport(false)}
+                className="rounded-xl bg-[#0D7A48] px-5 py-2 text-sm font-semibold text-white hover:bg-[#0A643B]"
+              >
+                {isBn ? 'ঠিক আছে' : 'OK'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

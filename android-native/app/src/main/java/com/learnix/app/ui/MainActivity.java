@@ -1,5 +1,6 @@
 package com.learnix.app.ui;
 
+import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.os.Bundle;
@@ -19,6 +20,7 @@ import com.learnix.app.core.ApiClient;
 import com.learnix.app.core.ForceUpdateManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
+import com.learnix.app.ui.auth.AuthActivity;
 import com.learnix.app.ui.courses.CoursesFragment;
 import com.learnix.app.ui.exams.ExamsFragment;
 import com.learnix.app.ui.home.HomeFragment;
@@ -44,6 +46,11 @@ public class MainActivity extends AppCompatActivity {
         UiInsets.setupEdgeToEdge(this);
         UiInsets.enableScreenProtection(this);
         LearnixNativeCore.verifyOrDie(this, BuildConfig.DEBUG);
+
+        if (!ApiClient.isLoggedIn()) {
+            redirectToLoginGate();
+            return;
+        }
 
         setContentView(R.layout.activity_main);
 
@@ -87,6 +94,10 @@ public class MainActivity extends AppCompatActivity {
         super.onResume();
         ForceUpdateManager.setCurrentActivity(this);
         LearnixNativeCore.verifyOrDie(this, BuildConfig.DEBUG);
+        if (!ApiClient.isLoggedIn()) {
+            redirectToLoginGate();
+            return;
+        }
         refreshProfileInitialBadge();
         checkMandatoryUpdate();
     }
@@ -180,6 +191,14 @@ public class MainActivity extends AppCompatActivity {
 
         // Profile avatar ring subtle lift when active
         tvProfileAvatarBadge.setAlpha(activeTab == TAB_PROFILE ? 1.0f : 0.88f);
+    }
+
+    private void redirectToLoginGate() {
+        Intent intent = new Intent(this, AuthActivity.class);
+        intent.putExtra(AuthActivity.EXTRA_FORCE_GATE, true);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        startActivity(intent);
+        finish();
     }
 
     private void checkMandatoryUpdate() {

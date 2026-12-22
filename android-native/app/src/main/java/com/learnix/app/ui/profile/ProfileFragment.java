@@ -474,15 +474,25 @@ public class ProfileFragment extends Fragment {
                 ApiClient.clearSession();
                 if (isAdded()) {
                     Toast.makeText(requireContext(), "লগ আউট সফল হয়েছে।", Toast.LENGTH_SHORT).show();
-                    refreshState();
+                    redirectToLoginGate();
                 }
             }
 
             @Override
             public void onError(String message, int statusCode) {
                 ApiClient.clearSession();
-                if (isAdded()) refreshState();
+                if (isAdded()) redirectToLoginGate();
             }
         });
+    }
+
+    private void redirectToLoginGate() {
+        Intent intent = new Intent(requireContext(), AuthActivity.class);
+        intent.putExtra(AuthActivity.EXTRA_FORCE_GATE, true);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        startActivity(intent);
+        if (getActivity() != null) {
+            getActivity().finish();
+        }
     }
 }
