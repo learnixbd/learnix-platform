@@ -6,6 +6,8 @@ import {
   setAuthTokens,
 } from '../lib/api';
 
+import { GoogleAuthCredential } from '../lib/googleAuth';
+
 export interface UserProfile {
   id: string;
   email: string;
@@ -23,7 +25,7 @@ interface AuthContextValue {
   user: UserProfile | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<UserProfile>;
-  loginWithGoogle: (idToken: string) => Promise<UserProfile>;
+  loginWithGoogle: (credential: string | GoogleAuthCredential) => Promise<UserProfile>;
   register: (fullName: string, email: string, password: string) => Promise<UserProfile>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
@@ -72,8 +74,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return data.user;
   };
 
-  const loginWithGoogle = async (idToken: string) => {
+  const loginWithGoogle = async (credential: string | GoogleAuthCredential) => {
     const deviceProof = await createSignedDeviceProof();
+    const payload = typeof credential === 'string' ? { idToken: credential } : credential;
     const data = await apiFetch<{
       user: UserProfile;
       accessToken?: string;
@@ -81,7 +84,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }>('/auth/google', {
       method: 'POST',
       body: JSON.stringify({
-        idToken,
+        ...payload,
         deviceName: navigator.userAgent.slice(0, 80),
         deviceProof,
       }),

@@ -7,6 +7,7 @@ import {
   AppCoursesIcon,
   AppExamsIcon,
   AppDownloadIcon,
+  AppProfileIcon,
 } from './AppNavIcons';
 import { useAuth } from '../context/AuthContext';
 
@@ -77,9 +78,22 @@ export const Navbar: React.FC = () => {
                   : 'text-slate-300 hover:bg-white/5 hover:text-white'
               }`}
             >
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-500 text-[11px] font-bold text-white">
-                {userInitial}
-              </span>
+              {user ? (
+                user.avatarUrl ? (
+                  <img
+                    src={user.avatarUrl}
+                    alt={user.fullName}
+                    referrerPolicy="no-referrer"
+                    className="h-5 w-5 rounded-full object-cover"
+                  />
+                ) : (
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-500 text-[11px] font-bold text-white">
+                    {userInitial}
+                  </span>
+                )
+              ) : (
+                <AppProfileIcon className="h-4 w-4" />
+              )}
               Profile
             </Link>
           </nav>
@@ -103,9 +117,18 @@ export const Navbar: React.FC = () => {
                 to="/dashboard"
                 className="hidden sm:flex items-center gap-2 rounded-full border border-indigo-500/20 bg-indigo-950/50 px-3 py-1 hover:border-violet-400/40 transition-colors"
               >
-                <div className="flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-500 text-xs font-bold text-white">
-                  {userInitial}
-                </div>
+                {user.avatarUrl ? (
+                  <img
+                    src={user.avatarUrl}
+                    alt={user.fullName}
+                    referrerPolicy="no-referrer"
+                    className="h-6 w-6 rounded-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-500 text-xs font-bold text-white">
+                    {userInitial}
+                  </div>
+                )}
                 <div className="text-left leading-tight pr-1">
                   <div className="text-xs font-semibold text-white">{user.fullName.split(' ')[0]}</div>
                 </div>
@@ -180,9 +203,22 @@ export const Navbar: React.FC = () => {
               onClick={() => setMobileOpen(false)}
               className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-slate-200 hover:bg-white/5"
             >
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-500 text-[11px] font-bold text-white">
-                {userInitial}
-              </span>
+              {user ? (
+                user.avatarUrl ? (
+                  <img
+                    src={user.avatarUrl}
+                    alt={user.fullName}
+                    referrerPolicy="no-referrer"
+                    className="h-5 w-5 rounded-full object-cover"
+                  />
+                ) : (
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-500 text-[11px] font-bold text-white">
+                    {userInitial}
+                  </span>
+                )
+              ) : (
+                <AppProfileIcon className="h-4 w-4 text-violet-400" />
+              )}
               Profile
             </Link>
           </div>

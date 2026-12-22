@@ -5,6 +5,7 @@ import {
   AppCoursesIcon,
   AppExamsIcon,
   AppDownloadIcon,
+  AppProfileIcon,
 } from './AppNavIcons';
 import { useAuth } from '../context/AuthContext';
 
@@ -58,9 +59,22 @@ export const MobileBottomNav: React.FC = () => {
               : 'font-medium text-[#8E929B] hover:text-slate-200'
           }`}
         >
-          <span className="flex h-[22px] w-[22px] items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-500 text-[11px] font-bold text-white">
-            {userInitial}
-          </span>
+          {user ? (
+            user.avatarUrl ? (
+              <img
+                src={user.avatarUrl}
+                alt={user.fullName}
+                referrerPolicy="no-referrer"
+                className="h-[22px] w-[22px] rounded-full object-cover"
+              />
+            ) : (
+              <span className="flex h-[22px] w-[22px] items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-500 text-[11px] font-bold text-white">
+                {userInitial}
+              </span>
+            )
+          ) : (
+            <AppProfileIcon className="h-[20px] w-[20px]" />
+          )}
           <span>{user?.role === 'ADMIN' ? 'Admin' : 'Profile'}</span>
         </Link>
       </div>

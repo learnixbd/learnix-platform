@@ -395,9 +395,13 @@ router.post('/google', async (req, res, next) => {
   try {
     const data = z
       .object({
-        idToken: z.string().min(20),
+        idToken: z.string().min(20).optional(),
+        accessToken: z.string().min(20).optional(),
         deviceName: z.string().max(120).optional(),
         deviceProof: deviceProofSchema,
+      })
+      .refine((v) => Boolean(v.idToken || v.accessToken), {
+        message: 'Either idToken or accessToken is required',
       })
       .parse(req.body);
 
@@ -412,23 +416,74 @@ router.post('/google', async (req, res, next) => {
       });
     }
 
-    const ticket = await googleClient.verifyIdToken({
-      idToken: data.idToken,
-      audience: env.googleClientIds,
-    });
-    const payload = ticket.getPayload();
+    let email = '';
+    let googleId = '';
+    let fullName = '';
+    let avatarUrl: string | null = null;
 
-    if (!payload || !payload.email || !payload.sub) {
-      return res.status(401).json({ error: 'Invalid Google identity token' });
-    }
-    if (!payload.email_verified) {
-      return res.status(403).json({ error: 'Google account email is not verified' });
-    }
+    if (data.idToken) {
+      const ticket = await googleClient.verifyIdToken({
+        idToken: data.idToken,
+        audience: env.googleClientIds,
+      });
+      const payload = ticket.getPayload();
 
-    const email = payload.email.toLowerCase().trim();
-    const googleId = payload.sub;
-    const fullName = payload.name || email.split('@')[0];
-    const avatarUrl = payload.picture || null;
+      if (!payload || !payload.email || !payload.sub) {
+        return res.status(401).json({ error: 'Invalid Google identity token' });
+      }
+      if (!payload.email_verified) {
+        return res.status(403).json({ error: 'Google account email is not verified' });
+      }
+
+      email = payload.email.toLowerCase().trim();
+      googleId = payload.sub;
+      fullName = payload.name || email.split('@')[0];
+      avatarUrl = payload.picture || null;
+    } else if (data.accessToken) {
+      const tokenInfoRes = await fetch(
+        `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(data.accessToken)}`
+      );
+      if (!tokenInfoRes.ok) {
+        return res.status(401).json({ error: 'Invalid or expired Google access token' });
+      }
+      const tokenInfo = (await tokenInfoRes.json()) as {
+        aud?: string;
+        azp?: string;
+        email_verified?: string | boolean;
+      };
+      const matchedClient =
+        (tokenInfo.aud && env.googleClientIds.includes(tokenInfo.aud)) ||
+        (tokenInfo.azp && env.googleClientIds.includes(tokenInfo.azp));
+      if (!matchedClient) {
+        return res.status(401).json({ error: 'Google token audience mismatch' });
+      }
+
+      const userInfoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+        headers: { Authorization: `Bearer ${data.accessToken}` },
+      });
+      if (!userInfoRes.ok) {
+        return res.status(401).json({ error: 'Failed to verify Google account profile' });
+      }
+      const userInfo = (await userInfoRes.json()) as {
+        sub?: string;
+        email?: string;
+        email_verified?: boolean;
+        name?: string;
+        picture?: string;
+      };
+
+      if (!userInfo.email || !userInfo.sub) {
+        return res.status(401).json({ error: 'Invalid Google account profile' });
+      }
+      if (!userInfo.email_verified) {
+        return res.status(403).json({ error: 'Google account email is not verified' });
+      }
+
+      email = userInfo.email.toLowerCase().trim();
+      googleId = userInfo.sub;
+      fullName = userInfo.name || email.split('@')[0];
+      avatarUrl = userInfo.picture || null;
+    }
 
     let user = await prisma.user.findFirst({
       where: { OR: [{ googleId }, { email }] },

@@ -47,3 +47,19 @@ export const AppDownloadIcon: React.FC<IconProps> = ({ className = 'h-4 w-4' }) 
     <path d="M4.2,21.0 L19.8,21.0" />
   </svg>
 );
+
+export const AppProfileIcon: React.FC<IconProps> = ({ className = 'h-4 w-4' }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.0"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <circle cx="12" cy="8.2" r="4.0" />
+    <path d="M4.6,20.2 C4.6,16.5 7.9,14.2 12,14.2 C16.1,14.2 19.4,16.5 19.4,20.2" />
+  </svg>
+);
