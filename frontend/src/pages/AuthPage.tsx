@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Lock, Mail, User, ArrowRight, ShieldCheck, Smartphone } from 'lucide-react';
+import { Lock, Mail, User, ArrowRight, Eye, EyeOff } from 'lucide-react';
 import { LearnixLogo } from '../components/LearnixLogo';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../lib/api';
@@ -18,6 +18,7 @@ export const AuthPage: React.FC = () => {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -84,7 +85,7 @@ export const AuthPage: React.FC = () => {
           </h1>
           <p className="text-xs text-slate-400">
             {mode === 'login'
-              ? 'Sign in with your Google account or verified credentials.'
+              ? 'Sign in with your Google account or email & password.'
               : mode === 'register'
               ? 'Stream HD courses, interactive curricula, and timed certification exams.'
               : 'Enter your registered email to receive a password reset token.'}
@@ -186,14 +187,22 @@ export const AuthPage: React.FC = () => {
               <div className="relative">
                 <Lock className="absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
                 <input
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
                   required
                   minLength={8}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] py-2.5 pl-10 pr-3.5 text-sm text-white outline-none focus:border-violet-400"
+                  className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] py-2.5 pl-10 pr-10 text-sm text-white outline-none focus:border-violet-400"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-3 top-2.5 rounded-md p-0.5 text-slate-400 hover:text-white transition-colors"
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
               </div>
             </div>
           )}
@@ -225,21 +234,7 @@ export const AuthPage: React.FC = () => {
           </button>
         </form>
 
-        <div className="flex items-center justify-center gap-2 text-xs text-slate-400 pt-2 border-t border-white/10">
-          {isNativeMobile() ? (
-            <>
-              <Smartphone className="h-4 w-4 text-emerald-400" />
-              <span>Hardware-Backed Keystore + Screen Protection Active</span>
-            </>
-          ) : (
-            <>
-              <ShieldCheck className="h-4 w-4 text-emerald-400" />
-              <span>Google OAuth2 + Bcrypt + Refresh Token Rotation</span>
-            </>
-          )}
-        </div>
-
-        <div className="text-center text-xs text-slate-400">
+        <div className="text-center text-xs text-slate-400 pt-2 border-t border-white/10">
           {mode === 'login' ? (
             <>
               New to Learnix?{' '}

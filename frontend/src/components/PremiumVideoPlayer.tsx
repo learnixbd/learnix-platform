@@ -650,11 +650,11 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
             <Shield className="h-7 w-7 text-rose-400" />
           </div>
           <h4 className="font-display text-lg font-bold text-white">
-            {securityLocked ? 'Learnix Security Shield Active' : 'Stream Authorization Error'}
+            {securityLocked ? 'Playback Paused' : 'Unable to Load Video'}
           </h4>
           <p className="mt-1.5 max-w-md text-xs text-slate-300 leading-relaxed">
             {securityLocked
-              ? `${securityLocked}. Playback was halted and the BSA stream session was revoked to protect course content.`
+              ? 'Playback was paused to protect course content. Please reload the page to resume.'
               : streamError}
           </p>
         </div>

@@ -129,7 +129,7 @@ export const WatchPage: React.FC = () => {
         <div className="flex items-center gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
             <ShieldCheck className="h-3.5 w-3.5" />
-            BSA Hash Protected ({Math.round(data.playback.expiresInSeconds / 60)}m TTL)
+            HD Stream
           </span>
 
           {/* Strictly Android App ONLY — ZERO download button on website */}
@@ -142,10 +142,10 @@ export const WatchPage: React.FC = () => {
             >
               {dlState?.status === 'completed' ? (
                 <>
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" /> Hardware Vault Saved
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" /> Saved Offline
                 </>
               ) : dlState?.status === 'downloading' ? (
-                <>Verifying & Sealing {dlState.progress}%</>
+                <>Downloading {dlState.progress}%</>
               ) : (
                 <>
                   <Download className="h-3.5 w-3.5" /> Save Offline

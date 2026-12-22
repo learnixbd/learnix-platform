@@ -30,18 +30,30 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
+const LATEST_DEFAULT_VERSION_CODE = 3;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.2';
+const LATEST_DEFAULT_SHA256 = 'a9ad17adc124a22772b7c13ea3b7c8f9ea90974183e31bf9ea10b276b2e46541';
+const LATEST_DEFAULT_SIZE_MB = 4.67;
+
+const DEFAULT_V1_0_2_NOTES = [
+  '- Enabled one-tap Google Sign-In on both Android app and website',
+  '- Added password show/hide toggle on login and registration screens',
+  '- Connected official custom domain (learnix.krishnodiaraisaobayedhighschool.site)',
+  '- Synced clean user-friendly UI and full feature parity between app and website',
+].join('\n');
+
 const DEFAULT_V1_0_1_NOTES = [
-  '- Upgraded UI with custom crisp navigation, search, settings, profile, and video player icons',
+  '- Upgraded UI with crisp custom navigation, search, settings, profile, and video player icons',
   '- Added automatic versioned changelog (v1.0.1, v1.0.2, ...) & What\'s New history on the website',
-  '- Configured custom domain (learnix.krishnodiaraisaobayedhighschool.site) & Cloudflare Edge CDN readiness',
-  '- Hardened native liblearnix_core.so security, R8 obfuscation, and mandatory update flow',
+  '- Improved adaptive HD video playback performance and smoother screen transitions',
+  '- Cleaned up student-facing interface for a minimal, distraction-free learning experience',
 ].join('\n');
 
 const DEFAULT_V1_0_0_NOTES = [
-  '- Initial Learnix native Android release with Media3 ExoPlayer adaptive streaming',
-  '- Native C++ liblearnix_core.so anti-tamper, certificate pinning, and anti-hook watchdog',
-  '- Hardware-verified Offline Vault downloads and single-device cryptographic session lock',
-  '- Google Sign-In, live MCQ exams, and unclosable mandatory APK update dialog',
+  '- Initial Learnix native Android release with adaptive HD video player',
+  '- Offline lesson downloads for studying without internet on the Android app',
+  '- Live timed MCQ exams, instant results, and performance analytics',
+  '- Account sync, course progress tracking, and seamless in-app updates',
 ].join('\n');
 
 let cachedRelease: AppReleaseInfo | null = null;
@@ -60,19 +72,35 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
     return cachedRelease;
   }
 
+  const baseUrl = env.clientUrl.replace(/\/$/, '');
+  const defaultWebsiteUrl = `${baseUrl}/download-app`;
+  const defaultApkUrl = `${baseUrl}/downloads/learnix-latest.apk`;
+
   let row = await prisma.appRelease.findUnique({ where: { platform: 'ANDROID' } });
   if (!row) {
-    const defaultWebsiteUrl = `${env.clientUrl.replace(/\/$/, '')}/download-app`;
     row = await prisma.appRelease.create({
       data: {
         platform: 'ANDROID',
-        latestVersionCode: 2,
-        latestVersionName: '1.0.1',
+        latestVersionCode: LATEST_DEFAULT_VERSION_CODE,
+        latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: 1,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_1_NOTES,
+        releaseNotes: DEFAULT_V1_0_2_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
-        apkDownloadUrl: `${env.clientUrl.replace(/\/$/, '')}/downloads/learnix-latest.apk`,
+        apkDownloadUrl: defaultApkUrl,
+        apkSha256: LATEST_DEFAULT_SHA256,
+        fileSizeMb: LATEST_DEFAULT_SIZE_MB,
+      },
+    });
+  } else if (row.latestVersionCode < LATEST_DEFAULT_VERSION_CODE) {
+    row = await prisma.appRelease.update({
+      where: { platform: 'ANDROID' },
+      data: {
+        latestVersionCode: LATEST_DEFAULT_VERSION_CODE,
+        latestVersionName: LATEST_DEFAULT_VERSION_NAME,
+        releaseNotes: DEFAULT_V1_0_2_NOTES,
+        apkSha256: LATEST_DEFAULT_SHA256,
+        fileSizeMb: LATEST_DEFAULT_SIZE_MB,
       },
     });
   }
@@ -107,16 +135,30 @@ export async function getAndroidReleaseHistory(): Promise<AppReleaseHistoryItem[
     take: 30,
   });
 
-  if (rows.length === 0) {
-    // Seed initial version history from current release + v1.0.0 baseline
+  const hasLatest = rows.some((r) => r.versionCode === release.latestVersionCode);
+  if (rows.length === 0 || !hasLatest) {
+    // Seed baseline releases v1.0.0, v1.0.1, and current latest release
     await prisma.appReleaseHistory.upsert({
       where: { platform_versionCode: { platform: 'ANDROID', versionCode: 1 } },
-      update: {},
+      update: { releaseNotes: DEFAULT_V1_0_0_NOTES },
       create: {
         platform: 'ANDROID',
         versionCode: 1,
         versionName: '1.0.0',
         releaseNotes: DEFAULT_V1_0_0_NOTES,
+        apkDownloadUrl: release.apkDownloadUrl,
+        releasedAt: new Date(Date.now() - 2 * 86_400_000),
+      },
+    });
+
+    await prisma.appReleaseHistory.upsert({
+      where: { platform_versionCode: { platform: 'ANDROID', versionCode: 2 } },
+      update: { releaseNotes: DEFAULT_V1_0_1_NOTES },
+      create: {
+        platform: 'ANDROID',
+        versionCode: 2,
+        versionName: '1.0.1',
+        releaseNotes: DEFAULT_V1_0_1_NOTES,
         apkDownloadUrl: release.apkDownloadUrl,
         releasedAt: new Date(Date.now() - 86_400_000),
       },

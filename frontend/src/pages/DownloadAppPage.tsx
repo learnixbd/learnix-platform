@@ -57,16 +57,16 @@ export const DownloadAppPage: React.FC = () => {
       })
       .catch(() => {
         const fallback: AppReleaseData = {
-          latestVersionCode: 2,
-          latestVersionName: '1.0.1',
+          latestVersionCode: 3,
+          latestVersionName: '1.0.2',
           minSupportedVersionCode: 1,
           forceUpdate: true,
           releaseNotes:
-            '- Upgraded UI with custom crisp navigation, search, settings, profile, and video player icons\n- Added automatic versioned changelog (v1.0.1, v1.0.2, ...) & What\'s New history on the website\n- Configured custom domain & Cloudflare Edge CDN readiness',
+            '- Enabled one-tap Google Sign-In across Android app and website\n- Added password show/hide toggle and cleaner, user-friendly interface\n- Connected official custom domain (learnix.krishnodiaraisaobayedhighschool.site)\n- Synced all app features and version changelog directly with the website',
           websiteDownloadUrl: window.location.href,
           apkDownloadUrl: '/downloads/learnix-latest.apk',
-          apkSha256: null,
-          fileSizeMb: null,
+          apkSha256: 'a9ad17adc124a22772b7c13ea3b7c8f9ea90974183e31bf9ea10b276b2e46541',
+          fileSizeMb: 4.67,
           updatedAt: new Date().toISOString(),
         };
         setRelease(fallback);

@@ -280,7 +280,7 @@ export const CourseDetailsPage: React.FC = () => {
               </span>
               <span className="flex items-center gap-1.5">
                 <ShieldCheck className="h-4 w-4 text-emerald-400" />
-                BSA Encrypted Streaming
+                HD Adaptive Streaming
               </span>
             </div>
 
