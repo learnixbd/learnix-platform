@@ -1,11 +1,17 @@
 package com.learnix.app.ui;
 
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.os.Bundle;
+import android.view.View;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 
-import com.google.android.material.bottomnavigation.BottomNavigationView;
 import com.learnix.app.BuildConfig;
 import com.learnix.app.LearnixNativeCore;
 import com.learnix.app.R;
@@ -13,13 +19,24 @@ import com.learnix.app.core.ApiClient;
 import com.learnix.app.core.ForceUpdateManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
+import com.learnix.app.ui.courses.CoursesFragment;
 import com.learnix.app.ui.exams.ExamsFragment;
 import com.learnix.app.ui.home.HomeFragment;
 import com.learnix.app.ui.profile.ProfileFragment;
 import com.learnix.app.ui.vault.VaultFragment;
 
 public class MainActivity extends AppCompatActivity {
-    private int currentTabId = R.id.nav_explore;
+    private static final int TAB_HOME = 0;
+    private static final int TAB_COURSES = 1;
+    private static final int TAB_EXAMS = 2;
+    private static final int TAB_DOWNLOADS = 3;
+    private static final int TAB_PROFILE = 4;
+
+    private int currentTab = -1;
+
+    private LinearLayout tabHome, tabCourses, tabExams, tabDownloads, tabProfile;
+    private ImageView ivTabHome, ivTabCourses, ivTabExams, ivTabDownloads;
+    private TextView tvTabHome, tvTabCourses, tvTabExams, tvTabDownloads, tvTabProfile, tvProfileAvatarBadge;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -29,21 +46,38 @@ public class MainActivity extends AppCompatActivity {
         LearnixNativeCore.verifyOrDie(this, BuildConfig.DEBUG);
 
         setContentView(R.layout.activity_main);
-        BottomNavigationView bottomNav = findViewById(R.id.bottomNav);
-        UiInsets.applyBottomInset(bottomNav);
 
-        bottomNav.setOnItemSelectedListener(item -> {
-            int id = item.getItemId();
-            if (id == currentTabId && getSupportFragmentManager().findFragmentById(R.id.fragmentContainer) != null) {
-                return true;
-            }
-            currentTabId = id;
-            switchFragment(id);
-            return true;
-        });
+        View floatingNavBar = findViewById(R.id.floatingNavBar);
+        UiInsets.applyBottomMarginInset(floatingNavBar);
+
+        tabHome = findViewById(R.id.tabHome);
+        tabCourses = findViewById(R.id.tabCourses);
+        tabExams = findViewById(R.id.tabExams);
+        tabDownloads = findViewById(R.id.tabDownloads);
+        tabProfile = findViewById(R.id.tabProfile);
+
+        ivTabHome = findViewById(R.id.ivTabHome);
+        ivTabCourses = findViewById(R.id.ivTabCourses);
+        ivTabExams = findViewById(R.id.ivTabExams);
+        ivTabDownloads = findViewById(R.id.ivTabDownloads);
+
+        tvTabHome = findViewById(R.id.tvTabHome);
+        tvTabCourses = findViewById(R.id.tvTabCourses);
+        tvTabExams = findViewById(R.id.tvTabExams);
+        tvTabDownloads = findViewById(R.id.tvTabDownloads);
+        tvTabProfile = findViewById(R.id.tvTabProfile);
+        tvProfileAvatarBadge = findViewById(R.id.tvProfileAvatarBadge);
+
+        tabHome.setOnClickListener(v -> selectTab(TAB_HOME));
+        tabCourses.setOnClickListener(v -> selectTab(TAB_COURSES));
+        tabExams.setOnClickListener(v -> selectTab(TAB_EXAMS));
+        tabDownloads.setOnClickListener(v -> selectTab(TAB_DOWNLOADS));
+        tabProfile.setOnClickListener(v -> selectTab(TAB_PROFILE));
+
+        refreshProfileInitialBadge();
 
         if (savedInstanceState == null) {
-            switchFragment(R.id.nav_explore);
+            selectTab(TAB_HOME);
         }
     }
 
@@ -52,16 +86,40 @@ public class MainActivity extends AppCompatActivity {
         super.onResume();
         ForceUpdateManager.setCurrentActivity(this);
         LearnixNativeCore.verifyOrDie(this, BuildConfig.DEBUG);
+        refreshProfileInitialBadge();
         checkMandatoryUpdate();
     }
 
-    private void switchFragment(int tabId) {
+    private void refreshProfileInitialBadge() {
+        if (tvProfileAvatarBadge == null) return;
+        Models.User user = ApiClient.getCachedUser();
+        String letter = "L";
+        if (user != null) {
+            String src = (user.fullName != null && !user.fullName.trim().isEmpty())
+                    ? user.fullName.trim()
+                    : (user.email != null ? user.email.trim() : "");
+            if (!src.isEmpty()) {
+                letter = String.valueOf(Character.toUpperCase(src.charAt(0)));
+            }
+        }
+        tvProfileAvatarBadge.setText(letter);
+    }
+
+    private void selectTab(int tab) {
+        if (tab == currentTab && getSupportFragmentManager().findFragmentById(R.id.fragmentContainer) != null) {
+            return;
+        }
+        currentTab = tab;
+        updateNavPillVisuals(tab);
+
         Fragment fragment;
-        if (tabId == R.id.nav_exams) {
+        if (tab == TAB_COURSES) {
+            fragment = new CoursesFragment();
+        } else if (tab == TAB_EXAMS) {
             fragment = new ExamsFragment();
-        } else if (tabId == R.id.nav_vault) {
+        } else if (tab == TAB_DOWNLOADS) {
             fragment = new VaultFragment();
-        } else if (tabId == R.id.nav_profile) {
+        } else if (tab == TAB_PROFILE) {
             fragment = new ProfileFragment();
         } else {
             fragment = new HomeFragment();
@@ -71,6 +129,47 @@ public class MainActivity extends AppCompatActivity {
                 .beginTransaction()
                 .replace(R.id.fragmentContainer, fragment)
                 .commit();
+    }
+
+    private void updateNavPillVisuals(int activeTab) {
+        int activeText = Color.WHITE;
+        int inactiveText = Color.parseColor("#8E929B");
+
+        LinearLayout[] containers = {tabHome, tabCourses, tabExams, tabDownloads, tabProfile};
+        TextView[] labels = {tvTabHome, tvTabCourses, tvTabExams, tvTabDownloads, tvTabProfile};
+
+        for (int i = 0; i < containers.length; i++) {
+            boolean isActive = (i == activeTab);
+            containers[i].setBackgroundResource(isActive ? R.drawable.bg_nav_active_pill : 0);
+            labels[i].setTextColor(isActive ? activeText : inactiveText);
+            labels[i].setTypeface(null, isActive ? Typeface.BOLD : Typeface.NORMAL);
+            if (isActive) {
+                containers[i].setScaleX(0.95f);
+                containers[i].setScaleY(0.95f);
+                containers[i].animate().scaleX(1f).scaleY(1f).setDuration(150).start();
+            }
+        }
+
+        // Home icon toggles between filled (reference #4) and outline (reference #1)
+        if (activeTab == TAB_HOME) {
+            ivTabHome.setImageResource(R.drawable.ic_nav_home_filled);
+            ivTabHome.setColorFilter(activeText);
+        } else {
+            ivTabHome.setImageResource(R.drawable.ic_nav_home_outline);
+            ivTabHome.clearColorFilter();
+        }
+
+        // Courses icon tint
+        ivTabCourses.setColorFilter(activeTab == TAB_COURSES ? activeText : inactiveText);
+
+        // Exams A+ icon tint
+        ivTabExams.setColorFilter(activeTab == TAB_EXAMS ? activeText : inactiveText);
+
+        // Downloads icon tint
+        ivTabDownloads.setColorFilter(activeTab == TAB_DOWNLOADS ? activeText : inactiveText);
+
+        // Profile avatar ring subtle lift when active
+        tvProfileAvatarBadge.setAlpha(activeTab == TAB_PROFILE ? 1.0f : 0.88f);
     }
 
     private void checkMandatoryUpdate() {

@@ -59,8 +59,8 @@ public final class ForceUpdateManager {
                     : LearnixNativeCore.getUpdateWebsiteUrl();
 
             AlertDialog dialog = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle("Mandatory Update Required (v" + versionName + ")")
-                    .setMessage(notes + "\n\nTap 'Update Now' to open the Learnix website and download the new APK.")
+                    .setTitle("Update Available (v" + versionName + ")")
+                    .setMessage(notes + "\n\nTap 'Update Now' to download the latest version of Learnix.")
                     .setCancelable(false)
                     .setPositiveButton("Update Now", null)
                     .create();

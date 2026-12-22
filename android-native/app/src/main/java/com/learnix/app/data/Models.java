@@ -1,5 +1,7 @@
 package com.learnix.app.data;
 
+import com.google.gson.annotations.SerializedName;
+
 import java.util.List;
 
 /**
@@ -26,7 +28,9 @@ public final class Models {
     }
 
     public static class AuthConfigResponse {
+        @SerializedName(value = "googleSignInEnabled", alternate = {"googleEnabled"})
         public boolean googleEnabled;
+        @SerializedName(value = "googleWebClientId", alternate = {"googleClientId"})
         public String googleClientId;
     }
 
@@ -215,6 +219,8 @@ public final class Models {
     }
 
     public static class BsaUnlockResponse {
+        public String deliveryMode; // CDN_EDGE | BSA_PROXY
+        public String cdnStreamUrl;
         public String gatewayPath;
         public String streamType;
     }

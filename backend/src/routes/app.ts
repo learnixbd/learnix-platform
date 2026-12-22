@@ -18,11 +18,39 @@ export interface AppReleaseInfo {
   updatedAt: string;
 }
 
+export interface AppReleaseHistoryItem {
+  id: string;
+  platform: string;
+  versionCode: number;
+  versionName: string;
+  releaseNotes: string;
+  apkDownloadUrl: string;
+  apkSha256: string | null;
+  fileSizeMb: number | null;
+  releasedAt: string;
+}
+
+const DEFAULT_V1_0_1_NOTES = [
+  '- Upgraded UI with custom crisp navigation, search, settings, profile, and video player icons',
+  '- Added automatic versioned changelog (v1.0.1, v1.0.2, ...) & What\'s New history on the website',
+  '- Configured custom domain (learnix.krishnodiaraisaobayedhighschool.site) & Cloudflare Edge CDN readiness',
+  '- Hardened native liblearnix_core.so security, R8 obfuscation, and mandatory update flow',
+].join('\n');
+
+const DEFAULT_V1_0_0_NOTES = [
+  '- Initial Learnix native Android release with Media3 ExoPlayer adaptive streaming',
+  '- Native C++ liblearnix_core.so anti-tamper, certificate pinning, and anti-hook watchdog',
+  '- Hardware-verified Offline Vault downloads and single-device cryptographic session lock',
+  '- Google Sign-In, live MCQ exams, and unclosable mandatory APK update dialog',
+].join('\n');
+
 let cachedRelease: AppReleaseInfo | null = null;
+let cachedHistory: AppReleaseHistoryItem[] | null = null;
 let cacheExpiresAt = 0;
 
 export function invalidateAppReleaseCache(): void {
   cachedRelease = null;
+  cachedHistory = null;
   cacheExpiresAt = 0;
 }
 
@@ -38,11 +66,11 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
     row = await prisma.appRelease.create({
       data: {
         platform: 'ANDROID',
-        latestVersionCode: 1,
-        latestVersionName: '1.0.0',
+        latestVersionCode: 2,
+        latestVersionName: '1.0.1',
         minSupportedVersionCode: 1,
         forceUpdate: true,
-        releaseNotes: 'Initial Learnix Android release with native liblearnix_core.so protection.',
+        releaseNotes: DEFAULT_V1_0_1_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: `${env.clientUrl.replace(/\/$/, '')}/downloads/learnix-latest.apk`,
       },
@@ -66,14 +94,88 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
   return cachedRelease;
 }
 
+export async function getAndroidReleaseHistory(): Promise<AppReleaseHistoryItem[]> {
+  const now = Date.now();
+  if (cachedHistory && now < cacheExpiresAt) {
+    return cachedHistory;
+  }
+
+  const release = await getAndroidReleaseConfig();
+  let rows = await prisma.appReleaseHistory.findMany({
+    where: { platform: 'ANDROID' },
+    orderBy: { versionCode: 'desc' },
+    take: 30,
+  });
+
+  if (rows.length === 0) {
+    // Seed initial version history from current release + v1.0.0 baseline
+    await prisma.appReleaseHistory.upsert({
+      where: { platform_versionCode: { platform: 'ANDROID', versionCode: 1 } },
+      update: {},
+      create: {
+        platform: 'ANDROID',
+        versionCode: 1,
+        versionName: '1.0.0',
+        releaseNotes: DEFAULT_V1_0_0_NOTES,
+        apkDownloadUrl: release.apkDownloadUrl,
+        releasedAt: new Date(Date.now() - 86_400_000),
+      },
+    });
+
+    await prisma.appReleaseHistory.upsert({
+      where: { platform_versionCode: { platform: 'ANDROID', versionCode: release.latestVersionCode } },
+      update: {
+        versionName: release.latestVersionName,
+        releaseNotes: release.releaseNotes,
+        apkDownloadUrl: release.apkDownloadUrl,
+        apkSha256: release.apkSha256,
+        fileSizeMb: release.fileSizeMb,
+      },
+      create: {
+        platform: 'ANDROID',
+        versionCode: release.latestVersionCode,
+        versionName: release.latestVersionName,
+        releaseNotes: release.releaseNotes,
+        apkDownloadUrl: release.apkDownloadUrl,
+        apkSha256: release.apkSha256,
+        fileSizeMb: release.fileSizeMb,
+      },
+    });
+
+    rows = await prisma.appReleaseHistory.findMany({
+      where: { platform: 'ANDROID' },
+      orderBy: { versionCode: 'desc' },
+      take: 30,
+    });
+  }
+
+  cachedHistory = rows.map((r) => ({
+    id: r.id,
+    platform: r.platform,
+    versionCode: r.versionCode,
+    versionName: r.versionName,
+    releaseNotes: r.releaseNotes,
+    apkDownloadUrl: r.apkDownloadUrl,
+    apkSha256: r.apkSha256,
+    fileSizeMb: r.fileSizeMb,
+    releasedAt: r.releasedAt.toISOString(),
+  }));
+
+  return cachedHistory;
+}
+
 /**
  * Public endpoint polled by Learnix Android APK and /download-app website page.
+ * Returns both the active release and full versioned What's New changelog history.
  */
 router.get('/version', async (_req: Request, res: Response, next: NextFunction) => {
   try {
-    const release = await getAndroidReleaseConfig();
+    const [release, history] = await Promise.all([
+      getAndroidReleaseConfig(),
+      getAndroidReleaseHistory(),
+    ]);
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ release });
+    res.json({ release, history });
   } catch (err) {
     next(err);
   }

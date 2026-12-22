@@ -74,7 +74,7 @@ public class VaultFragment extends Fragment {
     private void refreshVault() {
         List<OfflineVaultManager.VaultEntry> entries = OfflineVaultManager.listEntries(requireContext());
         double mb = OfflineVaultManager.getTotalVaultBytes(requireContext()) / (1024.0 * 1024.0);
-        tvStorage.setText(String.format(Locale.US, "Android KeyStore AES-256-GCM Encrypted · %.1f MB used", mb));
+        tvStorage.setText(String.format(Locale.US, "Offline lessons · %.1f MB used", mb));
         adapter.setItems(entries);
         emptyBox.setVisibility(entries.isEmpty() ? View.VISIBLE : View.GONE);
     }

@@ -27,7 +27,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="3dp"
-            android:text="Native Core Protected · Single-Device Hardware Binding"
+            android:text="Your courses, exams &amp; progress"
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
     </LinearLayout>
@@ -40,7 +40,9 @@
     <ScrollView
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1">
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:paddingBottom="104dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -78,7 +80,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:gravity="center"
-                    android:text="Access enrolled courses, exam analytics, and hardware-encrypted offline lessons."
+                    android:text="Access your enrolled courses, exam results, and offline downloads."
                     android:textColor="@color/text_secondary"
                     android:textSize="13sp" />
 
@@ -133,7 +135,7 @@
                         android:background="@drawable/bg_badge_free"
                         android:paddingHorizontal="10dp"
                         android:paddingVertical="4dp"
-                        android:text="APK Cryptographically Bound"
+                        android:text="Active Student"
                         android:textColor="@color/accent_emerald"
                         android:textSize="11sp"
                         android:textStyle="bold" />
@@ -221,7 +223,7 @@
                     android:layout_height="46dp"
                     android:layout_marginTop="20dp"
                     android:backgroundTint="@color/accent_rose_bg"
-                    android:text="Sign Out &amp; Release Device Lock"
+                    android:text="Sign Out"
                     android:textAllCaps="false"
                     android:textColor="@color/accent_rose"
                     android:textStyle="bold" />

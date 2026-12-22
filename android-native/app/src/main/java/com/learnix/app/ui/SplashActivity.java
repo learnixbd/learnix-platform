@@ -59,7 +59,7 @@ public class SplashActivity extends AppCompatActivity {
             public void onSuccess(Models.AppVersionResponse data) {
                 if (data != null && ForceUpdateManager.isUpdateRequired(data.release)) {
                     updateBlocked = true;
-                    tvStatus.setText("Mandatory update required");
+                    tvStatus.setText("Update available");
                     ForceUpdateManager.showUnclosableDialog(SplashActivity.this, data.release);
                     return;
                 }

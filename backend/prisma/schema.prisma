@@ -483,15 +483,30 @@ model Notification {
 model AppRelease {
   id                      String   @id @default(cuid())
   platform                String   @unique @default("ANDROID") // ANDROID
-  latestVersionCode       Int      @default(1)
-  latestVersionName       String   @default("1.0.0")
+  latestVersionCode       Int      @default(2)
+  latestVersionName       String   @default("1.0.1")
   minSupportedVersionCode Int      @default(1)
   forceUpdate             Boolean  @default(true)
-  releaseNotes            String   @default("Security hardening, native liblearnix_core.so protection, and performance improvements.")
+  releaseNotes            String   @default("- Upgraded UI with custom crisp navigation, search, settings, profile, and video player icons\n- Added automatic versioned changelog & release history on the website\n- Configured custom domain & Cloudflare Edge CDN integration readiness\n- Hardened native liblearnix_core.so security and mandatory update flow")
   websiteDownloadUrl      String   @default("https://learnix-platform.onrender.com/download-app")
   apkDownloadUrl          String   @default("/downloads/learnix-latest.apk")
   apkSha256               String?
   fileSizeMb              Float?
   updatedAt               DateTime @updatedAt
   createdAt               DateTime @default(now())
+}
+
+model AppReleaseHistory {
+  id             String   @id @default(cuid())
+  platform       String   @default("ANDROID")
+  versionCode    Int
+  versionName    String
+  releaseNotes   String
+  apkDownloadUrl String
+  apkSha256      String?
+  fileSizeMb     Float?
+  releasedAt     DateTime @default(now())
+
+  @@unique([platform, versionCode])
+  @@index([platform, versionCode])
 }

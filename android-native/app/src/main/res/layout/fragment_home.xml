@@ -46,10 +46,21 @@
                     android:id="@+id/tvGreeting"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Native Protected Learning"
+                    android:text="Keep learning every day"
                     android:textColor="@color/text_secondary"
                     android:textSize="11sp" />
             </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/btnHeaderNotifications"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_bell_button"
+                android:contentDescription="Notifications"
+                android:padding="9dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_bell_custom" />
 
             <TextView
                 android:id="@+id/btnHeaderSignIn"
@@ -110,7 +121,7 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:clipToPadding="false"
-            android:paddingBottom="24dp">
+            android:paddingBottom="116dp">
 
             <LinearLayout
                 android:layout_width="match_parent"

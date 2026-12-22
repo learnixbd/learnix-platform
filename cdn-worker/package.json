@@ -1,0 +1,17 @@
+{
+  "name": "learnix-cdn-edge-worker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cloudflare Edge Worker for Learnix R2 Private Bucket — HMAC-authenticated, cache-key-normalized HLS/CMAF & Range CDN delivery.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "secret:set": "wrangler secret put CDN_SIGNING_SECRET"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250109.0",
+    "typescript": "^5.7.2",
+    "wrangler": "^3.103.0"
+  }
+}

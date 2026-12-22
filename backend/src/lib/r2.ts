@@ -13,6 +13,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import fs from 'fs';
 import path from 'path';
 import { env, isR2Configured } from '../config/env';
+import { resolveMediaCacheControl, resolveMediaContentType } from './hlsCdn';
 
 let s3Client: S3Client | null = null;
 
@@ -43,17 +44,35 @@ export function ensureLocalStorageDir(subPath = ''): string {
 export async function createPresignedUploadUrl(
   objectKey: string,
   contentType: string,
-  expiresIn = 900
-): Promise<{ provider: 'R2' | 'LOCAL'; uploadUrl: string; objectKey: string; expiresIn: number }> {
+  expiresIn = 900,
+  cacheControl?: string
+): Promise<{
+  provider: 'R2' | 'LOCAL';
+  uploadUrl: string;
+  objectKey: string;
+  contentType: string;
+  cacheControl: string;
+  expiresIn: number;
+}> {
+  const resolvedContentType = resolveMediaContentType(objectKey, contentType);
+  const resolvedCacheControl = cacheControl || resolveMediaCacheControl(objectKey);
   const client = getR2Client();
   if (client) {
     const command = new PutObjectCommand({
       Bucket: env.r2.bucketName,
       Key: objectKey,
-      ContentType: contentType,
+      ContentType: resolvedContentType,
+      CacheControl: resolvedCacheControl,
     });
     const uploadUrl = await getSignedUrl(client, command, { expiresIn });
-    return { provider: 'R2', uploadUrl, objectKey, expiresIn };
+    return {
+      provider: 'R2',
+      uploadUrl,
+      objectKey,
+      contentType: resolvedContentType,
+      cacheControl: resolvedCacheControl,
+      expiresIn,
+    };
   }
 
   // Local development fallback endpoint when R2 env vars are not yet populated
@@ -61,14 +80,18 @@ export async function createPresignedUploadUrl(
     provider: 'LOCAL',
     uploadUrl: `/api/admin/uploads/local-put?key=${encodeURIComponent(objectKey)}`,
     objectKey,
+    contentType: resolvedContentType,
+    cacheControl: resolvedCacheControl,
     expiresIn,
   };
 }
 
 /**
- * Initiates a Cloudflare R2 Multipart Upload for large HD/4K video files.
+ * Initiates a Cloudflare R2 Multipart Upload for large HD/4K video files with optimal Cache-Control.
  */
 export async function initiateMultipartUpload(objectKey: string, contentType: string) {
+  const resolvedContentType = resolveMediaContentType(objectKey, contentType);
+  const resolvedCacheControl = resolveMediaCacheControl(objectKey);
   const client = getR2Client();
   if (!client) {
     return { provider: 'LOCAL' as const, uploadId: `local-${Date.now()}`, objectKey };
@@ -77,7 +100,8 @@ export async function initiateMultipartUpload(objectKey: string, contentType: st
   const command = new CreateMultipartUploadCommand({
     Bucket: env.r2.bucketName,
     Key: objectKey,
-    ContentType: contentType,
+    ContentType: resolvedContentType,
+    CacheControl: resolvedCacheControl,
   });
   const res = await client.send(command);
   return { provider: 'R2' as const, uploadId: res.UploadId || '', objectKey };

@@ -2,6 +2,8 @@ package com.learnix.app.ui.auth;
 
 import android.os.Bundle;
 import android.os.CancellationSignal;
+import android.text.method.HideReturnsTransformationMethod;
+import android.text.method.PasswordTransformationMethod;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
@@ -17,9 +19,11 @@ import androidx.credentials.CredentialManagerCallback;
 import androidx.credentials.CustomCredential;
 import androidx.credentials.GetCredentialRequest;
 import androidx.credentials.GetCredentialResponse;
+import androidx.credentials.exceptions.GetCredentialCancellationException;
 import androidx.credentials.exceptions.GetCredentialException;
 
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption;
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
 import com.learnix.app.BuildConfig;
 import com.learnix.app.LearnixNativeCore;
@@ -36,15 +40,17 @@ import java.util.concurrent.Executors;
 
 public class AuthActivity extends AppCompatActivity {
     private boolean isRegisterMode = false;
+    private boolean isPasswordVisible = false;
     private String googleClientId = null;
 
     private TextView tvAuthTitle;
     private EditText etFullName;
     private EditText etEmail;
     private EditText etPassword;
+    private ImageButton btnTogglePassword;
     private TextView tvAuthError;
     private Button btnSubmitAuth;
-    private Button btnGoogleSignIn;
+    private View btnGoogleSignIn;
     private ProgressBar authProgress;
     private TextView tvToggleMode;
 
@@ -64,34 +70,78 @@ public class AuthActivity extends AppCompatActivity {
         etFullName = findViewById(R.id.etFullName);
         etEmail = findViewById(R.id.etEmail);
         etPassword = findViewById(R.id.etPassword);
+        btnTogglePassword = findViewById(R.id.btnTogglePassword);
         tvAuthError = findViewById(R.id.tvAuthError);
         btnSubmitAuth = findViewById(R.id.btnSubmitAuth);
         btnGoogleSignIn = findViewById(R.id.btnGoogleSignIn);
         authProgress = findViewById(R.id.authProgress);
         tvToggleMode = findViewById(R.id.tvToggleMode);
 
+        // Fallback to Firebase google-services.json default_web_client_id if bundled
+        googleClientId = resolveBundledWebClientId();
+
         btnBack.setOnClickListener(v -> finish());
         tvToggleMode.setOnClickListener(v -> toggleMode());
+        btnTogglePassword.setOnClickListener(v -> togglePasswordVisibility());
         btnSubmitAuth.setOnClickListener(v -> submitEmailAuth());
         btnGoogleSignIn.setOnClickListener(v -> startGoogleSignIn());
 
-        // Fetch Google Client ID dynamically from backend (zero hardcoded secrets)
+        // Fetch Google Web Client ID dynamically from backend (zero hardcoded secrets)
+        fetchAuthConfig(null);
+    }
+
+    private String resolveBundledWebClientId() {
+        try {
+            int resId = getResources().getIdentifier("default_web_client_id", "string", getPackageName());
+            if (resId != 0) {
+                String value = getString(resId);
+                if (value != null && !value.trim().isEmpty()) {
+                    return value.trim();
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private void fetchAuthConfig(Runnable onReady) {
         ApiClient.get("/auth/config", Models.AuthConfigResponse.class, new ApiClient.Callback<Models.AuthConfigResponse>() {
             @Override
             public void onSuccess(Models.AuthConfigResponse data) {
-                if (data != null && data.googleEnabled && data.googleClientId != null && !data.googleClientId.isEmpty()) {
-                    googleClientId = data.googleClientId;
-                    btnGoogleSignIn.setVisibility(View.VISIBLE);
-                } else {
-                    btnGoogleSignIn.setVisibility(View.GONE);
+                if (data != null && data.googleClientId != null && !data.googleClientId.trim().isEmpty()) {
+                    googleClientId = data.googleClientId.trim();
+                }
+                if (onReady != null) {
+                    onReady.run();
                 }
             }
 
             @Override
             public void onError(String message, int statusCode) {
-                btnGoogleSignIn.setVisibility(View.GONE);
+                if (onReady != null) {
+                    onReady.run();
+                }
             }
         });
+    }
+
+    private void togglePasswordVisibility() {
+        isPasswordVisible = !isPasswordVisible;
+        int cursorPos = etPassword.getSelectionEnd();
+        if (isPasswordVisible) {
+            etPassword.setTransformationMethod(HideReturnsTransformationMethod.getInstance());
+            btnTogglePassword.setImageResource(R.drawable.ic_eye_open);
+            btnTogglePassword.setContentDescription("Hide password");
+        } else {
+            etPassword.setTransformationMethod(PasswordTransformationMethod.getInstance());
+            btnTogglePassword.setImageResource(R.drawable.ic_eye_off);
+            btnTogglePassword.setContentDescription("Show password");
+        }
+        if (cursorPos >= 0 && cursorPos <= etPassword.getText().length()) {
+            etPassword.setSelection(cursorPos);
+        } else {
+            etPassword.setSelection(etPassword.getText().length());
+        }
     }
 
     private void toggleMode() {
@@ -100,12 +150,12 @@ public class AuthActivity extends AppCompatActivity {
         if (isRegisterMode) {
             tvAuthTitle.setText("Create your Learnix account");
             etFullName.setVisibility(View.VISIBLE);
-            btnSubmitAuth.setText("Create Account & Bind Device");
+            btnSubmitAuth.setText("Create Account");
             tvToggleMode.setText("Already have an account? Sign in");
         } else {
             tvAuthTitle.setText("Welcome back to Learnix");
             etFullName.setVisibility(View.GONE);
-            btnSubmitAuth.setText("Sign In Securely");
+            btnSubmitAuth.setText("Sign In");
             tvToggleMode.setText("New to Learnix? Create an account");
         }
     }
@@ -114,6 +164,7 @@ public class AuthActivity extends AppCompatActivity {
         authProgress.setVisibility(loading ? View.VISIBLE : View.GONE);
         btnSubmitAuth.setEnabled(!loading);
         btnGoogleSignIn.setEnabled(!loading);
+        btnGoogleSignIn.setAlpha(loading ? 0.65f : 1.0f);
     }
 
     private void showError(String msg) {
@@ -180,7 +231,7 @@ public class AuthActivity extends AppCompatActivity {
                             });
                         } catch (Exception e) {
                             setLoading(false);
-                            showError("Hardware key signing error: " + e.getMessage());
+                            showError("Unable to sign in right now. Please try again.");
                         }
                     }
 
@@ -193,28 +244,44 @@ public class AuthActivity extends AppCompatActivity {
     }
 
     private void startGoogleSignIn() {
+        tvAuthError.setVisibility(View.GONE);
         if (googleClientId == null || googleClientId.isEmpty()) {
-            showError("Google Sign-In is not configured on the server yet.");
+            setLoading(true);
+            fetchAuthConfig(() -> {
+                if (googleClientId == null || googleClientId.isEmpty()) {
+                    setLoading(false);
+                    showError("Google Sign-In is temporarily unavailable. Please sign in with email and password.");
+                } else {
+                    launchGoogleCredentialFlow(true);
+                }
+            });
             return;
         }
-        tvAuthError.setVisibility(View.GONE);
         setLoading(true);
+        launchGoogleCredentialFlow(true);
+    }
 
+    private void launchGoogleCredentialFlow(boolean useSignInButtonFlow) {
         try {
             CredentialManager cm = CredentialManager.create(this);
-            GetGoogleIdOption googleOption = new GetGoogleIdOption.Builder()
-                    .setFilterByAuthorizedAccounts(false)
-                    .setServerClientId(googleClientId)
-                    .setAutoSelectEnabled(false)
-                    .build();
+            GetCredentialRequest.Builder reqBuilder = new GetCredentialRequest.Builder();
 
-            GetCredentialRequest request = new GetCredentialRequest.Builder()
-                    .addCredentialOption(googleOption)
-                    .build();
+            if (useSignInButtonFlow) {
+                GetSignInWithGoogleOption signInOption = new GetSignInWithGoogleOption.Builder(googleClientId)
+                        .build();
+                reqBuilder.addCredentialOption(signInOption);
+            } else {
+                GetGoogleIdOption googleOption = new GetGoogleIdOption.Builder()
+                        .setFilterByAuthorizedAccounts(false)
+                        .setServerClientId(googleClientId)
+                        .setAutoSelectEnabled(false)
+                        .build();
+                reqBuilder.addCredentialOption(googleOption);
+            }
 
             cm.getCredentialAsync(
                     this,
-                    request,
+                    reqBuilder.build(),
                     new CancellationSignal(),
                     Executors.newSingleThreadExecutor(),
                     new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
@@ -237,13 +304,26 @@ public class AuthActivity extends AppCompatActivity {
                         @Override
                         public void onError(@NonNull GetCredentialException e) {
                             ApiClient.runMain(() -> {
+                                if (e instanceof GetCredentialCancellationException) {
+                                    setLoading(false);
+                                    return;
+                                }
+                                // Fallback to GetGoogleIdOption if button flow fails on older Play Services
+                                if (useSignInButtonFlow) {
+                                    launchGoogleCredentialFlow(false);
+                                    return;
+                                }
                                 setLoading(false);
-                                showError("Google Sign-In cancelled or unavailable: " + e.getMessage());
+                                showError("Google Sign-In failed: " + e.getMessage());
                             });
                         }
                     }
             );
         } catch (Exception e) {
+            if (useSignInButtonFlow) {
+                launchGoogleCredentialFlow(false);
+                return;
+            }
             setLoading(false);
             showError("Google Sign-In failed: " + e.getMessage());
         }
@@ -286,7 +366,7 @@ public class AuthActivity extends AppCompatActivity {
                             });
                         } catch (Exception e) {
                             setLoading(false);
-                            showError("Hardware signing error: " + e.getMessage());
+                            showError("Unable to complete Google Sign-In. Please try again.");
                         }
                     }
 

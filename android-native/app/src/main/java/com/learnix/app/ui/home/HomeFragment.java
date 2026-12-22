@@ -130,6 +130,14 @@ public class HomeFragment extends Fragment {
         });
 
         btnHeaderSignIn.setOnClickListener(v -> startActivity(new Intent(requireContext(), AuthActivity.class)));
+        View btnNotifications = view.findViewById(R.id.btnHeaderNotifications);
+        if (btnNotifications != null) {
+            btnNotifications.setOnClickListener(v -> new androidx.appcompat.app.AlertDialog.Builder(requireContext())
+                    .setTitle("Notifications")
+                    .setMessage("Course updates and upcoming exam alerts will appear here. You are all caught up!")
+                    .setPositiveButton("Got it", null)
+                    .show());
+        }
         btnRetry.setOnClickListener(v -> loadHome());
         swipeRefresh.setOnRefreshListener(this::loadHome);
 
@@ -149,7 +157,7 @@ public class HomeFragment extends Fragment {
             tvGreeting.setText("Welcome, " + (u.fullName != null ? u.fullName : u.email));
             btnHeaderSignIn.setVisibility(View.GONE);
         } else {
-            tvGreeting.setText("Native Protected Learning");
+            tvGreeting.setText("Keep learning every day");
             btnHeaderSignIn.setVisibility(View.VISIBLE);
         }
     }

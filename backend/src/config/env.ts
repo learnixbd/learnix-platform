@@ -34,6 +34,13 @@ export const env = {
     publicAssetsUrl: process.env.R2_PUBLIC_ASSETS_URL || '',
   },
 
+  cdn: {
+    // Custom Cloudflare domain bound to learnix-cdn-edge Worker (NEVER r2.dev)
+    streamDomain: (process.env.CDN_STREAM_DOMAIN || '').replace(/^https?:\/\//, '').replace(/\/+$/, ''),
+    signingSecret: process.env.CDN_SIGNING_SECRET || process.env.VIDEO_SIGNING_SECRET || '',
+    tokenTtlSeconds: Number(process.env.CDN_TOKEN_TTL_SECONDS || 3600),
+  },
+
   localStorageFallback: (process.env.LOCAL_STORAGE_FALLBACK || 'true').toLowerCase() === 'true',
   localStorageDir: path.resolve(process.cwd(), process.env.LOCAL_STORAGE_DIR || './storage'),
 
@@ -57,4 +64,10 @@ export const env = {
 
 export const isR2Configured = Boolean(
   env.r2.accountId && env.r2.accessKeyId && env.r2.secretAccessKey && env.r2.bucketName
+);
+
+export const isCdnEdgeConfigured = Boolean(
+  env.cdn.streamDomain &&
+    !env.cdn.streamDomain.toLowerCase().endsWith('.r2.dev') &&
+    env.cdn.signingSecret
 );

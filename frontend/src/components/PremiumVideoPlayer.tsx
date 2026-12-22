@@ -155,7 +155,12 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
       try {
         const unlockPath = '/api/video/bsa/unlock';
         const unlockHeaders = await buildBsaProofHeaders('POST', unlockPath, proofSeed);
-        const unlocked = await apiFetch<{ gatewayPath: string; streamType: 'HLS' | 'MP4' }>(
+        const unlocked = await apiFetch<{
+          deliveryMode?: 'CDN_EDGE' | 'BSA_PROXY';
+          cdnStreamUrl?: string;
+          gatewayPath: string;
+          streamType: 'HLS' | 'MP4';
+        }>(
           '/video/bsa/unlock',
           {
             method: 'POST',
@@ -166,11 +171,14 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
 
         if (cancelled) return;
 
-        const gatewayUrl = resolveApiUrl(unlocked.gatewayPath);
+        const isCdnEdge = unlocked.deliveryMode === 'CDN_EDGE' && Boolean(unlocked.cdnStreamUrl);
+        const gatewayUrl = isCdnEdge ? unlocked.cdnStreamUrl! : resolveApiUrl(unlocked.gatewayPath);
         const isHls = unlocked.streamType === 'HLS' || streamType === 'HLS';
 
         if (isHls && Hls.isSupported()) {
-          // Custom authenticated FetchLoader that signs EVERY manifest & chunk request with BSA proof
+          // Custom authenticated FetchLoader used ONLY for BSA Proxy mode.
+          // In CDN_EDGE mode, use native HLS.js loader with zero per-request random headers
+          // so browser HTTP cache + Cloudflare Edge Cache achieve maximum HIT ratio.
           const BaseLoader = Hls.DefaultConfig.loader;
           class BsaSecureLoader extends BaseLoader {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -231,18 +239,46 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
             }
           }
 
+          // Production ABR & Bangladesh mobile-network tuning:
+          // - startFragPrefetch reduces Time-to-First-Frame
+          // - capLevelToPlayerSize avoids wasting bandwidth downloading 1080p into a small mobile player
+          // - conservative initial bandwidth estimate (1.2 Mbps) prevents stalling on unstable 3G/4G
+          //   while smoothly ramping up to 720p/1080p after the first segment
           const hls = new Hls({
             enableWorker: true,
             lowLatencyMode: false,
-            maxBufferLength: 30,
-            backBufferLength: 60,
-            loader: BsaSecureLoader as unknown as typeof Hls.DefaultConfig.loader,
+            startLevel: -1,
+            startFragPrefetch: true,
+            capLevelToPlayerSize: true,
+            abrEwmaDefaultEstimate: 1_200_000,
+            abrBandWidthFactor: 0.9,
+            abrBandWidthUpFactor: 0.7,
+            maxBufferLength: 24,
+            maxMaxBufferLength: 60,
+            backBufferLength: 30,
+            maxBufferHole: 0.5,
+            fragLoadingMaxRetry: 5,
+            fragLoadingRetryDelay: 800,
+            manifestLoadingMaxRetry: 4,
+            levelLoadingMaxRetry: 4,
+            ...(isCdnEdge
+              ? {
+                  xhrSetup: (xhr: XMLHttpRequest) => {
+                    xhr.withCredentials = false;
+                  },
+                }
+              : {
+                  loader: BsaSecureLoader as unknown as typeof Hls.DefaultConfig.loader,
+                }),
           });
           hlsRef.current = hls;
           hls.loadSource(gatewayUrl);
           hls.attachMedia(video);
 
+          let networkRecoveries = 0;
+
           hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
+            networkRecoveries = 0;
             const levels = data.levels
               .map((lvl, idx) => ({
                 index: idx,
@@ -260,10 +296,29 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
 
           hls.on(Hls.Events.ERROR, (_evt, data) => {
             if (data.fatal) {
-              if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
-              else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+              if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoveries < 5) {
+                networkRecoveries += 1;
+                const delayMs = Math.min(4000, 500 * networkRecoveries);
+                window.setTimeout(() => {
+                  if (!cancelled && hlsRef.current) hlsRef.current.startLoad();
+                }, delayMs);
+              } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+                hls.recoverMediaError();
+              } else {
+                setBuffering(false);
+                setStreamError('Connection interrupted. Please check your network and retry.');
+              }
             }
           });
+        } else if (isCdnEdge) {
+          // Direct Cloudflare Custom Domain Range-enabled MP4 playback (206 Partial Content)
+          video.crossOrigin = 'anonymous';
+          video.src = gatewayUrl;
+          video.onloadedmetadata = () => {
+            if (resumePositionSec > 2) video.currentTime = resumePositionSec;
+            video.playbackRate = playbackRate;
+            setBuffering(false);
+          };
         } else {
           // Authenticated chunked Blob fallback for non-HLS MP4 (never puts server URL in DOM)
           const proofHeaders = await buildBsaProofHeaders('GET', gatewayUrl, proofSeed);

@@ -163,6 +163,19 @@ export const AdminDashboardPage: React.FC = () => {
     fileSizeMb: '',
   });
   const [savingRelease, setSavingRelease] = useState(false);
+  const [releaseHistory, setReleaseHistory] = useState<
+    Array<{
+      id: string;
+      versionCode: number;
+      versionName: string;
+      releaseNotes: string;
+      apkDownloadUrl: string;
+      apkSha256: string | null;
+      fileSizeMb: number | null;
+      forceUpdate: boolean;
+      publishedAt: string;
+    }>
+  >([]);
 
   const loadAdminData = async () => {
     try {
@@ -184,6 +197,17 @@ export const AdminDashboardPage: React.FC = () => {
             apkSha256: string | null;
             fileSizeMb: number | null;
           };
+          history?: Array<{
+            id: string;
+            versionCode: number;
+            versionName: string;
+            releaseNotes: string;
+            apkDownloadUrl: string;
+            apkSha256: string | null;
+            fileSizeMb: number | null;
+            forceUpdate: boolean;
+            publishedAt: string;
+          }>;
         }>('/admin/app-release').catch(() => null),
       ]);
       setAnalytics(an);
@@ -203,6 +227,7 @@ export const AdminDashboardPage: React.FC = () => {
           apkSha256: rel.release.apkSha256 || '',
           fileSizeMb: rel.release.fileSizeMb != null ? String(rel.release.fileSizeMb) : '',
         });
+        setReleaseHistory(rel.history || []);
       }
       if (cat.categories[0] && !newCourse.categoryId) {
         setNewCourse((prev) => ({ ...prev, categoryId: cat.categories[0].id }));
@@ -269,6 +294,25 @@ export const AdminDashboardPage: React.FC = () => {
       body: JSON.stringify({ isDemo: !current }),
     });
     await loadAdminData();
+  };
+
+  const handleBumpNextPatch = () => {
+    const parts = (appRelease.latestVersionName || '1.0.0')
+      .replace(/^v/i, '')
+      .split('.')
+      .map((n) => Number.parseInt(n, 10));
+    const major = Number.isFinite(parts[0]) ? parts[0] : 1;
+    const minor = Number.isFinite(parts[1]) ? parts[1] : 0;
+    const patch = (Number.isFinite(parts[2]) ? parts[2] : 0) + 1;
+    const nextName = `${major}.${minor}.${patch}`;
+    const nextCode = Number(appRelease.latestVersionCode || 1) + 1;
+    setAppRelease((p) => ({
+      ...p,
+      latestVersionCode: nextCode,
+      latestVersionName: nextName,
+      releaseNotes: `- Release v${nextName} improvements and bug fixes.`,
+    }));
+    setFeedback(`Prepared v${nextName} (Build ${nextCode}). Add your changelog bullets and click Publish.`);
   };
 
   const handleSaveAppRelease = async (e: React.FormEvent) => {
@@ -968,16 +1012,27 @@ export const AdminDashboardPage: React.FC = () => {
 
       {/* TAB: Android APK Force Updates */}
       {tab === 'app-updates' && (
+        <div className="space-y-6">
         <form onSubmit={handleSaveAppRelease} className="glass-card rounded-3xl p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-xl font-bold text-white flex items-center gap-2">
-                <Smartphone className="h-5 w-5 text-violet-400" /> Android APK Release &amp; Mandatory Force-Update
+                <Smartphone className="h-5 w-5 text-violet-400" /> Android APK Release &amp; Version Changelog
               </h2>
               <p className="text-xs text-slate-400 mt-1">
-                When Latest Version Code or Min Supported Version Code exceeds an installed APK&apos;s versionCode, the app displays an unclosable native update dialog and redirects to your website download page. The backend also rejects outdated APKs with HTTP 426.
+                Every published update (v1.0.1, v1.0.2, ...) automatically updates the website&apos;s What&apos;s New &amp; Release History on /download-app and notifies older Android APKs.
               </p>
             </div>
+            <button
+              type="button"
+              onClick={handleBumpNextPatch}
+              className="rounded-xl border border-violet-400/35 bg-violet-500/15 px-3.5 py-2 text-xs font-semibold text-violet-200 hover:bg-violet-500/25 transition"
+            >
+              + Next Patch (v{(() => {
+                const p = (appRelease.latestVersionName || '1.0.0').replace(/^v/i, '').split('.').map((n) => Number.parseInt(n, 10));
+                return `${Number.isFinite(p[0]) ? p[0] : 1}.${Number.isFinite(p[1]) ? p[1] : 0}.${(Number.isFinite(p[2]) ? p[2] : 0) + 1}`;
+              })()})
+            </button>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -1098,9 +1153,35 @@ export const AdminDashboardPage: React.FC = () => {
             disabled={savingRelease}
             className="learnix-gradient-btn rounded-xl px-6 py-2.5 text-sm font-semibold text-white disabled:opacity-60"
           >
-            {savingRelease ? 'Saving Release Config...' : 'Publish APK Update Config'}
+            {savingRelease ? 'Publishing Release...' : 'Publish APK Update & Changelog'}
           </button>
         </form>
+
+        {releaseHistory.length > 0 && (
+          <div className="glass-card rounded-3xl p-6 space-y-4">
+            <h3 className="font-display text-lg font-bold text-white">Published Release History (Shown on Website)</h3>
+            <div className="space-y-3">
+              {releaseHistory.map((item) => (
+                <div key={item.id} className="rounded-2xl border border-indigo-500/15 bg-[#0b1026] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-full bg-violet-500/20 px-2.5 py-0.5 text-xs font-bold text-violet-200">
+                        v{item.versionName}
+                      </span>
+                      <span className="text-xs text-slate-400">Build {item.versionCode}</span>
+                      {item.fileSizeMb ? <span className="text-xs text-slate-500">· {item.fileSizeMb} MB</span> : null}
+                    </div>
+                    <span className="text-xs text-slate-500">
+                      {new Date(item.publishedAt).toLocaleDateString()}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-300 whitespace-pre-line leading-relaxed">{item.releaseNotes}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        </div>
       )}
     </div>
   );

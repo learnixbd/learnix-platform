@@ -17,7 +17,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Hardware Offline Vault"
+            android:text="Downloads"
             android:textColor="@color/text_primary"
             android:textSize="21sp"
             android:textStyle="bold" />
@@ -27,7 +27,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="3dp"
-            android:text="Android KeyStore AES-256-GCM Encrypted · 0.0 MB used"
+            android:text="Offline lessons · 0.0 MB used"
             android:textColor="@color/accent_emerald"
             android:textSize="12sp" />
     </LinearLayout>
@@ -47,7 +47,9 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:clipToPadding="false"
-            android:padding="16dp" />
+            android:paddingHorizontal="16dp"
+            android:paddingTop="16dp"
+            android:paddingBottom="116dp" />
 
         <LinearLayout
             android:id="@+id/vaultEmptyBox"
@@ -62,13 +64,13 @@
             <ImageView
                 android:layout_width="48dp"
                 android:layout_height="48dp"
-                android:src="@drawable/ic_shield" />
+                android:src="@drawable/ic_nav_download" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                android:text="Your Encrypted Offline Vault is Empty"
+                android:text="No Downloads Yet"
                 android:textColor="@color/text_primary"
                 android:textSize="16sp"
                 android:textStyle="bold" />
@@ -78,7 +80,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:gravity="center"
-                android:text="Downloaded lessons are encrypted with Android KeyStore inside app-private storage and never saved as plain MP4 files."
+                android:text="Download lessons from your courses to watch them anytime without an internet connection."
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp" />
         </LinearLayout>

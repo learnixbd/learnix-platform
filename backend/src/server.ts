@@ -44,13 +44,24 @@ app.use(
   })
 );
 
+const extraOrigins = (process.env.ALLOWED_CUSTOM_ORIGINS || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
 const allowedOrigins = new Set([
   env.clientUrl,
+  'https://krishnodiaraisaobayedhighschool.site',
+  'https://www.krishnodiaraisaobayedhighschool.site',
+  'https://learnix.krishnodiaraisaobayedhighschool.site',
+  'https://cdn.krishnodiaraisaobayedhighschool.site',
+  'https://learnix-platform.onrender.com',
   'https://localhost',
   'capacitor://localhost',
   'http://localhost',
   'http://localhost:5173',
   'http://localhost:4173',
+  ...extraOrigins,
 ]);
 
 app.use(

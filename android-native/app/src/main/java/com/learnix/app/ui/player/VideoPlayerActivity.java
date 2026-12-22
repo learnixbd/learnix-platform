@@ -28,8 +28,10 @@ import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
+import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 import androidx.media3.ui.PlayerView;
 
 import com.learnix.app.BuildConfig;
@@ -60,6 +62,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
     private String lessonId;
     private String offlineFileName;
     private float currentSpeed = 1.0f;
+    private boolean isMuted = false;
     private boolean isFullscreen = false;
     private File tempDecryptedFile;
 
@@ -112,8 +115,20 @@ public class VideoPlayerActivity extends AppCompatActivity {
         btnFullscreen = findViewById(R.id.btnFullscreen);
 
         ImageButton btnBack = findViewById(R.id.btnPlayerBack);
+        ImageButton btnMute = findViewById(R.id.btnMuteToggle);
+        ImageButton btnSettings = findViewById(R.id.btnPlayerSettings);
         btnBack.setOnClickListener(v -> finish());
         btnSpeed.setOnClickListener(v -> showSpeedPicker());
+        if (btnSettings != null) btnSettings.setOnClickListener(v -> showSpeedPicker());
+        if (btnMute != null) {
+            btnMute.setOnClickListener(v -> {
+                isMuted = !isMuted;
+                if (player != null) {
+                    player.setVolume(isMuted ? 0f : 1f);
+                }
+                btnMute.setAlpha(isMuted ? 0.45f : 1.0f);
+            });
+        }
         btnFullscreen.setOnClickListener(v -> toggleFullscreen());
 
         btnPrev.setOnClickListener(v -> {
@@ -142,7 +157,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
     }
 
     private void playOfflineVaultLesson() {
-        tvSub.setText("Offline Hardware Vault (AES-256-GCM)");
+        tvSub.setText("Downloaded Lesson");
         btnPrev.setEnabled(false);
         btnNext.setEnabled(false);
         loader.setVisibility(View.VISIBLE);
@@ -163,7 +178,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
                     loader.setVisibility(View.GONE);
                 });
             } catch (Exception e) {
-                ApiClient.runMain(() -> showError("Failed to decrypt offline lesson: " + e.getMessage()));
+                ApiClient.runMain(() -> showError("Unable to play this downloaded lesson. Please re-download it."));
             }
         });
     }
@@ -202,7 +217,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
                             tvTitle.setText(auth.lesson.title);
                             tvSub.setText(auth.lesson.courseTitle + " · " + auth.lesson.chapterTitle);
                             tvFullTitle.setText(auth.lesson.title);
-                            tvFullDesc.setText(auth.lesson.description != null ? auth.lesson.description : "Protected HD lesson delivered via Learnix BSA encrypted gateway.");
+                            tvFullDesc.setText(auth.lesson.description != null ? auth.lesson.description : "Watch this lesson in HD.");
                         }
                         if (auth.playback.protectionPolicy != null && auth.playback.protectionPolicy.watermarkText != null) {
                             tvWatermark.setText(auth.playback.protectionPolicy.watermarkText);
@@ -247,38 +262,72 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 try (okhttp3.Response resp = bsaClient.newCall(req).execute()) {
                     String bodyStr = resp.body() != null ? resp.body().string() : "";
                     if (!resp.isSuccessful()) {
-                        ApiClient.runMain(() -> showError("Stream unlock failed (" + resp.code() + ")"));
+                        ApiClient.runMain(() -> showError("Unable to load video right now. Please try again."));
                         return;
                     }
                     Models.BsaUnlockResponse unlocked = ApiClient.gson().fromJson(bodyStr, Models.BsaUnlockResponse.class);
-                    if (unlocked == null || unlocked.gatewayPath == null) {
-                        ApiClient.runMain(() -> showError("Empty stream gateway response."));
+                    if (unlocked == null || (unlocked.gatewayPath == null && unlocked.cdnStreamUrl == null)) {
+                        ApiClient.runMain(() -> showError("Video is currently unavailable. Please try again."));
                         return;
                     }
-                    String streamUrl = ApiClient.resolveUrl(unlocked.gatewayPath);
-                    ApiClient.runMain(() -> startExoPlayer(bsaClient, streamUrl, auth.resumePositionSec));
+                    boolean isCdnEdge = "CDN_EDGE".equalsIgnoreCase(unlocked.deliveryMode)
+                            && unlocked.cdnStreamUrl != null && !unlocked.cdnStreamUrl.isEmpty();
+                    String streamUrl = isCdnEdge
+                            ? unlocked.cdnStreamUrl
+                            : ApiClient.resolveUrl(unlocked.gatewayPath);
+                    OkHttpClient streamClient = isCdnEdge
+                            ? new OkHttpClient.Builder()
+                                .connectTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+                                .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+                                .retryOnConnectionFailure(true)
+                                .build()
+                            : bsaClient;
+                    ApiClient.runMain(() -> startExoPlayer(streamClient, streamUrl, auth.resumePositionSec));
                 }
             } catch (Exception e) {
-                ApiClient.runMain(() -> showError("Stream unlock error: " + e.getMessage()));
+                ApiClient.runMain(() -> showError("Unable to load video. Please check your connection and try again."));
             }
         });
     }
 
-    private void startExoPlayer(OkHttpClient bsaClient, String streamUrl, int resumeSec) {
+    private void startExoPlayer(OkHttpClient streamClient, String streamUrl, int resumeSec) {
         releasePlayer();
-        OkHttpDataSource.Factory dataSourceFactory = new OkHttpDataSource.Factory(bsaClient);
+        OkHttpDataSource.Factory dataSourceFactory = new OkHttpDataSource.Factory(streamClient);
         DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(this)
                 .setDataSourceFactory(dataSourceFactory);
 
+        // Fast startup + smooth Bangladesh 3G/4G recovery buffer profile
+        DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                        15_000, // minBufferMs
+                        50_000, // maxBufferMs
+                        1_500,  // bufferForPlaybackMs (fast Time-to-First-Frame)
+                        3_000   // bufferForPlaybackAfterRebufferMs
+                )
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build();
+
+        DefaultTrackSelector trackSelector = new DefaultTrackSelector(this);
+        trackSelector.setParameters(
+                trackSelector.buildUponParameters()
+                        .setMaxVideoSizeSd()
+                        .clearVideoSizeConstraints()
+                        .setForceHighestSupportedBitrate(false)
+        );
+
         player = new ExoPlayer.Builder(this)
                 .setMediaSourceFactory(mediaSourceFactory)
+                .setLoadControl(loadControl)
+                .setTrackSelector(trackSelector)
                 .build();
         playerView.setPlayer(player);
 
+        final int[] retryCount = {0};
         player.addListener(new Player.Listener() {
             @Override
             public void onPlaybackStateChanged(int playbackState) {
                 if (playbackState == Player.STATE_READY) {
+                    retryCount[0] = 0;
                     loader.setVisibility(View.GONE);
                 } else if (playbackState == Player.STATE_BUFFERING) {
                     loader.setVisibility(View.VISIBLE);
@@ -292,6 +341,17 @@ public class VideoPlayerActivity extends AppCompatActivity {
 
             @Override
             public void onPlayerError(@NonNull PlaybackException error) {
+                if (retryCount[0] < 3) {
+                    retryCount[0]++;
+                    loader.setVisibility(View.VISIBLE);
+                    progressHandler.postDelayed(() -> {
+                        if (player != null) {
+                            player.prepare();
+                            player.play();
+                        }
+                    }, 1200L * retryCount[0]);
+                    return;
+                }
                 showError("Playback error: " + error.getMessage());
             }
         });

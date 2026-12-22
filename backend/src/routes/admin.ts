@@ -7,7 +7,7 @@ import { prisma } from '../lib/prisma';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { invalidateSessionCacheByUserId } from '../lib/deviceGuard';
 import { revokeAllBsaTicketsForUser } from '../lib/bsaSecurity';
-import { getAndroidReleaseConfig, invalidateAppReleaseCache } from './app';
+import { getAndroidReleaseConfig, getAndroidReleaseHistory, invalidateAppReleaseCache } from './app';
 import {
   abortMultipartUpload,
   completeMultipartUpload,
@@ -317,6 +317,69 @@ router.post('/uploads/presign', async (req, res, next) => {
     const signed = await createPresignedUploadUrl(objectKey, data.contentType, 900);
 
     return res.json(signed);
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Registers a versioned multi-bitrate HLS/CMAF package stored in Private R2
+ * (e.g. hls/v<version>/<lessonId>/master.m3u8) for Cloudflare Edge CDN delivery.
+ */
+router.post('/lessons/:lessonId/hls-asset', async (req, res, next) => {
+  try {
+    const data = z
+      .object({
+        hlsManifestKey: z
+          .string()
+          .min(5)
+          .max(400)
+          .refine((k) => k.endsWith('.m3u8'), 'hlsManifestKey must end with .m3u8'),
+        qualities: z.array(z.string()).default(['Auto', '1080p', '720p', '480p', '360p']),
+        fileSizeBytes: z.number().int().min(0).default(0),
+        durationSec: z.number().int().min(0).optional(),
+      })
+      .parse(req.body);
+
+    const lessonId = String(req.params.lessonId);
+    const lesson = await prisma.lesson.findUnique({ where: { id: lessonId } });
+    if (!lesson) return res.status(404).json({ error: 'Lesson not found' });
+
+    const asset = await prisma.videoAsset.upsert({
+      where: { lessonId },
+      update: {
+        storageProvider: 'R2',
+        r2ObjectKey: data.hlsManifestKey,
+        hlsManifestKey: data.hlsManifestKey,
+        mimeType: 'application/vnd.apple.mpegurl',
+        fileSizeBytes: data.fileSizeBytes,
+        qualitiesJson: JSON.stringify(data.qualities),
+        processingStatus: 'READY',
+      },
+      create: {
+        lessonId,
+        storageProvider: 'R2',
+        r2ObjectKey: data.hlsManifestKey,
+        hlsManifestKey: data.hlsManifestKey,
+        mimeType: 'application/vnd.apple.mpegurl',
+        fileSizeBytes: data.fileSizeBytes,
+        qualitiesJson: JSON.stringify(data.qualities),
+        encryptionKeyHex: crypto.randomBytes(16).toString('hex'),
+        processingStatus: 'READY',
+      },
+    });
+
+    if (typeof data.durationSec === 'number' && data.durationSec > 0) {
+      await prisma.lesson.update({
+        where: { id: lessonId },
+        data: { durationSec: data.durationSec },
+      });
+    }
+
+    return res.status(201).json({
+      asset,
+      cachePolicy: 'public, max-age=31536000, immutable',
+    });
   } catch (err) {
     next(err);
   }
@@ -731,8 +794,11 @@ router.post('/exams/:examId/questions', async (req, res, next) => {
 // ------------------------------------------------------------
 router.get('/app-release', async (_req, res, next) => {
   try {
-    const release = await getAndroidReleaseConfig();
-    return res.json({ release });
+    const [release, history] = await Promise.all([
+      getAndroidReleaseConfig(),
+      getAndroidReleaseHistory(),
+    ]);
+    return res.json({ release, history });
   } catch (err) {
     next(err);
   }
@@ -754,35 +820,71 @@ router.put('/app-release', async (req, res, next) => {
       })
       .parse(req.body);
 
+    const trimmedName = data.latestVersionName.trim().replace(/^v/i, '');
+    const trimmedNotes = data.releaseNotes.trim();
+    const trimmedWebsiteUrl = data.websiteDownloadUrl.trim();
+    const trimmedApkUrl = data.apkDownloadUrl.trim();
+    const trimmedSha = data.apkSha256?.trim() || null;
+
     const release = await prisma.appRelease.upsert({
       where: { platform: 'ANDROID' },
       update: {
         latestVersionCode: data.latestVersionCode,
-        latestVersionName: data.latestVersionName.trim(),
+        latestVersionName: trimmedName,
         minSupportedVersionCode: data.minSupportedVersionCode,
         forceUpdate: data.forceUpdate,
-        releaseNotes: data.releaseNotes.trim(),
-        websiteDownloadUrl: data.websiteDownloadUrl.trim(),
-        apkDownloadUrl: data.apkDownloadUrl.trim(),
-        apkSha256: data.apkSha256?.trim() || null,
+        releaseNotes: trimmedNotes,
+        websiteDownloadUrl: trimmedWebsiteUrl,
+        apkDownloadUrl: trimmedApkUrl,
+        apkSha256: trimmedSha,
         fileSizeMb: data.fileSizeMb ?? null,
       },
       create: {
         platform: 'ANDROID',
         latestVersionCode: data.latestVersionCode,
-        latestVersionName: data.latestVersionName.trim(),
+        latestVersionName: trimmedName,
         minSupportedVersionCode: data.minSupportedVersionCode,
         forceUpdate: data.forceUpdate,
-        releaseNotes: data.releaseNotes.trim(),
-        websiteDownloadUrl: data.websiteDownloadUrl.trim(),
-        apkDownloadUrl: data.apkDownloadUrl.trim(),
-        apkSha256: data.apkSha256?.trim() || null,
+        releaseNotes: trimmedNotes,
+        websiteDownloadUrl: trimmedWebsiteUrl,
+        apkDownloadUrl: trimmedApkUrl,
+        apkSha256: trimmedSha,
+        fileSizeMb: data.fileSizeMb ?? null,
+      },
+    });
+
+    await prisma.appReleaseHistory.upsert({
+      where: {
+        platform_versionCode: {
+          platform: 'ANDROID',
+          versionCode: data.latestVersionCode,
+        },
+      },
+      update: {
+        versionName: trimmedName,
+        releaseNotes: trimmedNotes,
+        apkDownloadUrl: trimmedApkUrl,
+        apkSha256: trimmedSha,
+        fileSizeMb: data.fileSizeMb ?? null,
+      },
+      create: {
+        platform: 'ANDROID',
+        versionCode: data.latestVersionCode,
+        versionName: trimmedName,
+        releaseNotes: trimmedNotes,
+        apkDownloadUrl: trimmedApkUrl,
+        apkSha256: trimmedSha,
         fileSizeMb: data.fileSizeMb ?? null,
       },
     });
 
     invalidateAppReleaseCache();
-    return res.json({ release, message: 'Android APK release updated and broadcast to all devices.' });
+    const history = await getAndroidReleaseHistory();
+    return res.json({
+      release,
+      history,
+      message: `Android APK v${trimmedName} published and added to website changelog.`,
+    });
   } catch (err) {
     next(err);
   }

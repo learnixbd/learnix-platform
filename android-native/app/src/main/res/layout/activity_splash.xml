@@ -43,7 +43,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="Premium Native Learning Platform"
+            android:text="Learn Smarter, Anywhere"
             android:textColor="@color/brand_violet"
             android:textSize="13sp" />
     </LinearLayout>
@@ -54,7 +54,7 @@
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|center_horizontal"
         android:layout_marginBottom="48dp"
-        android:text="Verifying native security core…"
+        android:text="Loading…"
         android:textColor="@color/text_muted"
         android:textSize="12sp" />
 </FrameLayout>

@@ -3,7 +3,7 @@
     <string name="app_name">Learnix</string>
     <string name="nav_explore">Explore</string>
     <string name="nav_exams">Exams</string>
-    <string name="nav_vault">Vault</string>
+    <string name="nav_vault">Downloads</string>
     <string name="nav_profile">Profile</string>
     <string name="search_hint">Search courses, instructors, topics…</string>
 </resources>

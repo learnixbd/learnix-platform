@@ -51,22 +51,44 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="BSA Encrypted Stream"
+                android:text="HD Video"
                 android:textColor="@color/brand_violet"
                 android:textSize="11sp" />
         </LinearLayout>
 
+        <ImageButton
+            android:id="@+id/btnMuteToggle"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_marginEnd="6dp"
+            android:background="@drawable/bg_input_field"
+            android:contentDescription="Toggle Audio"
+            android:padding="7dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_volume" />
+
         <TextView
             android:id="@+id/btnSpeed"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_height="34dp"
+            android:layout_marginEnd="6dp"
             android:background="@drawable/bg_badge_premium"
+            android:gravity="center"
             android:paddingHorizontal="10dp"
-            android:paddingVertical="5dp"
             android:text="1.0x"
             android:textColor="@color/white"
             android:textSize="12sp"
             android:textStyle="bold" />
+
+        <ImageButton
+            android:id="@+id/btnPlayerSettings"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:background="@drawable/bg_input_field"
+            android:contentDescription="Playback Settings"
+            android:padding="7dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_settings" />
     </LinearLayout>
 
     <!-- ExoPlayer Surface Container -->
@@ -91,7 +113,7 @@
             android:layout_gravity="top|end"
             android:layout_margin="12dp"
             android:alpha="0.45"
-            android:text="Learnix BSA"
+            android:text="Learnix"
             android:textColor="@color/white"
             android:textSize="11sp" />
 

@@ -139,7 +139,7 @@ public class ProfileFragment extends Fragment {
             public void onSuccess(Void data) {
                 ApiClient.clearSession();
                 if (isAdded()) {
-                    Toast.makeText(requireContext(), "Signed out and device lock released.", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(requireContext(), "Signed out.", Toast.LENGTH_SHORT).show();
                     refreshState();
                 }
             }

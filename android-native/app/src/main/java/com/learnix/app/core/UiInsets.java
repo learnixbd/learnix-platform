@@ -77,6 +77,22 @@ public final class UiInsets {
         ViewCompat.requestApplyInsets(view);
     }
 
+    public static void applyBottomMarginInset(View view) {
+        android.view.ViewGroup.LayoutParams lp = view.getLayoutParams();
+        if (!(lp instanceof android.view.ViewGroup.MarginLayoutParams)) return;
+        final int initialBottom = ((android.view.ViewGroup.MarginLayoutParams) lp).bottomMargin;
+
+        ViewCompat.setOnApplyWindowInsetsListener(view, (v, windowInsets) -> {
+            Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars());
+            android.view.ViewGroup.MarginLayoutParams params =
+                    (android.view.ViewGroup.MarginLayoutParams) v.getLayoutParams();
+            params.bottomMargin = initialBottom + bars.bottom;
+            v.setLayoutParams(params);
+            return windowInsets;
+        });
+        ViewCompat.requestApplyInsets(view);
+    }
+
     public static void applyAllSystemBarInsets(View view) {
         final int initialTop = view.getPaddingTop();
         final int initialLeft = view.getPaddingLeft();

@@ -27,7 +27,8 @@ import {
   verifyHardwareAttestation,
 } from '../lib/bsaSecurity';
 import { createPresignedPlaybackUrl } from '../lib/r2';
-import { env, isR2Configured } from '../config/env';
+import { buildSignedCdnStreamUrl } from '../lib/hlsCdn';
+import { env, isCdnEdgeConfigured, isR2Configured } from '../config/env';
 import { optionalAuth, requireAuth, AuthRequest } from '../middleware/auth';
 
 const router = Router();
@@ -286,6 +287,22 @@ router.post('/bsa/unlock', playbackRateLimiter, antiBotStreamGuard, async (req, 
     }
 
     const { ticket } = check;
+    res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
+
+    // Fast Path: Production Cloudflare Custom Domain Edge CDN (0 Render proxy hops, shared Edge Cache HITs)
+    if (ticket.sourceMode === 'R2' && isR2Configured && isCdnEdgeConfigured) {
+      const signedCdn = buildSignedCdnStreamUrl(ticket.sourceTarget);
+      if (signedCdn) {
+        return res.json({
+          deliveryMode: 'CDN_EDGE',
+          cdnStreamUrl: signedCdn.url,
+          gatewayPath: signedCdn.url,
+          streamType: ticket.streamType,
+          expiresAt: signedCdn.expiresAt,
+        });
+      }
+    }
+
     let resolvedUpstream = ticket.sourceTarget;
 
     if (ticket.sourceMode === 'R2' && isR2Configured) {
@@ -297,12 +314,14 @@ router.post('/bsa/unlock', playbackRateLimiter, antiBotStreamGuard, async (req, 
     if (ticket.streamType === 'HLS') {
       const manifestHash = registerOpaqueResource(ticket.ticketId, resolvedUpstream, 'MANIFEST', 300_000);
       return res.json({
+        deliveryMode: 'BSA_PROXY',
         gatewayPath: `/api/video/bsa/m/${manifestHash}`,
         streamType: 'HLS',
       });
     } else {
       const chunkHash = registerOpaqueResource(ticket.ticketId, resolvedUpstream, 'CHUNK', 300_000);
       return res.json({
+        deliveryMode: 'BSA_PROXY',
         gatewayPath: `/api/video/bsa/c/${chunkHash}`,
         streamType: 'MP4',
       });
