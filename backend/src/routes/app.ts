@@ -35,9 +35,14 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 15;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.14';
+const LATEST_DEFAULT_VERSION_CODE = 16;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.15';
 const LATEST_DEFAULT_SIZE_MB = 5.16;
+
+const DEFAULT_V1_0_15_NOTES = [
+  '- Refreshed app update experience and visual polish',
+  '- General stability and performance improvements',
+].join('\n');
 
 const DEFAULT_V1_0_14_NOTES = [
   '- Clean minimal video player with center play button and frosted bottom controls',
@@ -137,7 +142,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: 1,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_14_NOTES,
+        releaseNotes: DEFAULT_V1_0_15_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -164,11 +169,11 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
             ? {
                 latestVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
-                releaseNotes: DEFAULT_V1_0_14_NOTES,
+                releaseNotes: DEFAULT_V1_0_15_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
-          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_14_NOTES } : {}),
+          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_15_NOTES } : {}),
           ...(needsUrlFix
             ? {
                 websiteDownloadUrl: defaultWebsiteUrl,
