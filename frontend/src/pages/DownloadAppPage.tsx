@@ -21,7 +21,6 @@ interface AppReleaseData {
   releaseNotes: string;
   websiteDownloadUrl: string;
   apkDownloadUrl: string;
-  apkSha256: string | null;
   fileSizeMb: number | null;
   updatedAt: string;
 }
@@ -32,7 +31,6 @@ interface AppReleaseHistoryItem {
   versionName: string;
   releaseNotes: string;
   apkDownloadUrl: string;
-  apkSha256: string | null;
   fileSizeMb: number | null;
   releasedAt: string;
 }
@@ -62,10 +60,9 @@ export const DownloadAppPage: React.FC = () => {
           minSupportedVersionCode: 1,
           forceUpdate: true,
           releaseNotes:
-            '- Switched Android app to a crisp Pure White Light UI theme across all screens and bottom navigation bar\n- Synced logged-out Profile icon and circular initial avatar badge across both website and Android app\n- Upgraded YouTube-smooth Cloudflare Edge HTTP 206 caching, larger video read-ahead buffer, and 120 MB local stream cache\n- Enforced strict 9.5 GB R2 free-tier storage cap on Admin uploads to prevent overage charges',
+            '- Refreshed clean interface & smoother navigation\n- Faster video playback & stability improvements\n- General bug fixes & performance updates',
           websiteDownloadUrl: window.location.href,
           apkDownloadUrl: '/api/app/download',
-          apkSha256: 'ba56ee628bfca87389b3d03dbc4ac8e18af113b057752f4d46acfc88a8a76fa3',
           fileSizeMb: 4.67,
           updatedAt: new Date().toISOString(),
         };
@@ -99,7 +96,7 @@ export const DownloadAppPage: React.FC = () => {
             </h1>
 
             <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
-              Get the latest signed Learnix APK with smooth adaptive video streaming, offline study downloads, live MCQ exams, and instant course access.
+              Get the latest Learnix Android app for smooth video lessons, offline study, live MCQ exams, and instant course access.
             </p>
 
             {loading ? (
@@ -153,17 +150,11 @@ export const DownloadAppPage: React.FC = () => {
 
             <div className="pt-2 border-t border-white/10 text-xs text-slate-400 space-y-1">
               <div>
-                Version: <span className="text-slate-200 font-semibold">v{release.latestVersionName}</span> (Build{' '}
-                <span className="text-slate-200 font-mono">{release.latestVersionCode}</span>)
+                Version: <span className="text-slate-200 font-semibold">v{release.latestVersionName}</span>
               </div>
               <div>
                 Updated: <span className="text-slate-200">{new Date(release.updatedAt).toLocaleDateString()}</span>
               </div>
-              {release.apkSha256 && (
-                <div className="break-all pt-1">
-                  SHA-256: <span className="text-emerald-300 font-mono text-[11px]">{release.apkSha256}</span>
-                </div>
-              )}
             </div>
           </div>
 
@@ -194,10 +185,10 @@ export const DownloadAppPage: React.FC = () => {
             </ol>
             <div className="pt-2 flex flex-wrap gap-2 text-[11px] text-slate-400">
               <span className="inline-flex items-center gap-1 rounded-lg bg-white/5 px-2.5 py-1">
-                <Cpu className="h-3 w-3 text-violet-400" /> Native Android Performance
+                <Cpu className="h-3 w-3 text-violet-400" /> Smooth Performance
               </span>
               <span className="inline-flex items-center gap-1 rounded-lg bg-white/5 px-2.5 py-1">
-                <Lock className="h-3 w-3 text-emerald-400" /> Verified Signed Package
+                <Lock className="h-3 w-3 text-emerald-400" /> Official Release
               </span>
             </div>
           </div>
@@ -233,7 +224,6 @@ export const DownloadAppPage: React.FC = () => {
                           Current
                         </span>
                       )}
-                      <span className="text-xs text-slate-400 font-mono">Build #{item.versionCode}</span>
                     </div>
                     <span className="text-xs text-slate-400">
                       {new Date(item.releasedAt).toLocaleDateString()}

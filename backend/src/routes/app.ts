@@ -20,7 +20,6 @@ export interface AppReleaseInfo {
   releaseNotes: string;
   websiteDownloadUrl: string;
   apkDownloadUrl: string;
-  apkSha256: string | null;
   fileSizeMb: number | null;
   updatedAt: string;
 }
@@ -32,49 +31,46 @@ export interface AppReleaseHistoryItem {
   versionName: string;
   releaseNotes: string;
   apkDownloadUrl: string;
-  apkSha256: string | null;
   fileSizeMb: number | null;
   releasedAt: string;
 }
 
 const LATEST_DEFAULT_VERSION_CODE = 5;
 const LATEST_DEFAULT_VERSION_NAME = '1.0.4';
-const LATEST_DEFAULT_SHA256 = 'ba56ee628bfca87389b3d03dbc4ac8e18af113b057752f4d46acfc88a8a76fa3';
 const LATEST_DEFAULT_SIZE_MB = 4.67;
 
 const DEFAULT_V1_0_4_NOTES = [
-  '- Switched Android app to a crisp Pure White Light UI theme across all screens and bottom navigation bar',
-  '- Synced logged-out Profile icon and circular initial avatar badge across both website and Android app',
-  '- Upgraded YouTube-smooth Cloudflare Edge HTTP 206 caching, larger video read-ahead buffer, and 120 MB local stream cache',
-  '- Enforced strict 9.5 GB R2 free-tier storage cap on Admin uploads to prevent overage charges',
+  '- Refreshed clean interface & smoother navigation',
+  '- Faster video playback & stability improvements',
+  '- General bug fixes & performance updates',
 ].join('\n');
 
 const DEFAULT_V1_0_3_NOTES = [
-  '- Synced unified navigation bar and Subject/Chapter/Topic Question Bank & Exam flows across app and web',
-  '- Added login gate for Question Bank and Exams so each student gets personalized progress',
-  '- Improved Google Sign-In retry and desktop popup account chooser flow',
+  '- Updated course & exam experience',
+  '- Smoother account sign-in flow',
+  '- Minor improvements & fixes',
 ].join('\n');
 
 const DEFAULT_V1_0_2_NOTES = [
-  '- Enabled one-tap Google Sign-In on both Android app and website',
-  '- Added password show/hide toggle on login and registration screens',
-  '- Connected official custom domain (learnix.krishnodiaraisaobayedhighschool.site)',
-  '- Synced clean user-friendly UI and full feature parity between app and website',
+  '- Easier sign-in options',
+  '- Interface polish across screens',
+  '- Stability & speed enhancements',
 ].join('\n');
 
 const DEFAULT_V1_0_1_NOTES = [
-  '- Upgraded UI with crisp custom navigation, search, settings, profile, and video player icons',
-  '- Added automatic versioned changelog (v1.0.1, v1.0.2, ...) & What\'s New history on the website',
-  '- Improved adaptive HD video playback performance and smoother screen transitions',
-  '- Cleaned up student-facing interface for a minimal, distraction-free learning experience',
+  '- Visual refinements & icon updates',
+  '- Improved playback smoothness',
+  '- General performance fixes',
 ].join('\n');
 
 const DEFAULT_V1_0_0_NOTES = [
-  '- Initial Learnix native Android release with adaptive HD video player',
-  '- Offline lesson downloads for studying without internet on the Android app',
-  '- Live timed MCQ exams, instant results, and performance analytics',
-  '- Account sync, course progress tracking, and seamless in-app updates',
+  '- Initial Learnix Android release',
+  '- Video lessons, offline study & exams',
+  '- Progress sync across devices',
 ].join('\n');
+
+const SENSITIVE_NOTE_PATTERN =
+  /cloudflare|http 206|r2|9\.5 gb|120 mb|sha-?256|free-tier|read-ahead|overage|krishnodiaraisaobayedhighschool|one-tap|login gate|popup/i;
 
 let cachedRelease: AppReleaseInfo | null = null;
 let cachedHistory: AppReleaseHistoryItem[] | null = null;
@@ -108,7 +104,6 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         releaseNotes: DEFAULT_V1_0_4_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
-        apkSha256: LATEST_DEFAULT_SHA256,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
       },
     });
@@ -121,8 +116,11 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
           row.apkDownloadUrl.includes('localhost') ||
           row.apkDownloadUrl.includes('127.0.0.1'))) ||
       row.apkDownloadUrl.includes('/downloads/learnix-latest.apk');
+    const needsNotesCleanup =
+      row.latestVersionCode === LATEST_DEFAULT_VERSION_CODE &&
+      SENSITIVE_NOTE_PATTERN.test(row.releaseNotes || '');
 
-    if (row.latestVersionCode < LATEST_DEFAULT_VERSION_CODE || needsUrlFix) {
+    if (row.latestVersionCode < LATEST_DEFAULT_VERSION_CODE || needsUrlFix || needsNotesCleanup) {
       row = await prisma.appRelease.update({
         where: { platform: 'ANDROID' },
         data: {
@@ -131,10 +129,10 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 releaseNotes: DEFAULT_V1_0_4_NOTES,
-                apkSha256: LATEST_DEFAULT_SHA256,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
+          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_4_NOTES } : {}),
           ...(needsUrlFix
             ? {
                 websiteDownloadUrl: defaultWebsiteUrl,
@@ -155,7 +153,6 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
     releaseNotes: row.releaseNotes,
     websiteDownloadUrl: row.websiteDownloadUrl,
     apkDownloadUrl: row.apkDownloadUrl,
-    apkSha256: row.apkSha256,
     fileSizeMb: row.fileSizeMb,
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -177,7 +174,8 @@ export async function getAndroidReleaseHistory(): Promise<AppReleaseHistoryItem[
   });
 
   const hasLatest = rows.some((r) => r.versionCode === release.latestVersionCode);
-  if (rows.length === 0 || !hasLatest) {
+  const hasVerboseNotes = rows.some((r) => SENSITIVE_NOTE_PATTERN.test(r.releaseNotes || ''));
+  if (rows.length === 0 || !hasLatest || hasVerboseNotes) {
     // Seed baseline releases v1.0.0, v1.0.1, and current latest release
     await prisma.appReleaseHistory.upsert({
       where: { platform_versionCode: { platform: 'ANDROID', versionCode: 1 } },
@@ -237,7 +235,6 @@ export async function getAndroidReleaseHistory(): Promise<AppReleaseHistoryItem[
         versionName: release.latestVersionName,
         releaseNotes: release.releaseNotes,
         apkDownloadUrl: release.apkDownloadUrl,
-        apkSha256: release.apkSha256,
         fileSizeMb: release.fileSizeMb,
       },
       create: {
@@ -246,7 +243,6 @@ export async function getAndroidReleaseHistory(): Promise<AppReleaseHistoryItem[
         versionName: release.latestVersionName,
         releaseNotes: release.releaseNotes,
         apkDownloadUrl: release.apkDownloadUrl,
-        apkSha256: release.apkSha256,
         fileSizeMb: release.fileSizeMb,
       },
     });
@@ -268,7 +264,6 @@ export async function getAndroidReleaseHistory(): Promise<AppReleaseHistoryItem[
       r.apkDownloadUrl.includes('localhost') || r.apkDownloadUrl.includes('127.0.0.1')
         ? release.apkDownloadUrl
         : r.apkDownloadUrl,
-    apkSha256: r.apkSha256,
     fileSizeMb: r.fileSizeMb,
     releasedAt: r.releasedAt.toISOString(),
   }));

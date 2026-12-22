@@ -53,7 +53,7 @@ public final class ForceUpdateManager {
                     ? release.latestVersionName : "Latest";
             String notes = (release != null && release.releaseNotes != null && !release.releaseNotes.isEmpty())
                     ? release.releaseNotes
-                    : "A mandatory security and feature update is available. Please download and install the latest Learnix APK.";
+                    : "A new update is available with performance improvements and fixes. Please update to continue.";
             String websiteUrl = (release != null && release.websiteDownloadUrl != null && !release.websiteDownloadUrl.isEmpty())
                     ? release.websiteDownloadUrl
                     : LearnixNativeCore.getUpdateWebsiteUrl();
