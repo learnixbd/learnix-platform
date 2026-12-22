@@ -1,38 +1,68 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Home, FileCheck2, Smartphone, LayoutDashboard, ShieldCheck } from 'lucide-react';
+import {
+  AppHomeIcon,
+  AppCoursesIcon,
+  AppExamsIcon,
+  AppDownloadIcon,
+} from './AppNavIcons';
 import { useAuth } from '../context/AuthContext';
 
 export const MobileBottomNav: React.FC = () => {
   const location = useLocation();
   const { user } = useAuth();
+  const userInitial = user?.fullName?.trim().charAt(0).toUpperCase() || 'L';
 
   const items = [
-    { to: '/', label: 'Home', icon: Home },
-    { to: '/exams', label: 'Exams', icon: FileCheck2 },
-    { to: '/download-app', label: 'Get App', icon: Smartphone },
-    { to: user?.role === 'ADMIN' ? '/admin' : '/dashboard', label: user?.role === 'ADMIN' ? 'Admin' : 'Profile', icon: user?.role === 'ADMIN' ? ShieldCheck : LayoutDashboard },
+    { to: '/', label: 'Home', icon: AppHomeIcon, exact: true },
+    { to: '/courses', label: 'Courses', icon: AppCoursesIcon, exact: false },
+    { to: '/exams', label: 'Exams', icon: AppExamsIcon, exact: false },
+    { to: '/download-app', label: 'Get App', icon: AppDownloadIcon, exact: false },
   ];
 
+  const profileTarget = user ? (user.role === 'ADMIN' ? '/admin' : '/dashboard') : '/auth';
+  const profileActive =
+    location.pathname.startsWith('/dashboard') ||
+    location.pathname.startsWith('/admin') ||
+    location.pathname.startsWith('/auth');
+
   return (
-    <nav className="fixed bottom-0 inset-x-0 z-40 md:hidden border-t border-indigo-500/20 bg-[#060918]/95 backdrop-blur-xl pb-[env(safe-area-inset-bottom)]">
-      <div className={`grid ${items.length === 4 ? 'grid-cols-4' : 'grid-cols-3'} h-16`}>
+    <nav className="fixed bottom-3 inset-x-3 z-40 md:hidden">
+      <div className="grid grid-cols-5 h-[66px] items-center rounded-full border border-white/10 bg-[#111524]/95 p-1 shadow-2xl backdrop-blur-xl">
         {items.map((item) => {
-          const active = location.pathname === item.to;
+          const active = item.exact
+            ? location.pathname === item.to
+            : location.pathname.startsWith(item.to);
           const Icon = item.icon;
           return (
             <Link
               key={item.to}
               to={item.to}
-              className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors ${
-                active ? 'text-violet-400' : 'text-slate-400 hover:text-slate-200'
+              className={`flex h-full flex-col items-center justify-center gap-0.5 rounded-full text-[11px] transition-all ${
+                active
+                  ? 'bg-white/15 font-bold text-white'
+                  : 'font-medium text-[#8E929B] hover:text-slate-200'
               }`}
             >
-              <Icon className={`h-5 w-5 ${active ? 'text-violet-400' : 'text-slate-400'}`} />
+              <Icon className="h-[20px] w-[20px]" />
               <span>{item.label}</span>
             </Link>
           );
         })}
+
+        <Link
+          to={profileTarget}
+          className={`flex h-full flex-col items-center justify-center gap-0.5 rounded-full text-[11px] transition-all ${
+            profileActive
+              ? 'bg-white/15 font-bold text-white'
+              : 'font-medium text-[#8E929B] hover:text-slate-200'
+          }`}
+        >
+          <span className="flex h-[22px] w-[22px] items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-500 text-[11px] font-bold text-white">
+            {userInitial}
+          </span>
+          <span>{user?.role === 'ADMIN' ? 'Admin' : 'Profile'}</span>
+        </Link>
       </div>
     </nav>
   );

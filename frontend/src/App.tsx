@@ -6,6 +6,7 @@ import { Navbar } from './components/Navbar';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { ForceUpdateModal, MandatoryUpdateInfo } from './components/ForceUpdateModal';
 import { HomePage } from './pages/HomePage';
+import { CoursesPage } from './pages/CoursesPage';
 import { CourseDetailsPage } from './pages/CourseDetailsPage';
 import { WatchPage } from './pages/WatchPage';
 import { DownloadAppPage } from './pages/DownloadAppPage';
@@ -24,11 +25,12 @@ const AppShell: React.FC = () => {
   const isDistractionFreeExam = /\/exams\/[^/]+\/take/.test(location.pathname);
 
   return (
-    <div className="min-h-screen bg-[#060918] text-slate-100 pb-16 md:pb-0">
+      <div className="min-h-screen bg-[#060918] text-slate-100 pb-24 md:pb-0">
       {!isDistractionFreeExam && <Navbar />}
       <main>
         <Routes>
           <Route path="/" element={<HomePage />} />
+          <Route path="/courses" element={<CoursesPage />} />
           <Route path="/auth" element={<AuthPage />} />
           <Route path="/courses/:slug" element={<CourseDetailsPage />} />
           <Route path="/watch/:lessonId" element={<WatchPage />} />
