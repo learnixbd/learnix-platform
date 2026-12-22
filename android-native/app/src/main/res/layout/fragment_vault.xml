@@ -2,40 +2,80 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_navy"
+    android:background="@color/white"
     android:orientation="vertical">
 
-    <LinearLayout
+    <!-- Clean White Header with Left Back Arrow and Centered Bangla Title -->
+    <FrameLayout
         android:id="@+id/vaultTopBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/bg_surface"
-        android:orientation="vertical"
-        android:paddingHorizontal="16dp"
-        android:paddingVertical="14dp">
+        android:background="@color/white"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="12dp">
+
+        <ImageButton
+            android:id="@+id/btnVaultBack"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_gravity="start|center_vertical"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="ফিরে যাও"
+            android:padding="8dp"
+            android:src="@drawable/ic_back" />
 
         <TextView
+            android:id="@+id/tvVaultHeaderTitle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Downloads"
+            android:layout_gravity="center"
+            android:text="ডাউনলোড"
             android:textColor="@color/text_primary"
-            android:textSize="21sp"
+            android:textSize="19sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/tvVaultStorage"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="3dp"
-            android:text="Offline lessons · 0.0 MB used"
-            android:textColor="@color/accent_emerald"
-            android:textSize="12sp" />
-    </LinearLayout>
+            android:layout_gravity="end|center_vertical"
+            android:paddingEnd="6dp"
+            android:textColor="@color/text_muted"
+            android:textSize="12sp"
+            android:visibility="gone" />
+    </FrameLayout>
 
-    <View
+    <!-- Offline Notice Banner (automatically shown when device has no internet) -->
+    <LinearLayout
+        android:id="@+id/offlineNoticeBanner"
         android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="@color/bg_card_stroke" />
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginTop="6dp"
+        android:layout_marginBottom="4dp"
+        android:background="@drawable/bg_offline_banner"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="13dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:contentDescription="অফলাইন"
+            android:src="@drawable/ic_wifi_off" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:lineSpacingExtra="2dp"
+            android:text="তুমি অফলাইনে আছো। শুধু ডাউনলোড করা ক্লাসগুলো দেখা যাবে।"
+            android:textColor="#475569"
+            android:textSize="13.5sp" />
+    </LinearLayout>
 
     <FrameLayout
         android:layout_width="match_parent"
@@ -48,9 +88,10 @@
             android:layout_height="match_parent"
             android:clipToPadding="false"
             android:paddingHorizontal="16dp"
-            android:paddingTop="16dp"
+            android:paddingTop="12dp"
             android:paddingBottom="116dp" />
 
+        <!-- Clean Centered Bangla Empty State -->
         <LinearLayout
             android:id="@+id/vaultEmptyBox"
             android:layout_width="match_parent"
@@ -58,31 +99,41 @@
             android:layout_gravity="center"
             android:gravity="center"
             android:orientation="vertical"
-            android:padding="32dp"
+            android:paddingHorizontal="32dp"
+            android:paddingBottom="96dp"
             android:visibility="gone">
 
-            <ImageView
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:src="@drawable/ic_nav_download" />
+            <FrameLayout
+                android:layout_width="78dp"
+                android:layout_height="78dp"
+                android:background="@drawable/bg_download_empty_circle">
+
+                <ImageView
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:layout_gravity="center"
+                    android:contentDescription="ডাউনলোড"
+                    android:src="@drawable/ic_download_tray" />
+            </FrameLayout>
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:text="No Downloads Yet"
+                android:layout_marginTop="20dp"
+                android:text="কোনো ডাউনলোড নেই"
                 android:textColor="@color/text_primary"
-                android:textSize="16sp"
+                android:textSize="18sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="8dp"
                 android:gravity="center"
-                android:text="Download lessons from your courses to watch them anytime without an internet connection."
-                android:textColor="@color/text_secondary"
-                android:textSize="13sp" />
+                android:lineSpacingExtra="3dp"
+                android:text="ক্লাসের টাইটেলের পাশে ডাউনলোড চাপ দিলে সেটা ইন্টারনেট ছাড়াই এখানে দেখতে পারবে"
+                android:textColor="#64748B"
+                android:textSize="13.5sp" />
         </LinearLayout>
     </FrameLayout>
 </LinearLayout>

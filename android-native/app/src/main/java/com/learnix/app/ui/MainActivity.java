@@ -112,6 +112,10 @@ public class MainActivity extends AppCompatActivity {
         ivTabProfile.setVisibility(View.GONE);
     }
 
+    public void navigateToHome() {
+        selectTab(TAB_HOME);
+    }
+
     private void selectTab(int tab) {
         if (tab == currentTab && getSupportFragmentManager().findFragmentById(R.id.fragmentContainer) != null) {
             return;
