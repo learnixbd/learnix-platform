@@ -26,10 +26,12 @@ const AppShell: React.FC = () => {
   const isDistractionFreeExam =
     /\/exams\/[^/]+\/take/.test(location.pathname) || /\/exams\/attempt\/[^/]+/.test(location.pathname);
   const isNotificationsPage = location.pathname === '/notifications';
+  const isProfilePage = location.pathname === '/dashboard';
+  const isLightFullScreen = isNotificationsPage || isProfilePage;
 
   return (
-      <div className={`min-h-screen ${isNotificationsPage ? 'bg-white text-[#0F172A]' : 'bg-[#060918] text-slate-100'} pb-24 md:pb-0`}>
-      {!isDistractionFreeExam && !isNotificationsPage && <Navbar />}
+      <div className={`min-h-screen ${isLightFullScreen ? 'bg-white text-[#0F172A]' : 'bg-[#060918] text-slate-100'} pb-24 md:pb-0`}>
+      {!isDistractionFreeExam && !isLightFullScreen && <Navbar />}
       <main>
         <Routes>
           <Route path="/" element={<HomePage />} />

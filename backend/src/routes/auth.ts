@@ -846,6 +846,39 @@ router.patch('/me', requireAuth, async (req: AuthRequest, res, next) => {
   }
 });
 
+router.delete('/me', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const userId = req.user!.sub;
+    const now = new Date();
+    await prisma.$transaction([
+      prisma.userSession.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: now },
+      }),
+      prisma.user.update({
+        where: { id: userId },
+        data: {
+          isActive: false,
+          boundDeviceKeyHash: null,
+          boundDevicePublicKey: null,
+          boundPlatform: null,
+          boundDeviceName: null,
+          boundAt: null,
+          boundExpiresAt: null,
+          sessionVersion: { increment: 1 },
+        },
+      }),
+    ]);
+
+    invalidateSessionCacheByUserId(userId);
+    revokeAllBsaTicketsForUser(userId);
+    clearHiddenAuthCookies(req, res);
+    return res.json({ message: 'Account deactivated successfully' });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/sessions', requireAuth, async (req: AuthRequest, res, next) => {
   try {
     const sessions = await prisma.userSession.findMany({

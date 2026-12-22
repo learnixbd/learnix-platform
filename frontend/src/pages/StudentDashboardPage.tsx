@@ -1,20 +1,35 @@
-import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
-  BookOpen,
-  CheckCircle2,
-  Download,
-  Award,
+  ArrowLeft,
+  Sun,
+  LayoutGrid,
+  UserPlus,
+  ChevronRight,
+  UserCircle2,
+  Repeat2,
+  Pencil,
+  Bookmark,
+  Crown,
+  CreditCard,
+  MessageCircle,
   Bell,
-  FileCheck2,
-  TrendingUp,
-  Smartphone,
-  Trash2,
+  Flag,
+  Gift,
+  Headphones,
+  Info,
+  Link2,
+  Lock,
   Settings,
+  UserCheck,
+  Trash2,
+  LogOut,
+  Check,
+  X,
+  CheckCircle2,
+  BookOpen,
 } from 'lucide-react';
-import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip } from 'recharts';
 import { apiFetch } from '../lib/api';
-import { isNativeMobile } from '../lib/nativeSecurity';
 import { useAuth } from '../context/AuthContext';
 
 interface DashboardData {
@@ -39,13 +54,6 @@ interface DashboardData {
     completedLessons: number;
     totalLessons: number;
   }>;
-  downloads: Array<{
-    id: string;
-    lessonId: string;
-    lessonTitle: string;
-    courseTitle: string;
-    expiresAt: string;
-  }>;
   examHistory: Array<{
     id: string;
     examId: string;
@@ -57,19 +65,6 @@ interface DashboardData {
     passed: boolean;
     submittedAt: string;
   }>;
-  upcomingExams: Array<{
-    id: string;
-    title: string;
-    examType: string;
-    durationMinutes: number;
-    questionCount: number;
-  }>;
-  certificates: Array<{
-    id: string;
-    certificateCode: string;
-    issuedAt: string;
-    course: { title: string; slug: string; instructorName: string };
-  }>;
   notifications: Array<{
     id: string;
     title: string;
@@ -80,453 +75,888 @@ interface DashboardData {
   }>;
 }
 
-interface DeviceSession {
-  id: string;
-  deviceId: string;
-  deviceName: string;
-  ipAddress: string | null;
-  lastActiveAt: string;
-  isCurrent: boolean;
+interface ProfileMeta {
+  phone?: string;
+  batch?: string;
+  avatarColor?: string;
 }
 
+const AVATAR_PALETTE = [
+  '#788B95',
+  '#4F46E5',
+  '#0EA5E9',
+  '#10B981',
+  '#F97316',
+  '#EC4899',
+  '#8B5CF6',
+  '#334155',
+];
+
+const BATCH_OPTIONS = [
+  'এসএসসি ২০২৭',
+  'এসএসসি ২০২৬',
+  'এইচএসসি ২০২৬',
+  'এইচএসসি ২০২৭',
+  'অ্যাডমিশন',
+];
+
+function parseProfileMeta(bio: string | null | undefined): ProfileMeta {
+  if (!bio) return {};
+  try {
+    const parsed = JSON.parse(bio);
+    if (parsed && typeof parsed === 'object') {
+      return {
+        phone: typeof parsed.phone === 'string' ? parsed.phone : '',
+        batch: typeof parsed.batch === 'string' ? parsed.batch : '',
+        avatarColor: typeof parsed.avatarColor === 'string' ? parsed.avatarColor : '',
+      };
+    }
+  } catch {
+    // Plain text bio fallback
+  }
+  return {};
+}
+
+type ModalType =
+  | null
+  | 'personal'
+  | 'avatar'
+  | 'history'
+  | 'subscription'
+  | 'activity'
+  | 'whatsapp'
+  | 'reported'
+  | 'gift'
+  | 'support'
+  | 'about'
+  | 'terms'
+  | 'privacy'
+  | 'settings'
+  | 'accountInfo'
+  | 'deleteAccount'
+  | 'widget';
+
 export const StudentDashboardPage: React.FC = () => {
-  const { user, refreshUser } = useAuth();
-  const nativeApp = isNativeMobile();
+  const { user, logout, refreshUser } = useAuth();
   const navigate = useNavigate();
 
   const [data, setData] = useState<DashboardData | null>(null);
-  const [sessions, setSessions] = useState<DeviceSession[]>([]);
-  const [tab, setTab] = useState<'overview' | 'exams' | 'certificates' | 'settings'>('overview');
-  const [fullName, setFullName] = useState(user?.fullName || '');
-  const [bio, setBio] = useState(user?.bio || '');
-  const [saveMsg, setSaveMsg] = useState('');
+  const [activeModal, setActiveModal] = useState<ModalType>(null);
+  const [toast, setToast] = useState<string | null>(null);
 
-  const loadAll = async () => {
-    try {
-      const [dash, sess] = await Promise.all([
-        apiFetch<DashboardData>('/student/dashboard'),
-        apiFetch<{ sessions: DeviceSession[] }>('/auth/sessions'),
-      ]);
-      setData(dash);
-      setSessions(sess.sessions);
-    } catch (err) {
-      console.error(err);
-    }
+  const meta = useMemo(() => parseProfileMeta(user?.bio), [user?.bio]);
+  const [fullNameInput, setFullNameInput] = useState('');
+  const [phoneInput, setPhoneInput] = useState('');
+  const [batchInput, setBatchInput] = useState('এসএসসি ২০২৭');
+  const [avatarColorInput, setAvatarColorInput] = useState('#788B95');
+  const [giftCode, setGiftCode] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast(null), 2600);
   };
 
   useEffect(() => {
-    if (!user) {
-      navigate('/auth');
-      return;
+    if (!user) return;
+    setFullNameInput(user.fullName || '');
+    setPhoneInput(meta.phone || '');
+    setBatchInput(meta.batch || 'এসএসসি ২০২৭');
+    setAvatarColorInput(meta.avatarColor || '#788B95');
+
+    apiFetch<DashboardData>('/student/dashboard')
+      .then((dash) => setData(dash))
+      .catch(() => {});
+  }, [user, meta.phone, meta.batch, meta.avatarColor]);
+
+  const handleSaveProfile = async (
+    nextFullName: string,
+    nextPhone: string,
+    nextBatch: string,
+    nextAvatarColor: string
+  ) => {
+    setSaving(true);
+    try {
+      const payloadMeta: ProfileMeta = {
+        phone: nextPhone.trim(),
+        batch: nextBatch.trim() || 'এসএসসি ২০২৭',
+        avatarColor: nextAvatarColor || '#788B95',
+      };
+      await apiFetch('/auth/me', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          fullName: nextFullName.trim() || user?.fullName || 'Learnix Student',
+          bio: JSON.stringify(payloadMeta),
+        }),
+      });
+      await refreshUser();
+      setActiveModal(null);
+      showToast('প্রোফাইল সফলভাবে আপডেট হয়েছে।');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'আপডেট করা যায়নি');
+    } finally {
+      setSaving(false);
     }
-    setFullName(user.fullName);
-    setBio(user.bio || '');
-    loadAll();
-  }, [user, navigate]);
-
-  const markAllRead = async () => {
-    await apiFetch('/student/notifications/read-all', { method: 'POST' });
-    await loadAll();
   };
 
-  const revokeSession = async (sessionId: string) => {
-    await apiFetch(`/auth/sessions/${sessionId}`, { method: 'DELETE' });
-    await loadAll();
+  const handleLogout = async () => {
+    await logout();
+    navigate('/auth');
   };
 
-  const saveProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaveMsg('');
-    await apiFetch('/auth/me', {
-      method: 'PATCH',
-      body: JSON.stringify({ fullName, bio }),
-    });
-    await refreshUser();
-    setSaveMsg('Profile updated.');
+  const handleDeleteAccount = async () => {
+    setSaving(true);
+    try {
+      await apiFetch('/auth/me', { method: 'DELETE' });
+      await logout();
+      navigate('/auth');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'অ্যাকাউন্ট ডিলিট করা যায়নি');
+    } finally {
+      setSaving(false);
+    }
   };
 
-  if (!data) {
+  const handleBack = () => {
+    if (window.history.length > 1) navigate(-1);
+    else navigate('/');
+  };
+
+  // Guest / Logged-out clean white state
+  if (!user) {
     return (
-      <div className="mx-auto max-w-7xl px-4 py-10 space-y-6">
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="h-28 rounded-2xl skeleton-shimmer" />
-          ))}
+      <div className="min-h-screen bg-white text-[#0F172A] flex flex-col">
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between bg-white px-4 max-w-2xl mx-auto w-full">
+          <button
+            type="button"
+            onClick={handleBack}
+            aria-label="Back"
+            className="flex h-10 w-10 items-center justify-center rounded-full text-[#111827] hover:bg-slate-100"
+          >
+            <ArrowLeft className="h-5 w-5" strokeWidth={2} />
+          </button>
+          <button
+            type="button"
+            onClick={() => showToast('হালকা থিম চালু আছে')}
+            aria-label="Theme"
+            className="flex h-10 w-10 items-center justify-center rounded-full text-[#111827] hover:bg-slate-100"
+          >
+            <Sun className="h-5 w-5" strokeWidth={2} />
+          </button>
+        </header>
+
+        <div className="flex-1 flex flex-col items-center justify-center px-6 text-center max-w-md mx-auto">
+          <div className="h-24 w-24 rounded-full bg-[#788B95] flex items-center justify-center text-white mb-5 shadow-sm">
+            <UserCircle2 className="h-12 w-12" strokeWidth={1.7} />
+          </div>
+          <h1 className="text-[22px] font-bold text-[#111827]">তোমার প্রোফাইলে লগইন করো</h1>
+          <p className="mt-2 text-sm text-[#64748B]">
+            কোর্স, পরীক্ষা, প্রশ্নব্যাংক এবং প্রোগ্রেস ট্র্যাক করতে অ্যাকাউন্টে সাইন ইন করো।
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate('/auth')}
+            className="mt-6 w-full rounded-2xl bg-[#4F46E5] py-3.5 text-sm font-bold text-white shadow-sm hover:bg-[#4338CA] transition-colors"
+          >
+            সাইন ইন / রেজিস্টার
+          </button>
         </div>
-        <div className="h-80 rounded-3xl skeleton-shimmer" />
       </div>
     );
   }
 
-  const chartData =
-    data.examHistory.length > 0
-      ? [...data.examHistory].reverse().map((h, i) => ({
-          name: `Test ${i + 1}`,
-          score: h.maxScore > 0 ? Math.round((h.score / h.maxScore) * 100) : 0,
-        }))
-      : [
-          { name: 'Week 1', score: 62 },
-          { name: 'Week 2', score: 74 },
-          { name: 'Week 3', score: 81 },
-          { name: 'Current', score: data.stats.averageCourseProgress || 85 },
-        ];
+  const displayName = user.fullName || 'Learnix Student';
+  const initial = displayName.trim().charAt(0).toUpperCase() || 'L';
+  const avatarBg = meta.avatarColor || '#788B95';
+  const batchLabel = meta.batch || 'এসএসসি ২০২৭';
+  const hasPhone = Boolean(meta.phone && meta.phone.trim().length >= 6);
+
+  const menuRows: Array<{
+    key: string;
+    label: string;
+    bg: string;
+    icon: React.ReactNode;
+    badge?: string;
+    onClick: () => void;
+  }> = [
+    {
+      key: 'personal',
+      label: 'ব্যক্তিগত তথ্য',
+      bg: '#22C55E',
+      icon: <UserCircle2 className="h-5 w-5 text-white" strokeWidth={2.2} />,
+      badge: hasPhone ? meta.phone : '+Add Phone number',
+      onClick: () => setActiveModal('personal'),
+    },
+    {
+      key: 'switch',
+      label: 'অ্যাকাউন্ট পরিবর্তন',
+      bg: '#0EA5E9',
+      icon: <Repeat2 className="h-5 w-5 text-white" strokeWidth={2.2} />,
+      badge: hasPhone ? undefined : '+Add Phone number',
+      onClick: () => setActiveModal('personal'),
+    },
+    {
+      key: 'avatar',
+      label: 'অ্যাভাটার এডিট',
+      bg: '#EC4899',
+      icon: <Pencil className="h-4 w-4 text-white" strokeWidth={2.3} />,
+      onClick: () => setActiveModal('avatar'),
+    },
+    {
+      key: 'history',
+      label: 'হিস্ট্রি',
+      bg: '#22C55E',
+      icon: <Bookmark className="h-4 w-4 text-white" strokeWidth={2.3} />,
+      onClick: () => setActiveModal('history'),
+    },
+    {
+      key: 'upgrade',
+      label: 'আপগ্রেড',
+      bg: '#F97316',
+      icon: <Crown className="h-4 w-4 text-white" strokeWidth={2.3} />,
+      onClick: () => navigate('/courses'),
+    },
+    {
+      key: 'subscription',
+      label: 'সাবস্ক্রিপশন',
+      bg: '#2563EB',
+      icon: <CreditCard className="h-4 w-4 text-white" strokeWidth={2.2} />,
+      onClick: () => setActiveModal('subscription'),
+    },
+    {
+      key: 'activity',
+      label: 'অ্যাক্টিভিটি',
+      bg: '#F97316',
+      icon: <MessageCircle className="h-4 w-4 text-white" strokeWidth={2.2} />,
+      onClick: () => setActiveModal('activity'),
+    },
+    {
+      key: 'notifications',
+      label: 'নোটিফিকেশনস',
+      bg: '#EF4444',
+      icon: <Bell className="h-4 w-4 text-white" strokeWidth={2.2} />,
+      onClick: () => navigate('/notifications'),
+    },
+    {
+      key: 'whatsapp',
+      label: 'হোয়াটসঅ্যাপ মেসেজ',
+      bg: '#22C55E',
+      icon: <MessageCircle className="h-4 w-4 text-white" strokeWidth={2.2} />,
+      onClick: () => setActiveModal('whatsapp'),
+    },
+    {
+      key: 'reported',
+      label: 'রিপোর্টেড প্রশ্ন',
+      bg: '#EF4444',
+      icon: <Flag className="h-4 w-4 text-white" strokeWidth={2.2} />,
+      onClick: () => setActiveModal('reported'),
+    },
+    {
+      key: 'gift',
+      label: 'গিফট',
+      bg: '#F97316',
+      icon: <Gift className="h-4 w-4 text-white" strokeWidth={2.2} />,
+      onClick: () => setActiveModal('gift'),
+    },
+    {
+      key: 'support',
+      label: 'সাপোর্ট',
+      bg: '#22C55E',
+      icon: <Headphones className="h-4 w-4 text-white" strokeWidth={2.2} />,
+      onClick: () => setActiveModal('support'),
+    },
+    {
+      key: 'about',
+      label: 'আমাদের সম্পর্কে',
+      bg: '#A855F7',
+      icon: <Info className="h-4 w-4 text-white" strokeWidth={2.2} />,
+      onClick: () => setActiveModal('about'),
+    },
+    {
+      key: 'terms',
+      label: 'নীতিমালা',
+      bg: '#EC4899',
+      icon: <Link2 className="h-4 w-4 text-white" strokeWidth={2.2} />,
+      onClick: () => setActiveModal('terms'),
+    },
+    {
+      key: 'privacy',
+      label: 'গোপনীয়তা নীতি',
+      bg: '#06B6D4',
+      icon: <Lock className="h-4 w-4 text-white" strokeWidth={2.2} />,
+      onClick: () => setActiveModal('privacy'),
+    },
+    {
+      key: 'settings',
+      label: 'অ্যাপ সেটিংস',
+      bg: '#14B8A6',
+      icon: <Settings className="h-4 w-4 text-white" strokeWidth={2.2} />,
+      onClick: () => setActiveModal('settings'),
+    },
+    {
+      key: 'accountInfo',
+      label: 'অ্যাকাউন্ট ইনফো',
+      bg: '#3B82F6',
+      icon: <UserCheck className="h-4 w-4 text-white" strokeWidth={2.2} />,
+      onClick: () => setActiveModal('accountInfo'),
+    },
+    {
+      key: 'deleteAccount',
+      label: 'অ্যাকাউন্ট ডিলিট',
+      bg: '#EF4444',
+      icon: <Trash2 className="h-4 w-4 text-white" strokeWidth={2.2} />,
+      onClick: () => setActiveModal('deleteAccount'),
+    },
+    {
+      key: 'logout',
+      label: 'লগ আউট',
+      bg: '#64748B',
+      icon: <LogOut className="h-4 w-4 text-white" strokeWidth={2.2} />,
+      onClick: handleLogout,
+    },
+  ];
 
   return (
-    <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 pb-20 space-y-8">
-      {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-violet-300">
-            Student Command Center
-          </p>
-          <h1 className="font-display text-3xl font-extrabold text-white mt-1">
-            Welcome back, {user?.fullName}
-          </h1>
+    <div className="min-h-screen bg-white text-[#111827]">
+      {/* Toast feedback */}
+      {toast && (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 rounded-full bg-[#111827] px-4 py-2 text-xs font-semibold text-white shadow-lg">
+          {toast}
         </div>
+      )}
 
-        <div className="flex items-center gap-1.5 rounded-2xl border border-indigo-500/20 bg-[#0d1430] p-1">
-          {[
-            { id: 'overview', label: 'Overview' },
-            { id: 'exams', label: 'Exam History' },
-            { id: 'certificates', label: 'Certificates' },
-            { id: 'settings', label: 'Account & Devices' },
-          ].map((t) => (
+      {/* Top Bar */}
+      <header className="sticky top-0 z-20 flex h-14 items-center justify-between bg-white px-4 max-w-2xl mx-auto">
+        <button
+          type="button"
+          onClick={handleBack}
+          aria-label="Back"
+          className="flex h-10 w-10 items-center justify-center rounded-full text-[#111827] hover:bg-slate-100 transition-colors"
+        >
+          <ArrowLeft className="h-5 w-5" strokeWidth={2} />
+        </button>
+        <button
+          type="button"
+          onClick={() => showToast('Learnix লাইট মোড চালু আছে')}
+          aria-label="Appearance"
+          className="flex h-10 w-10 items-center justify-center rounded-full text-[#111827] hover:bg-slate-100 transition-colors"
+        >
+          <Sun className="h-5 w-5" strokeWidth={2} />
+        </button>
+      </header>
+
+      <div className="max-w-2xl mx-auto">
+        {/* Centered Avatar + Name + Batch Pill */}
+        <section className="flex flex-col items-center px-5 pt-2 pb-6">
+          <button
+            type="button"
+            onClick={() => setActiveModal('avatar')}
+            className="flex h-[92px] w-[92px] items-center justify-center rounded-full text-[38px] font-medium text-white shadow-sm transition-transform active:scale-95"
+            style={{ backgroundColor: avatarBg }}
+            aria-label="Edit avatar"
+          >
+            {initial}
+          </button>
+
+          <h1 className="mt-4 text-[22px] font-bold tracking-tight text-[#111827] text-center">
+            {displayName}
+          </h1>
+
+          <button
+            type="button"
+            onClick={() => setActiveModal('personal')}
+            className="mt-3 rounded-full bg-[#FCE8EE] px-4 py-1 text-[13px] font-semibold text-[#9D2848] hover:bg-[#FAD7E2] transition-colors"
+          >
+            {batchLabel}
+          </button>
+        </section>
+
+        {/* Two Highlight Banner Cards */}
+        <section className="space-y-3.5 px-4 pb-5">
+          <button
+            type="button"
+            onClick={() => setActiveModal('widget')}
+            className="w-full flex items-center gap-3.5 rounded-[18px] border border-[#E5E7EB] bg-[#F3F4F6] px-4 py-4 text-left hover:bg-[#ECEEF2] transition-colors"
+          >
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#F97316] text-white">
+              <LayoutGrid className="h-5 w-5" strokeWidth={2.2} />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-[15.5px] font-bold text-[#111827] leading-snug">
+                হোম স্ক্রিনে স্ট্রিক উইজেট যোগ করো!
+              </p>
+              <p className="mt-0.5 text-[13px] text-[#4B5563] leading-relaxed">
+                ফোন খুললেই এক নজরে তোমার স্ট্রিক দেখতে পাবে
+              </p>
+            </div>
+            <ChevronRight className="h-5 w-5 shrink-0 text-[#F97316]" strokeWidth={2.2} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveModal('personal')}
+            className="w-full flex items-center gap-3.5 rounded-[18px] border border-[#E5E7EB] bg-[#F3F4F6] px-4 py-4 text-left hover:bg-[#ECEEF2] transition-colors"
+          >
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#9333EA] text-white">
+              <UserPlus className="h-5 w-5" strokeWidth={2.2} />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-[15.5px] font-bold text-[#111827] leading-snug">
+                {hasPhone ? 'প্রোফাইল কমপ্লিট হয়েছে' : 'প্রোফাইল কমপ্লিট না'}
+              </p>
+              <p className="mt-0.5 text-[13px] text-[#4B5563] leading-relaxed">
+                প্রোফাইল সম্পূর্ণ করো, আর খুঁজে নাও নতুন নতুন বন্ধু
+              </p>
+            </div>
+            <ChevronRight className="h-5 w-5 shrink-0 text-[#9333EA]" strokeWidth={2.2} />
+          </button>
+        </section>
+
+        {/* Link Account Row */}
+        <section className="flex items-center justify-between px-4 py-4 border-b border-[#F1F5F9]">
+          <span className="text-[17px] font-bold text-[#111827]">লিংক অ্যাকাউন্ট</span>
+          <div className="flex items-center gap-2 rounded-full border border-[#E5E7EB] bg-white px-3.5 py-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+            <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="#4285F4"
+                d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z"
+              />
+              <path
+                fill="#34A853"
+                d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.87-3c-1.07.72-2.45 1.14-4.08 1.14-3.14 0-5.8-2.12-6.75-4.97H1.25v3.1A12 12 0 0 0 12 24z"
+              />
+              <path
+                fill="#FBBC05"
+                d="M5.25 14.26A7.2 7.2 0 0 1 4.88 12c0-.79.14-1.55.37-2.26V6.64H1.25A12 12 0 0 0 0 12c0 1.94.46 3.77 1.25 5.36l4-3.1z"
+              />
+              <path
+                fill="#EA4335"
+                d="M12 4.77c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.25 6.64l4 3.1C6.2 6.89 8.86 4.77 12 4.77z"
+              />
+            </svg>
+            <Check className="h-4 w-4 text-[#16A34A]" strokeWidth={3} />
+          </div>
+        </section>
+
+        {/* Full Menu List */}
+        <section className="divide-y divide-[#F1F5F9]">
+          {menuRows.map((row) => (
             <button
-              key={t.id}
-              onClick={() => setTab(t.id as typeof tab)}
-              className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
-                tab === t.id ? 'bg-violet-600 text-white' : 'text-slate-300 hover:text-white'
-              }`}
+              key={row.key}
+              type="button"
+              onClick={row.onClick}
+              className="w-full flex items-center gap-3.5 px-4 py-3.5 bg-white hover:bg-[#F8FAFC] active:bg-[#F1F5F9] transition-colors text-left"
             >
-              {t.label}
+              <div
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px]"
+                style={{ backgroundColor: row.bg }}
+              >
+                {row.icon}
+              </div>
+
+              <span className="flex-1 text-[16px] font-medium text-[#111827] truncate">
+                {row.label}
+              </span>
+
+              {row.badge && (
+                <span className="rounded-full border border-dashed border-[#4ADE80] bg-[#F0FDF4] px-3 py-1 text-[12px] font-medium text-[#166534] shrink-0">
+                  {row.badge}
+                </span>
+              )}
+
+              <ChevronRight className="h-4 w-4 shrink-0 text-[#9CA3AF]" strokeWidth={2.2} />
             </button>
           ))}
-        </div>
+        </section>
+
+        {/* Footer Copyright Strip */}
+        <footer className="mt-2 bg-[#F3F4F6] px-4 py-7 text-center">
+          <p className="text-[14px] font-medium text-[#111827]">
+            Learnix EdTech © 2026. All rights reserved.
+          </p>
+        </footer>
       </div>
 
-      {/* KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {[
-          { label: 'Enrolled Courses', value: data.stats.enrolledCourses, icon: BookOpen, color: 'text-indigo-400' },
-          { label: 'Completed Lessons', value: data.stats.completedLessons, icon: CheckCircle2, color: 'text-emerald-400' },
-          { label: 'Average Exam Score', value: `${data.stats.averageExamScore}%`, icon: TrendingUp, color: 'text-violet-400' },
-          { label: 'Certificates Earned', value: data.stats.certificatesEarned, icon: Award, color: 'text-amber-400' },
-        ].map((kpi) => {
-          const Icon = kpi.icon;
-          return (
-            <div key={kpi.label} className="glass-card rounded-2xl p-5 flex items-center justify-between">
-              <div>
-                <p className="text-xs text-slate-400">{kpi.label}</p>
-                <p className="font-display text-2xl sm:text-3xl font-extrabold text-white mt-1">
-                  {kpi.value}
-                </p>
-              </div>
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/5">
-                <Icon className={`h-5 w-5 ${kpi.color}`} />
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {tab === 'overview' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Enrolled Courses + Performance Chart */}
-          <div className="lg:col-span-2 space-y-6">
-            <div className="glass-card rounded-3xl p-6 space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="font-display text-xl font-bold text-white">Enrolled Courses</h2>
-                <Link to="/" className="text-xs font-semibold text-violet-300 hover:text-violet-200">
-                  Browse More →
-                </Link>
-              </div>
-              {data.enrolledCourses.length === 0 ? (
-                <p className="text-sm text-slate-400 py-4">No courses enrolled yet.</p>
-              ) : (
-                <div className="space-y-3">
-                  {data.enrolledCourses.map((c) => (
-                    <Link
-                      key={c.enrollmentId}
-                      to={`/courses/${c.slug}`}
-                      className="flex flex-col sm:flex-row sm:items-center gap-4 rounded-2xl border border-white/5 bg-[#080d22] p-3.5 hover:border-violet-400/40 transition-colors"
-                    >
-                      <img
-                        src={c.thumbnailUrl}
-                        alt={c.title}
-                        className="h-20 w-full sm:w-32 rounded-xl object-cover shrink-0"
-                      />
-                      <div className="flex-1 min-w-0 space-y-2">
-                        <div>
-                          <span className="text-[11px] font-semibold text-violet-300">{c.categoryName}</span>
-                          <h3 className="font-display text-sm font-bold text-white truncate">{c.title}</h3>
-                          <p className="text-xs text-slate-400">{c.instructorName}</p>
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <div className="h-1.5 flex-1 rounded-full bg-slate-800 overflow-hidden">
-                            <div
-                              className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-400"
-                              style={{ width: `${c.progressPercent}%` }}
-                            />
-                          </div>
-                          <span className="text-xs font-semibold text-slate-300">
-                            {Math.round(c.progressPercent)}%
-                          </span>
-                        </div>
-                      </div>
-                    </Link>
-                  ))}
-                </div>
-              )}
+      {/* Interactive Modal Sheet */}
+      {activeModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 p-0 sm:p-4"
+          onClick={() => setActiveModal(null)}
+        >
+          <div
+            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white p-5 text-[#111827] shadow-2xl max-h-[85vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-[#F1F5F9]">
+              <h2 className="text-[17px] font-bold">
+                {activeModal === 'personal' && 'ব্যক্তিগত তথ্য'}
+                {activeModal === 'avatar' && 'অ্যাভাটার এডিট'}
+                {activeModal === 'history' && 'হিস্ট্রি'}
+                {activeModal === 'subscription' && 'সাবস্ক্রিপশন ও এনরোল্ড কোর্স'}
+                {activeModal === 'activity' && 'অ্যাক্টিভিটি'}
+                {activeModal === 'whatsapp' && 'হোয়াটসঅ্যাপ সাপোর্ট'}
+                {activeModal === 'reported' && 'রিপোর্টেড প্রশ্ন'}
+                {activeModal === 'gift' && 'গিফট / কুপন কোড'}
+                {activeModal === 'support' && 'সাপোর্ট'}
+                {activeModal === 'about' && 'আমাদের সম্পর্কে'}
+                {activeModal === 'terms' && 'নীতিমালা'}
+                {activeModal === 'privacy' && 'গোপনীয়তা নীতি'}
+                {activeModal === 'settings' && 'অ্যাপ সেটিংস'}
+                {activeModal === 'accountInfo' && 'অ্যাকাউন্ট ইনফো'}
+                {activeModal === 'deleteAccount' && 'অ্যাকাউন্ট ডিলিট'}
+                {activeModal === 'widget' && 'স্ট্রিক উইজেট'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
 
-            {/* Learning Momentum Chart */}
-            <div className="glass-card rounded-3xl p-6 space-y-4">
-              <h2 className="font-display text-xl font-bold text-white">Performance Trajectory</h2>
-              <div className="h-56 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={chartData}>
-                    <defs>
-                      <linearGradient id="learnixArea" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#7c3aed" stopOpacity={0.5} />
-                        <stop offset="95%" stopColor="#7c3aed" stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
-                    <XAxis dataKey="name" stroke="#94a3b8" fontSize={12} />
-                    <YAxis stroke="#94a3b8" fontSize={12} domain={[0, 100]} unit="%" />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: '#0b1129',
-                        borderColor: 'rgba(139,92,246,0.35)',
-                        borderRadius: 12,
-                      }}
+            <div className="pt-4">
+              {activeModal === 'personal' && (
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#4B5563] mb-1">নাম</label>
+                    <input
+                      value={fullNameInput}
+                      onChange={(e) => setFullNameInput(e.target.value)}
+                      className="w-full rounded-xl border border-[#E5E7EB] bg-[#F8FAFC] px-3.5 py-2.5 text-sm outline-none focus:border-[#4F46E5]"
                     />
-                    <Area
-                      type="monotone"
-                      dataKey="score"
-                      stroke="#8b5cf6"
-                      strokeWidth={2.5}
-                      fillOpacity={1}
-                      fill="url(#learnixArea)"
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-          </div>
-
-          {/* Right Column: Notifications + Downloads + Upcoming Exams */}
-          <div className="space-y-6">
-            <div className="glass-card rounded-3xl p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Bell className="h-4 w-4 text-violet-400" />
-                  <h3 className="font-display text-base font-bold text-white">Notifications</h3>
-                </div>
-                <button onClick={markAllRead} className="text-[11px] font-semibold text-violet-300">
-                  Mark all read
-                </button>
-              </div>
-              <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
-                {data.notifications.map((n) => (
-                  <div
-                    key={n.id}
-                    className={`rounded-xl p-3 text-xs border ${
-                      n.isRead
-                        ? 'border-white/5 bg-white/[0.02] text-slate-400'
-                        : 'border-violet-500/30 bg-violet-500/10 text-slate-200'
-                    }`}
-                  >
-                    <div className="font-semibold text-white">{n.title}</div>
-                    <p className="mt-0.5 leading-relaxed">{n.message}</p>
                   </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="glass-card rounded-3xl p-5 space-y-3">
-              <div className="flex items-center gap-2">
-                <FileCheck2 className="h-4 w-4 text-indigo-400" />
-                <h3 className="font-display text-base font-bold text-white">Upcoming Exams</h3>
-              </div>
-              <div className="space-y-2">
-                {data.upcomingExams.slice(0, 3).map((ex) => (
-                  <Link
-                    key={ex.id}
-                    to={`/exams/${ex.id}/take`}
-                    className="block rounded-xl bg-[#080d22] border border-white/5 p-3 hover:border-violet-400/40"
-                  >
-                    <div className="text-xs font-semibold text-white truncate">{ex.title}</div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">
-                      {ex.durationMinutes} min · {ex.questionCount} questions
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {tab === 'exams' && (
-        <div className="glass-card rounded-3xl p-6 space-y-4">
-          <h2 className="font-display text-xl font-bold text-white">Examination History</h2>
-          {data.examHistory.length === 0 ? (
-            <p className="text-sm text-slate-400">You have not completed any exams yet.</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-white/10 text-xs uppercase text-slate-400">
-                  <tr>
-                    <th className="py-3 pr-4">Exam</th>
-                    <th className="py-3 pr-4">Score</th>
-                    <th className="py-3 pr-4">Accuracy</th>
-                    <th className="py-3 pr-4">Status</th>
-                    <th className="py-3">Analytics</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/5">
-                  {data.examHistory.map((a) => (
-                    <tr key={a.id}>
-                      <td className="py-3.5 pr-4 font-medium text-white">{a.examTitle}</td>
-                      <td className="py-3.5 pr-4 text-slate-200">
-                        {a.score} / {a.maxScore}
-                      </td>
-                      <td className="py-3.5 pr-4 text-violet-300">{a.accuracyPercent}%</td>
-                      <td className="py-3.5 pr-4">
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                            a.passed
-                              ? 'bg-emerald-500/20 text-emerald-300'
-                              : 'bg-rose-500/20 text-rose-300'
+                  <div>
+                    <label className="block text-xs font-semibold text-[#4B5563] mb-1">
+                      ফোন নম্বর
+                    </label>
+                    <input
+                      value={phoneInput}
+                      onChange={(e) => setPhoneInput(e.target.value)}
+                      placeholder="01XXXXXXXXX"
+                      className="w-full rounded-xl border border-[#E5E7EB] bg-[#F8FAFC] px-3.5 py-2.5 text-sm outline-none focus:border-[#4F46E5]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#4B5563] mb-1">
+                      ব্যাচ / শ্রেণি
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      {BATCH_OPTIONS.map((b) => (
+                        <button
+                          key={b}
+                          type="button"
+                          onClick={() => setBatchInput(b)}
+                          className={`rounded-full px-3 py-1.5 text-xs font-semibold border transition-colors ${
+                            batchInput === b
+                              ? 'border-[#4F46E5] bg-[#EEF2FF] text-[#4F46E5]'
+                              : 'border-[#E5E7EB] bg-white text-[#4B5563]'
                           }`}
                         >
-                          {a.passed ? 'Passed' : 'Review'}
-                        </span>
-                      </td>
-                      <td className="py-3.5">
-                        <Link
-                          to={`/exams/results/${a.id}`}
-                          className="text-xs font-semibold text-violet-300 hover:text-violet-200"
-                        >
-                          View Report →
-                        </Link>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
-
-      {tab === 'certificates' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {data.certificates.length === 0 ? (
-            <div className="glass-panel rounded-3xl p-10 text-center md:col-span-2">
-              <Award className="mx-auto h-10 w-10 text-violet-400" />
-              <p className="mt-2 font-display text-lg font-bold text-white">No Certificates Yet</p>
-              <p className="text-sm text-slate-400">Complete 100% of any enrolled course to unlock a verified certificate.</p>
-            </div>
-          ) : (
-            data.certificates.map((cert) => (
-              <div
-                key={cert.id}
-                className="relative overflow-hidden rounded-3xl border border-violet-500/35 bg-gradient-to-br from-[#121942] via-[#0c112d] to-[#1a1345] p-7 space-y-4 shadow-2xl"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-widest text-violet-300">
-                    Learnix Verified Certificate
-                  </span>
-                  <Award className="h-6 w-6 text-amber-400" />
-                </div>
-                <div>
-                  <p className="text-xs text-slate-400">Awarded to {user?.fullName}</p>
-                  <h3 className="font-display text-xl font-extrabold text-white mt-1">
-                    {cert.course.title}
-                  </h3>
-                  <p className="text-xs text-slate-300 mt-1">Instructor: {cert.course.instructorName}</p>
-                </div>
-                <div className="flex items-center justify-between pt-4 border-t border-white/10 text-xs">
-                  <span className="font-mono text-violet-200">{cert.certificateCode}</span>
+                          {b}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   <button
-                    onClick={() => window.print()}
-                    className="rounded-lg bg-white/10 hover:bg-white/20 px-3 py-1.5 font-semibold text-white"
+                    type="button"
+                    disabled={saving}
+                    onClick={() =>
+                      handleSaveProfile(fullNameInput, phoneInput, batchInput, avatarColorInput)
+                    }
+                    className="w-full rounded-xl bg-[#4F46E5] py-3 text-sm font-bold text-white hover:bg-[#4338CA] disabled:opacity-60"
                   >
-                    Print / PDF
+                    {saving ? 'সেভ হচ্ছে...' : 'সংরক্ষণ করো'}
                   </button>
                 </div>
-              </div>
-            ))
-          )}
-        </div>
-      )}
+              )}
 
-      {tab === 'settings' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <form onSubmit={saveProfile} className="glass-card rounded-3xl p-6 space-y-4">
-            <div className="flex items-center gap-2">
-              <Settings className="h-5 w-5 text-violet-400" />
-              <h2 className="font-display text-lg font-bold text-white">Account Profile</h2>
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs text-slate-400">Full Name</label>
-              <input
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2.5 text-sm text-white outline-none focus:border-violet-400"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs text-slate-400">Bio</label>
-              <textarea
-                rows={3}
-                value={bio}
-                onChange={(e) => setBio(e.target.value)}
-                className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2.5 text-sm text-white outline-none focus:border-violet-400"
-              />
-            </div>
-            <button type="submit" className="learnix-gradient-btn rounded-xl px-5 py-2.5 text-sm font-semibold text-white">
-              Save Changes
-            </button>
-            {saveMsg && <p className="text-xs text-emerald-400">{saveMsg}</p>}
-          </form>
-
-          <div className="glass-card rounded-3xl p-6 space-y-4">
-            <div className="flex items-center gap-2">
-              <Smartphone className="h-5 w-5 text-emerald-400" />
-              <h2 className="font-display text-lg font-bold text-white">Active Device Sessions</h2>
-            </div>
-            <div className="space-y-3">
-              {sessions.map((s) => (
-                <div
-                  key={s.id}
-                  className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#080d22] p-3.5"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-white truncate">{s.deviceName}</span>
-                      {s.isCurrent && (
-                        <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                          Current
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
-                      Device ID: {s.deviceId.slice(0, 18)} · Active {new Date(s.lastActiveAt).toLocaleString()}
-                    </p>
-                  </div>
-                  {!s.isCurrent && (
-                    <button
-                      onClick={() => revokeSession(s.id)}
-                      className="rounded-lg border border-rose-500/30 p-2 text-rose-300 hover:bg-rose-500/15"
-                      title="Revoke session"
+              {activeModal === 'avatar' && (
+                <div className="space-y-5">
+                  <div className="flex justify-center">
+                    <div
+                      className="flex h-24 w-24 items-center justify-center rounded-full text-4xl font-semibold text-white"
+                      style={{ backgroundColor: avatarColorInput }}
                     >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                      {initial}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap justify-center gap-3">
+                    {AVATAR_PALETTE.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setAvatarColorInput(c)}
+                        className={`h-10 w-10 rounded-full transition-transform ${
+                          avatarColorInput === c ? 'scale-110 ring-2 ring-offset-2 ring-[#4F46E5]' : ''
+                        }`}
+                        style={{ backgroundColor: c }}
+                        aria-label={c}
+                      />
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() =>
+                      handleSaveProfile(fullNameInput, phoneInput, batchInput, avatarColorInput)
+                    }
+                    className="w-full rounded-xl bg-[#4F46E5] py-3 text-sm font-bold text-white hover:bg-[#4338CA] disabled:opacity-60"
+                  >
+                    {saving ? 'সেভ হচ্ছে...' : 'অ্যাভাটার সেভ করো'}
+                  </button>
+                </div>
+              )}
+
+              {activeModal === 'history' && (
+                <div className="space-y-3">
+                  {!data || data.examHistory.length === 0 ? (
+                    <p className="text-sm text-[#64748B] py-4 text-center">
+                      এখনো কোনো পরীক্ষার হিস্ট্রি পাওয়া যায়নি।
+                    </p>
+                  ) : (
+                    data.examHistory.slice(0, 8).map((h) => (
+                      <div
+                        key={h.id}
+                        className="flex items-center justify-between rounded-xl border border-[#E5E7EB] bg-[#F8FAFC] px-3.5 py-3"
+                      >
+                        <div className="min-w-0 pr-3">
+                          <p className="text-sm font-semibold truncate">{h.examTitle}</p>
+                          <p className="text-xs text-[#64748B]">
+                            {Math.round(h.accuracyPercent)}% সঠিক ·{' '}
+                            {new Date(h.submittedAt).toLocaleDateString()}
+                          </p>
+                        </div>
+                        <span className="text-sm font-bold text-[#4F46E5] shrink-0">
+                          {h.score}/{h.maxScore}
+                        </span>
+                      </div>
+                    ))
                   )}
                 </div>
-              ))}
+              )}
+
+              {activeModal === 'subscription' && (
+                <div className="space-y-3">
+                  {!data || data.enrolledCourses.length === 0 ? (
+                    <div className="text-center py-4 space-y-3">
+                      <BookOpen className="h-9 w-9 mx-auto text-[#94A3B8]" />
+                      <p className="text-sm text-[#64748B]">
+                        এখনো কোনো কোর্সে এনরোল করা নেই।
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveModal(null);
+                          navigate('/courses');
+                        }}
+                        className="rounded-xl bg-[#4F46E5] px-4 py-2 text-xs font-bold text-white"
+                      >
+                        কোর্স দেখো
+                      </button>
+                    </div>
+                  ) : (
+                    data.enrolledCourses.map((c) => (
+                      <button
+                        key={c.enrollmentId}
+                        type="button"
+                        onClick={() => {
+                          setActiveModal(null);
+                          navigate(`/courses/${c.slug}`);
+                        }}
+                        className="w-full flex items-center justify-between rounded-xl border border-[#E5E7EB] bg-[#F8FAFC] px-3.5 py-3 text-left hover:bg-[#F1F5F9]"
+                      >
+                        <div className="min-w-0 pr-3">
+                          <p className="text-sm font-semibold truncate">{c.title}</p>
+                          <p className="text-xs text-[#64748B]">
+                            {c.completedLessons}/{c.totalLessons} লেসন সম্পন্ন
+                          </p>
+                        </div>
+                        <span className="text-xs font-bold text-[#16A34A]">
+                          {Math.round(c.progressPercent)}%
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {activeModal === 'activity' && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="rounded-2xl bg-[#F8FAFC] border border-[#E5E7EB] p-4">
+                    <p className="text-xs text-[#64748B]">এনরোল্ড কোর্স</p>
+                    <p className="mt-1 text-2xl font-bold text-[#111827]">
+                      {data?.stats.enrolledCourses ?? 0}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl bg-[#F8FAFC] border border-[#E5E7EB] p-4">
+                    <p className="text-xs text-[#64748B]">সম্পন্ন লেসন</p>
+                    <p className="mt-1 text-2xl font-bold text-[#111827]">
+                      {data?.stats.completedLessons ?? 0}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl bg-[#F8FAFC] border border-[#E5E7EB] p-4">
+                    <p className="text-xs text-[#64748B]">মোট পরীক্ষা</p>
+                    <p className="mt-1 text-2xl font-bold text-[#111827]">
+                      {data?.stats.examsTaken ?? 0}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl bg-[#F8FAFC] border border-[#E5E7EB] p-4">
+                    <p className="text-xs text-[#64748B]">গড় স্কোর</p>
+                    <p className="mt-1 text-2xl font-bold text-[#4F46E5]">
+                      {data?.stats.averageExamScore ?? 0}%
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {activeModal === 'whatsapp' && (
+                <div className="space-y-3 text-sm text-[#4B5563]">
+                  <p>যেকোনো কোর্স বা পরীক্ষার সহায়তার জন্য Learnix সাপোর্ট টিমের সাথে যোগাযোগ করো।</p>
+                  <a
+                    href="https://wa.me/8801700000000"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="block w-full text-center rounded-xl bg-[#22C55E] py-3 text-sm font-bold text-white hover:bg-[#16A34A]"
+                  >
+                    হোয়াটসঅ্যাপে মেসেজ পাঠাও
+                  </a>
+                </div>
+              )}
+
+              {activeModal === 'reported' && (
+                <p className="text-sm text-[#64748B] py-4 text-center">
+                  তুমি এখনো কোনো প্রশ্ন রিপোর্ট করোনি।
+                </p>
+              )}
+
+              {activeModal === 'gift' && (
+                <div className="space-y-3">
+                  <p className="text-sm text-[#4B5563]">
+                    তোমার কাছে কোনো প্রোমো বা গিফট কোড থাকলে কোর্স এনরোল করার সময় ব্যবহার করতে পারবে।
+                  </p>
+                  <input
+                    value={giftCode}
+                    onChange={(e) => setGiftCode(e.target.value.toUpperCase())}
+                    placeholder="LEARNIX2026"
+                    className="w-full rounded-xl border border-[#E5E7EB] bg-[#F8FAFC] px-3.5 py-2.5 text-sm uppercase outline-none focus:border-[#4F46E5]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!giftCode.trim()) return;
+                      setActiveModal(null);
+                      showToast('কুপন কোডটি কোর্স চেকআউটে ব্যবহার করো।');
+                    }}
+                    className="w-full rounded-xl bg-[#F97316] py-3 text-sm font-bold text-white"
+                  >
+                    যাচাই করো
+                  </button>
+                </div>
+              )}
+
+              {activeModal === 'support' && (
+                <div className="space-y-2.5 text-sm text-[#4B5563]">
+                  <p className="font-semibold text-[#111827]">Learnix হেল্প ডেস্ক</p>
+                  <p>ইমেইল: support@learnix.app</p>
+                  <p>সময়: প্রতিদিন সকাল ৯টা থেকে রাত ১০টা পর্যন্ত।</p>
+                </div>
+              )}
+
+              {activeModal === 'about' && (
+                <div className="space-y-2.5 text-sm text-[#4B5563]">
+                  <p className="font-bold text-[#111827]">Learnix EdTech</p>
+                  <p>
+                    এসএসসি ও আধুনিক শিক্ষার্থীদের জন্য প্রিমিয়াম ভিডিও লেসন, স্মার্ট প্রশ্নব্যাংক এবং লাইভ
+                    মডেল টেস্ট প্ল্যাটফর্ম।
+                  </p>
+                </div>
+              )}
+
+              {activeModal === 'terms' && (
+                <p className="text-sm text-[#4B5563] leading-relaxed">
+                  Learnix প্ল্যাটফর্মের সকল ভিডিও লেসন, প্রশ্নব্যাংক ও কনটেন্ট শুধুমাত্র নিবন্ধিত শিক্ষার্থীর
+                  ব্যক্তিগত পড়াশোনার জন্য। অনুমতি ছাড়া কনটেন্ট কপি বা শেয়ার করা নিষিদ্ধ।
+                </p>
+              )}
+
+              {activeModal === 'privacy' && (
+                <p className="text-sm text-[#4B5563] leading-relaxed">
+                  তোমার অ্যাকাউন্ট তথ্য, ইমেইল এবং শেখার অগ্রগতি নিরাপদভাবে সংরক্ষিত থাকে এবং তৃতীয় পক্ষের
+                  সাথে শেয়ার করা হয় না।
+                </p>
+              )}
+
+              {activeModal === 'settings' && (
+                <div className="space-y-3 text-sm">
+                  <div className="flex items-center justify-between rounded-xl bg-[#F8FAFC] px-3.5 py-3">
+                    <span>থিম</span>
+                    <span className="font-semibold text-[#4F46E5]">লাইট (হোয়াইট)</span>
+                  </div>
+                  <div className="flex items-center justify-between rounded-xl bg-[#F8FAFC] px-3.5 py-3">
+                    <span>অ্যাপ ভার্সন</span>
+                    <span className="font-semibold text-[#111827]">v1.0.6</span>
+                  </div>
+                </div>
+              )}
+
+              {activeModal === 'accountInfo' && (
+                <div className="space-y-2.5 text-sm">
+                  <div className="flex justify-between py-2 border-b border-[#F1F5F9]">
+                    <span className="text-[#64748B]">নাম</span>
+                    <span className="font-semibold">{displayName}</span>
+                  </div>
+                  <div className="flex justify-between py-2 border-b border-[#F1F5F9]">
+                    <span className="text-[#64748B]">ইমেইল</span>
+                    <span className="font-semibold">{user.email}</span>
+                  </div>
+                  <div className="flex justify-between py-2 border-b border-[#F1F5F9]">
+                    <span className="text-[#64748B]">ব্যাচ</span>
+                    <span className="font-semibold">{batchLabel}</span>
+                  </div>
+                  <div className="flex justify-between py-2">
+                    <span className="text-[#64748B]">ফোন</span>
+                    <span className="font-semibold">{hasPhone ? meta.phone : 'যুক্ত করা হয়নি'}</span>
+                  </div>
+                </div>
+              )}
+
+              {activeModal === 'widget' && (
+                <div className="space-y-3 text-sm text-[#4B5563]">
+                  <div className="flex items-center gap-2 text-[#16A34A] font-semibold">
+                    <CheckCircle2 className="h-5 w-5" />
+                    <span>ডেইলি স্ট্রিক ট্র্যাকিং চালু আছে</span>
+                  </div>
+                  <p>
+                    প্রতিদিন অন্তত ১টি লেসন বা মডেল টেস্ট সম্পন্ন করলে তোমার স্ট্রিক স্বয়ংক্রিয়ভাবে বাড়বে।
+                  </p>
+                </div>
+              )}
+
+              {activeModal === 'deleteAccount' && (
+                <div className="space-y-4">
+                  <p className="text-sm text-[#4B5563]">
+                    তুমি কি নিশ্চিত যে তোমার Learnix অ্যাকাউন্টটি স্থায়ীভাবে নিষ্ক্রিয় করতে চাও?
+                  </p>
+                  <div className="flex gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setActiveModal(null)}
+                      className="flex-1 rounded-xl border border-[#E5E7EB] py-2.5 text-sm font-semibold text-[#111827]"
+                    >
+                      বাতিল
+                    </button>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={handleDeleteAccount}
+                      className="flex-1 rounded-xl bg-[#EF4444] py-2.5 text-sm font-bold text-white disabled:opacity-60"
+                    >
+                      {saving ? 'প্রসেস হচ্ছে...' : 'ডিলিট করো'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>

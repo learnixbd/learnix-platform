@@ -56,6 +56,7 @@ public final class Models {
         public String email;
         public String fullName;
         public String avatarUrl;
+        public String bio;
         public String role;
         public String boundPlatform;
         public String boundExpiresAt;
