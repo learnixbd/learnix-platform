@@ -47,6 +47,11 @@
             android:supportsPictureInPicture="true" />
 
         <activity
+            android:name=".ui.exams.QuestionBankStudyActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
+        <activity
             android:name=".ui.exams.TakeExamActivity"
             android:exported="false"
             android:screenOrientation="portrait" />

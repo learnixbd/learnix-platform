@@ -561,11 +561,11 @@ export const ExamsPage: React.FC = () => {
                 <h2 className="font-display text-lg font-extrabold text-white">মডেল টেস্ট</h2>
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
                   {filteredModelTests.map((mt) => (
-                    <Link
-                      key={mt.id}
-                      to={`/exams/${mt.id}/take`}
-                      className="group relative flex aspect-square flex-col justify-between overflow-hidden rounded-2xl bg-gradient-to-br from-[#7f1018] via-[#5c0b12] to-[#2e0509] p-4 shadow-lg border border-rose-500/25 hover:scale-[1.02] transition-transform"
-                    >
+                      <Link
+                        key={mt.id}
+                        to={`/exams/${mt.id}/study`}
+                        className="group relative flex aspect-square flex-col justify-between overflow-hidden rounded-2xl bg-gradient-to-br from-[#7f1018] via-[#5c0b12] to-[#2e0509] p-4 shadow-lg border border-rose-500/25 hover:scale-[1.02] transition-transform"
+                      >
                       <div className="flex justify-end">
                         {mt.isLive && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2.5 py-0.5 text-[11px] font-bold text-white shadow">
@@ -757,17 +757,13 @@ export const ExamsPage: React.FC = () => {
                 {activeQbExams.map((ex) => (
                   <Link
                     key={ex.id}
-                    to={`/exams/${ex.id}/take`}
+                    to={`/exams/${ex.id}/study`}
                     className="glass-card rounded-2xl p-4 sm:p-5 hover:border-emerald-400/45 transition-all space-y-3"
                   >
                     <h3 className="font-display text-base font-bold text-white leading-snug">
                       {ex.title}
                     </h3>
                     <div className="flex flex-wrap items-center gap-3 text-xs text-slate-300">
-                      <span className="inline-flex items-center gap-1 text-rose-300">
-                        <Clock className="h-3.5 w-3.5" />
-                        {ex.durationMinutes} মিনিট
-                      </span>
                       <span className="inline-flex items-center gap-1 text-emerald-300">
                         <FileCheck2 className="h-3.5 w-3.5" />
                         {ex.questionCount} টি প্রশ্ন
@@ -775,6 +771,10 @@ export const ExamsPage: React.FC = () => {
                       <span className="inline-flex items-center gap-1 text-amber-300">
                         <Award className="h-3.5 w-3.5" />
                         মোট {ex.totalMarks} মার্কস
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-sky-300 font-semibold">
+                        <Eye className="h-3.5 w-3.5" />
+                        প্রশ্ন ও উত্তর দেখুন
                       </span>
                     </div>
                   </Link>
@@ -813,6 +813,43 @@ export const ExamsPage: React.FC = () => {
                   দ্রুত প্র্যাকটিস
                 </button>
               </div>
+
+              {modelTests.length > 0 && (
+                <div className="space-y-3 pt-2">
+                  <h2 className="font-display text-lg font-extrabold text-white">মডেল টেস্ট ও লাইভ পরীক্ষা</h2>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                    {modelTests.map((mt) => (
+                      <Link
+                        key={mt.id}
+                        to={`/exams/${mt.id}/take`}
+                        className="rounded-2xl border border-rose-500/25 bg-[#0d1430] p-4 hover:border-emerald-400/50 transition-all space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-emerald-300">{mt.subject}</span>
+                          {mt.isLive && (
+                            <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                              Live
+                            </span>
+                          )}
+                        </div>
+                        <div className="font-display text-sm sm:text-base font-bold text-white">
+                          {mt.title}
+                        </div>
+                        <div className="flex items-center gap-3 text-xs text-slate-400">
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="h-3.5 w-3.5 text-rose-300" />
+                            {mt.durationMinutes} মিনিট
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <FileCheck2 className="h-3.5 w-3.5 text-emerald-300" />
+                            {mt.questionCount} টি প্রশ্ন
+                          </span>
+                        </div>
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-lg font-extrabold text-white">টপিক সিলেক্ট করো</h2>
@@ -891,6 +928,43 @@ export const ExamsPage: React.FC = () => {
                 <ArrowLeft className="h-4 w-4" />
                 {activeExamSubjectObj.name}
               </button>
+
+              {modelTests.length > 0 && (
+                <div className="space-y-3 pt-2">
+                  <h2 className="font-display text-lg font-extrabold text-white">মডেল টেস্ট ও লাইভ পরীক্ষা</h2>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                    {modelTests.map((mt) => (
+                      <Link
+                        key={mt.id}
+                        to={`/exams/${mt.id}/take`}
+                        className="rounded-2xl border border-rose-500/25 bg-[#0d1430] p-4 hover:border-emerald-400/50 transition-all space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-emerald-300">{mt.subject}</span>
+                          {mt.isLive && (
+                            <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                              Live
+                            </span>
+                          )}
+                        </div>
+                        <div className="font-display text-sm sm:text-base font-bold text-white">
+                          {mt.title}
+                        </div>
+                        <div className="flex items-center gap-3 text-xs text-slate-400">
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="h-3.5 w-3.5 text-rose-300" />
+                            {mt.durationMinutes} মিনিট
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <FileCheck2 className="h-3.5 w-3.5 text-emerald-300" />
+                            {mt.questionCount} টি প্রশ্ন
+                          </span>
+                        </div>
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-lg font-extrabold text-white">টপিক সিলেক্ট করো</h2>

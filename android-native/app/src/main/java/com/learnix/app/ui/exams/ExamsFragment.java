@@ -1,6 +1,8 @@
 package com.learnix.app.ui.exams;
 
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -29,7 +31,9 @@ public class ExamsFragment extends Fragment {
     private SwipeRefreshLayout swipeRefresh;
     private ProgressBar progressBar;
     private TextView tvEmpty;
+    private TextView tabQuestionBank, tabExamMode, tvHeaderSub;
     private ExamsAdapter adapter;
+    private boolean isQuestionBankMode = true;
 
     @Nullable
     @Override
@@ -45,6 +49,10 @@ public class ExamsFragment extends Fragment {
         swipeRefresh = view.findViewById(R.id.examsSwipe);
         progressBar = view.findViewById(R.id.examsProgress);
         tvEmpty = view.findViewById(R.id.tvExamsEmpty);
+        tabQuestionBank = view.findViewById(R.id.tabQuestionBank);
+        tabExamMode = view.findViewById(R.id.tabExamMode);
+        tvHeaderSub = view.findViewById(R.id.tvExamsHeaderSub);
+
         RecyclerView rv = view.findViewById(R.id.rvExams);
         rv.setLayoutManager(new LinearLayoutManager(requireContext()));
 
@@ -53,15 +61,44 @@ public class ExamsFragment extends Fragment {
                 startActivity(new Intent(requireContext(), AuthActivity.class));
                 return;
             }
-            Intent i = new Intent(requireContext(), TakeExamActivity.class);
-            i.putExtra("examId", exam.id);
-            i.putExtra("examTitle", exam.title);
-            startActivity(i);
+            if (isQuestionBankMode) {
+                Intent i = new Intent(requireContext(), QuestionBankStudyActivity.class);
+                i.putExtra("examId", exam.id);
+                i.putExtra("examTitle", exam.title);
+                startActivity(i);
+            } else {
+                Intent i = new Intent(requireContext(), TakeExamActivity.class);
+                i.putExtra("examId", exam.id);
+                i.putExtra("examTitle", exam.title);
+                startActivity(i);
+            }
         });
         rv.setAdapter(adapter);
 
+        tabQuestionBank.setOnClickListener(v -> switchMode(true));
+        tabExamMode.setOnClickListener(v -> switchMode(false));
+
         swipeRefresh.setOnRefreshListener(this::loadExams);
+        switchMode(true);
         loadExams();
+    }
+
+    private void switchMode(boolean questionBank) {
+        isQuestionBankMode = questionBank;
+        tabQuestionBank.setBackgroundResource(questionBank ? R.drawable.bg_nav_active_pill : 0);
+        tabQuestionBank.setTextColor(questionBank ? Color.parseColor("#4F46E5") : Color.parseColor("#64748B"));
+        tabQuestionBank.setTypeface(null, questionBank ? Typeface.BOLD : Typeface.NORMAL);
+
+        tabExamMode.setBackgroundResource(questionBank ? 0 : R.drawable.bg_nav_active_pill);
+        tabExamMode.setTextColor(questionBank ? Color.parseColor("#64748B") : Color.parseColor("#4F46E5"));
+        tabExamMode.setTypeface(null, questionBank ? Typeface.NORMAL : Typeface.BOLD);
+
+        if (tvHeaderSub != null) {
+            tvHeaderSub.setText(questionBank
+                    ? "প্রশ্নব্যাংক — প্রশ্ন ও আদর্শ উত্তর পড়ে প্রস্তুতি নিন"
+                    : "পরীক্ষা — সময়সীমার মধ্যে লাইভ পরীক্ষা দিয়ে মূল্যায়ন করুন");
+        }
+        adapter.setQuestionBankMode(questionBank);
     }
 
     private void loadExams() {
@@ -91,15 +128,21 @@ public class ExamsFragment extends Fragment {
     }
 
     private static class ExamsAdapter extends RecyclerView.Adapter<ExamsAdapter.VH> {
-        interface OnStartListener { void onStart(Models.ExamSummary exam); }
+        interface OnActionListener { void onAction(Models.ExamSummary exam); }
         private final List<Models.ExamSummary> items = new ArrayList<>();
-        private final OnStartListener listener;
+        private final OnActionListener listener;
+        private boolean questionBankMode = true;
 
-        ExamsAdapter(OnStartListener listener) { this.listener = listener; }
+        ExamsAdapter(OnActionListener listener) { this.listener = listener; }
 
         void setItems(List<Models.ExamSummary> list) {
             items.clear();
             if (list != null) items.addAll(list);
+            notifyDataSetChanged();
+        }
+
+        void setQuestionBankMode(boolean qbMode) {
+            this.questionBankMode = qbMode;
             notifyDataSetChanged();
         }
 
@@ -113,11 +156,20 @@ public class ExamsFragment extends Fragment {
         @Override
         public void onBindViewHolder(@NonNull VH h, int position) {
             Models.ExamSummary e = items.get(position);
-            h.tvType.setText(e.examType != null ? e.examType : "EXAM");
+            h.tvType.setText(questionBankMode
+                    ? (e.questionFormat != null && !e.questionFormat.isEmpty() ? e.questionFormat : "প্রশ্নব্যাংক")
+                    : (e.examType != null ? e.examType : "EXAM"));
             h.tvSubject.setText(e.subject != null ? e.subject : "General");
             h.tvTitle.setText(e.title);
-            h.tvMeta.setText(e.durationMinutes + " min · " + e.questionCount + " questions · Negative: -" + e.negativeMarking);
-            h.btnStart.setOnClickListener(v -> listener.onStart(e));
+            if (questionBankMode) {
+                h.tvMeta.setText(e.questionCount + " টি প্রশ্ন • উত্তর ও ব্যাখ্যাসহ");
+                h.btnStart.setText("প্রশ্ন ও উত্তর দেখুন");
+            } else {
+                h.tvMeta.setText(e.durationMinutes + " মিনিট • " + e.questionCount + " টি প্রশ্ন • নেগেটিভ: -" + e.negativeMarking);
+                h.btnStart.setText("পরীক্ষা শুরু করুন");
+            }
+            h.btnStart.setOnClickListener(v -> listener.onAction(e));
+            h.itemView.setOnClickListener(v -> listener.onAction(e));
         }
 
         @Override

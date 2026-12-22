@@ -236,10 +236,34 @@ public final class Models {
         public String description;
         public String examType;
         public String subject;
+        public String chapterName;
+        public String questionFormat;
+        public String sourceTag;
         public int durationMinutes;
+        public double totalMarks;
         public double negativeMarking;
         public double passingPercent;
         public int questionCount;
+    }
+
+    public static class QuestionBankStudyResponse {
+        public ExamSummary exam;
+        public List<StudyQuestion> questions;
+    }
+
+    public static class StudyQuestion {
+        public String id;
+        public int number;
+        public String prompt;
+        public List<ExamOption> options;
+        public String correctOption;
+        public String correctAnswerText;
+        public String explanation;
+        public double marks;
+        public String chapterName;
+        public String topic;
+        public String questionType;
+        public String difficulty;
     }
 
     public static class ExamStartResponse {

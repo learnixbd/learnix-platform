@@ -440,6 +440,76 @@ router.get('/question-bank', requireAuth, async (req: AuthRequest, res, next) =>
   }
 });
 
+// Question Bank Study Reader: returns full questions, answers & explanations for reading/practice (Login Required)
+router.get('/:examId/study', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const examId = String(req.params.examId);
+    const exam = await prisma.exam.findFirst({
+      where: { id: examId, isPublished: true },
+      include: {
+        questions: {
+          orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+        },
+      },
+    });
+
+    if (!exam) {
+      return res.status(404).json({ error: 'Question bank set not found' });
+    }
+
+    const questions = exam.questions.map((q, idx) => {
+      let options: Array<{ id: string; text: string }> = [];
+      try {
+        const parsed = JSON.parse(q.optionsJson || '[]');
+        if (Array.isArray(parsed)) {
+          options = parsed
+            .filter((o) => o && typeof o.text === 'string')
+            .map((o) => ({ id: String(o.id || ''), text: String(o.text) }));
+        }
+      } catch {
+        options = [];
+      }
+
+      const matchedOpt = options.find((o) => o.id === q.correctOption);
+      const correctAnswerText = matchedOpt ? matchedOpt.text : q.correctOption || '';
+
+      return {
+        id: q.id,
+        number: idx + 1,
+        prompt: q.prompt,
+        options,
+        correctOption: q.correctOption,
+        correctAnswerText,
+        explanation: q.explanation || '',
+        marks: q.marks,
+        chapterName: q.chapterName || exam.chapterName || 'General',
+        topic: q.topic || 'General',
+        questionType: q.questionType || exam.questionFormat || 'MCQ',
+        difficulty: q.difficulty || 'Medium',
+      };
+    });
+
+    return res.json({
+      exam: {
+        id: exam.id,
+        title: exam.title,
+        description: exam.description,
+        subject: exam.subject,
+        chapterName: exam.chapterName,
+        examType: exam.examType,
+        questionFormat: exam.questionFormat || 'MCQ',
+        sourceTag: exam.sourceTag || 'BOARD',
+        durationMinutes: exam.durationMinutes,
+        totalMarks: exam.totalMarks,
+        questionCount: questions.length,
+      },
+      questions,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Create a personalized Mock Exam / Quick Practice attempt from selected subjects/chapters/topics
 router.post('/custom-attempt', requireAuth, async (req: AuthRequest, res, next) => {
   try {

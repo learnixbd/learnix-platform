@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 6;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.5';
-const LATEST_DEFAULT_SIZE_MB = 4.71;
+const LATEST_DEFAULT_VERSION_CODE = 11;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.10';
+const LATEST_DEFAULT_SIZE_MB = 4.73;
+
+const DEFAULT_V1_0_10_NOTES = [
+  '- New Question Bank Study Mode with answer reveal & explanations',
+  '- Subject, chapter & topic wise practice across web & Android',
+  '- Performance & interface improvements',
+].join('\n');
 
 const DEFAULT_V1_0_5_NOTES = [
   '- Custom Avatar Editor (skin, hair, outfits, glasses & backgrounds)',
@@ -107,7 +113,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: 1,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_5_NOTES,
+        releaseNotes: DEFAULT_V1_0_10_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -134,11 +140,11 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
             ? {
                 latestVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
-                releaseNotes: DEFAULT_V1_0_5_NOTES,
+                releaseNotes: DEFAULT_V1_0_10_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
-          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_5_NOTES } : {}),
+          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_10_NOTES } : {}),
           ...(needsUrlFix
             ? {
                 websiteDownloadUrl: defaultWebsiteUrl,

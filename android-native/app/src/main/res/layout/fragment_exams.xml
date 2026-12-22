@@ -10,41 +10,83 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@color/bg_surface"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
+        android:orientation="vertical"
         android:paddingHorizontal="16dp"
-        android:paddingVertical="14dp">
-
-        <ImageView
-            android:layout_width="38dp"
-            android:layout_height="38dp"
-            android:background="@drawable/bg_badge_premium"
-            android:contentDescription="Exams"
-            android:padding="7dp"
-            android:src="@drawable/ic_exams" />
+        android:paddingTop="14dp"
+        android:paddingBottom="12dp">
 
         <LinearLayout
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
-            android:layout_weight="1"
-            android:orientation="vertical">
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="@drawable/bg_badge_premium"
+                android:contentDescription="Exams"
+                android:padding="7dp"
+                android:src="@drawable/ic_exams" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvExamsHeaderTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="প্রশ্নব্যাংক ও পরীক্ষা"
+                    android:textColor="@color/text_primary"
+                    android:textSize="19sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvExamsHeaderSub"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="প্রশ্ন ও আদর্শ উত্তর পড়ুন অথবা লাইভ পরীক্ষা দিন"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Clean 2-Tab Switcher: প্রশ্নব্যাংক | পরীক্ষা -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_lang_toggle_track"
+            android:orientation="horizontal"
+            android:padding="4dp">
 
             <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Online Examinations"
-                android:textColor="@color/text_primary"
-                android:textSize="20sp"
+                android:id="@+id/tabQuestionBank"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@drawable/bg_nav_active_pill"
+                android:gravity="center"
+                android:text="প্রশ্নব্যাংক"
+                android:textColor="@color/brand_indigo"
+                android:textSize="14sp"
                 android:textStyle="bold" />
 
             <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="Timed MCQ tests with instant analytics &amp; explanations"
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
+                android:id="@+id/tabExamMode"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="পরীক্ষা"
+                android:textColor="@color/text_muted"
+                android:textSize="14sp"
+                android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
 
@@ -83,7 +125,7 @@
                 android:layout_height="wrap_content"
                 android:layout_gravity="center"
                 android:padding="24dp"
-                android:text="No exams available right now."
+                android:text="কোনো প্রশ্নব্যাংক বা পরীক্ষা পাওয়া যায়নি।"
                 android:textColor="@color/text_secondary"
                 android:visibility="gone" />
         </FrameLayout>

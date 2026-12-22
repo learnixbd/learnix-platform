@@ -11,6 +11,7 @@ import { CourseDetailsPage } from './pages/CourseDetailsPage';
 import { WatchPage } from './pages/WatchPage';
 import { DownloadAppPage } from './pages/DownloadAppPage';
 import { ExamsPage } from './pages/ExamsPage';
+import { QuestionBankStudyPage } from './pages/QuestionBankStudyPage';
 import { TakeExamPage } from './pages/TakeExamPage';
 import { ExamResultPage } from './pages/ExamResultPage';
 import { StudentDashboardPage } from './pages/StudentDashboardPage';
@@ -30,7 +31,8 @@ const AppShell: React.FC = () => {
     /\/exams\/[^/]+\/take/.test(location.pathname) || /\/exams\/attempt\/[^/]+/.test(location.pathname);
   const isNotificationsPage = location.pathname === '/notifications';
   const isProfilePage = location.pathname === '/dashboard';
-  const isLightFullScreen = isAuthPage || isNotificationsPage || isProfilePage;
+  const isStudyPage = /\/exams\/[^/]+\/study/.test(location.pathname);
+  const isLightFullScreen = isAuthPage || isNotificationsPage || isProfilePage || isStudyPage;
 
   // Mandatory Login-First Gate: prevent accessing any app screen without signing in
   if (loading && !isPublicDownloadPage) {
@@ -63,6 +65,7 @@ const AppShell: React.FC = () => {
           <Route path="/download-app" element={<DownloadAppPage />} />
           <Route path="/downloads" element={<Navigate to="/" replace />} />
           <Route path="/exams" element={<ExamsPage />} />
+          <Route path="/exams/:examId/study" element={<QuestionBankStudyPage />} />
           <Route path="/exams/:examId/take" element={<TakeExamPage />} />
           <Route path="/exams/attempt/:attemptId" element={<TakeExamPage />} />
           <Route path="/exams/results/:attemptId" element={<ExamResultPage />} />
