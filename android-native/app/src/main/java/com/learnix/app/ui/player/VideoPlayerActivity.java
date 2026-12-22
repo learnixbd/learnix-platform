@@ -1,5 +1,6 @@
 package com.learnix.app.ui.player;
 
+import android.annotation.SuppressLint;
 import android.app.AlertDialog;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
@@ -7,25 +8,35 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.GestureDetector;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.OptIn;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.media3.common.C;
+import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
+import androidx.media3.common.Tracks;
+import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
@@ -45,48 +56,109 @@ import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import okhttp3.OkHttpClient;
 
 /**
- * Native Media3 ExoPlayer with BSA Encrypted Stream Unlock, Playback Speed (0.25x-2.0x),
- * Resume & Progress Sync, Fullscreen Landscape toggle, and FLAG_SECURE screenshot block.
+ * Minimal YouTube-style Native Media3 ExoPlayer:
+ * - Completely clean top area (no clutter overlays)
+ * - Single center circular Play/Pause button
+ * - Double-tap left/right 10s rewind/forward with cumulative feedback
+ * - Frosted bottom control bar: Play/Pause, Mute, Current Time, Cyan SeekBar, Remaining Time,
+ *   YouTube-style Settings (Quality Auto + available video qualities, Playback Speed), Fullscreen toggle
  */
 @OptIn(markerClass = UnstableApi.class)
 public class VideoPlayerActivity extends AppCompatActivity {
     private static final float[] SPEEDS = {0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f};
-    private static final String[] SPEED_LABELS = {"0.25x", "0.5x", "0.75x", "1.0x (Normal)", "1.25x", "1.5x", "1.75x", "2.0x"};
+    private static final String[] SPEED_LABELS = {
+            "0.25x", "0.5x", "0.75x", "Normal", "1.25x", "1.5x", "1.75x", "2x"
+    };
+
+    private static final class QualityOption {
+        final int width;
+        final int height;
+        final String label;
+
+        QualityOption(int width, int height, String label) {
+            this.width = width;
+            this.height = height;
+            this.label = label;
+        }
+    }
 
     private String lessonId;
     private String offlineFileName;
     private float currentSpeed = 1.0f;
     private boolean isMuted = false;
     private boolean isFullscreen = false;
+    private boolean showRemainingTime = true;
+    private boolean controlsVisible = true;
+    private boolean isUserSeeking = false;
+    private int selectedQualityHeight = -1; // -1 = Auto
+    private int activeAutoHeight = 0;
+    private final List<QualityOption> availableQualities = new ArrayList<>();
     private File tempDecryptedFile;
 
+    private int cumulativeLeftSeekSec = 0;
+    private int cumulativeRightSeekSec = 0;
+
     private ExoPlayer player;
+    private DefaultTrackSelector trackSelector;
     private PlayerView playerView;
     private ProgressBar loader;
-    private View playerTopBar;
+    private View playerStatusSpacer;
+    private View playerTouchOverlay;
     private FrameLayout videoContainer;
     private ScrollView infoScroll;
-    private TextView tvTitle, tvSub, tvWatermark, tvError, tvFullTitle, tvFullDesc, btnSpeed;
-    private Button btnPrev, btnNext, btnFullscreen;
+    private LinearLayout playerBottomBar;
+    private LinearLayout seekLeftFeedback, seekRightFeedback;
+    private TextView tvSeekLeftLabel, tvSeekRightLabel;
+    private ImageButton btnCenterPlayPause, btnBarPlayPause, btnBarMute, btnBarSettings, btnBarFullscreen;
+    private SeekBar playerSeekBar;
+    private TextView tvCurrentTime, tvRemainingTime;
+    private TextView tvSub, tvError, tvFullTitle, tvFullDesc;
+    private Button btnPrev, btnNext;
 
     private Models.NavLesson prevLesson;
     private Models.NavLesson nextLesson;
 
-    private final Handler progressHandler = new Handler(Looper.getMainLooper());
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private final Runnable hideControlsTask = () -> {
+        if (player != null && player.isPlaying()) {
+            setControlsVisible(false);
+        }
+    };
+    private final Runnable clearLeftSeekTask = () -> {
+        cumulativeLeftSeekSec = 0;
+        seekLeftFeedback.setVisibility(View.GONE);
+    };
+    private final Runnable clearRightSeekTask = () -> {
+        cumulativeRightSeekSec = 0;
+        seekRightFeedback.setVisibility(View.GONE);
+    };
+    private final Runnable uiTickTask = new Runnable() {
+        @Override
+        public void run() {
+            updatePlaybackUi();
+            uiHandler.postDelayed(this, 350);
+        }
+    };
     private final Runnable progressSyncTask = new Runnable() {
         @Override
         public void run() {
             syncProgress(false);
-            progressHandler.postDelayed(this, 12000);
+            uiHandler.postDelayed(this, 12000);
         }
     };
 
+    @SuppressLint("ClickableViewAccessibility")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -96,40 +168,117 @@ public class VideoPlayerActivity extends AppCompatActivity {
         ForceUpdateManager.setCurrentActivity(this);
 
         setContentView(R.layout.activity_video_player);
-        playerTopBar = findViewById(R.id.playerTopBar);
-        UiInsets.applyTopInset(playerTopBar);
 
+        playerStatusSpacer = findViewById(R.id.playerStatusSpacer);
         videoContainer = findViewById(R.id.videoContainer);
         playerView = findViewById(R.id.playerView);
+        playerTouchOverlay = findViewById(R.id.playerTouchOverlay);
         loader = findViewById(R.id.playerLoader);
         infoScroll = findViewById(R.id.playerInfoScroll);
-        tvTitle = findViewById(R.id.tvPlayerTitle);
+
+        playerBottomBar = findViewById(R.id.playerBottomBar);
+        seekLeftFeedback = findViewById(R.id.seekLeftFeedback);
+        seekRightFeedback = findViewById(R.id.seekRightFeedback);
+        tvSeekLeftLabel = findViewById(R.id.tvSeekLeftLabel);
+        tvSeekRightLabel = findViewById(R.id.tvSeekRightLabel);
+
+        btnCenterPlayPause = findViewById(R.id.btnCenterPlayPause);
+        btnBarPlayPause = findViewById(R.id.btnBarPlayPause);
+        btnBarMute = findViewById(R.id.btnBarMute);
+        btnBarSettings = findViewById(R.id.btnBarSettings);
+        btnBarFullscreen = findViewById(R.id.btnBarFullscreen);
+        playerSeekBar = findViewById(R.id.playerSeekBar);
+        tvCurrentTime = findViewById(R.id.tvCurrentTime);
+        tvRemainingTime = findViewById(R.id.tvRemainingTime);
+
         tvSub = findViewById(R.id.tvPlayerSub);
-        tvWatermark = findViewById(R.id.tvWatermark);
         tvError = findViewById(R.id.tvPlayerError);
         tvFullTitle = findViewById(R.id.tvLessonFullTitle);
         tvFullDesc = findViewById(R.id.tvLessonFullDesc);
-        btnSpeed = findViewById(R.id.btnSpeed);
         btnPrev = findViewById(R.id.btnPrevLesson);
         btnNext = findViewById(R.id.btnNextLesson);
-        btnFullscreen = findViewById(R.id.btnFullscreen);
 
-        ImageButton btnBack = findViewById(R.id.btnPlayerBack);
-        ImageButton btnMute = findViewById(R.id.btnMuteToggle);
-        ImageButton btnSettings = findViewById(R.id.btnPlayerSettings);
-        btnBack.setOnClickListener(v -> finish());
-        btnSpeed.setOnClickListener(v -> showSpeedPicker());
-        if (btnSettings != null) btnSettings.setOnClickListener(v -> showSpeedPicker());
-        if (btnMute != null) {
-            btnMute.setOnClickListener(v -> {
-                isMuted = !isMuted;
-                if (player != null) {
-                    player.setVolume(isMuted ? 0f : 1f);
+        // Apply status bar height cleanly to black spacer in portrait
+        ViewCompat.setOnApplyWindowInsetsListener(playerStatusSpacer, (v, insets) -> {
+            Insets bars = insets.getInsets(WindowInsetsCompat.Type.statusBars());
+            ViewGroup.LayoutParams lp = v.getLayoutParams();
+            lp.height = isFullscreen ? 0 : bars.top;
+            v.setLayoutParams(lp);
+            return insets;
+        });
+
+        // Double-tap left/right 10s seek & single-tap control toggle
+        GestureDetector gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onDown(@NonNull MotionEvent e) {
+                return true;
+            }
+
+            @Override
+            public boolean onSingleTapConfirmed(@NonNull MotionEvent e) {
+                if (controlsVisible && player != null && player.isPlaying()) {
+                    setControlsVisible(false);
+                } else {
+                    showControlsTemporarily();
                 }
-                btnMute.setAlpha(isMuted ? 0.45f : 1.0f);
-            });
-        }
-        btnFullscreen.setOnClickListener(v -> toggleFullscreen());
+                return true;
+            }
+
+            @Override
+            public boolean onDoubleTap(@NonNull MotionEvent e) {
+                int w = playerTouchOverlay.getWidth();
+                if (w <= 0) return true;
+                if (e.getX() < w / 2f) {
+                    seekBySeconds(-10);
+                } else {
+                    seekBySeconds(10);
+                }
+                return true;
+            }
+        });
+        playerTouchOverlay.setOnTouchListener((v, event) -> gestureDetector.onTouchEvent(event));
+
+        btnCenterPlayPause.setOnClickListener(v -> togglePlayPause());
+        btnBarPlayPause.setOnClickListener(v -> togglePlayPause());
+        btnBarMute.setOnClickListener(v -> toggleMute());
+        btnBarSettings.setOnClickListener(v -> showSettingsMenu());
+        btnBarFullscreen.setOnClickListener(v -> toggleFullscreen());
+        tvRemainingTime.setOnClickListener(v -> {
+            showRemainingTime = !showRemainingTime;
+            updatePlaybackUi();
+            showControlsTemporarily();
+        });
+
+        playerSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (fromUser && player != null) {
+                    long dur = Math.max(0, player.getDuration());
+                    long targetMs = (dur * progress) / 1000L;
+                    tvCurrentTime.setText(formatTimeMs(targetMs));
+                    tvRemainingTime.setText(showRemainingTime
+                            ? "-" + formatTimeMs(Math.max(0, dur - targetMs))
+                            : formatTimeMs(dur));
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {
+                isUserSeeking = true;
+                uiHandler.removeCallbacks(hideControlsTask);
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+                isUserSeeking = false;
+                if (player != null) {
+                    long dur = Math.max(0, player.getDuration());
+                    long targetMs = (dur * seekBar.getProgress()) / 1000L;
+                    player.seekTo(targetMs);
+                }
+                showControlsTemporarily();
+            }
+        });
 
         btnPrev.setOnClickListener(v -> {
             if (prevLesson != null) loadLesson(prevLesson.id, prevLesson.title);
@@ -143,7 +292,6 @@ public class VideoPlayerActivity extends AppCompatActivity {
         offlineFileName = getIntent().getStringExtra("offlineFileName");
 
         if (title != null) {
-            tvTitle.setText(title);
             tvFullTitle.setText(title);
         }
 
@@ -156,11 +304,231 @@ public class VideoPlayerActivity extends AppCompatActivity {
         }
     }
 
+    private void setControlsVisible(boolean visible) {
+        controlsVisible = visible;
+        int vis = visible ? View.VISIBLE : View.GONE;
+        playerBottomBar.setVisibility(vis);
+        if (loader.getVisibility() == View.VISIBLE) {
+            btnCenterPlayPause.setVisibility(View.GONE);
+        } else {
+            btnCenterPlayPause.setVisibility(vis);
+        }
+    }
+
+    private void showControlsTemporarily() {
+        setControlsVisible(true);
+        uiHandler.removeCallbacks(hideControlsTask);
+        if (player != null && player.isPlaying()) {
+            uiHandler.postDelayed(hideControlsTask, 3000);
+        }
+    }
+
+    private void togglePlayPause() {
+        if (player == null) return;
+        if (player.isPlaying()) {
+            player.pause();
+            uiHandler.removeCallbacks(hideControlsTask);
+            setControlsVisible(true);
+        } else {
+            if (player.getPlaybackState() == Player.STATE_ENDED) {
+                player.seekTo(0);
+            }
+            player.play();
+            showControlsTemporarily();
+        }
+        updatePlayPauseIcons();
+    }
+
+    private void seekBySeconds(int deltaSec) {
+        if (player == null) return;
+        long dur = Math.max(0, player.getDuration());
+        long target = Math.max(0, Math.min(dur > 0 ? dur : Long.MAX_VALUE, player.getCurrentPosition() + deltaSec * 1000L));
+        player.seekTo(target);
+        updatePlaybackUi();
+
+        if (deltaSec < 0) {
+            cumulativeLeftSeekSec += Math.abs(deltaSec);
+            tvSeekLeftLabel.setText("« " + cumulativeLeftSeekSec + "s");
+            seekLeftFeedback.setVisibility(View.VISIBLE);
+            uiHandler.removeCallbacks(clearLeftSeekTask);
+            uiHandler.postDelayed(clearLeftSeekTask, 750);
+        } else {
+            cumulativeRightSeekSec += deltaSec;
+            tvSeekRightLabel.setText(cumulativeRightSeekSec + "s »");
+            seekRightFeedback.setVisibility(View.VISIBLE);
+            uiHandler.removeCallbacks(clearRightSeekTask);
+            uiHandler.postDelayed(clearRightSeekTask, 750);
+        }
+    }
+
+    private void toggleMute() {
+        isMuted = !isMuted;
+        if (player != null) {
+            player.setVolume(isMuted ? 0f : 1f);
+        }
+        btnBarMute.setImageResource(isMuted ? R.drawable.ic_volume_off : R.drawable.ic_volume);
+        showControlsTemporarily();
+    }
+
+    private void updatePlayPauseIcons() {
+        boolean playing = player != null && player.isPlaying();
+        int iconRes = playing ? R.drawable.ic_pause : R.drawable.ic_play;
+        btnCenterPlayPause.setImageResource(iconRes);
+        btnBarPlayPause.setImageResource(iconRes);
+    }
+
+    private void updatePlaybackUi() {
+        if (player == null) return;
+        updatePlayPauseIcons();
+        if (isUserSeeking) return;
+
+        long dur = Math.max(0, player.getDuration());
+        long pos = Math.max(0, player.getCurrentPosition());
+        long buf = Math.max(0, player.getBufferedPosition());
+
+        tvCurrentTime.setText(formatTimeMs(pos));
+        if (dur > 0) {
+            tvRemainingTime.setText(showRemainingTime
+                    ? "-" + formatTimeMs(Math.max(0, dur - pos))
+                    : formatTimeMs(dur));
+            playerSeekBar.setProgress((int) Math.min(1000, (pos * 1000L) / dur));
+            playerSeekBar.setSecondaryProgress((int) Math.min(1000, (buf * 1000L) / dur));
+        } else {
+            tvRemainingTime.setText(showRemainingTime ? "-0:00" : "0:00");
+            playerSeekBar.setProgress(0);
+            playerSeekBar.setSecondaryProgress(0);
+        }
+    }
+
+    private static String formatTimeMs(long ms) {
+        if (ms <= 0) return "0:00";
+        long totalSec = ms / 1000L;
+        long h = totalSec / 3600L;
+        long m = (totalSec % 3600L) / 60L;
+        long s = totalSec % 60L;
+        if (h > 0) {
+            return String.format(Locale.US, "%d:%02d:%02d", h, m, s);
+        }
+        return String.format(Locale.US, "%d:%02d", m, s);
+    }
+
+    private void extractAvailableQualities() {
+        if (player == null) return;
+        Map<Integer, QualityOption> byHeight = new LinkedHashMap<>();
+        Tracks tracks = player.getCurrentTracks();
+        for (Tracks.Group group : tracks.getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_VIDEO) continue;
+            for (int i = 0; i < group.length; i++) {
+                if (!group.isTrackSupported(i)) continue;
+                Format f = group.getTrackFormat(i);
+                if (f.height > 0 && !byHeight.containsKey(f.height)) {
+                    byHeight.put(f.height, new QualityOption(f.width, f.height, f.height + "p"));
+                }
+            }
+        }
+        List<QualityOption> sorted = new ArrayList<>(byHeight.values());
+        Collections.sort(sorted, (a, b) -> Integer.compare(b.height, a.height));
+        availableQualities.clear();
+        availableQualities.addAll(sorted);
+    }
+
+    private String getCurrentQualityDisplay() {
+        if (selectedQualityHeight <= 0) {
+            return activeAutoHeight > 0 ? "Auto (" + activeAutoHeight + "p)" : "Auto";
+        }
+        return selectedQualityHeight + "p";
+    }
+
+    private String getCurrentSpeedDisplay() {
+        if (Math.abs(currentSpeed - 1.0f) < 0.01f) return "Normal";
+        return currentSpeed + "x";
+    }
+
+    private void showSettingsMenu() {
+        uiHandler.removeCallbacks(hideControlsTask);
+        extractAvailableQualities();
+        String[] items = new String[]{
+                "Quality   ·   " + getCurrentQualityDisplay(),
+                "Playback speed   ·   " + getCurrentSpeedDisplay()
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Settings")
+                .setItems(items, (dialog, which) -> {
+                    if (which == 0) {
+                        showQualityPicker();
+                    } else {
+                        showSpeedPicker();
+                    }
+                })
+                .setOnDismissListener(d -> showControlsTemporarily())
+                .show();
+    }
+
+    private void showQualityPicker() {
+        extractAvailableQualities();
+        List<String> labels = new ArrayList<>();
+        String autoLabel = activeAutoHeight > 0 ? "Auto (" + activeAutoHeight + "p)" : "Auto";
+        labels.add((selectedQualityHeight <= 0 ? "✓  " : "    ") + autoLabel);
+
+        for (QualityOption q : availableQualities) {
+            boolean selected = selectedQualityHeight == q.height;
+            labels.add((selected ? "✓  " : "    ") + q.label);
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle("Video Quality")
+                .setItems(labels.toArray(new String[0]), (d, which) -> {
+                    if (which == 0) {
+                        selectedQualityHeight = -1;
+                        if (trackSelector != null) {
+                            trackSelector.setParameters(
+                                    trackSelector.buildUponParameters()
+                                            .clearVideoSizeConstraints()
+                                            .setForceHighestSupportedBitrate(false)
+                            );
+                        }
+                    } else {
+                        QualityOption chosen = availableQualities.get(which - 1);
+                        selectedQualityHeight = chosen.height;
+                        if (trackSelector != null) {
+                            trackSelector.setParameters(
+                                    trackSelector.buildUponParameters()
+                                            .setMaxVideoSize(chosen.width > 0 ? chosen.width : Integer.MAX_VALUE, chosen.height)
+                                            .setMinVideoSize(0, chosen.height)
+                            );
+                        }
+                    }
+                    showControlsTemporarily();
+                })
+                .setNegativeButton("Back", (d, w) -> showSettingsMenu())
+                .show();
+    }
+
+    private void showSpeedPicker() {
+        String[] labels = new String[SPEED_LABELS.length];
+        for (int i = 0; i < SPEED_LABELS.length; i++) {
+            boolean selected = Math.abs(currentSpeed - SPEEDS[i]) < 0.01f;
+            labels[i] = (selected ? "✓  " : "    ") + SPEED_LABELS[i];
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Playback Speed")
+                .setItems(labels, (d, which) -> {
+                    currentSpeed = SPEEDS[which];
+                    if (player != null) {
+                        player.setPlaybackParameters(new PlaybackParameters(currentSpeed));
+                    }
+                    showControlsTemporarily();
+                })
+                .setNegativeButton("Back", (d, w) -> showSettingsMenu())
+                .show();
+    }
+
     private void playOfflineVaultLesson() {
         tvSub.setText("Downloaded Lesson");
         btnPrev.setEnabled(false);
         btnNext.setEnabled(false);
         loader.setVisibility(View.VISIBLE);
+        btnCenterPlayPause.setVisibility(View.GONE);
 
         ApiClient.runBackground(() -> {
             try {
@@ -170,12 +538,15 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 tempDecryptedFile = OfflineVaultManager.decryptToTempCache(this, entry);
                 ApiClient.runMain(() -> {
                     releasePlayer();
-                    player = new ExoPlayer.Builder(this).build();
+                    trackSelector = new DefaultTrackSelector(this);
+                    player = new ExoPlayer.Builder(this).setTrackSelector(trackSelector).build();
                     playerView.setPlayer(player);
+                    attachCommonPlayerListener(player, new int[]{0});
                     player.setMediaItem(MediaItem.fromUri(Uri.fromFile(tempDecryptedFile)));
                     player.prepare();
                     player.setPlayWhenReady(true);
-                    loader.setVisibility(View.GONE);
+                    uiHandler.removeCallbacks(uiTickTask);
+                    uiHandler.post(uiTickTask);
                 });
             } catch (Exception e) {
                 ApiClient.runMain(() -> showError("Unable to play this downloaded lesson. Please re-download it."));
@@ -186,10 +557,13 @@ public class VideoPlayerActivity extends AppCompatActivity {
     private void loadLesson(String targetLessonId, String fallbackTitle) {
         this.lessonId = targetLessonId;
         releasePlayer();
+        availableQualities.clear();
+        selectedQualityHeight = -1;
+        activeAutoHeight = 0;
         tvError.setVisibility(View.GONE);
         loader.setVisibility(View.VISIBLE);
+        btnCenterPlayPause.setVisibility(View.GONE);
         if (fallbackTitle != null) {
-            tvTitle.setText(fallbackTitle);
             tvFullTitle.setText(fallbackTitle);
         }
 
@@ -204,7 +578,6 @@ public class VideoPlayerActivity extends AppCompatActivity {
         risk.put("screenCaptureActive", false);
         reqBody.put("riskSignals", risk);
 
-        // Step 1: Authorize lesson & receive opaque BSA hash + proofSeed
         ApiClient.post("/video/lessons/" + targetLessonId + "/authorize", reqBody, Models.VideoAuthorizeResponse.class,
                 new ApiClient.Callback<Models.VideoAuthorizeResponse>() {
                     @Override
@@ -214,13 +587,9 @@ public class VideoPlayerActivity extends AppCompatActivity {
                             return;
                         }
                         if (auth.lesson != null) {
-                            tvTitle.setText(auth.lesson.title);
                             tvSub.setText(auth.lesson.courseTitle + " · " + auth.lesson.chapterTitle);
                             tvFullTitle.setText(auth.lesson.title);
                             tvFullDesc.setText(auth.lesson.description != null ? auth.lesson.description : "Watch this lesson in HD.");
-                        }
-                        if (auth.playback.protectionPolicy != null && auth.playback.protectionPolicy.watermarkText != null) {
-                            tvWatermark.setText(auth.playback.protectionPolicy.watermarkText);
                         }
                         prevLesson = auth.navigation != null ? auth.navigation.prevLesson : null;
                         nextLesson = auth.navigation != null ? auth.navigation.nextLesson : null;
@@ -229,7 +598,6 @@ public class VideoPlayerActivity extends AppCompatActivity {
 
                         if (auth.savedPlaybackRate >= 0.25f && auth.savedPlaybackRate <= 2.0f) {
                             currentSpeed = auth.savedPlaybackRate;
-                            btnSpeed.setText(currentSpeed + "x");
                         }
 
                         unlockBsaAndPlay(auth);
@@ -247,7 +615,6 @@ public class VideoPlayerActivity extends AppCompatActivity {
         String bsaHash = auth.playback.bsaHash;
         OkHttpClient bsaClient = ApiClient.createBsaStreamClient(proofSeed);
 
-        // Step 2: Unlock BSA ticket using HMAC proof + HttpOnly __lx_bsa cookie
         ApiClient.runBackground(() -> {
             try {
                 Map<String, String> unlockPayload = new HashMap<>();
@@ -298,22 +665,15 @@ public class VideoPlayerActivity extends AppCompatActivity {
         DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(this)
                 .setDataSourceFactory(dataSourceFactory);
 
-        // YouTube-smooth instant startup + aggressive ahead/back buffer profile
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(
-                        20_000, // minBufferMs (keeps smooth cushion ahead)
-                        90_000, // maxBufferMs (pre-buffers up to 90s for zero-stall playback)
-                        800,    // bufferForPlaybackMs (sub-second Time-to-First-Frame)
-                        1_500   // bufferForPlaybackAfterRebufferMs (instant recovery)
-                )
-                .setBackBuffer(30_000, true) // 30s instant backward seek with 0 network fetch
+                .setBufferDurationsMs(20_000, 90_000, 800, 1_500)
+                .setBackBuffer(30_000, true)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
 
-        DefaultTrackSelector trackSelector = new DefaultTrackSelector(this);
+        trackSelector = new DefaultTrackSelector(this);
         trackSelector.setParameters(
                 trackSelector.buildUponParameters()
-                        .setMaxVideoSizeSd()
                         .clearVideoSizeConstraints()
                         .setForceHighestSupportedBitrate(false)
         );
@@ -325,19 +685,73 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 .build();
         playerView.setPlayer(player);
 
-        final int[] retryCount = {0};
-        player.addListener(new Player.Listener() {
+        attachCommonPlayerListener(player, new int[]{0});
+
+        MediaItem mediaItem = MediaItem.fromUri(Uri.parse(streamUrl));
+        player.setMediaItem(mediaItem);
+        player.setPlaybackParameters(new PlaybackParameters(currentSpeed));
+        player.setVolume(isMuted ? 0f : 1f);
+        player.prepare();
+        if (resumeSec > 3) {
+            player.seekTo(resumeSec * 1000L);
+        }
+        player.setPlayWhenReady(true);
+
+        uiHandler.removeCallbacks(uiTickTask);
+        uiHandler.post(uiTickTask);
+        uiHandler.removeCallbacks(progressSyncTask);
+        uiHandler.postDelayed(progressSyncTask, 12000);
+    }
+
+    private void attachCommonPlayerListener(ExoPlayer exoPlayer, int[] retryCount) {
+        exoPlayer.addListener(new Player.Listener() {
             @Override
             public void onPlaybackStateChanged(int playbackState) {
                 if (playbackState == Player.STATE_READY) {
                     retryCount[0] = 0;
                     loader.setVisibility(View.GONE);
+                    extractAvailableQualities();
+                    updatePlayPauseIcons();
+                    if (controlsVisible) {
+                        btnCenterPlayPause.setVisibility(View.VISIBLE);
+                    }
+                    showControlsTemporarily();
                 } else if (playbackState == Player.STATE_BUFFERING) {
                     loader.setVisibility(View.VISIBLE);
+                    btnCenterPlayPause.setVisibility(View.GONE);
                 } else if (playbackState == Player.STATE_ENDED) {
+                    loader.setVisibility(View.GONE);
+                    setControlsVisible(true);
+                    updatePlayPauseIcons();
                     syncProgress(true);
                     if (nextLesson != null) {
                         loadLesson(nextLesson.id, nextLesson.title);
+                    }
+                }
+            }
+
+            @Override
+            public void onIsPlayingChanged(boolean isPlaying) {
+                updatePlayPauseIcons();
+                if (isPlaying) {
+                    showControlsTemporarily();
+                } else {
+                    uiHandler.removeCallbacks(hideControlsTask);
+                    setControlsVisible(true);
+                }
+            }
+
+            @Override
+            public void onTracksChanged(@NonNull Tracks tracks) {
+                extractAvailableQualities();
+            }
+
+            @Override
+            public void onVideoSizeChanged(@NonNull VideoSize videoSize) {
+                if (videoSize.height > 0) {
+                    activeAutoHeight = videoSize.height;
+                    if (availableQualities.isEmpty()) {
+                        availableQualities.add(new QualityOption(videoSize.width, videoSize.height, videoSize.height + "p"));
                     }
                 }
             }
@@ -347,7 +761,8 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 if (retryCount[0] < 3) {
                     retryCount[0]++;
                     loader.setVisibility(View.VISIBLE);
-                    progressHandler.postDelayed(() -> {
+                    btnCenterPlayPause.setVisibility(View.GONE);
+                    uiHandler.postDelayed(() -> {
                         if (player != null) {
                             player.prepare();
                             player.play();
@@ -358,31 +773,6 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 showError("Playback error: " + error.getMessage());
             }
         });
-
-        MediaItem mediaItem = MediaItem.fromUri(Uri.parse(streamUrl));
-        player.setMediaItem(mediaItem);
-        player.setPlaybackParameters(new PlaybackParameters(currentSpeed));
-        player.prepare();
-        if (resumeSec > 3) {
-            player.seekTo(resumeSec * 1000L);
-        }
-        player.setPlayWhenReady(true);
-
-        progressHandler.removeCallbacks(progressSyncTask);
-        progressHandler.postDelayed(progressSyncTask, 12000);
-    }
-
-    private void showSpeedPicker() {
-        new AlertDialog.Builder(this)
-                .setTitle("Playback Speed")
-                .setItems(SPEED_LABELS, (d, which) -> {
-                    currentSpeed = SPEEDS[which];
-                    btnSpeed.setText(currentSpeed + "x");
-                    if (player != null) {
-                        player.setPlaybackParameters(new PlaybackParameters(currentSpeed));
-                    }
-                })
-                .show();
     }
 
     private void toggleFullscreen() {
@@ -394,13 +784,24 @@ public class VideoPlayerActivity extends AppCompatActivity {
     }
 
     @Override
+    public void onBackPressed() {
+        if (isFullscreen) {
+            toggleFullscreen();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
     public void onConfigurationChanged(@NonNull Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         isFullscreen = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE;
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
 
+        btnBarFullscreen.setImageResource(isFullscreen ? R.drawable.ic_fullscreen_exit : R.drawable.ic_fullscreen);
+
         if (isFullscreen) {
-            playerTopBar.setVisibility(View.GONE);
+            playerStatusSpacer.setVisibility(View.GONE);
             infoScroll.setVisibility(View.GONE);
             ViewGroup.LayoutParams lp = videoContainer.getLayoutParams();
             lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
@@ -410,7 +811,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
             }
         } else {
-            playerTopBar.setVisibility(View.VISIBLE);
+            playerStatusSpacer.setVisibility(View.VISIBLE);
             infoScroll.setVisibility(View.VISIBLE);
             ViewGroup.LayoutParams lp = videoContainer.getLayoutParams();
             lp.height = (int) (240 * getResources().getDisplayMetrics().density);
@@ -418,6 +819,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
             if (controller != null) {
                 controller.show(WindowInsetsCompat.Type.systemBars());
             }
+            ViewCompat.requestApplyInsets(playerStatusSpacer);
         }
     }
 
@@ -444,12 +846,15 @@ public class VideoPlayerActivity extends AppCompatActivity {
     }
 
     private void releasePlayer() {
-        progressHandler.removeCallbacks(progressSyncTask);
+        uiHandler.removeCallbacks(uiTickTask);
+        uiHandler.removeCallbacks(progressSyncTask);
+        uiHandler.removeCallbacks(hideControlsTask);
         if (player != null) {
             syncProgress(false);
             player.release();
             player = null;
         }
+        trackSelector = null;
     }
 
     @Override

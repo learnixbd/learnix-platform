@@ -3,27 +3,23 @@ import Hls from 'hls.js';
 import {
   Play,
   Pause,
-  RotateCcw,
-  RotateCw,
   Volume2,
   VolumeX,
-  Maximize,
-  Minimize,
-  PictureInPicture2,
-  Subtitles,
+  Maximize2,
+  Minimize2,
   Settings,
-  SkipBack,
-  SkipForward,
-  Sun,
+  Check,
+  ChevronRight,
+  ChevronLeft,
+  RotateCcw,
+  RotateCw,
   Shield,
-  Smartphone,
 } from 'lucide-react';
-import { LearnixLogo } from './LearnixLogo';
 import { apiFetch, resolveApiUrl } from '../lib/api';
 import { isNativeMobile } from '../lib/nativeSecurity';
 import { buildBsaProofHeaders, onTamperDetected, secureFetch } from '../lib/webShield';
 
-const SPEED_OPTIONS = [0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+const SPEED_OPTIONS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 
 export interface PlayerSubtitle {
   lang: string;
@@ -60,14 +56,10 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
   bsaHash,
   proofSeed,
   streamType = 'HLS',
-  title,
   subtitleTrack = [],
   resumePositionSec = 0,
   initialPlaybackRate = 1,
-  watermarkText,
-  hasPrev,
   hasNext,
-  onPrev,
   onNext,
   onProgressSync,
 }) => {
@@ -75,30 +67,34 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const hideTimerRef = useRef<number | null>(null);
-  const lastTapRef = useRef<{ time: number; side: 'left' | 'right' }>({ time: 0, side: 'left' });
-  const touchStartRef = useRef<{ y: number; x: number; startVol: number; startBright: number } | null>(null);
+  const singleTapTimerRef = useRef<number | null>(null);
+  const seekClearTimerRef = useRef<number | null>(null);
+  const lastTapRef = useRef<{ time: number; side: 'left' | 'right'; count: number }>({
+    time: 0,
+    side: 'left',
+    count: 0,
+  });
 
   const [playing, setPlaying] = useState(false);
   const [buffering, setBuffering] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [bufferedPct, setBufferedPct] = useState(0);
-  const [volume, setVolume] = useState(0.9);
+  const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(false);
-  const [brightness, setBrightness] = useState(1);
-  const [playbackRate, setPlaybackRate] = useState(initialPlaybackRate);
+  const [showVolumeSlider, setShowVolumeSlider] = useState(false);
+  const [showRemaining, setShowRemaining] = useState(true);
+  const [playbackRate, setPlaybackRate] = useState(initialPlaybackRate || 1);
   const [showControls, setShowControls] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [subtitlesEnabled, setSubtitlesEnabled] = useState(false);
-  const [autoPlayNext, setAutoPlayNext] = useState(true);
   const [nextCountdown, setNextCountdown] = useState<number | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState<'none' | 'speed' | 'quality'>('none');
-  const [qualities, setQualities] = useState<Array<{ index: number; label: string }>>([
-    { index: -1, label: 'Auto' },
+  const [settingsMenu, setSettingsMenu] = useState<'none' | 'main' | 'quality' | 'speed'>('none');
+  const [qualities, setQualities] = useState<Array<{ index: number; label: string; height: number }>>([
+    { index: -1, label: 'Auto', height: 0 },
   ]);
   const [activeQuality, setActiveQuality] = useState(-1);
-  const [seekFeedback, setSeekFeedback] = useState<{ side: 'left' | 'right'; text: string } | null>(null);
-  const [gestureHud, setGestureHud] = useState<{ type: 'volume' | 'brightness'; value: number } | null>(null);
+  const [autoResolutionLabel, setAutoResolutionLabel] = useState<string>('');
+  const [seekFeedback, setSeekFeedback] = useState<{ side: 'left' | 'right'; seconds: number } | null>(null);
   const [securityLocked, setSecurityLocked] = useState<string | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
 
@@ -108,9 +104,10 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
     hideTimerRef.current = window.setTimeout(() => {
       if (videoRef.current && !videoRef.current.paused) {
         setShowControls(false);
-        setSettingsOpen('none');
+        setSettingsMenu('none');
+        setShowVolumeSlider(false);
       }
-    }, 3200);
+    }, 3000);
   }, []);
 
   // Anti-Inspect / Tamper listener: immediately kills MSE buffer & revokes BSA hash on server
@@ -135,7 +132,7 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
     });
   }, [bsaHash]);
 
-  // Unlock video via BSA hash & attach authenticated HLS.js MSE loader (zero raw URLs in DOM)
+  // Unlock video via BSA hash & attach authenticated HLS.js MSE loader
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !bsaHash || !proofSeed || securityLocked) return;
@@ -145,6 +142,9 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
     setBuffering(true);
     setStreamError(null);
     setNextCountdown(null);
+    setQualities([{ index: -1, label: 'Auto', height: 0 }]);
+    setActiveQuality(-1);
+    setAutoResolutionLabel('');
 
     if (hlsRef.current) {
       hlsRef.current.destroy();
@@ -160,14 +160,11 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
           cdnStreamUrl?: string;
           gatewayPath: string;
           streamType: 'HLS' | 'MP4';
-        }>(
-          '/video/bsa/unlock',
-          {
-            method: 'POST',
-            headers: unlockHeaders,
-            body: JSON.stringify({ bsaHash }),
-          }
-        );
+        }>('/video/bsa/unlock', {
+          method: 'POST',
+          headers: unlockHeaders,
+          body: JSON.stringify({ bsaHash }),
+        });
 
         if (cancelled) return;
 
@@ -176,9 +173,6 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
         const isHls = unlocked.streamType === 'HLS' || streamType === 'HLS';
 
         if (isHls && Hls.isSupported()) {
-          // Custom authenticated FetchLoader used ONLY for BSA Proxy mode.
-          // In CDN_EDGE mode, use native HLS.js loader with zero per-request random headers
-          // so browser HTTP cache + Cloudflare Edge Cache achieve maximum HIT ratio.
           const BaseLoader = Hls.DefaultConfig.loader;
           class BsaSecureLoader extends BaseLoader {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -199,7 +193,7 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
                   }).then(async (resp) => {
                     if (!resp.ok) {
                       callbacks.onError(
-                        { code: resp.status, text: `BSA stream error (${resp.status})` },
+                        { code: resp.status, text: `Stream error (${resp.status})` },
                         context,
                         resp
                       );
@@ -239,11 +233,6 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
             }
           }
 
-          // Production ABR & Bangladesh mobile-network tuning:
-          // - startFragPrefetch reduces Time-to-First-Frame
-          // - capLevelToPlayerSize avoids wasting bandwidth downloading 1080p into a small mobile player
-          // - conservative initial bandwidth estimate (1.2 Mbps) prevents stalling on unstable 3G/4G
-          //   while smoothly ramping up to 720p/1080p after the first segment
           const hls = new Hls({
             enableWorker: true,
             lowLatencyMode: false,
@@ -280,19 +269,34 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
 
           hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
             networkRecoveries = 0;
-            const levels = data.levels
+            const seenHeights = new Set<number>();
+            const parsedLevels = data.levels
               .map((lvl, idx) => ({
                 index: idx,
+                height: lvl.height || 0,
                 label: lvl.height ? `${lvl.height}p` : `Level ${idx + 1}`,
               }))
-              .reverse();
-            setQualities([{ index: -1, label: 'Auto' }, ...levels]);
+              .sort((a, b) => b.height - a.height)
+              .filter((lvl) => {
+                if (lvl.height === 0) return true;
+                if (seenHeights.has(lvl.height)) return false;
+                seenHeights.add(lvl.height);
+                return true;
+              });
+            setQualities([{ index: -1, label: 'Auto', height: 0 }, ...parsedLevels]);
             setActiveQuality(-1);
             if (resumePositionSec > 2) {
               video.currentTime = resumePositionSec;
             }
             video.playbackRate = playbackRate;
             setBuffering(false);
+          });
+
+          hls.on(Hls.Events.LEVEL_SWITCHED, (_evt, data) => {
+            const lvl = hls.levels[data.level];
+            if (lvl?.height) {
+              setAutoResolutionLabel(`${lvl.height}p`);
+            }
           });
 
           hls.on(Hls.Events.ERROR, (_evt, data) => {
@@ -312,16 +316,22 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
             }
           });
         } else if (isCdnEdge) {
-          // Direct Cloudflare Custom Domain Range-enabled MP4 playback (206 Partial Content)
           video.crossOrigin = 'anonymous';
           video.src = gatewayUrl;
           video.onloadedmetadata = () => {
+            if (video.videoHeight > 0) {
+              const hLabel = `${video.videoHeight}p`;
+              setAutoResolutionLabel(hLabel);
+              setQualities([
+                { index: -1, label: 'Auto', height: 0 },
+                { index: 0, label: hLabel, height: video.videoHeight },
+              ]);
+            }
             if (resumePositionSec > 2) video.currentTime = resumePositionSec;
             video.playbackRate = playbackRate;
             setBuffering(false);
           };
         } else {
-          // Authenticated chunked Blob fallback for non-HLS MP4 (never puts server URL in DOM)
           const proofHeaders = await buildBsaProofHeaders('GET', gatewayUrl, proofSeed);
           const hdrs: Record<string, string> = { ...proofHeaders };
           if (isNativeMobile()) hdrs['X-Learnix-Client'] = 'android-native';
@@ -330,12 +340,20 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
             credentials: 'include',
             headers: hdrs,
           });
-          if (!resp.ok) throw new Error('Unable to unlock protected stream chunk');
+          if (!resp.ok) throw new Error('Unable to load video stream');
           const blob = await resp.blob();
           if (cancelled) return;
           objectBlobUrl = URL.createObjectURL(blob);
           video.src = objectBlobUrl;
           video.onloadedmetadata = () => {
+            if (video.videoHeight > 0) {
+              const hLabel = `${video.videoHeight}p`;
+              setAutoResolutionLabel(hLabel);
+              setQualities([
+                { index: -1, label: 'Auto', height: 0 },
+                { index: 0, label: hLabel, height: video.videoHeight },
+              ]);
+            }
             if (resumePositionSec > 2) video.currentTime = resumePositionSec;
             video.playbackRate = playbackRate;
             setBuffering(false);
@@ -344,7 +362,7 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
       } catch (err) {
         if (!cancelled) {
           setBuffering(false);
-          setStreamError(err instanceof Error ? err.message : 'Unable to unlock BSA video stream');
+          setStreamError(err instanceof Error ? err.message : 'Unable to load video stream');
         }
       }
     })();
@@ -384,33 +402,23 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
 
   // Fullscreen listener
   useEffect(() => {
-    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    const onFsChange = () => {
+      const fs = Boolean(document.fullscreenElement);
+      setIsFullscreen(fs);
+      if (!fs) {
+        try {
+          const orientation = screen.orientation as ScreenOrientation & { unlock?: () => void };
+          orientation?.unlock?.();
+        } catch {
+          // Ignore unsupported orientation unlock
+        }
+      }
+    };
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
-  // Keyboard shortcuts
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'TEXTAREA') return;
-      if (e.code === 'Space') {
-        e.preventDefault();
-        togglePlay();
-      } else if (e.code === 'ArrowRight') {
-        seekBy(10);
-      } else if (e.code === 'ArrowLeft') {
-        seekBy(-10);
-      } else if (e.code === 'KeyF') {
-        toggleFullscreen();
-      } else if (e.code === 'KeyM') {
-        toggleMute();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  });
-
-  const togglePlay = () => {
+  const togglePlay = useCallback(() => {
     const v = videoRef.current;
     if (!v) return;
     if (v.paused) {
@@ -419,16 +427,80 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
       v.pause();
     }
     scheduleHideControls();
-  };
+  }, [scheduleHideControls]);
 
-  const seekBy = (delta: number) => {
+  const seekBy = useCallback(
+    (delta: number, cumulativeSeconds?: number) => {
+      const v = videoRef.current;
+      if (!v) return;
+      const target = Math.max(0, Math.min(v.duration || 0, v.currentTime + delta));
+      v.currentTime = target;
+      setCurrentTime(target);
+      const side: 'left' | 'right' = delta < 0 ? 'left' : 'right';
+      const displaySecs = cumulativeSeconds ?? Math.abs(delta);
+      setSeekFeedback({ side, seconds: displaySecs });
+      if (seekClearTimerRef.current) window.clearTimeout(seekClearTimerRef.current);
+      seekClearTimerRef.current = window.setTimeout(() => {
+        setSeekFeedback(null);
+        lastTapRef.current.count = 0;
+      }, 750);
+    },
+    []
+  );
+
+  const toggleMute = useCallback(() => {
     const v = videoRef.current;
     if (!v) return;
-    v.currentTime = Math.max(0, Math.min(v.duration || 0, v.currentTime + delta));
-    setSeekFeedback({ side: delta < 0 ? 'left' : 'right', text: `${delta > 0 ? '+' : ''}${delta}s` });
-    window.setTimeout(() => setSeekFeedback(null), 650);
+    v.muted = !v.muted;
+    setMuted(v.muted);
     scheduleHideControls();
-  };
+  }, [scheduleHideControls]);
+
+  const toggleFullscreen = useCallback(async () => {
+    if (!containerRef.current) return;
+    if (!document.fullscreenElement) {
+      await containerRef.current.requestFullscreen().catch(() => {});
+      try {
+        const orientation = screen.orientation as ScreenOrientation & {
+          lock?: (mode: string) => Promise<void>;
+        };
+        if (orientation?.lock && window.innerWidth < 1024) {
+          await orientation.lock('landscape');
+        }
+      } catch {
+        // Orientation lock optional on desktop browsers
+      }
+    } else {
+      await document.exitFullscreen().catch(() => {});
+    }
+    scheduleHideControls();
+  }, [scheduleHideControls]);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (e.code === 'Space' || e.code === 'KeyK') {
+        e.preventDefault();
+        togglePlay();
+      } else if (e.code === 'ArrowRight' || e.code === 'KeyL') {
+        e.preventDefault();
+        seekBy(10);
+      } else if (e.code === 'ArrowLeft' || e.code === 'KeyJ') {
+        e.preventDefault();
+        seekBy(-10);
+      } else if (e.code === 'KeyF') {
+        e.preventDefault();
+        toggleFullscreen();
+      } else if (e.code === 'KeyM') {
+        e.preventDefault();
+        toggleMute();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [togglePlay, seekBy, toggleFullscreen, toggleMute]);
 
   const handleScrub = (e: React.ChangeEvent<HTMLInputElement>) => {
     const v = videoRef.current;
@@ -436,12 +508,15 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
     const target = Number(e.target.value);
     v.currentTime = target;
     setCurrentTime(target);
+    scheduleHideControls();
   };
 
   const handleSpeedChange = (rate: number) => {
-    const clamped = Math.max(0.1, Math.min(2.0, rate));
+    const clamped = Math.max(0.25, Math.min(2.0, rate));
     setPlaybackRate(clamped);
     if (videoRef.current) videoRef.current.playbackRate = clamped;
+    setSettingsMenu('none');
+    scheduleHideControls();
   };
 
   const handleQualityChange = (levelIndex: number) => {
@@ -449,14 +524,8 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
     if (hlsRef.current) {
       hlsRef.current.currentLevel = levelIndex;
     }
-    setSettingsOpen('none');
-  };
-
-  const toggleMute = () => {
-    const v = videoRef.current;
-    if (!v) return;
-    v.muted = !v.muted;
-    setMuted(v.muted);
+    setSettingsMenu('none');
+    scheduleHideControls();
   };
 
   const handleVolumeChange = (val: number) => {
@@ -469,108 +538,61 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
     setMuted(clamped === 0);
   };
 
-  const toggleFullscreen = async () => {
-    if (!containerRef.current) return;
-    if (!document.fullscreenElement) {
-      await containerRef.current.requestFullscreen().catch(() => {});
-    } else {
-      await document.exitFullscreen().catch(() => {});
-    }
-  };
-
-  const toggleLandscapeLock = async () => {
-    try {
-      if (!document.fullscreenElement && containerRef.current) {
-        await containerRef.current.requestFullscreen();
-      }
-      const orientation = screen.orientation as ScreenOrientation & { lock?: (mode: string) => Promise<void> };
-      if (orientation?.lock) {
-        await orientation.lock('landscape');
-      }
-    } catch {
-      // Orientation lock is only active on mobile/PWA fullscreen contexts
-    }
-  };
-
-  const togglePiP = async () => {
-    const v = videoRef.current;
-    if (!v) return;
-    try {
-      if (document.pictureInPictureElement) {
-        await document.exitPictureInPicture();
-      } else if (document.pictureInPictureEnabled) {
-        await v.requestPictureInPicture();
-      }
-    } catch {
-      // Ignore if unsupported
-    }
-  };
-
-  const toggleSubtitles = () => {
-    const v = videoRef.current;
-    if (!v || !v.textTracks.length) return;
-    const next = !subtitlesEnabled;
-    for (let i = 0; i < v.textTracks.length; i++) {
-      v.textTracks[i].mode = next ? 'showing' : 'hidden';
-    }
-    setSubtitlesEnabled(next);
-  };
-
-  // Double-tap left/right seeking
+  // YouTube-style single-tap (toggle controls) vs double-tap left/right (10s skip with accumulation)
   const handleSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (settingsMenu !== 'none') {
+      setSettingsMenu('none');
+      return;
+    }
     const rect = e.currentTarget.getBoundingClientRect();
-    const side: 'left' | 'right' = e.clientX - rect.left < rect.width / 2 ? 'left' : 'right';
+    const relX = (e.clientX - rect.left) / rect.width;
+    const side: 'left' | 'right' = relX < 0.5 ? 'left' : 'right';
     const now = Date.now();
-    if (now - lastTapRef.current.time < 300 && lastTapRef.current.side === side) {
-      seekBy(side === 'left' ? -10 : 10);
-      lastTapRef.current.time = 0;
-    } else {
-      lastTapRef.current = { time: now, side };
-      togglePlay();
+    const isDoubleTap = now - lastTapRef.current.time < 320 && lastTapRef.current.side === side;
+
+    if (isDoubleTap) {
+      if (singleTapTimerRef.current) {
+        window.clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+      const nextCount = lastTapRef.current.count + 1;
+      lastTapRef.current = { time: now, side, count: nextCount };
+      seekBy(side === 'left' ? -10 : 10, nextCount * 10);
+      return;
     }
+
+    lastTapRef.current = { time: now, side, count: 0 };
+    if (singleTapTimerRef.current) window.clearTimeout(singleTapTimerRef.current);
+    singleTapTimerRef.current = window.setTimeout(() => {
+      singleTapTimerRef.current = null;
+      if (showControls && playing) {
+        setShowControls(false);
+        setShowVolumeSlider(false);
+      } else {
+        scheduleHideControls();
+      }
+    }, 240);
   };
 
-  // Touch swipe brightness (left) & volume (right)
-  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length !== 1) return;
-    const t = e.touches[0];
-    touchStartRef.current = { y: t.clientY, x: t.clientX, startVol: volume, startBright: brightness };
-  };
+  const currentQualityLabel =
+    activeQuality === -1
+      ? autoResolutionLabel
+        ? `Auto (${autoResolutionLabel})`
+        : 'Auto'
+      : qualities.find((q) => q.index === activeQuality)?.label || 'Auto';
 
-  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (!touchStartRef.current || e.touches.length !== 1 || !containerRef.current) return;
-    const t = e.touches[0];
-    const dy = touchStartRef.current.y - t.clientY;
-    if (Math.abs(dy) < 12) return;
-    const rect = containerRef.current.getBoundingClientRect();
-    const isLeft = touchStartRef.current.x - rect.left < rect.width / 2;
-    const delta = dy / (rect.height * 0.65);
-
-    if (isLeft) {
-      const nextB = Math.max(0.4, Math.min(1.4, touchStartRef.current.startBright + delta));
-      setBrightness(nextB);
-      setGestureHud({ type: 'brightness', value: Math.round(((nextB - 0.4) / 1.0) * 100) });
-    } else {
-      const nextV = Math.max(0, Math.min(1, touchStartRef.current.startVol + delta));
-      handleVolumeChange(nextV);
-      setGestureHud({ type: 'volume', value: Math.round(nextV * 100) });
-    }
-  };
-
-  const handleTouchEnd = () => {
-    touchStartRef.current = null;
-    window.setTimeout(() => setGestureHud(null), 700);
-  };
+  const currentSpeedLabel = playbackRate === 1 ? 'Normal' : `${playbackRate}x`;
+  const playedPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+  const remainingSec = Math.max(0, duration - currentTime);
 
   return (
     <div
       ref={containerRef}
       onMouseMove={scheduleHideControls}
       onContextMenu={(e) => e.preventDefault()}
-      onTouchStart={handleTouchStart}
-      onTouchMove={handleTouchMove}
-      onTouchEnd={handleTouchEnd}
-      className="relative aspect-video w-full overflow-hidden rounded-2xl bg-black select-none border border-indigo-500/20 shadow-2xl"
+      className={`relative w-full overflow-hidden bg-black select-none shadow-2xl ${
+        isFullscreen ? 'h-screen w-screen rounded-none' : 'aspect-video rounded-2xl'
+      }`}
     >
       <video
         ref={videoRef}
@@ -578,7 +600,6 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
         controlsList="nodownload noplaybackrate"
         disableRemotePlayback
         crossOrigin="use-credentials"
-        style={{ filter: `brightness(${brightness})` }}
         className="h-full w-full object-contain"
         onPlay={() => {
           setPlaying(true);
@@ -612,9 +633,14 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
           setPlaying(false);
           setShowControls(true);
           if (videoRef.current && onProgressSync) {
-            onProgressSync(videoRef.current.duration || 0, videoRef.current.duration || 0, playbackRate, true);
+            onProgressSync(
+              videoRef.current.duration || 0,
+              videoRef.current.duration || 0,
+              playbackRate,
+              true
+            );
           }
-          if (autoPlayNext && hasNext) {
+          if (hasNext) {
             setNextCountdown(5);
           }
         }}
@@ -630,27 +656,69 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
         ))}
       </video>
 
-      {/* Click/Double-tap interaction layer */}
-      <div
-        onClick={handleSurfaceClick}
-        className="absolute inset-0 z-10 cursor-pointer"
-      />
+      {/* Surface click / double-tap interaction layer (completely clean top) */}
+      <div onClick={handleSurfaceClick} className="absolute inset-0 z-10 cursor-pointer" />
 
-      {/* Dynamic anti-piracy subtle watermark */}
-      {watermarkText && (
-        <div className="pointer-events-none absolute top-4 right-5 z-20 flex items-center gap-1.5 rounded-full bg-black/35 px-2.5 py-1 text-[10px] font-medium text-white/45 backdrop-blur-sm">
-          <Shield className="h-3 w-3 text-violet-400/70" />
-          {watermarkText}
+      {/* Center Circular Play/Pause Button (clean, single center button like reference) */}
+      {!buffering && !securityLocked && !streamError && nextCountdown === null && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            togglePlay();
+          }}
+          aria-label={playing ? 'Pause' : 'Play'}
+          className={`absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 flex h-14 w-14 sm:h-16 sm:w-16 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-md shadow-xl transition-all duration-200 hover:bg-black/65 hover:scale-105 ${
+            showControls || !playing
+              ? 'opacity-100 scale-100'
+              : 'opacity-0 scale-90 pointer-events-none'
+          }`}
+        >
+          {playing ? (
+            <Pause className="h-6 w-6 sm:h-7 sm:w-7 fill-current" />
+          ) : (
+            <Play className="h-6 w-6 sm:h-7 sm:w-7 fill-current ml-1" />
+          )}
+        </button>
+      )}
+
+      {/* Minimal Buffering Spinner */}
+      {buffering && !securityLocked && !streamError && (
+        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-black/25">
+          <div className="h-11 w-11 rounded-full border-[3px] border-white/20 border-t-teal-400 animate-spin" />
         </div>
       )}
 
-      {/* Security Shield Lock Overlay when DevTools / Inspect is detected */}
-      {(securityLocked || streamError) && (
-        <div className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-[#060918]/95 backdrop-blur-xl p-6 text-center">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-500/15 border border-rose-500/35 mb-3">
-            <Shield className="h-7 w-7 text-rose-400" />
+      {/* YouTube-style Double-Tap 10s Seek Feedback Overlay */}
+      {seekFeedback && (
+        <div
+          className={`pointer-events-none absolute inset-y-0 z-20 flex w-[42%] flex-col items-center justify-center bg-white/10 backdrop-blur-[1px] transition-opacity ${
+            seekFeedback.side === 'left'
+              ? 'left-0 rounded-r-full'
+              : 'right-0 rounded-l-full'
+          }`}
+        >
+          <div className="flex flex-col items-center gap-1 text-white drop-shadow-md">
+            {seekFeedback.side === 'left' ? (
+              <RotateCcw className="h-7 w-7" />
+            ) : (
+              <RotateCw className="h-7 w-7" />
+            )}
+            <span className="text-xs sm:text-sm font-semibold tracking-wide">
+              {seekFeedback.side === 'left' ? '-' : '+'}
+              {seekFeedback.seconds}s
+            </span>
           </div>
-          <h4 className="font-display text-lg font-bold text-white">
+        </div>
+      )}
+
+      {/* Security / Stream Error Overlay */}
+      {(securityLocked || streamError) && (
+        <div className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-black/90 backdrop-blur-xl p-6 text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-500/15 border border-rose-500/35 mb-3">
+            <Shield className="h-6 w-6 text-rose-400" />
+          </div>
+          <h4 className="text-base font-bold text-white">
             {securityLocked ? 'Playback Paused' : 'Unable to Load Video'}
           </h4>
           <p className="mt-1.5 max-w-md text-xs text-slate-300 leading-relaxed">
@@ -661,64 +729,28 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
         </div>
       )}
 
-      {/* Custom Learnix Buffering Spinner */}
-      {buffering && !securityLocked && !streamError && (
-        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/35 backdrop-blur-[2px]">
-          <div className="relative flex items-center justify-center">
-            <div className="h-16 w-16 rounded-full border-2 border-violet-500/20 border-t-violet-400 animate-spin" />
-            <div className="absolute">
-              <LearnixLogo size={32} />
-            </div>
-          </div>
-          <span className="mt-3 text-xs font-medium tracking-wide text-violet-200">
-            Buffering HD Stream...
-          </span>
-        </div>
-      )}
-
-      {/* Double-tap seek feedback */}
-      {seekFeedback && (
-        <div
-          className={`pointer-events-none absolute top-1/2 -translate-y-1/2 z-30 rounded-full bg-violet-600/80 px-4 py-2 text-sm font-bold text-white backdrop-blur-md shadow-xl ${
-            seekFeedback.side === 'left' ? 'left-10' : 'right-10'
-          }`}
-        >
-          {seekFeedback.text}
-        </div>
-      )}
-
-      {/* Touch Gesture HUD (Volume / Brightness) */}
-      {gestureHud && (
-        <div className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 flex items-center gap-2.5 rounded-xl bg-black/75 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur-md">
-          {gestureHud.type === 'brightness' ? (
-            <Sun className="h-4 w-4 text-amber-300" />
-          ) : (
-            <Volume2 className="h-4 w-4 text-violet-300" />
-          )}
-          <span>{gestureHud.value}%</span>
-        </div>
-      )}
-
       {/* Auto-play next countdown overlay */}
       {nextCountdown !== null && hasNext && (
-        <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#060918]/85 backdrop-blur-md p-6 text-center">
-          <p className="text-xs uppercase tracking-widest text-violet-300 font-semibold">Up Next</p>
-          <h4 className="mt-2 font-display text-xl font-bold text-white">
+        <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-black/80 backdrop-blur-md p-6 text-center">
+          <p className="text-xs uppercase tracking-widest text-teal-300 font-semibold">Up Next</p>
+          <h4 className="mt-2 text-lg font-bold text-white">
             Starting next lesson in {nextCountdown}s
           </h4>
-          <div className="mt-5 flex items-center gap-3">
+          <div className="mt-4 flex items-center gap-3">
             <button
+              type="button"
               onClick={() => {
                 setNextCountdown(null);
                 onNext?.();
               }}
-              className="learnix-gradient-btn rounded-xl px-5 py-2.5 text-sm font-semibold text-white"
+              className="rounded-xl bg-teal-500 hover:bg-teal-400 px-5 py-2 text-sm font-semibold text-slate-950 transition"
             >
               Play Now
             </button>
             <button
+              type="button"
               onClick={() => setNextCountdown(null)}
-              className="rounded-xl border border-white/15 px-4 py-2.5 text-sm text-slate-300 hover:bg-white/10"
+              className="rounded-xl border border-white/20 px-4 py-2 text-sm text-white hover:bg-white/10 transition"
             >
               Cancel
             </button>
@@ -726,27 +758,179 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
         </div>
       )}
 
-      {/* Auto-hiding Controls Overlay */}
+      {/* YouTube-style Settings Popup (Quality + Speed) */}
+      {settingsMenu !== 'none' && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute right-3 bottom-16 z-30 w-56 overflow-hidden rounded-xl border border-white/15 bg-[#12141a]/95 text-white shadow-2xl backdrop-blur-xl"
+        >
+          {settingsMenu === 'main' && (
+            <div className="py-1.5">
+              <button
+                type="button"
+                onClick={() => setSettingsMenu('quality')}
+                className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs hover:bg-white/10 transition"
+              >
+                <span className="font-medium text-white">Quality</span>
+                <span className="flex items-center gap-1 text-slate-300">
+                  {currentQualityLabel}
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSettingsMenu('speed')}
+                className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs hover:bg-white/10 transition"
+              >
+                <span className="font-medium text-white">Playback speed</span>
+                <span className="flex items-center gap-1 text-slate-300">
+                  {currentSpeedLabel}
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </span>
+              </button>
+            </div>
+          )}
+
+          {settingsMenu === 'quality' && (
+            <div className="py-1.5">
+              <button
+                type="button"
+                onClick={() => setSettingsMenu('main')}
+                className="flex w-full items-center gap-1.5 border-b border-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/10"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                Quality
+              </button>
+              <div className="max-h-52 overflow-y-auto py-1">
+                {qualities.map((q) => {
+                  const selected = activeQuality === q.index;
+                  const label =
+                    q.index === -1 && autoResolutionLabel ? `Auto (${autoResolutionLabel})` : q.label;
+                  return (
+                    <button
+                      key={q.index}
+                      type="button"
+                      onClick={() => handleQualityChange(q.index)}
+                      className={`flex w-full items-center justify-between px-3.5 py-2 text-left text-xs hover:bg-white/10 transition ${
+                        selected ? 'text-teal-300 font-semibold' : 'text-slate-200'
+                      }`}
+                    >
+                      <span>{label}</span>
+                      {selected && <Check className="h-3.5 w-3.5 text-teal-400" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {settingsMenu === 'speed' && (
+            <div className="py-1.5">
+              <button
+                type="button"
+                onClick={() => setSettingsMenu('main')}
+                className="flex w-full items-center gap-1.5 border-b border-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/10"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                Playback speed
+              </button>
+              <div className="max-h-52 overflow-y-auto py-1">
+                {SPEED_OPTIONS.map((rate) => {
+                  const selected = Math.abs(playbackRate - rate) < 0.01;
+                  return (
+                    <button
+                      key={rate}
+                      type="button"
+                      onClick={() => handleSpeedChange(rate)}
+                      className={`flex w-full items-center justify-between px-3.5 py-2 text-left text-xs hover:bg-white/10 transition ${
+                        selected ? 'text-teal-300 font-semibold' : 'text-slate-200'
+                      }`}
+                    >
+                      <span>{rate === 1 ? 'Normal' : `${rate}x`}</span>
+                      {selected && <Check className="h-3.5 w-3.5 text-teal-400" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Minimal Bottom Frosted Control Bar (matches reference screenshot) */}
       <div
-        className={`absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/95 via-black/70 to-transparent px-4 pb-3.5 pt-14 transition-opacity duration-300 ${
-          showControls ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        onClick={(e) => e.stopPropagation()}
+        className={`absolute inset-x-2.5 bottom-2.5 z-20 flex items-center gap-2 sm:gap-3 rounded-xl bg-black/55 px-3 py-2 text-white backdrop-blur-md transition-opacity duration-200 ${
+          showControls || !playing || settingsMenu !== 'none'
+            ? 'opacity-100'
+            : 'opacity-0 pointer-events-none'
         }`}
       >
-        <div className="mb-2 flex items-center justify-between text-xs text-slate-200">
-          <span className="font-semibold truncate max-w-[65%]">{title}</span>
-          <span className="font-mono text-slate-300">
-            {fmtTime(currentTime)} / {fmtTime(duration)}
-          </span>
+        {/* Play / Pause */}
+        <button
+          type="button"
+          onClick={togglePlay}
+          aria-label={playing ? 'Pause' : 'Play'}
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-white hover:bg-white/15 transition"
+        >
+          {playing ? (
+            <Pause className="h-4 w-4 fill-current" />
+          ) : (
+            <Play className="h-4 w-4 fill-current ml-0.5" />
+          )}
+        </button>
+
+        {/* Volume */}
+        <div
+          className="relative flex items-center"
+          onMouseEnter={() => setShowVolumeSlider(true)}
+          onMouseLeave={() => setShowVolumeSlider(false)}
+        >
+          <button
+            type="button"
+            onClick={toggleMute}
+            aria-label={muted ? 'Unmute' : 'Mute'}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-white hover:bg-white/15 transition"
+          >
+            {muted || volume === 0 ? (
+              <VolumeX className="h-4 w-4" />
+            ) : (
+              <Volume2 className="h-4 w-4" />
+            )}
+          </button>
+          {showVolumeSlider && (
+            <div className="hidden sm:flex items-center pl-1 pr-1.5">
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={muted ? 0 : volume}
+                onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                className="w-16 accent-teal-400 cursor-pointer h-1"
+                aria-label="Volume"
+              />
+            </div>
+          )}
         </div>
 
-        {/* Scrubber */}
-        <div className="relative mb-3 flex items-center h-3 group">
-          <div className="absolute inset-x-0 h-1 rounded-full bg-white/20 overflow-hidden">
-            <div className="h-full bg-white/35" style={{ width: `${bufferedPct}%` }} />
+        {/* Current Time */}
+        <span className="shrink-0 font-mono text-[11px] sm:text-xs font-medium tabular-nums text-white/95">
+          {fmtTime(currentTime)}
+        </span>
+
+        {/* Cyan/Teal Scrubber Bar */}
+        <div className="relative flex flex-1 items-center h-5 group">
+          <div className="absolute inset-x-0 h-[3.5px] rounded-full bg-white/25 overflow-hidden">
+            <div className="h-full bg-white/40 transition-all" style={{ width: `${bufferedPct}%` }} />
           </div>
           <div
-            className="absolute left-0 h-1 rounded-full bg-gradient-to-r from-indigo-500 via-violet-500 to-blue-400"
-            style={{ width: `${duration > 0 ? (currentTime / duration) * 100 : 0}%` }}
+            className="absolute left-0 h-[3.5px] rounded-full bg-teal-400"
+            style={{ width: `${playedPct}%` }}
+          />
+          <div
+            className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 h-3 w-3 rounded-full bg-teal-300 shadow opacity-0 group-hover:opacity-100 transition-opacity"
+            style={{ left: `${playedPct}%` }}
           />
           <input
             type="range"
@@ -755,201 +939,42 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
             step={0.1}
             value={currentTime}
             onChange={handleScrub}
-            className="relative z-10 w-full cursor-pointer opacity-0 h-4"
+            className="relative z-10 w-full cursor-pointer opacity-0 h-5"
             aria-label="Seek timeline"
           />
         </div>
 
-        {/* Controls Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 sm:gap-2.5">
-            {hasPrev && (
-              <button
-                onClick={onPrev}
-                title="Previous lesson"
-                className="rounded-lg p-1.5 text-slate-200 hover:bg-white/10"
-              >
-                <SkipBack className="h-4 w-4" />
-              </button>
-            )}
-            <button
-              onClick={() => seekBy(-10)}
-              title="Back 10s"
-              className="rounded-lg p-1.5 text-slate-200 hover:bg-white/10"
-            >
-              <RotateCcw className="h-4 w-4" />
-            </button>
-            <button
-              onClick={togglePlay}
-              title={playing ? 'Pause' : 'Play'}
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-violet-600 text-white hover:bg-violet-500 transition-colors"
-            >
-              {playing ? <Pause className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 fill-current ml-0.5" />}
-            </button>
-            <button
-              onClick={() => seekBy(10)}
-              title="Forward 10s"
-              className="rounded-lg p-1.5 text-slate-200 hover:bg-white/10"
-            >
-              <RotateCw className="h-4 w-4" />
-            </button>
-            {hasNext && (
-              <button
-                onClick={onNext}
-                title="Next lesson"
-                className="rounded-lg p-1.5 text-slate-200 hover:bg-white/10"
-              >
-                <SkipForward className="h-4 w-4" />
-              </button>
-            )}
+        {/* Remaining / Total Time */}
+        <button
+          type="button"
+          onClick={() => setShowRemaining((prev) => !prev)}
+          title="Toggle remaining / total time"
+          className="shrink-0 font-mono text-[11px] sm:text-xs font-medium tabular-nums text-white/90 hover:text-white"
+        >
+          {showRemaining ? `-${fmtTime(remainingSec)}` : fmtTime(duration)}
+        </button>
 
-            {/* Volume */}
-            <div className="hidden sm:flex items-center gap-1.5 ml-1">
-              <button onClick={toggleMute} className="rounded-lg p-1.5 text-slate-200 hover:bg-white/10">
-                {muted || volume === 0 ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-              </button>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={muted ? 0 : volume}
-                onChange={(e) => handleVolumeChange(Number(e.target.value))}
-                className="w-16 accent-violet-500 cursor-pointer"
-                aria-label="Volume"
-              />
-            </div>
-          </div>
+        {/* Settings Gear (Quality & Speed) */}
+        <button
+          type="button"
+          onClick={() => setSettingsMenu((m) => (m === 'none' ? 'main' : 'none'))}
+          aria-label="Playback settings"
+          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition ${
+            settingsMenu !== 'none' ? 'bg-white/20 text-teal-300' : 'text-white hover:bg-white/15'
+          }`}
+        >
+          <Settings className="h-4 w-4" />
+        </button>
 
-          <div className="relative flex items-center gap-1 sm:gap-2">
-            {/* Speed Toggle */}
-            <button
-              onClick={() => setSettingsOpen((s) => (s === 'speed' ? 'none' : 'speed'))}
-              className="rounded-lg bg-white/10 px-2.5 py-1 text-xs font-semibold text-white hover:bg-white/20"
-            >
-              {playbackRate}x
-            </button>
-
-            {/* Quality Toggle */}
-            <button
-              onClick={() => setSettingsOpen((s) => (s === 'quality' ? 'none' : 'quality'))}
-              className="flex items-center gap-1 rounded-lg bg-white/10 px-2 py-1 text-xs font-medium text-white hover:bg-white/20"
-              title="Video Quality"
-            >
-              <Settings className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">
-                {qualities.find((q) => q.index === activeQuality)?.label || 'Auto'}
-              </span>
-            </button>
-
-            {/* Subtitles */}
-            <button
-              onClick={toggleSubtitles}
-              title="Subtitles"
-              className={`rounded-lg p-1.5 transition-colors ${
-                subtitlesEnabled ? 'bg-violet-600 text-white' : 'text-slate-200 hover:bg-white/10'
-              }`}
-            >
-              <Subtitles className="h-4 w-4" />
-            </button>
-
-            {/* Auto-play next toggle */}
-            <button
-              onClick={() => setAutoPlayNext((v) => !v)}
-              title="Auto-play next lesson"
-              className={`hidden md:inline-flex items-center rounded-lg px-2 py-1 text-[11px] font-semibold ${
-                autoPlayNext ? 'bg-indigo-600/80 text-white' : 'bg-white/10 text-slate-400'
-              }`}
-            >
-              Auto-Next
-            </button>
-
-            {/* Landscape mode */}
-            <button
-              onClick={toggleLandscapeLock}
-              title="Landscape Fullscreen"
-              className="rounded-lg p-1.5 text-slate-200 hover:bg-white/10"
-            >
-              <Smartphone className="h-4 w-4 rotate-90" />
-            </button>
-
-            {/* PiP */}
-            <button
-              onClick={togglePiP}
-              title="Picture-in-Picture"
-              className="rounded-lg p-1.5 text-slate-200 hover:bg-white/10"
-            >
-              <PictureInPicture2 className="h-4 w-4" />
-            </button>
-
-            {/* Fullscreen */}
-            <button
-              onClick={toggleFullscreen}
-              title="Fullscreen"
-              className="rounded-lg p-1.5 text-slate-200 hover:bg-white/10"
-            >
-              {isFullscreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
-            </button>
-
-            {/* Popover Menus */}
-            {settingsOpen === 'speed' && (
-              <div className="absolute right-0 bottom-11 w-52 rounded-xl border border-indigo-500/30 bg-[#0b1129]/95 p-3 shadow-2xl backdrop-blur-xl">
-                <div className="mb-2 flex items-center justify-between text-xs font-semibold text-violet-200">
-                  <span>Playback Speed</span>
-                  <span>{playbackRate.toFixed(2)}x</span>
-                </div>
-                <input
-                  type="range"
-                  min={0.1}
-                  max={2.0}
-                  step={0.05}
-                  value={playbackRate}
-                  onChange={(e) => handleSpeedChange(Number(e.target.value))}
-                  className="mb-2.5 w-full accent-violet-500"
-                />
-                <div className="grid grid-cols-3 gap-1">
-                  {SPEED_OPTIONS.map((sp) => (
-                    <button
-                      key={sp}
-                      onClick={() => {
-                        handleSpeedChange(sp);
-                        setSettingsOpen('none');
-                      }}
-                      className={`rounded-md py-1 text-xs font-medium ${
-                        Math.abs(playbackRate - sp) < 0.01
-                          ? 'bg-violet-600 text-white'
-                          : 'bg-white/5 text-slate-300 hover:bg-white/15'
-                      }`}
-                    >
-                      {sp}x
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {settingsOpen === 'quality' && (
-              <div className="absolute right-0 bottom-11 w-40 rounded-xl border border-indigo-500/30 bg-[#0b1129]/95 p-2 shadow-2xl backdrop-blur-xl">
-                <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  Stream Quality
-                </div>
-                {qualities.map((q) => (
-                  <button
-                    key={q.index}
-                    onClick={() => handleQualityChange(q.index)}
-                    className={`w-full rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${
-                      activeQuality === q.index
-                        ? 'bg-violet-600 text-white'
-                        : 'text-slate-200 hover:bg-white/10'
-                    }`}
-                  >
-                    {q.label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
+        {/* Fullscreen / Exit Fullscreen */}
+        <button
+          type="button"
+          onClick={toggleFullscreen}
+          aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-white hover:bg-white/15 transition"
+        >
+          {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+        </button>
       </div>
     </div>
   );
