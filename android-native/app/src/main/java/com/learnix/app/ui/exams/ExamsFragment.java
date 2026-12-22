@@ -226,6 +226,30 @@ public class ExamsFragment extends Fragment {
         if (qbData == null || qbData.userSummary == null) return;
         Models.QbUserSummary s = qbData.userSummary;
 
+        if (qbData.classification != null) {
+            String cls = qbData.classification.className != null ? qbData.classification.className : "Class 10";
+            String grp = qbData.classification.groupName != null ? qbData.classification.groupName : "Science";
+            String bch = qbData.classification.batchName != null ? qbData.classification.batchName : "SSC 27";
+
+            TextView badge = new TextView(requireContext());
+            badge.setText(cls + "  •  " + grp + "  •  " + bch);
+            badge.setTextSize(12f);
+            badge.setTypeface(null, Typeface.BOLD);
+            badge.setTextColor(Color.parseColor("#4F46E5"));
+            badge.setPadding(dp(14), dp(7), dp(14), dp(7));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor("#1A4F46E5"));
+            bg.setCornerRadius(dp(999));
+            bg.setStroke(dp(1), Color.parseColor("#404F46E5"));
+            badge.setBackground(bg);
+
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            blp.bottomMargin = dp(10);
+            badge.setLayoutParams(blp);
+            contentContainer.addView(badge);
+        }
+
         LinearLayout row = new LinearLayout(requireContext());
         row.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(

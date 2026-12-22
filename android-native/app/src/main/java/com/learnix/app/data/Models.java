@@ -438,9 +438,16 @@ public final class Models {
     }
 
     public static class QuestionBankResponse {
+        public QbClassification classification;
         public QbUserSummary userSummary;
         public List<QbModelTestItem> modelTests;
         public List<QbSubjectNode> subjects;
+    }
+
+    public static class QbClassification {
+        public String className;
+        public String groupName;
+        public String batchName;
     }
 
     public static class QbUserSummary {

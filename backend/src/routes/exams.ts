@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { requireAuth, AuthRequest } from '../middleware/auth';
+import { stripBatchSuffix } from '../services/qbankImporter';
 
 const router = Router();
 
@@ -129,12 +130,18 @@ router.get('/', requireAuth, async (req: AuthRequest, res, next) => {
   try {
     const type = (req.query.type as string)?.trim() || '';
     const subject = (req.query.subject as string)?.trim() || '';
+    const className = (req.query.className as string)?.trim() || '';
+    const groupName = (req.query.groupName as string)?.trim() || '';
+    const batchName = (req.query.batchName as string)?.trim() || '';
 
     const exams = await prisma.exam.findMany({
       where: {
         isPublished: true,
         ...(type ? { examType: type } : {}),
         ...(subject ? { subject } : {}),
+        ...(className ? { className } : {}),
+        ...(groupName ? { groupName } : {}),
+        ...(batchName ? { batchName } : {}),
       },
       include: {
         course: { select: { id: true, title: true, slug: true } },
@@ -169,10 +176,13 @@ router.get('/', requireAuth, async (req: AuthRequest, res, next) => {
     return res.json({
       exams: exams.map((ex) => ({
         id: ex.id,
-        title: ex.title,
+        title: stripBatchSuffix(ex.title),
         description: ex.description,
         examType: ex.examType,
-        subject: ex.subject,
+        subject: stripBatchSuffix(ex.subject),
+        className: ex.className || 'Class 10',
+        groupName: ex.groupName || 'Science',
+        batchName: ex.batchName || 'SSC 27',
         chapterName: ex.chapterName,
         questionFormat: ex.questionFormat,
         sourceTag: ex.sourceTag,
@@ -198,10 +208,18 @@ router.get('/', requireAuth, async (req: AuthRequest, res, next) => {
 router.get('/question-bank', requireAuth, async (req: AuthRequest, res, next) => {
   try {
     const userId = req.user!.sub;
+    const className = (req.query.className as string)?.trim() || '';
+    const groupName = (req.query.groupName as string)?.trim() || '';
+    const batchName = (req.query.batchName as string)?.trim() || '';
 
     const [exams, userAttempts, userAnswers] = await Promise.all([
       prisma.exam.findMany({
-        where: { isPublished: true },
+        where: {
+          isPublished: true,
+          ...(className ? { className } : {}),
+          ...(groupName ? { groupName } : {}),
+          ...(batchName ? { batchName } : {}),
+        },
         include: {
           questions: {
             select: {
@@ -318,14 +336,30 @@ router.get('/question-bank', requireAuth, async (req: AuthRequest, res, next) =>
       userStats: { bestScore: number; maxScore: number; passed: boolean; attempts: number } | null;
     }> = [];
 
+    const classesSet = new Set<string>();
+    const groupsSet = new Set<string>();
+    const batchesSet = new Set<string>();
+
     for (const ex of exams) {
+      const cleanTitle = stripBatchSuffix(ex.title);
+      const cleanSubject = stripBatchSuffix(ex.subject || 'General') || 'General';
+      const exClass = ex.className || 'Class 10';
+      const exGroup = ex.groupName || 'Science';
+      const exBatch = ex.batchName || 'SSC 27';
+      classesSet.add(exClass);
+      groupsSet.add(exGroup);
+      batchesSet.add(exBatch);
+
       const exSummary = {
         id: ex.id,
-        title: ex.title,
+        title: cleanTitle,
         description: ex.description,
         examType: ex.examType,
         questionFormat: ex.questionFormat || 'MCQ',
         sourceTag: ex.sourceTag || 'BOARD',
+        className: exClass,
+        groupName: exGroup,
+        batchName: exBatch,
         chapterName: ex.chapterName,
         isLive: ex.isLive || ex.examType === 'MODEL',
         durationMinutes: ex.durationMinutes,
@@ -339,9 +373,9 @@ router.get('/question-bank', requireAuth, async (req: AuthRequest, res, next) =>
       if (ex.examType === 'MODEL' || ex.isLive) {
         modelTests.push({
           id: ex.id,
-          title: ex.title,
+          title: cleanTitle,
           description: ex.description,
-          subject: ex.subject,
+          subject: cleanSubject,
           isLive: true,
           durationMinutes: ex.durationMinutes,
           questionCount: ex._count.questions,
@@ -350,7 +384,7 @@ router.get('/question-bank', requireAuth, async (req: AuthRequest, res, next) =>
         });
       }
 
-      const subjectName = (ex.subject || 'General').trim();
+      const subjectName = cleanSubject;
       let subj = subjectsMap.get(subjectName);
       if (!subj) {
         subj = {
@@ -432,6 +466,14 @@ router.get('/question-bank', requireAuth, async (req: AuthRequest, res, next) =>
         totalSolved: solvedQuestionIds.size,
         totalAttempts: userAttempts.length,
       },
+      classification: {
+        className: className || 'Class 10',
+        groupName: groupName || 'Science',
+        batchName: batchName || 'SSC 27',
+        availableClasses: Array.from(classesSet),
+        availableGroups: Array.from(groupsSet),
+        availableBatches: Array.from(batchesSet),
+      },
       modelTests,
       subjects,
     });
@@ -492,9 +534,12 @@ router.get('/:examId/study', requireAuth, async (req: AuthRequest, res, next) =>
     return res.json({
       exam: {
         id: exam.id,
-        title: exam.title,
+        title: stripBatchSuffix(exam.title),
         description: exam.description,
-        subject: exam.subject,
+        subject: stripBatchSuffix(exam.subject),
+        className: exam.className || 'Class 10',
+        groupName: exam.groupName || 'Science',
+        batchName: exam.batchName || 'SSC 27',
         chapterName: exam.chapterName,
         examType: exam.examType,
         questionFormat: exam.questionFormat || 'MCQ',
@@ -532,12 +577,19 @@ router.post('/custom-attempt', requireAuth, async (req: AuthRequest, res, next) 
       .parse(req.body);
 
     const userId = req.user!.sub;
-    const selectedSubjects = data.selections.map((s) => s.subject);
+    const selectedSubjects = data.selections.map((s) => stripBatchSuffix(s.subject));
+    const subjectCandidates = Array.from(
+      new Set([
+        ...selectedSubjects,
+        ...selectedSubjects.map((s) => `${s} (SSC 2027)`),
+        ...selectedSubjects.map((s) => `${s} (SSC 27)`),
+      ])
+    );
 
     const candidateExams = await prisma.exam.findMany({
       where: {
         isPublished: true,
-        subject: { in: selectedSubjects },
+        subject: { in: subjectCandidates },
       },
       include: { questions: true },
     });

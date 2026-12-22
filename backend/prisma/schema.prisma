@@ -411,6 +411,9 @@ model Exam {
   description        String
   examType           String        // PRACTICE | MODEL | CHAPTER | SUBJECT | FULL_LENGTH
   subject            String
+  className          String        @default("Class 10")
+  groupName          String        @default("Science")
+  batchName          String        @default("SSC 27")
   chapterName        String?
   questionFormat     String        @default("MCQ") // MCQ | CQ | KA_VANDAR | KHA_VANDAR | WRITTEN
   sourceTag          String        @default("BOARD") // BOARD | SCHOOL | MADRASA | TEST_PAPER | MODEL
@@ -437,6 +440,7 @@ model Exam {
   updatedAt          DateTime      @updatedAt
 
   @@index([examType, isPublished])
+  @@index([className, groupName, batchName, isPublished])
   @@index([courseId])
 }
 

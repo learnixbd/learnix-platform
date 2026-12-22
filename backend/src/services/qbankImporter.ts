@@ -4,19 +4,26 @@ import { prisma } from '../lib/prisma';
 const DEFAULT_QBANK_API_BASE = 'https://krishnodiaraisaobayedhighschool.site/api/qbank/export';
 
 const SUBJECT_MAP: Record<string, string> = {
-  'bangla-1': 'Bangla 1st Paper (SSC 2027)',
-  'bangla-2': 'Bangla 2nd Paper (SSC 2027)',
-  'english-1': 'English 1st Paper (SSC 2027)',
-  'english-2': 'English 2nd Paper (SSC 2027)',
-  'general-math': 'General Math (SSC 2027)',
-  'higher-math': 'Higher Math (SSC 2027)',
-  physics: 'Physics (SSC 2027)',
-  chemistry: 'Chemistry (SSC 2027)',
-  biology: 'Biology (SSC 2027)',
-  ict: 'ICT (SSC 2027)',
-  bgs: 'Bangladesh & Global Studies (SSC 2027)',
-  religion: 'Religion & Moral Education (SSC 2027)',
+  'bangla-1': 'Bangla 1st Paper',
+  'bangla-2': 'Bangla 2nd Paper',
+  'english-1': 'English 1st Paper',
+  'english-2': 'English 2nd Paper',
+  'general-math': 'General Math',
+  'higher-math': 'Higher Math',
+  physics: 'Physics',
+  chemistry: 'Chemistry',
+  biology: 'Biology',
+  ict: 'ICT',
+  bgs: 'Bangladesh & Global Studies',
+  religion: 'Religion & Moral Education',
 };
+
+export function stripBatchSuffix(label: string): string {
+  return label
+    .replace(/\s*\((?:SSC|HSC)\s*20?\d{2}\)\s*$/i, '')
+    .replace(/\s*[—–-]\s*(?:SSC|HSC)\s*20?\d{2}\s*$/i, '')
+    .trim();
+}
 
 const SUBJECT_SLUGS = Object.keys(SUBJECT_MAP);
 const OPTION_IDS = ['A', 'B', 'C', 'D', 'E', 'F'];
@@ -224,7 +231,7 @@ async function runSync(apiBase: string, apiKey: string): Promise<void> {
         );
 
         const description = [
-          'Class 10 • SSC Batch 2027',
+          'Class 10 • Science • SSC 27',
           subjectLabel,
           sectionName ? `Section: ${sectionName}` : '',
           `${validQuestions.length} Board & Practice MCQs`,
@@ -236,10 +243,13 @@ async function runSync(apiBase: string, apiKey: string): Promise<void> {
           where: { id: examId },
           create: {
             id: examId,
-            title: `${topicName} — SSC 2027`,
+            title: topicName,
             description,
             examType: 'CHAPTER',
             subject: subjectLabel,
+            className: 'Class 10',
+            groupName: 'Science',
+            batchName: 'SSC 27',
             durationMinutes,
             totalMarks: validQuestions.length,
             passingPercent: 33,
@@ -250,9 +260,12 @@ async function runSync(apiBase: string, apiKey: string): Promise<void> {
             isPublished: true,
           },
           update: {
-            title: `${topicName} — SSC 2027`,
+            title: topicName,
             description,
             subject: subjectLabel,
+            className: 'Class 10',
+            groupName: 'Science',
+            batchName: 'SSC 27',
             durationMinutes,
             totalMarks: validQuestions.length,
             passingPercent: 33,
@@ -312,7 +325,66 @@ export function startSsc2027QbankSync(options?: {
   return { started: true, state: getQbankSyncState() };
 }
 
+export async function normalizeExistingQbankMetadata(): Promise<number> {
+  let updated = 0;
+  try {
+    const exams = await prisma.exam.findMany({
+      select: {
+        id: true,
+        title: true,
+        subject: true,
+        className: true,
+        groupName: true,
+        batchName: true,
+      },
+    });
+
+    const ops = [];
+    for (const ex of exams) {
+      const cleanSubject = stripBatchSuffix(ex.subject || 'General') || ex.subject;
+      const cleanTitle = stripBatchSuffix(ex.title || '') || ex.title;
+      const nextClass = ex.className?.trim() || 'Class 10';
+      const nextGroup = ex.groupName?.trim() || 'Science';
+      const nextBatch = ex.batchName?.trim() || 'SSC 27';
+
+      if (
+        cleanSubject !== ex.subject ||
+        cleanTitle !== ex.title ||
+        nextClass !== ex.className ||
+        nextGroup !== ex.groupName ||
+        nextBatch !== ex.batchName
+      ) {
+        ops.push(
+          prisma.exam.update({
+            where: { id: ex.id },
+            data: {
+              subject: cleanSubject,
+              title: cleanTitle,
+              className: nextClass,
+              groupName: nextGroup,
+              batchName: nextBatch,
+            },
+          })
+        );
+      }
+    }
+
+    const CHUNK = 100;
+    for (let i = 0; i < ops.length; i += CHUNK) {
+      await prisma.$transaction(ops.slice(i, i + CHUNK));
+    }
+    updated = ops.length;
+    if (updated > 0) {
+      console.log(`[QBank] Normalized ${updated} exam records (removed SSC 2027 suffix, classified as Class 10 / Science / SSC 27).`);
+    }
+  } catch (err) {
+    console.error('[QBank] Metadata normalization error:', err);
+  }
+  return updated;
+}
+
 export async function ensureSsc2027QbankSeededOnStartup(): Promise<void> {
+  await normalizeExistingQbankMetadata();
   const apiKey = (process.env.QBANK_API_KEY || '').trim();
   if (!apiKey) return;
   try {

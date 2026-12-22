@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ShieldCheck,
@@ -22,6 +22,13 @@ import {
   ChevronDown,
   ChevronUp,
   Video,
+  Pencil,
+  ArrowUp,
+  ArrowDown,
+  X,
+  Check,
+  Film,
+  Unlink,
 } from 'lucide-react';
 import { apiFetch, formatPrice, resolveApiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -62,15 +69,23 @@ interface AdminLesson {
   description?: string | null;
   topic?: string | null;
   lectureNumber?: number;
+  sortOrder?: number;
+  durationSec?: number;
   thumbnailUrl?: string | null;
   isDemo: boolean;
-  videoAsset?: { processingStatus: string; storageProvider: string; r2ObjectKey: string } | null;
+  videoAsset?: {
+    processingStatus: string;
+    storageProvider: string;
+    r2ObjectKey: string;
+    fileSizeBytes?: number;
+  } | null;
 }
 
 interface AdminChapter {
   id: string;
   subjectId?: string | null;
   title: string;
+  sortOrder?: number;
   lessons: AdminLesson[];
 }
 
@@ -106,9 +121,12 @@ interface AdminCourse {
   id: string;
   title: string;
   slug: string;
+  subtitle?: string;
+  description?: string;
   className?: string | null;
   batchName?: string | null;
   thumbnailUrl?: string;
+  instructorName?: string;
   priceCents: number;
   isPremium: boolean;
   isPublished: boolean;
@@ -117,7 +135,50 @@ interface AdminCourse {
   chapters: AdminChapter[];
   notes?: AdminNote[];
   exams?: AdminSubjectExam[];
+  stats?: {
+    totalSubjects: number;
+    totalChapters: number;
+    totalLessons: number;
+    uploadedVideos: number;
+    totalVideoBytes: number;
+    totalNotes: number;
+    totalExams: number;
+  };
   _count: { enrollments: number };
+}
+
+function formatBytesShort(bytes?: number | null): string {
+  if (!bytes || bytes <= 0) return '0 MB';
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatDurationShort(sec?: number | null): string {
+  if (!sec || sec <= 0) return '';
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}m ${String(s).padStart(2, '0')}s`;
+}
+
+function detectVideoDurationSec(file: File): Promise<number> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    video.preload = 'metadata';
+    const cleanup = () => {
+      URL.revokeObjectURL(url);
+    };
+    video.onloadedmetadata = () => {
+      const dur = Number.isFinite(video.duration) ? Math.round(video.duration) : 0;
+      cleanup();
+      resolve(dur);
+    };
+    video.onerror = () => {
+      cleanup();
+      resolve(0);
+    };
+    video.src = url;
+  });
 }
 
 interface AdminCoupon {
@@ -198,23 +259,59 @@ export const AdminDashboardPage: React.FC = () => {
     negativeMarking: 0.25,
   });
 
-  // R2 Structured Video Uploader State
+  // Course / Subject / Chapter / Lesson Edit & Serial Management State
+  const [editingCourseId, setEditingCourseId] = useState<string | null>(null);
+  const [editCourseForm, setEditCourseForm] = useState({
+    title: '',
+    className: '',
+    batchName: '',
+    priceDollars: '0',
+    description: '',
+    thumbnailUrl: '',
+  });
+  const [editingSubjectId, setEditingSubjectId] = useState<string | null>(null);
+  const [editSubjectName, setEditSubjectName] = useState('');
+  const [editingChapterId, setEditingChapterId] = useState<string | null>(null);
+  const [editChapterTitle, setEditChapterTitle] = useState('');
+  const [editingLessonId, setEditingLessonId] = useState<string | null>(null);
+  const [editLessonForm, setEditLessonForm] = useState({
+    title: '',
+    topic: '',
+    lectureNumber: 1,
+    durationSec: 0,
+    description: '',
+    isDemo: false,
+  });
+
+  // R2 Structured Video Uploader State (Smooth Multipart + Drag&Drop + Replace Mode)
   const [selectedCourseId, setSelectedCourseId] = useState('');
   const [selectedSubjectId, setSelectedSubjectId] = useState('');
   const [newUploadSubjectName, setNewUploadSubjectName] = useState('');
   const [selectedChapterId, setSelectedChapterId] = useState('');
   const [newUploadChapterTitle, setNewUploadChapterTitle] = useState('');
+  const [replaceLessonId, setReplaceLessonId] = useState<string | null>(null);
   const [videoTopic, setVideoTopic] = useState('');
   const [videoLectureNumber, setVideoLectureNumber] = useState(1);
+  const [videoDurationSec, setVideoDurationSec] = useState(0);
   const [videoTitle, setVideoTitle] = useState('');
   const [videoDescription, setVideoDescription] = useState('');
   const [videoThumbnailUrl, setVideoThumbnailUrl] = useState('');
   const [videoThumbUploading, setVideoThumbUploading] = useState(false);
   const [videoIsDemo, setVideoIsDemo] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadQueue, setUploadQueue] = useState<File[]>([]);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadSpeedMbps, setUploadSpeedMbps] = useState(0);
+  const [uploadEtaSec, setUploadEtaSec] = useState<number | null>(null);
+  const [uploadLoadedBytes, setUploadLoadedBytes] = useState(0);
+  const [uploadStageText, setUploadStageText] = useState('');
   const [uploadStatus, setUploadStatus] = useState<'idle' | 'uploading' | 'done' | 'error'>('idle');
   const [uploadError, setUploadError] = useState('');
+  const uploadAbortRef = useRef<{ aborted: boolean; xhrs: XMLHttpRequest[] }>({
+    aborted: false,
+    xhrs: [],
+  });
 
   // New Coupon Form
   const [newCoupon, setNewCoupon] = useState({
@@ -230,7 +327,10 @@ export const AdminDashboardPage: React.FC = () => {
     title: '',
     description: '',
     examType: 'CHAPTER' as 'PRACTICE' | 'MODEL' | 'CHAPTER' | 'SUBJECT' | 'FULL_LENGTH',
-    subject: 'পদার্থবিজ্ঞান',
+    subject: 'Physics',
+    className: 'Class 10',
+    groupName: 'Science',
+    batchName: 'SSC 27',
     chapterName: '',
     questionFormat: 'MCQ' as 'MCQ' | 'CQ' | 'KA_VANDAR' | 'KHA_VANDAR' | 'WRITTEN',
     sourceTag: 'BOARD' as 'BOARD' | 'SCHOOL' | 'MADRASA' | 'TEST_PAPER' | 'MODEL',
@@ -621,6 +721,233 @@ export const AdminDashboardPage: React.FC = () => {
     await loadAdminData();
   };
 
+  // --- Full Course / Subject / Chapter / Lesson CRUD & Serial Handlers ---
+  const startEditCourse = (c: AdminCourse) => {
+    setEditingCourseId(c.id);
+    setEditCourseForm({
+      title: c.title,
+      className: c.className || '',
+      batchName: c.batchName || '',
+      priceDollars: String(Math.round((c.priceCents || 0) / 100)),
+      description: c.description || '',
+      thumbnailUrl: c.thumbnailUrl || '',
+    });
+  };
+
+  const handleSaveCourseEdit = async (courseId: string) => {
+    try {
+      const priceCents = Math.max(0, Math.round(Number(editCourseForm.priceDollars || 0) * 100));
+      await apiFetch(`/admin/courses/${courseId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          title: editCourseForm.title.trim(),
+          className: editCourseForm.className.trim() || null,
+          batchName: editCourseForm.batchName.trim() || null,
+          priceCents,
+          isPremium: priceCents > 0,
+          description: editCourseForm.description.trim() || undefined,
+          thumbnailUrl: editCourseForm.thumbnailUrl.trim() || undefined,
+        }),
+      });
+      setEditingCourseId(null);
+      setFeedback('Course updated successfully.');
+      await loadAdminData();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to update course');
+    }
+  };
+
+  const handleDeleteCourse = async (c: AdminCourse) => {
+    if (!window.confirm(`Delete course "${c.title}" and all its chapters, lessons, and uploaded videos?`)) return;
+    try {
+      await apiFetch(`/admin/courses/${c.id}`, { method: 'DELETE' });
+      if (expandedCourseId === c.id) setExpandedCourseId(null);
+      setFeedback(`Course "${c.title}" deleted and storage freed.`);
+      await loadAdminData();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to delete course');
+    }
+  };
+
+  const handleSaveSubjectRename = async (subjectId: string) => {
+    const clean = editSubjectName.trim();
+    if (!clean) return;
+    await apiFetch(`/admin/subjects/${subjectId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name: clean }),
+    });
+    setEditingSubjectId(null);
+    setEditSubjectName('');
+    setFeedback(`Subject renamed to "${clean}".`);
+    await loadAdminData();
+  };
+
+  const handleMoveSubject = async (course: AdminCourse, idx: number, dir: -1 | 1) => {
+    const subs = [...(course.subjects || [])];
+    const target = idx + dir;
+    if (target < 0 || target >= subs.length) return;
+    [subs[idx], subs[target]] = [subs[target], subs[idx]];
+    await apiFetch(`/admin/courses/${course.id}/subjects/reorder`, {
+      method: 'POST',
+      body: JSON.stringify({ orderedIds: subs.map((s) => s.id) }),
+    });
+    setFeedback('Subject serial order updated.');
+    await loadAdminData();
+  };
+
+  const handleDeleteSubject = async (sub: AdminSubject) => {
+    if (!window.confirm(`Delete subject "${sub.name}"?`)) return;
+    await apiFetch(`/admin/subjects/${sub.id}`, { method: 'DELETE' });
+    setFeedback(`Subject "${sub.name}" deleted.`);
+    await loadAdminData();
+  };
+
+  const handleSaveChapterRename = async (chapterId: string) => {
+    const clean = editChapterTitle.trim();
+    if (!clean) return;
+    await apiFetch(`/admin/chapters/${chapterId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title: clean }),
+    });
+    setEditingChapterId(null);
+    setEditChapterTitle('');
+    setFeedback(`Chapter renamed to "${clean}".`);
+    await loadAdminData();
+  };
+
+  const handleMoveChapter = async (courseId: string, chapters: AdminChapter[], idx: number, dir: -1 | 1) => {
+    const list = [...chapters];
+    const target = idx + dir;
+    if (target < 0 || target >= list.length) return;
+    [list[idx], list[target]] = [list[target], list[idx]];
+    await apiFetch(`/admin/courses/${courseId}/chapters/reorder`, {
+      method: 'POST',
+      body: JSON.stringify({ orderedIds: list.map((ch) => ch.id) }),
+    });
+    setFeedback('Chapter serial order updated.');
+    await loadAdminData();
+  };
+
+  const handleDeleteChapter = async (ch: AdminChapter) => {
+    if (!window.confirm(`Delete chapter "${ch.title}" and all ${ch.lessons.length} lesson(s) inside it?`)) return;
+    await apiFetch(`/admin/chapters/${ch.id}`, { method: 'DELETE' });
+    setFeedback(`Chapter "${ch.title}" deleted.`);
+    await loadAdminData();
+  };
+
+  const startEditLesson = (l: AdminLesson) => {
+    setEditingLessonId(l.id);
+    setEditLessonForm({
+      title: l.title,
+      topic: l.topic || '',
+      lectureNumber: l.lectureNumber || 1,
+      durationSec: l.durationSec || 0,
+      description: l.description || '',
+      isDemo: l.isDemo,
+    });
+  };
+
+  const handleSaveLessonEdit = async (lessonId: string) => {
+    try {
+      await apiFetch(`/admin/lessons/${lessonId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          title: editLessonForm.title.trim(),
+          topic: editLessonForm.topic.trim() || null,
+          lectureNumber: Math.max(1, Number(editLessonForm.lectureNumber) || 1),
+          durationSec: Math.max(0, Number(editLessonForm.durationSec) || 0),
+          description: editLessonForm.description.trim() || null,
+          isDemo: editLessonForm.isDemo,
+        }),
+      });
+      setEditingLessonId(null);
+      setFeedback('Lesson updated.');
+      await loadAdminData();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to update lesson');
+    }
+  };
+
+  const handleMoveLesson = async (chapterId: string, lessons: AdminLesson[], idx: number, dir: -1 | 1) => {
+    const list = [...lessons];
+    const target = idx + dir;
+    if (target < 0 || target >= list.length) return;
+    [list[idx], list[target]] = [list[target], list[idx]];
+    await apiFetch(`/admin/chapters/${chapterId}/lessons/reorder`, {
+      method: 'POST',
+      body: JSON.stringify({ orderedIds: list.map((l) => l.id) }),
+    });
+    setFeedback('Lecture serial updated (L-1, L-2, ...).');
+    await loadAdminData();
+  };
+
+  const handleRemoveLessonVideo = async (l: AdminLesson) => {
+    if (!window.confirm(`Remove uploaded video from "${l.title}"? The lesson entry will stay.`)) return;
+    try {
+      await apiFetch(`/admin/lessons/${l.id}/video`, { method: 'DELETE' });
+      setFeedback(`Video removed from "${l.title}" and R2 space freed.`);
+      await loadAdminData();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to remove video');
+    }
+  };
+
+  const handleDeleteLesson = async (l: AdminLesson) => {
+    if (!window.confirm(`Delete lecture "${l.title}" and its uploaded video permanently?`)) return;
+    try {
+      await apiFetch(`/admin/lessons/${l.id}`, { method: 'DELETE' });
+      setFeedback(`Lecture "${l.title}" deleted.`);
+      await loadAdminData();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to delete lecture');
+    }
+  };
+
+  const handleDeleteSubjectExam = async (examId: string, title: string) => {
+    if (!window.confirm(`Delete exam "${title}"?`)) return;
+    await apiFetch(`/admin/exams/${examId}`, { method: 'DELETE' });
+    setFeedback(`Exam "${title}" deleted.`);
+    await loadAdminData();
+  };
+
+  const handlePickUploadFiles = async (files: FileList | File[] | null) => {
+    if (!files || files.length === 0) return;
+    const arr = Array.from(files);
+    const first = arr[0];
+    setUploadFile(first);
+    setUploadQueue(arr.slice(1));
+    setUploadStatus('idle');
+    setUploadProgress(0);
+    setUploadLoadedBytes(0);
+    setUploadSpeedMbps(0);
+    setUploadEtaSec(null);
+    setUploadError('');
+
+    const cleanTitle = first.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+    if (!videoTitle.trim() && cleanTitle) {
+      setVideoTitle(cleanTitle);
+    }
+    const dur = await detectVideoDurationSec(first);
+    if (dur > 0) setVideoDurationSec(dur);
+  };
+
+  const handleCancelUpload = () => {
+    uploadAbortRef.current.aborted = true;
+    for (const xhr of uploadAbortRef.current.xhrs) {
+      try {
+        xhr.abort();
+      } catch {
+        // ignore
+      }
+    }
+    uploadAbortRef.current.xhrs = [];
+    setUploadStatus('idle');
+    setUploadStageText('Upload cancelled.');
+    setUploadProgress(0);
+    setUploadSpeedMbps(0);
+    setUploadEtaSec(null);
+  };
+
   const handleBumpNextPatch = () => {
     const parts = (appRelease.latestVersionName || '1.0.0')
       .replace(/^v/i, '')
@@ -668,6 +995,161 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
+  const uploadSingleFileToR2 = async (
+    file: File,
+    courseId: string,
+    onProgress: (loaded: number, total: number, stage: string) => void
+  ): Promise<{ objectKey: string; provider: 'R2' | 'LOCAL' }> => {
+    const MULTIPART_THRESHOLD = 20 * 1024 * 1024; // 20 MB -> multipart chunked upload
+    const CHUNK_SIZE = 8 * 1024 * 1024; // 8 MB chunks for smooth R2 throughput
+    const CONCURRENCY = 3;
+
+    const putChunkWithRetry = async (
+      url: string,
+      blob: Blob,
+      contentType: string,
+      isLocal: boolean,
+      onChunkProgress: (loaded: number) => void
+    ): Promise<string> => {
+      let lastErr: Error | null = null;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        if (uploadAbortRef.current.aborted) throw new Error('Upload cancelled by user');
+        try {
+          const etag = await new Promise<string>((resolve, reject) => {
+            const xhr = new XMLHttpRequest();
+            uploadAbortRef.current.xhrs.push(xhr);
+            xhr.open('PUT', url, true);
+            if (contentType) xhr.setRequestHeader('Content-Type', contentType);
+            if (isLocal) {
+              const token = localStorage.getItem('learnix_access_token');
+              if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+            }
+            xhr.upload.onprogress = (ev) => {
+              if (ev.lengthComputable) onChunkProgress(ev.loaded);
+            };
+            xhr.onload = () => {
+              if (xhr.status >= 200 && xhr.status < 300) {
+                resolve(xhr.getResponseHeader('ETag') || `"part-${Date.now()}"`);
+              } else {
+                reject(new Error(`Upload rejected (${xhr.status})`));
+              }
+            };
+            xhr.onerror = () => reject(new Error('Network error during upload'));
+            xhr.onabort = () => reject(new Error('Upload cancelled by user'));
+            xhr.send(blob);
+          });
+          return etag;
+        } catch (err) {
+          lastErr = err instanceof Error ? err : new Error('Chunk upload failed');
+          if (uploadAbortRef.current.aborted) throw lastErr;
+          if (attempt < 3) await new Promise((r) => setTimeout(r, 800 * attempt));
+        }
+      }
+      throw lastErr || new Error('Upload failed after retries');
+    };
+
+    if (file.size > MULTIPART_THRESHOLD && analytics?.storageMode === 'CLOUDFLARE_R2') {
+      onProgress(0, file.size, 'Initializing multipart R2 stream...');
+      const init = await apiFetch<{ objectKey: string; uploadId: string }>('/admin/uploads/multipart/init', {
+        method: 'POST',
+        body: JSON.stringify({
+          fileName: file.name,
+          contentType: file.type || 'video/mp4',
+          courseId,
+          fileSizeBytes: file.size,
+        }),
+      });
+
+      const totalParts = Math.ceil(file.size / CHUNK_SIZE);
+      const partLoaded = new Array<number>(totalParts).fill(0);
+      const completedParts: Array<{ ETag: string; PartNumber: number }> = [];
+      let nextIdx = 0;
+
+      const worker = async () => {
+        while (nextIdx < totalParts) {
+          if (uploadAbortRef.current.aborted) throw new Error('Upload cancelled by user');
+          const idx = nextIdx++;
+          const partNumber = idx + 1;
+          const start = idx * CHUNK_SIZE;
+          const end = Math.min(file.size, start + CHUNK_SIZE);
+          const chunk = file.slice(start, end);
+
+          const { url } = await apiFetch<{ url: string }>('/admin/uploads/multipart/part-url', {
+            method: 'POST',
+            body: JSON.stringify({
+              objectKey: init.objectKey,
+              uploadId: init.uploadId,
+              partNumber,
+            }),
+          });
+
+          const etag = await putChunkWithRetry(url, chunk, '', false, (loaded) => {
+            partLoaded[idx] = loaded;
+            const totalLoaded = partLoaded.reduce((a, b) => a + b, 0);
+            onProgress(totalLoaded, file.size, `Uploading chunk ${partNumber}/${totalParts} to R2...`);
+          });
+          partLoaded[idx] = chunk.size;
+          completedParts.push({ ETag: etag, PartNumber: partNumber });
+          onProgress(
+            partLoaded.reduce((a, b) => a + b, 0),
+            file.size,
+            `Uploaded ${completedParts.length}/${totalParts} chunks...`
+          );
+        }
+      };
+
+      try {
+        await Promise.all(Array.from({ length: Math.min(CONCURRENCY, totalParts) }, () => worker()));
+        completedParts.sort((a, b) => a.PartNumber - b.PartNumber);
+        onProgress(file.size, file.size, 'Finalizing video in R2...');
+        await apiFetch('/admin/uploads/multipart/complete', {
+          method: 'POST',
+          body: JSON.stringify({
+            objectKey: init.objectKey,
+            uploadId: init.uploadId,
+            parts: completedParts,
+          }),
+        });
+        return { objectKey: init.objectKey, provider: 'R2' };
+      } catch (err) {
+        apiFetch('/admin/uploads/multipart/abort', {
+          method: 'POST',
+          body: JSON.stringify({ objectKey: init.objectKey, uploadId: init.uploadId }),
+        }).catch(() => {});
+        throw err;
+      }
+    }
+
+    onProgress(0, file.size, 'Requesting secure upload URL...');
+    const presigned = await apiFetch<{
+      provider: 'R2' | 'LOCAL';
+      uploadUrl: string;
+      objectKey: string;
+    }>('/admin/uploads/presign', {
+      method: 'POST',
+      body: JSON.stringify({
+        fileName: file.name,
+        contentType: file.type || 'video/mp4',
+        assetType: 'video',
+        courseId,
+        fileSizeBytes: file.size,
+      }),
+    });
+
+    const targetUrl =
+      presigned.provider === 'R2' ? presigned.uploadUrl : resolveApiUrl(presigned.uploadUrl);
+
+    await putChunkWithRetry(
+      targetUrl,
+      file,
+      file.type || 'video/mp4',
+      presigned.provider === 'LOCAL',
+      (loaded) => onProgress(loaded, file.size, `Uploading to ${presigned.provider}...`)
+    );
+
+    return { objectKey: presigned.objectKey, provider: presigned.provider };
+  };
+
   const handleR2Upload = async () => {
     if (!uploadFile || !selectedCourseId) return;
     if (!videoTitle.trim()) {
@@ -675,102 +1157,132 @@ export const AdminDashboardPage: React.FC = () => {
       setUploadError('Please enter a Video Title.');
       return;
     }
-    if (!selectedSubjectId && !newUploadSubjectName.trim()) {
+    if (!replaceLessonId && !selectedSubjectId && !newUploadSubjectName.trim()) {
       setUploadStatus('error');
       setUploadError('Please select a Subject or enter a new Subject name.');
       return;
     }
-    if (!selectedChapterId && !newUploadChapterTitle.trim()) {
+    if (!replaceLessonId && !selectedChapterId && !newUploadChapterTitle.trim()) {
       setUploadStatus('error');
       setUploadError('Please select a Chapter or enter a new Chapter title.');
       return;
     }
-    if (storageUsage && uploadFile.size > (storageUsage.maxSingleFileRemainingBytes ?? storageUsage.remainingBytes)) {
+
+    const filesToUpload = [uploadFile, ...uploadQueue];
+    const totalBatchBytes = filesToUpload.reduce((sum, f) => sum + f.size, 0);
+    if (storageUsage && totalBatchBytes > (storageUsage.maxSingleFileRemainingBytes ?? storageUsage.remainingBytes)) {
       setUploadStatus('error');
       setUploadError(
-        `Upload blocked: file (${(uploadFile.size / (1024 * 1024 * 1024)).toFixed(2)} GB) exceeds your remaining safe free-tier quota (${storageUsage.remainingGb.toFixed(2)} GB of ${storageUsage.limitGb.toFixed(2)} GB cap).`
+        `Upload blocked: selected file(s) (${(totalBatchBytes / (1024 * 1024 * 1024)).toFixed(2)} GB) exceed remaining safe free-tier quota (${storageUsage.remainingGb.toFixed(2)} GB of ${storageUsage.limitGb.toFixed(2)} GB cap).`
       );
       return;
     }
+
+    uploadAbortRef.current = { aborted: false, xhrs: [] };
     setUploadStatus('uploading');
     setUploadProgress(0);
+    setUploadLoadedBytes(0);
+    setUploadSpeedMbps(0);
+    setUploadEtaSec(null);
     setUploadError('');
 
+    let currentLecNum = Number(videoLectureNumber) || 1;
+    let resolvedSubjectId = selectedSubjectId && selectedSubjectId !== '__new__' ? selectedSubjectId : null;
+    let resolvedChapterId = selectedChapterId && selectedChapterId !== '__new__' ? selectedChapterId : null;
+    let publishedCount = 0;
+
     try {
-      const presigned = await apiFetch<{
-        provider: 'R2' | 'LOCAL';
-        uploadUrl: string;
-        objectKey: string;
-      }>('/admin/uploads/presign', {
-        method: 'POST',
-        body: JSON.stringify({
-          fileName: uploadFile.name,
-          contentType: uploadFile.type || 'video/mp4',
-          assetType: 'video',
-          courseId: selectedCourseId,
-          fileSizeBytes: uploadFile.size,
-        }),
-      });
+      for (let i = 0; i < filesToUpload.length; i++) {
+        const f = filesToUpload[i];
+        const startedAt = performance.now();
+        const isFirst = i === 0;
+        const itemTitle = isFirst
+          ? videoTitle.trim()
+          : f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || `Lecture ${currentLecNum}`;
+        const itemDuration = isFirst && videoDurationSec > 0 ? videoDurationSec : await detectVideoDurationSec(f);
 
-      const targetUrl =
-        presigned.provider === 'R2' ? presigned.uploadUrl : resolveApiUrl(presigned.uploadUrl);
-
-      await new Promise<void>((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhr.open('PUT', targetUrl, true);
-        xhr.setRequestHeader('Content-Type', uploadFile.type || 'video/mp4');
-        if (presigned.provider === 'LOCAL') {
-          const token = localStorage.getItem('learnix_access_token');
-          if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-        }
-        xhr.upload.onprogress = (ev) => {
-          if (ev.lengthComputable) {
-            setUploadProgress(Math.round((ev.loaded / ev.total) * 100));
+        const { objectKey, provider } = await uploadSingleFileToR2(
+          f,
+          selectedCourseId,
+          (loaded, total, stage) => {
+            const pct = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
+            const elapsedSec = Math.max(0.2, (performance.now() - startedAt) / 1000);
+            const bytesPerSec = loaded / elapsedSec;
+            const mbps = bytesPerSec / (1024 * 1024);
+            const remaining = bytesPerSec > 0 ? Math.max(0, Math.round((total - loaded) / bytesPerSec)) : null;
+            setUploadProgress(pct);
+            setUploadLoadedBytes(loaded);
+            setUploadSpeedMbps(Number(mbps.toFixed(2)));
+            setUploadEtaSec(remaining);
+            setUploadStageText(
+              filesToUpload.length > 1 ? `[${i + 1}/${filesToUpload.length}] ${stage}` : stage
+            );
           }
-        };
-        xhr.onload = () => {
-          if (xhr.status >= 200 && xhr.status < 300) resolve();
-          else reject(new Error(`Upload rejected (${xhr.status})`));
-        };
-        xhr.onerror = () => reject(new Error('Network error during upload'));
-        xhr.send(uploadFile);
-      });
+        );
 
-      await apiFetch('/admin/videos/publish', {
-        method: 'POST',
-        body: JSON.stringify({
-          courseId: selectedCourseId,
-          subjectId: selectedSubjectId && selectedSubjectId !== '__new__' ? selectedSubjectId : null,
-          newSubjectName:
-            !selectedSubjectId || selectedSubjectId === '__new__' ? newUploadSubjectName.trim() : undefined,
-          chapterId: selectedChapterId && selectedChapterId !== '__new__' ? selectedChapterId : null,
-          newChapterTitle:
-            !selectedChapterId || selectedChapterId === '__new__' ? newUploadChapterTitle.trim() : undefined,
-          title: videoTitle.trim(),
-          description: videoDescription.trim() || undefined,
-          topic: videoTopic.trim() || undefined,
-          lectureNumber: Number(videoLectureNumber) || 1,
-          thumbnailUrl: videoThumbnailUrl.trim() || null,
-          isDemo: videoIsDemo,
-          objectKey: presigned.objectKey,
-          mimeType: uploadFile.type || 'video/mp4',
-          fileSizeBytes: uploadFile.size,
-        }),
-      });
+        setUploadStageText('Publishing lecture metadata...');
+        const pubRes = await apiFetch<{ subjectId?: string; chapterId?: string }>('/admin/videos/publish', {
+          method: 'POST',
+          body: JSON.stringify({
+            courseId: selectedCourseId,
+            subjectId: resolvedSubjectId,
+            newSubjectName: !resolvedSubjectId ? newUploadSubjectName.trim() : undefined,
+            chapterId: resolvedChapterId,
+            newChapterTitle: !resolvedChapterId ? newUploadChapterTitle.trim() : undefined,
+            lessonId: isFirst ? replaceLessonId : null,
+            title: itemTitle,
+            description: isFirst ? videoDescription.trim() || undefined : undefined,
+            topic: videoTopic.trim() || undefined,
+            lectureNumber: currentLecNum,
+            thumbnailUrl: isFirst ? videoThumbnailUrl.trim() || null : null,
+            durationSec: itemDuration,
+            isDemo: videoIsDemo,
+            objectKey,
+            mimeType: f.type || 'video/mp4',
+            fileSizeBytes: f.size,
+          }),
+        });
+
+        if (!resolvedSubjectId && pubRes.subjectId) {
+          resolvedSubjectId = pubRes.subjectId;
+          setSelectedSubjectId(pubRes.subjectId);
+        }
+        if (!resolvedChapterId && pubRes.chapterId) {
+          resolvedChapterId = pubRes.chapterId;
+          setSelectedChapterId(pubRes.chapterId);
+        }
+
+        publishedCount += 1;
+        currentLecNum += 1;
+        if (publishedCount === filesToUpload.length) {
+          setFeedback(
+            replaceLessonId
+              ? `Replaced video for "${itemTitle}" (${provider}).`
+              : publishedCount > 1
+                ? `Uploaded & published ${publishedCount} lectures smoothly (${provider}).`
+                : `Uploaded & published Lecture #${currentLecNum - 1} "${itemTitle}" (${provider}).`
+          );
+        }
+      }
 
       setUploadStatus('done');
-      setFeedback(
-        `Uploaded & published Lecture #${videoLectureNumber} "${videoTitle.trim()}" (${presigned.provider}).`
-      );
+      setUploadStageText('Complete!');
+      setReplaceLessonId(null);
       setVideoTitle('');
       setVideoDescription('');
       setVideoTopic('');
-      setVideoLectureNumber((n) => n + 1);
+      setVideoDurationSec(0);
+      setVideoLectureNumber(currentLecNum);
       setUploadFile(null);
+      setUploadQueue([]);
       await loadAdminData();
     } catch (err) {
-      setUploadStatus('error');
-      setUploadError(err instanceof Error ? err.message : 'Upload failed');
+      if (uploadAbortRef.current.aborted) {
+        setUploadStatus('idle');
+      } else {
+        setUploadStatus('error');
+        setUploadError(err instanceof Error ? err.message : 'Upload failed');
+      }
     }
   };
 
@@ -829,11 +1341,14 @@ export const AdminDashboardPage: React.FC = () => {
     setNewExam({
       title: '',
       description: '',
-      examType: 'PRACTICE',
-      subject: 'Physics 1st Paper',
+      examType: 'CHAPTER',
+      subject: 'Physics',
+      className: 'Class 10',
+      groupName: 'Science',
+      batchName: 'SSC 27',
       chapterName: 'Chapter 1',
       questionFormat: 'MCQ',
-      sourceTag: 'MODEL',
+      sourceTag: 'BOARD',
       isLive: false,
       durationMinutes: 20,
       negativeMarking: 0.25,
@@ -1184,6 +1699,20 @@ export const AdminDashboardPage: React.FC = () => {
               const activeSubject = subjects.find((s) => s.id === activeSubId) || null;
               const activeSec = activeSectionByCourse[c.id] || 'class';
 
+              const courseStats = c.stats || {
+                totalSubjects: subjects.length,
+                totalChapters: c.chapters.length,
+                totalLessons: c.chapters.reduce((sum, ch) => sum + ch.lessons.length, 0),
+                uploadedVideos: c.chapters.reduce(
+                  (sum, ch) => sum + ch.lessons.filter((l) => Boolean(l.videoAsset)).length,
+                  0
+                ),
+                totalVideoBytes: 0,
+                totalNotes: subjects.reduce((sum, s) => sum + s.notes.length, 0),
+                totalExams: subjects.reduce((sum, s) => sum + s.exams.length, 0),
+              };
+              const isEditingThisCourse = editingCourseId === c.id;
+
               return (
                 <div key={c.id} className="glass-card rounded-2xl p-5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1208,14 +1737,18 @@ export const AdminDashboardPage: React.FC = () => {
                               {c.batchName}
                             </span>
                           )}
+                          <span className="rounded-full bg-emerald-500/15 border border-emerald-400/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
+                            {courseStats.uploadedVideos}/{courseStats.totalLessons} Videos
+                            {courseStats.totalVideoBytes > 0 ? ` · ${formatBytesShort(courseStats.totalVideoBytes)}` : ''}
+                          </span>
                           <span className="text-[11px] text-slate-400">
-                            {formatPrice(c.priceCents)} · {subjects.length} subjects · {c._count.enrollments} enrolled
+                            {formatPrice(c.priceCents)} · {courseStats.totalSubjects} sub · {courseStats.totalChapters} ch · {c._count.enrollments} enrolled
                           </span>
                         </div>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                       <button
                         type="button"
                         onClick={() => setExpandedCourseId(isExpanded ? null : c.id)}
@@ -1223,6 +1756,14 @@ export const AdminDashboardPage: React.FC = () => {
                       >
                         Manage Content
                         {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => (isEditingThisCourse ? setEditingCourseId(null) : startEditCourse(c))}
+                        title="Edit Course"
+                        className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10"
+                      >
+                        <Pencil className="h-3.5 w-3.5" /> Edit
                       </button>
                       <button
                         type="button"
@@ -1236,26 +1777,189 @@ export const AdminDashboardPage: React.FC = () => {
                         {c.isPublished ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
                         {c.isPublished ? 'Published' : 'Draft'}
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteCourse(c)}
+                        title="Delete Course"
+                        className="inline-flex items-center justify-center rounded-xl border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/25"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </div>
 
+                  {isEditingThisCourse && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        handleSaveCourseEdit(c.id);
+                      }}
+                      className="rounded-xl border border-violet-500/30 bg-[#080d22] p-3.5 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-violet-200">Edit Course Details</span>
+                        <button
+                          type="button"
+                          onClick={() => setEditingCourseId(null)}
+                          className="text-slate-400 hover:text-white"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          required
+                          placeholder="Course Title"
+                          value={editCourseForm.title}
+                          onChange={(e) => setEditCourseForm((p) => ({ ...p, title: e.target.value }))}
+                          className="rounded-lg border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          placeholder="Price (৳)"
+                          value={editCourseForm.priceDollars}
+                          onChange={(e) => setEditCourseForm((p) => ({ ...p, priceDollars: e.target.value }))}
+                          className="rounded-lg border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
+                        />
+                        <input
+                          placeholder="Class (e.g. Class 10)"
+                          value={editCourseForm.className}
+                          onChange={(e) => setEditCourseForm((p) => ({ ...p, className: e.target.value }))}
+                          className="rounded-lg border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
+                        />
+                        <input
+                          placeholder="Batch (e.g. SSC 27)"
+                          value={editCourseForm.batchName}
+                          onChange={(e) => setEditCourseForm((p) => ({ ...p, batchName: e.target.value }))}
+                          className="rounded-lg border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
+                        />
+                      </div>
+                      <input
+                        placeholder="Thumbnail URL"
+                        value={editCourseForm.thumbnailUrl}
+                        onChange={(e) => setEditCourseForm((p) => ({ ...p, thumbnailUrl: e.target.value }))}
+                        className="w-full rounded-lg border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
+                      />
+                      <textarea
+                        rows={2}
+                        placeholder="Description"
+                        value={editCourseForm.description}
+                        onChange={(e) => setEditCourseForm((p) => ({ ...p, description: e.target.value }))}
+                        className="w-full rounded-lg border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingCourseId(null)}
+                          className="rounded-lg border border-white/15 px-3 py-1.5 text-xs text-slate-300"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+                        >
+                          <Check className="h-3.5 w-3.5" /> Save Changes
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
                   {isExpanded && (
                     <div className="pt-3 border-t border-white/10 space-y-4">
-                      {/* Subject Tabs + Add Subject */}
+                      {/* Subject Tabs + Serial Reorder + Rename + Delete + Add Subject */}
                       <div className="flex flex-wrap items-center gap-2">
-                        {subjects.map((sub) => (
-                          <button
+                        {subjects.map((sub, subIdx) => (
+                          <div
                             key={sub.id}
-                            type="button"
-                            onClick={() => setActiveSubjectByCourse((p) => ({ ...p, [c.id]: sub.id }))}
-                            className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors ${
+                            className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-semibold transition-colors ${
                               activeSubId === sub.id
                                 ? 'bg-violet-600 text-white'
-                                : 'bg-[#080d22] text-slate-300 border border-white/10 hover:text-white'
+                                : 'bg-[#080d22] text-slate-300 border border-white/10'
                             }`}
                           >
-                            {sub.name}
-                          </button>
+                            {editingSubjectId === sub.id ? (
+                              <span className="inline-flex items-center gap-1">
+                                <input
+                                  value={editSubjectName}
+                                  onChange={(e) => setEditSubjectName(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      handleSaveSubjectRename(sub.id);
+                                    }
+                                  }}
+                                  className="w-28 rounded bg-[#0c1330] px-1.5 py-0.5 text-xs text-white"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveSubjectRename(sub.id)}
+                                  className="text-emerald-300 hover:text-emerald-200"
+                                >
+                                  <Check className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingSubjectId(null)}
+                                  className="text-slate-300 hover:text-white"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </span>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveSubjectByCourse((p) => ({ ...p, [c.id]: sub.id }))}
+                                  className="pr-1"
+                                >
+                                  {subIdx + 1}. {sub.name}
+                                </button>
+                                {activeSubId === sub.id && (
+                                  <span className="inline-flex items-center gap-0.5 border-l border-white/25 pl-1">
+                                    <button
+                                      type="button"
+                                      disabled={subIdx === 0}
+                                      onClick={() => handleMoveSubject(c, subIdx, -1)}
+                                      title="Move Subject Left"
+                                      className="p-0.5 opacity-80 hover:opacity-100 disabled:opacity-30"
+                                    >
+                                      <ArrowUp className="h-3 w-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={subIdx === subjects.length - 1}
+                                      onClick={() => handleMoveSubject(c, subIdx, 1)}
+                                      title="Move Subject Right"
+                                      className="p-0.5 opacity-80 hover:opacity-100 disabled:opacity-30"
+                                    >
+                                      <ArrowDown className="h-3 w-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingSubjectId(sub.id);
+                                        setEditSubjectName(sub.name);
+                                      }}
+                                      title="Rename Subject"
+                                      className="p-0.5 opacity-80 hover:opacity-100"
+                                    >
+                                      <Pencil className="h-3 w-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteSubject(sub)}
+                                      title="Delete Subject"
+                                      className="p-0.5 text-rose-200 hover:text-white"
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                    </button>
+                                  </span>
+                                )}
+                              </>
+                            )}
+                          </div>
                         ))}
                         <div className="flex items-center gap-1.5">
                           <input
@@ -1327,60 +2031,327 @@ export const AdminDashboardPage: React.FC = () => {
                                   No chapters yet. Add a chapter here or upload a video directly from the R2 Video Upload tab.
                                 </p>
                               ) : (
-                                activeSubject.chapters.map((ch) => (
-                                  <div key={ch.id} className="rounded-xl border border-white/10 bg-[#0c1330] p-3 space-y-2">
-                                    <div className="flex items-center justify-between">
-                                      <span className="text-xs font-bold text-violet-200">{ch.title}</span>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setSelectedCourseId(c.id);
-                                          setSelectedSubjectId(activeSubject.id);
-                                          setSelectedChapterId(ch.id);
-                                          setVideoLectureNumber(ch.lessons.length + 1);
-                                          setTab('r2-upload');
-                                        }}
-                                        className="inline-flex items-center gap-1 rounded-lg bg-violet-500/20 px-2.5 py-1 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/35"
-                                      >
-                                        <Video className="h-3 w-3" /> + Upload Video
-                                      </button>
-                                    </div>
-                                    <div className="space-y-1.5">
-                                      {ch.lessons.map((l) => (
-                                        <div
-                                          key={l.id}
-                                          className="flex items-center justify-between gap-2 rounded-lg bg-[#080d22] px-3 py-2 text-xs"
-                                        >
-                                          <div className="min-w-0">
-                                            <span className="text-violet-300 font-semibold mr-1.5">
-                                              L-{l.lectureNumber || 1}
-                                            </span>
-                                            <span className="text-slate-100">{l.title}</span>
-                                            {l.topic && (
-                                              <span className="ml-2 rounded-full bg-indigo-500/20 px-2 py-0.5 text-[10px] text-indigo-200">
-                                                {l.topic}
-                                              </span>
-                                            )}
-                                          </div>
-                                          <div className="flex items-center gap-2 shrink-0">
-                                            <span className="text-[10px] text-slate-400">
-                                              {l.videoAsset?.storageProvider || 'NO VIDEO'}
-                                            </span>
+                                activeSubject.chapters.map((ch, chIdx) => {
+                                  const uploadedInCh = ch.lessons.filter((l) => Boolean(l.videoAsset)).length;
+                                  return (
+                                    <div key={ch.id} className="rounded-xl border border-white/10 bg-[#0c1330] p-3 space-y-2">
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        {editingChapterId === ch.id ? (
+                                          <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                                            <input
+                                              value={editChapterTitle}
+                                              onChange={(e) => setEditChapterTitle(e.target.value)}
+                                              onKeyDown={(e) => {
+                                                if (e.key === 'Enter') {
+                                                  e.preventDefault();
+                                                  handleSaveChapterRename(ch.id);
+                                                }
+                                              }}
+                                              className="flex-1 rounded-lg border border-violet-500/40 bg-[#080d22] px-2.5 py-1 text-xs text-white"
+                                            />
                                             <button
                                               type="button"
-                                              onClick={() => toggleDemoLesson(l.id, l.isDemo)}
-                                              className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ${
-                                                l.isDemo ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/10 text-slate-300'
-                                              }`}
+                                              onClick={() => handleSaveChapterRename(ch.id)}
+                                              className="rounded-lg bg-emerald-600 p-1 text-white"
                                             >
-                                              {l.isDemo ? 'Free Demo' : 'Premium'}
+                                              <Check className="h-3.5 w-3.5" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => setEditingChapterId(null)}
+                                              className="rounded-lg bg-white/10 p-1 text-slate-300"
+                                            >
+                                              <X className="h-3.5 w-3.5" />
                                             </button>
                                           </div>
+                                        ) : (
+                                          <div className="flex items-center gap-2 min-w-0">
+                                            <span className="rounded-md bg-violet-500/20 px-1.5 py-0.5 text-[10px] font-bold text-violet-200">
+                                              #{chIdx + 1}
+                                            </span>
+                                            <span className="text-xs font-bold text-violet-200 truncate">{ch.title}</span>
+                                            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 shrink-0">
+                                              {uploadedInCh}/{ch.lessons.length} videos
+                                            </span>
+                                          </div>
+                                        )}
+
+                                        <div className="flex items-center gap-1 shrink-0">
+                                          <button
+                                            type="button"
+                                            disabled={chIdx === 0}
+                                            onClick={() => handleMoveChapter(c.id, activeSubject.chapters, chIdx, -1)}
+                                            title="Move Chapter Up"
+                                            className="rounded-md bg-white/5 p-1 text-slate-300 hover:bg-white/15 disabled:opacity-30"
+                                          >
+                                            <ArrowUp className="h-3 w-3" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={chIdx === activeSubject.chapters.length - 1}
+                                            onClick={() => handleMoveChapter(c.id, activeSubject.chapters, chIdx, 1)}
+                                            title="Move Chapter Down"
+                                            className="rounded-md bg-white/5 p-1 text-slate-300 hover:bg-white/15 disabled:opacity-30"
+                                          >
+                                            <ArrowDown className="h-3 w-3" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setEditingChapterId(ch.id);
+                                              setEditChapterTitle(ch.title);
+                                            }}
+                                            title="Rename Chapter"
+                                            className="rounded-md bg-white/5 p-1 text-slate-300 hover:bg-white/15"
+                                          >
+                                            <Pencil className="h-3 w-3" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleDeleteChapter(ch)}
+                                            title="Delete Chapter"
+                                            className="rounded-md bg-rose-500/15 p-1 text-rose-300 hover:bg-rose-500/30"
+                                          >
+                                            <Trash2 className="h-3 w-3" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setReplaceLessonId(null);
+                                              setSelectedCourseId(c.id);
+                                              setSelectedSubjectId(activeSubject.id);
+                                              setSelectedChapterId(ch.id);
+                                              setVideoLectureNumber(ch.lessons.length + 1);
+                                              setTab('r2-upload');
+                                            }}
+                                            className="ml-1 inline-flex items-center gap-1 rounded-lg bg-violet-500/20 px-2.5 py-1 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/35"
+                                          >
+                                            <Video className="h-3 w-3" /> + Upload
+                                          </button>
                                         </div>
-                                      ))}
+                                      </div>
+
+                                      <div className="space-y-1.5">
+                                        {ch.lessons.map((l, lIdx) => {
+                                          const isEditingThisLesson = editingLessonId === l.id;
+                                          return (
+                                            <div key={l.id} className="rounded-lg bg-[#080d22] px-3 py-2 text-xs space-y-2">
+                                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <div className="flex items-center gap-1.5 min-w-0">
+                                                  <div className="flex flex-col">
+                                                    <button
+                                                      type="button"
+                                                      disabled={lIdx === 0}
+                                                      onClick={() => handleMoveLesson(ch.id, ch.lessons, lIdx, -1)}
+                                                      title="Move Lecture Up"
+                                                      className="text-slate-400 hover:text-white disabled:opacity-25"
+                                                    >
+                                                      <ArrowUp className="h-3 w-3" />
+                                                    </button>
+                                                    <button
+                                                      type="button"
+                                                      disabled={lIdx === ch.lessons.length - 1}
+                                                      onClick={() => handleMoveLesson(ch.id, ch.lessons, lIdx, 1)}
+                                                      title="Move Lecture Down"
+                                                      className="text-slate-400 hover:text-white disabled:opacity-25"
+                                                    >
+                                                      <ArrowDown className="h-3 w-3" />
+                                                    </button>
+                                                  </div>
+                                                  <span className="text-violet-300 font-bold shrink-0">
+                                                    L-{l.lectureNumber || lIdx + 1}
+                                                  </span>
+                                                  <span className="text-slate-100 truncate">{l.title}</span>
+                                                  {l.topic && (
+                                                    <span className="rounded-full bg-indigo-500/20 px-2 py-0.5 text-[10px] text-indigo-200 shrink-0">
+                                                      {l.topic}
+                                                    </span>
+                                                  )}
+                                                  {l.durationSec ? (
+                                                    <span className="text-[10px] text-slate-400 shrink-0">
+                                                      {formatDurationShort(l.durationSec)}
+                                                    </span>
+                                                  ) : null}
+                                                </div>
+
+                                                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                                  <span
+                                                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                                                      l.videoAsset
+                                                        ? 'bg-sky-500/15 text-sky-300'
+                                                        : 'bg-amber-500/15 text-amber-300'
+                                                    }`}
+                                                  >
+                                                    {l.videoAsset
+                                                      ? `${l.videoAsset.storageProvider}${
+                                                          l.videoAsset.fileSizeBytes
+                                                            ? ` · ${formatBytesShort(l.videoAsset.fileSizeBytes)}`
+                                                            : ''
+                                                        }`
+                                                      : 'NO VIDEO'}
+                                                  </span>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => toggleDemoLesson(l.id, l.isDemo)}
+                                                    className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ${
+                                                      l.isDemo
+                                                        ? 'bg-emerald-500/20 text-emerald-300'
+                                                        : 'bg-white/10 text-slate-300'
+                                                    }`}
+                                                  >
+                                                    {l.isDemo ? 'Free Demo' : 'Premium'}
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                      setReplaceLessonId(l.id);
+                                                      setSelectedCourseId(c.id);
+                                                      setSelectedSubjectId(activeSubject.id);
+                                                      setSelectedChapterId(ch.id);
+                                                      setVideoTitle(l.title);
+                                                      setVideoTopic(l.topic || '');
+                                                      setVideoLectureNumber(l.lectureNumber || lIdx + 1);
+                                                      setVideoDurationSec(l.durationSec || 0);
+                                                      setVideoDescription(l.description || '');
+                                                      setVideoIsDemo(l.isDemo);
+                                                      setTab('r2-upload');
+                                                    }}
+                                                    title="Upload or Replace Video"
+                                                    className="inline-flex items-center gap-1 rounded-md bg-violet-500/20 px-2 py-0.5 text-[10px] font-semibold text-violet-200 hover:bg-violet-500/35"
+                                                  >
+                                                    <RefreshCw className="h-3 w-3" /> {l.videoAsset ? 'Replace' : 'Add Video'}
+                                                  </button>
+                                                  {l.videoAsset && (
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => handleRemoveLessonVideo(l)}
+                                                      title="Remove Video File (Free R2 Storage)"
+                                                      className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 hover:bg-amber-500/30"
+                                                    >
+                                                      Unlink Video
+                                                    </button>
+                                                  )}
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      isEditingThisLesson ? setEditingLessonId(null) : startEditLesson(l)
+                                                    }
+                                                    title="Edit Lecture"
+                                                    className="rounded-md bg-white/10 p-1 text-slate-200 hover:bg-white/20"
+                                                  >
+                                                    <Pencil className="h-3 w-3" />
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleDeleteLesson(l)}
+                                                    title="Delete Lecture & Video"
+                                                    className="rounded-md bg-rose-500/15 p-1 text-rose-300 hover:bg-rose-500/30"
+                                                  >
+                                                    <Trash2 className="h-3 w-3" />
+                                                  </button>
+                                                </div>
+                                              </div>
+
+                                              {isEditingThisLesson && (
+                                                <form
+                                                  onSubmit={(e) => {
+                                                    e.preventDefault();
+                                                    handleSaveLessonEdit(l.id);
+                                                  }}
+                                                  className="rounded-lg border border-violet-500/30 bg-[#0c1330] p-2.5 space-y-2"
+                                                >
+                                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                                    <input
+                                                      required
+                                                      placeholder="Lecture Title"
+                                                      value={editLessonForm.title}
+                                                      onChange={(e) =>
+                                                        setEditLessonForm((p) => ({ ...p, title: e.target.value }))
+                                                      }
+                                                      className="sm:col-span-2 rounded-lg border border-indigo-500/25 bg-[#080d22] px-2.5 py-1.5 text-xs text-white"
+                                                    />
+                                                    <input
+                                                      type="number"
+                                                      min={1}
+                                                      placeholder="Lecture #"
+                                                      value={editLessonForm.lectureNumber}
+                                                      onChange={(e) =>
+                                                        setEditLessonForm((p) => ({
+                                                          ...p,
+                                                          lectureNumber: Math.max(1, Number(e.target.value) || 1),
+                                                        }))
+                                                      }
+                                                      className="rounded-lg border border-indigo-500/25 bg-[#080d22] px-2.5 py-1.5 text-xs text-white"
+                                                    />
+                                                  </div>
+                                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                                    <input
+                                                      placeholder="Topic"
+                                                      value={editLessonForm.topic}
+                                                      onChange={(e) =>
+                                                        setEditLessonForm((p) => ({ ...p, topic: e.target.value }))
+                                                      }
+                                                      className="rounded-lg border border-indigo-500/25 bg-[#080d22] px-2.5 py-1.5 text-xs text-white"
+                                                    />
+                                                    <input
+                                                      type="number"
+                                                      min={0}
+                                                      placeholder="Duration (seconds)"
+                                                      value={editLessonForm.durationSec}
+                                                      onChange={(e) =>
+                                                        setEditLessonForm((p) => ({
+                                                          ...p,
+                                                          durationSec: Math.max(0, Number(e.target.value) || 0),
+                                                        }))
+                                                      }
+                                                      className="rounded-lg border border-indigo-500/25 bg-[#080d22] px-2.5 py-1.5 text-xs text-white"
+                                                    />
+                                                  </div>
+                                                  <textarea
+                                                    rows={2}
+                                                    placeholder="Description"
+                                                    value={editLessonForm.description}
+                                                    onChange={(e) =>
+                                                      setEditLessonForm((p) => ({ ...p, description: e.target.value }))
+                                                    }
+                                                    className="w-full rounded-lg border border-indigo-500/25 bg-[#080d22] px-2.5 py-1.5 text-xs text-white"
+                                                  />
+                                                  <div className="flex items-center justify-between">
+                                                    <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                                                      <input
+                                                        type="checkbox"
+                                                        checked={editLessonForm.isDemo}
+                                                        onChange={(e) =>
+                                                          setEditLessonForm((p) => ({ ...p, isDemo: e.target.checked }))
+                                                        }
+                                                      />
+                                                      Free Demo Lecture
+                                                    </label>
+                                                    <div className="flex items-center gap-1.5">
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => setEditingLessonId(null)}
+                                                        className="rounded-lg border border-white/15 px-2.5 py-1 text-[11px] text-slate-300"
+                                                      >
+                                                        Cancel
+                                                      </button>
+                                                      <button
+                                                        type="submit"
+                                                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white"
+                                                      >
+                                                        <Check className="h-3 w-3" /> Save
+                                                      </button>
+                                                    </div>
+                                                  </div>
+                                                </form>
+                                              )}
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
                                     </div>
-                                  </div>
-                                ))
+                                  );
+                                })
                               )}
                             </div>
                           )}
@@ -1515,10 +2486,20 @@ export const AdminDashboardPage: React.FC = () => {
                                       key={ex.id}
                                       className="flex items-center justify-between rounded-lg bg-[#0c1330] px-3 py-2 text-xs"
                                     >
-                                      <span className="text-white font-medium">{ex.title}</span>
-                                      <span className="text-[11px] text-slate-400">
-                                        {ex.durationMinutes}m · {ex._count?.questions ?? 0} Qs
-                                      </span>
+                                      <span className="text-white font-medium truncate">{ex.title}</span>
+                                      <div className="flex items-center gap-2 shrink-0">
+                                        <span className="text-[11px] text-slate-400">
+                                          {ex.durationMinutes}m · {ex._count?.questions ?? 0} Qs
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDeleteSubjectExam(ex.id, ex.title)}
+                                          title="Delete Exam"
+                                          className="text-rose-400 hover:text-rose-300"
+                                        >
+                                          <Trash2 className="h-3.5 w-3.5" />
+                                        </button>
+                                      </div>
                                     </div>
                                   ))}
                                 </div>
@@ -1623,6 +2604,41 @@ export const AdminDashboardPage: React.FC = () => {
                   ))}
                 </div>
               )}
+            </div>
+          )}
+
+          {selectedCourseObj && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-indigo-500/25 bg-indigo-500/10 px-4 py-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold text-white">{selectedCourseObj.title}</span>
+                <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
+                  {selectedCourseObj.stats?.uploadedVideos ?? 0} / {selectedCourseObj.stats?.totalLessons ?? 0} Videos Uploaded
+                </span>
+                {selectedCourseObj.stats && selectedCourseObj.stats.totalVideoBytes > 0 && (
+                  <span className="rounded-full bg-sky-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-sky-200">
+                    {formatBytesShort(selectedCourseObj.stats.totalVideoBytes)} stored
+                  </span>
+                )}
+              </div>
+              <span className="text-[11px] text-indigo-200">
+                {selectedCourseObj.stats?.totalChapters ?? selectedCourseObj.chapters.length} chapters · Auto Multipart (8 MB chunks) for files &gt; 20 MB
+              </span>
+            </div>
+          )}
+
+          {replaceLessonId && (
+            <div className="flex items-center justify-between rounded-2xl border border-amber-500/40 bg-amber-500/15 px-4 py-3 text-xs text-amber-100">
+              <span>
+                <strong>Replace Video Mode:</strong> Uploading will replace the video file on existing lecture{' '}
+                <span className="font-semibold text-white">“{videoTitle}”</span> and automatically clean up the old R2 object.
+              </span>
+              <button
+                type="button"
+                onClick={() => setReplaceLessonId(null)}
+                className="inline-flex items-center gap-1 rounded-lg bg-amber-500/30 px-2.5 py-1 font-semibold text-white hover:bg-amber-500/45"
+              >
+                <X className="h-3.5 w-3.5" /> Cancel Replace
+              </button>
             </div>
           )}
 
@@ -1780,15 +2796,27 @@ export const AdminDashboardPage: React.FC = () => {
                   className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2 text-xs text-white"
                 />
               </div>
-              <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={videoIsDemo}
-                  onChange={(e) => setVideoIsDemo(e.target.checked)}
-                  className="rounded border-indigo-500/40 bg-[#080d22]"
-                />
-                Allow as Free Demo Lecture
-              </label>
+              <div className="grid grid-cols-2 gap-3 items-center">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-300">Duration (sec · auto-detected)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={videoDurationSec}
+                    onChange={(e) => setVideoDurationSec(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer pt-5">
+                  <input
+                    type="checkbox"
+                    checked={videoIsDemo}
+                    onChange={(e) => setVideoIsDemo(e.target.checked)}
+                    className="rounded border-indigo-500/40 bg-[#080d22]"
+                  />
+                  Allow as Free Demo Lecture
+                </label>
+              </div>
             </div>
 
             <div className="space-y-2">
@@ -1827,35 +2855,95 @@ export const AdminDashboardPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="rounded-2xl border-2 border-dashed border-indigo-500/35 bg-[#080d22] p-8 text-center space-y-3">
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDraggingFile(true);
+            }}
+            onDragLeave={() => setIsDraggingFile(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDraggingFile(false);
+              handlePickUploadFiles(e.dataTransfer.files);
+            }}
+            className={`rounded-2xl border-2 border-dashed p-8 text-center space-y-3 transition-colors ${
+              isDraggingFile
+                ? 'border-violet-400 bg-violet-500/15'
+                : 'border-indigo-500/35 bg-[#080d22]'
+            }`}
+          >
+            <UploadCloud className="h-8 w-8 text-violet-400 mx-auto" />
+            <p className="text-xs font-semibold text-white">
+              Drag &amp; drop one or multiple videos here, or browse files
+            </p>
+            <p className="text-[11px] text-slate-400">
+              Supports MP4, WebM, MOV, HLS (.m3u8) · Multi-file queue auto-increments Lecture # · Chunked Multipart with auto-retry
+            </p>
             <input
               type="file"
-              accept="video/*,.m3u8,.mp4,.webm"
-              onChange={(e) => {
-                setUploadFile(e.target.files?.[0] || null);
-                setUploadStatus('idle');
-                setUploadProgress(0);
-              }}
+              multiple={!replaceLessonId}
+              accept="video/*,.m3u8,.mp4,.webm,.mov"
+              onChange={(e) => handlePickUploadFiles(e.target.files)}
               className="text-xs text-slate-300 file:mr-4 file:rounded-xl file:border-0 file:bg-violet-600 file:px-4 file:py-2 file:text-xs file:font-semibold file:text-white hover:file:bg-violet-500"
             />
-            {uploadFile && (
-              <p className="text-xs text-violet-200">
-                Selected: {uploadFile.name} ({(uploadFile.size / (1024 * 1024)).toFixed(2)} MB)
-              </p>
+            {uploadQueue.length > 0 && (
+              <div className="pt-2 space-y-1.5 text-left max-w-xl mx-auto">
+                {uploadQueue.map((qf, qIdx) => (
+                  <div
+                    key={`${qf.name}-${qIdx}`}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#0c1330] px-3 py-2 text-xs"
+                  >
+                    <span className="text-violet-200 truncate">
+                      #{videoLectureNumber + qIdx} · {qf.name}{' '}
+                      <span className="text-slate-400">({formatBytesShort(qf.size)})</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = uploadQueue.filter((_, i) => i !== qIdx);
+                        setUploadQueue(next);
+                        setUploadFile(next[0] || null);
+                      }}
+                      className="text-rose-400 hover:text-rose-300 shrink-0"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
 
           {uploadStatus === 'uploading' && (
-            <div className="space-y-1.5">
-              <div className="flex justify-between text-xs text-violet-200">
-                <span>Uploading to private storage...</span>
-                <span>{uploadProgress}%</span>
+            <div className="rounded-2xl border border-violet-500/30 bg-[#080d22] p-4 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-violet-200">
+                <span className="font-semibold">{uploadStageText || 'Uploading to private storage...'}</span>
+                <div className="flex items-center gap-3 font-mono text-[11px]">
+                  {uploadSpeedMbps > 0 && <span className="text-emerald-300">{uploadSpeedMbps.toFixed(1)} MB/s</span>}
+                  {uploadEtaSec !== null && uploadEtaSec > 0 && (
+                    <span className="text-slate-300">ETA {formatDurationShort(uploadEtaSec)}</span>
+                  )}
+                  <span className="font-bold text-white">{uploadProgress}%</span>
+                </div>
               </div>
               <div className="h-2.5 w-full rounded-full bg-slate-800 overflow-hidden">
                 <div
-                  className="h-full bg-gradient-to-r from-indigo-500 to-violet-400 transition-all"
+                  className="h-full bg-gradient-to-r from-indigo-500 via-violet-500 to-emerald-400 transition-all duration-150"
                   style={{ width: `${uploadProgress}%` }}
                 />
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <span>
+                  {formatBytesShort(uploadLoadedBytes)}
+                  {uploadFile ? ` / ${formatBytesShort(uploadFile.size)}` : ''}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCancelUpload}
+                  className="inline-flex items-center gap-1 rounded-lg bg-rose-500/20 px-2.5 py-1 font-semibold text-rose-200 hover:bg-rose-500/35"
+                >
+                  <X className="h-3 w-3" /> Cancel Upload
+                </button>
               </div>
             </div>
           )}
@@ -1877,9 +2965,9 @@ export const AdminDashboardPage: React.FC = () => {
           <button
             onClick={handleR2Upload}
             disabled={
-              !uploadFile ||
+              (!uploadFile && uploadQueue.length === 0) ||
               !selectedCourseId ||
-              !videoTitle.trim() ||
+              (!videoTitle.trim() && uploadQueue.length <= 1) ||
               uploadStatus === 'uploading' ||
               Boolean(
                 storageUsage &&
@@ -1895,7 +2983,13 @@ export const AdminDashboardPage: React.FC = () => {
               ? 'Blocked: Exceeds 9.5 GB Safe Free Limit on All Buckets'
               : uploadStatus === 'uploading'
                 ? 'Uploading...'
-                : `Upload & Publish Lecture #${videoLectureNumber}`}
+                : replaceLessonId
+                  ? `Replace Video on Lecture #${videoLectureNumber}`
+                  : uploadQueue.length > 1
+                    ? `Upload & Publish ${uploadQueue.length} Videos (L-${videoLectureNumber} to L-${
+                        videoLectureNumber + uploadQueue.length - 1
+                      })`
+                    : `Upload & Publish Lecture #${videoLectureNumber}`}
           </button>
         </div>
       )}
@@ -1984,10 +3078,33 @@ export const AdminDashboardPage: React.FC = () => {
             onChange={(e) => setNewExam({ ...newExam, title: e.target.value })}
             className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2.5 text-sm text-white"
           />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <input
+              required
+              placeholder="Class (e.g. Class 10)"
+              value={newExam.className}
+              onChange={(e) => setNewExam({ ...newExam, className: e.target.value })}
+              className="rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2.5 text-sm text-white"
+            />
+            <input
+              required
+              placeholder="Section / Group (e.g. Science)"
+              value={newExam.groupName}
+              onChange={(e) => setNewExam({ ...newExam, groupName: e.target.value })}
+              className="rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2.5 text-sm text-white"
+            />
+            <input
+              required
+              placeholder="Batch (e.g. SSC 27)"
+              value={newExam.batchName}
+              onChange={(e) => setNewExam({ ...newExam, batchName: e.target.value })}
+              className="rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2.5 text-sm text-white"
+            />
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <input
               required
-              placeholder="Subject (e.g. পদার্থবিজ্ঞান, বাংলা ১ম পত্র)"
+              placeholder="Subject (e.g. Physics, Biology, Chemistry)"
               value={newExam.subject}
               onChange={(e) => setNewExam({ ...newExam, subject: e.target.value })}
               className="rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2.5 text-sm text-white"

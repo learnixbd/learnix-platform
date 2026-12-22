@@ -81,6 +81,14 @@ interface QuestionBankPayload {
     totalSolved: number;
     totalAttempts: number;
   };
+  classification?: {
+    className: string;
+    groupName: string;
+    batchName: string;
+    availableClasses: string[];
+    availableGroups: string[];
+    availableBatches: string[];
+  };
   modelTests: ModelTestItem[];
   subjects: SubjectNode[];
 }
@@ -449,7 +457,12 @@ export const ExamsPage: React.FC = () => {
         </div>
 
         {data?.userSummary && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {data.classification && (
+              <div className="flex items-center gap-1.5 rounded-full border border-indigo-400/30 bg-indigo-500/15 px-3 py-1 text-xs font-semibold text-indigo-200">
+                {data.classification.className} · {data.classification.groupName} · {data.classification.batchName}
+              </div>
+            )}
             <div className="flex items-center gap-1.5 rounded-full border border-white/10 bg-[#0d1430] px-3 py-1 text-xs font-bold text-slate-200">
               <Flame className="h-3.5 w-3.5 text-orange-400" />
               {data.userSummary.streakDays}

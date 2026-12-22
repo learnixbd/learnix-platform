@@ -500,22 +500,6 @@ export async function verifyObjectExists(objectKey: string): Promise<{ exists: b
   return { exists: false, size: 0 };
 }
 
-export async function deleteStorageObject(objectKey: string): Promise<void> {
-  const target = resolveR2Target(objectKey);
-  if (target.client) {
-    await target.client.send(
-      new DeleteObjectCommand({ Bucket: target.bucketName, Key: target.rawKey })
-    );
-    invalidateStorageUsageCache();
-    return;
-  }
-  const localPath = path.join(env.localStorageDir, target.rawKey);
-  if (fs.existsSync(localPath)) {
-    fs.unlinkSync(localPath);
-  }
-  invalidateStorageUsageCache();
-}
-
 /**
  * Generates a short-lived signed GET URL with forced attachment download headers
  * (used for serving official Learnix signed APK binaries directly from private R2).
@@ -596,6 +580,32 @@ export async function findLatestApkObjectKey(preferredKey?: string): Promise<str
   }
 
   return null;
+}
+
+/**
+ * Deletes a single media object from its R2 pool (primary or overflow) or local fallback storage.
+ */
+export async function deleteStorageObject(objectKey: string): Promise<boolean> {
+  if (!objectKey) return false;
+  const target = resolveR2Target(objectKey);
+  try {
+    if (target.client) {
+      await target.client.send(
+        new DeleteObjectCommand({ Bucket: target.bucketName, Key: target.rawKey })
+      );
+      invalidateStorageUsageCache();
+      return true;
+    }
+    const localPath = path.join(env.localStorageDir, target.rawKey);
+    if (fs.existsSync(localPath)) {
+      fs.unlinkSync(localPath);
+      invalidateStorageUsageCache();
+      return true;
+    }
+  } catch (err) {
+    console.warn(`[Storage] Failed to delete object ${objectKey}:`, err);
+  }
+  return false;
 }
 
 /**
