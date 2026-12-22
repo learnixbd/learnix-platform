@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { apiFetch, formatDuration, formatPrice } from '../lib/api';
 import { CourseCard, CourseCardData } from '../components/CourseCard';
+import { useAuth } from '../context/AuthContext';
 
 interface HomePayload {
   categories: Array<{ id: string; name: string; slug: string; description: string | null }>;
@@ -87,6 +88,7 @@ const CourseRow: React.FC<{ title: string; subtitle?: string; courses: CourseCar
 };
 
 export const HomePage: React.FC = () => {
+  const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const [home, setHome] = useState<HomePayload | null>(null);
   const [filteredCourses, setFilteredCourses] = useState<CourseCardData[] | null>(null);
@@ -176,15 +178,33 @@ export const HomePage: React.FC = () => {
             Your Premium Learning Catalog Starts Here
           </h1>
           <p className="text-sm sm:text-base text-slate-300 max-w-xl mx-auto leading-relaxed">
-            No demo or placeholder courses are loaded. Publish your first course, upload HD videos to Cloudflare R2, or create timed exams from the Admin Studio.
+            {user?.role === 'ADMIN'
+              ? 'Publish your first course, upload HD videos, or create timed exams from the Admin Studio.'
+              : 'Explore courses, interactive lessons, and live examinations on Learnix.'}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-            <Link
-              to="/auth"
-              className="learnix-gradient-btn rounded-xl px-6 py-3 text-sm font-semibold text-white"
-            >
-              Sign In with Google / Admin
-            </Link>
+            {!user ? (
+              <Link
+                to="/auth"
+                className="learnix-gradient-btn rounded-xl px-6 py-3 text-sm font-semibold text-white"
+              >
+                Sign In
+              </Link>
+            ) : user.role === 'ADMIN' ? (
+              <Link
+                to="/admin"
+                className="learnix-gradient-btn rounded-xl px-6 py-3 text-sm font-semibold text-white"
+              >
+                Admin Studio
+              </Link>
+            ) : (
+              <Link
+                to="/dashboard"
+                className="learnix-gradient-btn rounded-xl px-6 py-3 text-sm font-semibold text-white"
+              >
+                My Dashboard
+              </Link>
+            )}
             <Link
               to="/exams"
               className="glass-panel rounded-xl px-5 py-3 text-sm font-semibold text-slate-100 hover:border-violet-400/40"
