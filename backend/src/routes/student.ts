@@ -148,6 +148,42 @@ router.get('/dashboard', requireAuth, async (req: AuthRequest, res, next) => {
   }
 });
 
+router.get('/notifications', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const userId = req.user!.sub;
+    const filter = String(req.query.filter || 'all').toLowerCase();
+    const q = String(req.query.q || '').trim().toLowerCase();
+
+    const where: Record<string, unknown> = { userId };
+    if (filter === 'comments') {
+      where.type = 'COMMENT';
+    }
+
+    const [allRows, unreadCount] = await Promise.all([
+      prisma.notification.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        take: 60,
+      }),
+      prisma.notification.count({
+        where: { userId, isRead: false },
+      }),
+    ]);
+
+    const notifications = q
+      ? allRows.filter(
+          (n) =>
+            n.title.toLowerCase().includes(q) ||
+            n.message.toLowerCase().includes(q)
+        )
+      : allRows;
+
+    return res.json({ notifications, unreadCount });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/notifications/read-all', requireAuth, async (req: AuthRequest, res, next) => {
   try {
     await prisma.notification.updateMany({
@@ -167,6 +203,17 @@ router.patch('/notifications/:id/read', requireAuth, async (req: AuthRequest, re
       data: { isRead: true },
     });
     return res.json({ message: 'Notification marked as read' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/notifications/:id', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    await prisma.notification.deleteMany({
+      where: { id: String(req.params.id), userId: req.user!.sub },
+    });
+    return res.json({ message: 'Notification removed' });
   } catch (err) {
     next(err);
   }

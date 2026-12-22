@@ -1,5 +1,6 @@
 package com.learnix.app.ui.home;
 
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -7,6 +8,7 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -27,8 +29,8 @@ import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
-import com.learnix.app.ui.auth.AuthActivity;
 import com.learnix.app.ui.course.CourseDetailActivity;
+import com.learnix.app.ui.notifications.NotificationsActivity;
 
 import java.util.List;
 
@@ -40,8 +42,8 @@ public class HomeFragment extends Fragment {
     private LinearLayout feedContainer;
     private LinearLayout sectionSearch;
     private TextView tvSearchHeader;
-    private TextView tvGreeting;
-    private TextView btnHeaderSignIn;
+    private View homeHeaderDefault;
+    private View homeHeaderSearchRow;
     private EditText etSearch;
 
     private FrameLayout heroCard;
@@ -76,8 +78,8 @@ public class HomeFragment extends Fragment {
         feedContainer = view.findViewById(R.id.homeFeedContainer);
         sectionSearch = view.findViewById(R.id.sectionSearch);
         tvSearchHeader = view.findViewById(R.id.tvSearchHeader);
-        tvGreeting = view.findViewById(R.id.tvGreeting);
-        btnHeaderSignIn = view.findViewById(R.id.btnHeaderSignIn);
+        homeHeaderDefault = view.findViewById(R.id.homeHeaderDefault);
+        homeHeaderSearchRow = view.findViewById(R.id.homeHeaderSearchRow);
         etSearch = view.findViewById(R.id.etSearch);
 
         heroCard = view.findViewById(R.id.heroCard);
@@ -129,36 +131,52 @@ public class HomeFragment extends Fragment {
             return false;
         });
 
-        btnHeaderSignIn.setOnClickListener(v -> startActivity(new Intent(requireContext(), AuthActivity.class)));
         View btnNotifications = view.findViewById(R.id.btnHeaderNotifications);
         if (btnNotifications != null) {
-            btnNotifications.setOnClickListener(v -> new androidx.appcompat.app.AlertDialog.Builder(requireContext())
-                    .setTitle("Notifications")
-                    .setMessage("Course updates and upcoming exam alerts will appear here. You are all caught up!")
-                    .setPositiveButton("Got it", null)
-                    .show());
+            btnNotifications.setOnClickListener(v ->
+                    startActivity(new Intent(requireContext(), NotificationsActivity.class)));
         }
+
+        View btnSearch = view.findViewById(R.id.btnHeaderSearch);
+        if (btnSearch != null) {
+            btnSearch.setOnClickListener(v -> openSearchBar());
+        }
+
+        View btnCloseSearch = view.findViewById(R.id.btnCloseHomeSearch);
+        if (btnCloseSearch != null) {
+            btnCloseSearch.setOnClickListener(v -> closeSearchBar());
+        }
+
         btnRetry.setOnClickListener(v -> loadHome());
         swipeRefresh.setOnRefreshListener(this::loadHome);
 
-        updateHeaderUser();
         loadHome();
     }
 
-    @Override
-    public void onResume() {
-        super.onResume();
-        updateHeaderUser();
+    private void openSearchBar() {
+        homeHeaderDefault.setVisibility(View.GONE);
+        homeHeaderSearchRow.setVisibility(View.VISIBLE);
+        etSearch.requestFocus();
+        InputMethodManager imm = (InputMethodManager) requireContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.showSoftInput(etSearch, InputMethodManager.SHOW_IMPLICIT);
+        }
     }
 
-    private void updateHeaderUser() {
-        Models.User u = ApiClient.getCachedUser();
-        if (u != null) {
-            tvGreeting.setText("Welcome, " + (u.fullName != null ? u.fullName : u.email));
-            btnHeaderSignIn.setVisibility(View.GONE);
+    private void closeSearchBar() {
+        etSearch.setText("");
+        currentQuery = "";
+        homeHeaderSearchRow.setVisibility(View.GONE);
+        homeHeaderDefault.setVisibility(View.VISIBLE);
+        InputMethodManager imm = (InputMethodManager) requireContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.hideSoftInputFromWindow(etSearch.getWindowToken(), 0);
+        }
+        if (currentCategorySlug.isEmpty()) {
+            sectionSearch.setVisibility(View.GONE);
+            feedContainer.setVisibility(View.VISIBLE);
         } else {
-            tvGreeting.setText("Keep learning every day");
-            btnHeaderSignIn.setVisibility(View.VISIBLE);
+            runSearch();
         }
     }
 

@@ -16,6 +16,7 @@ import { ExamResultPage } from './pages/ExamResultPage';
 import { StudentDashboardPage } from './pages/StudentDashboardPage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { AuthPage } from './pages/AuthPage';
+import { NotificationsPage } from './pages/NotificationsPage';
 import { getNativeAppVersion, initNativeSecurity, isNativeMobile } from './lib/nativeSecurity';
 import { initWebShield } from './lib/webShield';
 import { apiFetch } from './lib/api';
@@ -24,15 +25,17 @@ const AppShell: React.FC = () => {
   const location = useLocation();
   const isDistractionFreeExam =
     /\/exams\/[^/]+\/take/.test(location.pathname) || /\/exams\/attempt\/[^/]+/.test(location.pathname);
+  const isNotificationsPage = location.pathname === '/notifications';
 
   return (
-      <div className="min-h-screen bg-[#060918] text-slate-100 pb-24 md:pb-0">
-      {!isDistractionFreeExam && <Navbar />}
+      <div className={`min-h-screen ${isNotificationsPage ? 'bg-white text-[#0F172A]' : 'bg-[#060918] text-slate-100'} pb-24 md:pb-0`}>
+      {!isDistractionFreeExam && !isNotificationsPage && <Navbar />}
       <main>
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/courses" element={<CoursesPage />} />
           <Route path="/auth" element={<AuthPage />} />
+          <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/courses/:slug" element={<CourseDetailsPage />} />
           <Route path="/watch/:lessonId" element={<WatchPage />} />
           <Route path="/download-app" element={<DownloadAppPage />} />

@@ -340,7 +340,15 @@ public final class Models {
         public String id;
         public String title;
         public String message;
+        public String type;
+        public String linkUrl;
         public boolean isRead;
+        public String createdAt;
+    }
+
+    public static class NotificationsResponse {
+        public List<NotificationItem> notifications;
+        public int unreadCount;
     }
 
     public static String formatPrice(int cents) {

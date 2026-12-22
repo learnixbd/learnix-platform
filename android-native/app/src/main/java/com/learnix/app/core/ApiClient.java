@@ -249,6 +249,21 @@ public final class ApiClient {
         });
     }
 
+    public static <T> void patch(String endpoint, Object bodyObj, Class<T> clazz, Callback<T> callback) {
+        IO_EXECUTOR.execute(() -> {
+            try {
+                String json = bodyObj == null ? "{}" : GSON.toJson(bodyObj);
+                Request req = new Request.Builder()
+                        .url(apiBaseUrl + endpoint)
+                        .patch(RequestBody.create(json, JSON))
+                        .build();
+                executeJson(req, clazz, callback);
+            } catch (Exception e) {
+                postError(callback, e.getMessage() != null ? e.getMessage() : "Network error", 0);
+            }
+        });
+    }
+
     public static <T> void delete(String endpoint, Class<T> clazz, Callback<T> callback) {
         IO_EXECUTOR.execute(() -> {
             try {

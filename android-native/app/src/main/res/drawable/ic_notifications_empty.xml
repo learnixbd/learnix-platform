@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="210dp"
+    android:height="168dp"
+    android:viewportWidth="210"
+    android:viewportHeight="168">
+
+    <!-- Subtle dashed circular arc behind cards -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M98,42 A42,42 0 1,1 146,108"
+        android:strokeWidth="1.4"
+        android:strokeColor="#E2E8F0"
+        android:strokeLineCap="round" />
+
+    <!-- Soft halo behind back card -->
+    <path
+        android:fillColor="#146366F1"
+        android:pathData="M34,46 L136,46 Q146,46 146,56 L146,98 Q146,108 136,108 L34,108 Q24,108 24,98 L24,56 Q24,46 34,46 Z" />
+
+    <!-- Back white card -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M38,42 L130,42 Q140,42 140,52 L140,90 Q140,100 130,100 L38,100 Q28,100 28,90 L28,52 Q28,42 38,42 Z" />
+
+    <!-- Back card indigo left accent bar -->
+    <path
+        android:fillColor="#4F46E5"
+        android:pathData="M31,42 L34,42 L34,100 L31,100 Q28,100 28,95 L28,47 Q28,42 31,42 Z" />
+
+    <!-- Back card placeholder lines -->
+    <path
+        android:fillColor="#E5E7EB"
+        android:pathData="M45,61 L82,61 Q84.5,61 84.5,63.5 Q84.5,66 82,66 L45,66 Q42.5,66 42.5,63.5 Q42.5,61 45,61 Z" />
+    <path
+        android:fillColor="#EFEFEF"
+        android:pathData="M45,73 L108,73 Q110.5,73 110.5,75.5 Q110.5,78 108,78 L45,78 Q42.5,78 42.5,75.5 Q42.5,73 45,73 Z" />
+
+    <!-- Soft halo behind front card -->
+    <path
+        android:fillColor="#1A6366F1"
+        android:pathData="M56,78 L160,78 Q170,78 170,88 L170,134 Q170,144 160,144 L56,144 Q46,144 46,134 L46,88 Q46,78 56,78 Z" />
+
+    <!-- Front white card -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M58,74 L156,74 Q166,74 166,84 L166,126 Q166,136 156,136 L58,136 Q48,136 48,126 L48,84 Q48,74 58,74 Z" />
+
+    <!-- Front card indigo left accent bar -->
+    <path
+        android:fillColor="#4F46E5"
+        android:pathData="M51,74 L54,74 L54,136 L51,136 Q48,136 48,131 L48,79 Q48,74 51,74 Z" />
+
+    <!-- Front card placeholder lines -->
+    <path
+        android:fillColor="#E2E5EA"
+        android:pathData="M67,94 L102,94 Q104.5,94 104.5,96.5 Q104.5,99 102,99 L67,99 Q64.5,99 64.5,96.5 Q64.5,94 67,94 Z" />
+    <path
+        android:fillColor="#EFEFEF"
+        android:pathData="M67,107 L142,107 Q144.5,107 144.5,109.5 Q144.5,112 142,112 L67,112 Q64.5,112 64.5,109.5 Q64.5,107 67,107 Z" />
+</vector>
