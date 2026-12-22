@@ -48,6 +48,10 @@ public final class ApiClient {
     private static final String KEY_COOKIES = "cookies_json";
     private static final String KEY_USER_JSON = "user_json";
     private static final String KEY_ACCESS_TOKEN = "access_token";
+    private static final String KEY_REFRESH_TOKEN = "refresh_token";
+    private static final Object REFRESH_LOCK = new Object();
+    private static volatile long serverClockOffsetMs = 0L;
+    private static volatile long lastRefreshSuccessMs = 0L;
 
     private static final Gson GSON = new Gson();
     private static final ExecutorService IO_EXECUTOR = Executors.newFixedThreadPool(4);
@@ -94,9 +98,9 @@ public final class ApiClient {
                         builder.header("Authorization", "Bearer " + token);
                     }
 
-                    // Attach DPoP & native proof headers for API calls
+                    // Attach DPoP & native proof headers for API calls (clock-synced)
                     String path = original.url().encodedPath();
-                    String ts = String.valueOf(System.currentTimeMillis());
+                    String ts = String.valueOf(System.currentTimeMillis() + serverClockOffsetMs);
                     String nonce = DeviceCrypto.randomNonceHex(16);
                     try {
                         String dpop = DeviceCrypto.signDpopProof(original.method(), path, ts, nonce);
@@ -161,13 +165,26 @@ public final class ApiClient {
         return GSON;
     }
 
+    public static void syncServerClock(long serverTimeMs) {
+        if (serverTimeMs > 0) {
+            serverClockOffsetMs = serverTimeMs - System.currentTimeMillis();
+        }
+    }
+
     public static void saveSession(Models.User user, String accessToken) {
+        saveSession(user, accessToken, null);
+    }
+
+    public static void saveSession(Models.User user, String accessToken, String refreshToken) {
         SharedPreferences.Editor ed = prefs.edit();
         if (user != null) {
             ed.putString(KEY_USER_JSON, GSON.toJson(user));
         }
         if (accessToken != null && !accessToken.isEmpty()) {
             ed.putString(KEY_ACCESS_TOKEN, accessToken);
+        }
+        if (refreshToken != null && !refreshToken.isEmpty()) {
+            ed.putString(KEY_REFRESH_TOKEN, refreshToken);
         }
         ed.apply();
     }
@@ -186,6 +203,10 @@ public final class ApiClient {
         return prefs.getString(KEY_ACCESS_TOKEN, null);
     }
 
+    public static String getRefreshToken() {
+        return prefs.getString(KEY_REFRESH_TOKEN, null);
+    }
+
     public static boolean isLoggedIn() {
         return getCachedUser() != null;
     }
@@ -194,6 +215,7 @@ public final class ApiClient {
         prefs.edit()
                 .remove(KEY_USER_JSON)
                 .remove(KEY_ACCESS_TOKEN)
+                .remove(KEY_REFRESH_TOKEN)
                 .apply();
         if (cookieJar != null) {
             cookieJar.clearAll();
@@ -286,8 +308,76 @@ public final class ApiClient {
         MAIN_HANDLER.post(runnable);
     }
 
+    private static boolean tryRefreshSessionSync(String failedToken) {
+        synchronized (REFRESH_LOCK) {
+            // If another thread already refreshed the token within the last 5 seconds, reuse it
+            String currentToken = getAccessToken();
+            if (currentToken != null && !currentToken.isEmpty()
+                    && !currentToken.equals(failedToken)
+                    && (System.currentTimeMillis() - lastRefreshSuccessMs) < 10_000L) {
+                return true;
+            }
+            try {
+                String rt = getRefreshToken();
+                JsonObject bodyObj = new JsonObject();
+                if (rt != null && !rt.isEmpty()) {
+                    bodyObj.addProperty("refreshToken", rt);
+                }
+                Request refreshReq = new Request.Builder()
+                        .url(apiBaseUrl + "/auth/refresh")
+                        .post(RequestBody.create(bodyObj.toString(), JSON))
+                        .build();
+                try (Response resp = client.newCall(refreshReq).execute()) {
+                    String bodyStr = resp.body() != null ? resp.body().string() : "";
+                    if (!resp.isSuccessful()) {
+                        return false;
+                    }
+                    Models.AuthResponse authResp = GSON.fromJson(bodyStr, Models.AuthResponse.class);
+                    if (authResp != null && authResp.accessToken != null && !authResp.accessToken.isEmpty()) {
+                        saveSession(authResp.user, authResp.accessToken, authResp.refreshToken);
+                        lastRefreshSuccessMs = System.currentTimeMillis();
+                        return true;
+                    }
+                    return false;
+                }
+            } catch (Exception e) {
+                return false;
+            }
+        }
+    }
+
     private static <T> void executeJson(Request req, Class<T> clazz, Callback<T> callback) throws IOException {
+        executeJsonWithRetry(req, clazz, callback, true);
+    }
+
+    private static <T> void executeJsonWithRetry(Request req, Class<T> clazz, Callback<T> callback, boolean allowRefresh) throws IOException {
+        String tokenBefore = getAccessToken();
         try (Response resp = client.newCall(req).execute()) {
+            // Sync server clock from Date header if available to prevent DPoP clock drift
+            String dateHeader = resp.header("Date");
+            if (dateHeader != null) {
+                try {
+                    java.util.Date serverDate = okhttp3.internal.http.DatesKt.toHttpDateOrNull(dateHeader);
+                    if (serverDate != null) {
+                        syncServerClock(serverDate.getTime());
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+
+            if (resp.code() == 401 && allowRefresh && !req.url().encodedPath().endsWith("/auth/refresh")
+                    && !req.url().encodedPath().endsWith("/auth/login")
+                    && !req.url().encodedPath().endsWith("/auth/google")
+                    && !req.url().encodedPath().endsWith("/auth/register")) {
+                if (tryRefreshSessionSync(tokenBefore)) {
+                    Request retryReq = req.newBuilder()
+                            .removeHeader("Authorization")
+                            .build();
+                    executeJsonWithRetry(retryReq, clazz, callback, false);
+                    return;
+                }
+            }
+
             String bodyStr = resp.body() != null ? resp.body().string() : "";
             if (!resp.isSuccessful()) {
                 String msg = "Request failed (" + resp.code() + ")";

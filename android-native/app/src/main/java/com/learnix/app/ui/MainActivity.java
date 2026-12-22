@@ -21,6 +21,7 @@ import com.learnix.app.core.ForceUpdateManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
 import com.learnix.app.ui.auth.AuthActivity;
+import com.learnix.app.ui.auth.OnboardingActivity;
 import com.learnix.app.ui.courses.CoursesFragment;
 import com.learnix.app.ui.exams.ExamsFragment;
 import com.learnix.app.ui.home.HomeFragment;
@@ -49,6 +50,15 @@ public class MainActivity extends AppCompatActivity {
 
         if (!ApiClient.isLoggedIn()) {
             redirectToLoginGate();
+            return;
+        }
+
+        Models.User cachedUser = ApiClient.getCachedUser();
+        if (cachedUser != null && cachedUser.needsOnboarding()) {
+            Intent onboardingIntent = new Intent(this, OnboardingActivity.class);
+            onboardingIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            startActivity(onboardingIntent);
+            finish();
             return;
         }
 
@@ -96,6 +106,15 @@ public class MainActivity extends AppCompatActivity {
         LearnixNativeCore.verifyOrDie(this, BuildConfig.DEBUG);
         if (!ApiClient.isLoggedIn()) {
             redirectToLoginGate();
+            return;
+        }
+
+        Models.User cachedUser = ApiClient.getCachedUser();
+        if (cachedUser != null && cachedUser.needsOnboarding()) {
+            Intent onboardingIntent = new Intent(this, OnboardingActivity.class);
+            onboardingIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            startActivity(onboardingIntent);
+            finish();
             return;
         }
         refreshProfileInitialBadge();

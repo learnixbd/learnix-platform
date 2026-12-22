@@ -5,6 +5,7 @@
     android:background="@color/bg_navy"
     android:orientation="vertical">
 
+    <!-- Top Header & Main Hub Switcher -->
     <LinearLayout
         android:id="@+id/examsTopBar"
         android:layout_width="match_parent"
@@ -50,13 +51,13 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="প্রশ্ন ও আদর্শ উত্তর পড়ুন অথবা লাইভ পরীক্ষা দিন"
+                    android:text="বিষয় ও অধ্যায়ভিত্তিক প্রশ্নব্যাংক এবং কাস্টম মক পরীক্ষা"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Clean 2-Tab Switcher: প্রশ্নব্যাংক | পরীক্ষা -->
+        <!-- 2-Tab Switcher: প্রশ্নব্যাংক | পরীক্ষা -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="44dp"
@@ -105,12 +106,21 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent">
 
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/rvExams"
+            <ScrollView
+                android:id="@+id/examsScroll"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:clipToPadding="false"
-                android:padding="16dp" />
+                android:fillViewport="true"
+                android:paddingBottom="96dp">
+
+                <LinearLayout
+                    android:id="@+id/examsContentContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="16dp" />
+            </ScrollView>
 
             <ProgressBar
                 android:id="@+id/examsProgress"
@@ -124,9 +134,11 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="center"
+                android:gravity="center"
                 android:padding="24dp"
                 android:text="কোনো প্রশ্নব্যাংক বা পরীক্ষা পাওয়া যায়নি।"
                 android:textColor="@color/text_secondary"
+                android:textSize="14sp"
                 android:visibility="gone" />
         </FrameLayout>
     </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>

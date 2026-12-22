@@ -211,7 +211,11 @@ public class AuthActivity extends AppCompatActivity {
     }
 
     private void openMainAndFinish() {
-        Intent intent = new Intent(this, MainActivity.class);
+        Models.User user = ApiClient.getCachedUser();
+        Class<?> target = (user != null && user.needsOnboarding())
+                ? OnboardingActivity.class
+                : MainActivity.class;
+        Intent intent = new Intent(this, target);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         startActivity(intent);
         overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
@@ -318,6 +322,7 @@ public class AuthActivity extends AppCompatActivity {
                     @Override
                     public void onSuccess(Models.DeviceChallengeResponse ch) {
                         try {
+                            ApiClient.syncServerClock(ch.serverTimeMs);
                             Map<String, Object> proof = new HashMap<>();
                             proof.put("challengeId", ch.challengeId);
                             proof.put("publicKeySpkiB64", DeviceCrypto.getPublicKeySpkiB64());
@@ -338,7 +343,7 @@ public class AuthActivity extends AppCompatActivity {
                                 public void onSuccess(Models.AuthResponse resp) {
                                     setLoading(false);
                                     if (resp != null && resp.user != null) {
-                                        ApiClient.saveSession(resp.user, resp.accessToken);
+                                        ApiClient.saveSession(resp.user, resp.accessToken, resp.refreshToken);
                                         setResult(RESULT_OK);
                                         openMainAndFinish();
                                     } else {
@@ -460,6 +465,7 @@ public class AuthActivity extends AppCompatActivity {
                     @Override
                     public void onSuccess(Models.DeviceChallengeResponse ch) {
                         try {
+                            ApiClient.syncServerClock(ch.serverTimeMs);
                             Map<String, Object> proof = new HashMap<>();
                             proof.put("challengeId", ch.challengeId);
                             proof.put("publicKeySpkiB64", DeviceCrypto.getPublicKeySpkiB64());
@@ -475,7 +481,7 @@ public class AuthActivity extends AppCompatActivity {
                                 public void onSuccess(Models.AuthResponse resp) {
                                     setLoading(false);
                                     if (resp != null && resp.user != null) {
-                                        ApiClient.saveSession(resp.user, resp.accessToken);
+                                        ApiClient.saveSession(resp.user, resp.accessToken, resp.refreshToken);
                                         setResult(RESULT_OK);
                                         openMainAndFinish();
                                     } else {

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Learnix</title>
+<style>
+:root{color-scheme:dark;--bg:#07061a;box-sizing:border-box}
+html,body{height:100%;width:100%;margin:0;padding:0;background:var(--bg);overflow:hidden}
+body{display:flex;align-items:center;justify-content:center}
+svg{width:min(52vw,230px);overflow:visible}
+#all{transform-origin:100px 120px;animation:settle 1s 1.25s cubic-bezier(.2,.8,.2,1) both}
+.stem{animation:drop 1.25s cubic-bezier(.16,1,.2,1) both}
+.base{animation:slide 1.25s .15s cubic-bezier(.16,1,.2,1) both}
+.stem,.base{transform-origin:70px 180px}
+.floor{animation:glow 2s 1.3s both}
+.dust{transform-origin:100px 125px;animation:dust 1.8s 1.2s cubic-bezier(.1,.7,.3,1) both}
+@keyframes drop{0%{opacity:0;transform:translate(60px,-100vh) scale(7) rotate(25deg)}20%{opacity:1}}
+@keyframes slide{0%{opacity:0;transform:translate(-100vw,60vh) scale(7) rotate(-35deg)}20%{opacity:1}}
+@keyframes settle{35%{transform:scale(1.09)}}
+@keyframes glow{0%{opacity:0}30%{opacity:.9}100%{opacity:.45}}
+@keyframes dust{0%{opacity:0;transform:scale(.2)}20%{opacity:1}100%{opacity:0;transform:scale(1.5)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</head>
+<body>
+<main id="stage">
+<svg viewBox="0 0 200 240" role="img" aria-label="Learnix L logo">
+<defs>
+<linearGradient id="a" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#e9e4ff"/><stop offset=".35" stop-color="#9b7bff"/><stop offset="1" stop-color="#4320d0"/></linearGradient>
+<linearGradient id="b" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#5b2fe0"/><stop offset=".55" stop-color="#2fb8f5"/><stop offset="1" stop-color="#b5fbff"/></linearGradient>
+<linearGradient id="rim" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff"/><stop offset=".5" stop-color="#fff" stop-opacity=".1"/><stop offset="1" stop-color="#8ff6ff"/></linearGradient>
+<radialGradient id="g"><stop stop-color="#6a47ff" stop-opacity=".55"/><stop offset="1" stop-color="#6a47ff" stop-opacity="0"/></radialGradient>
+</defs>
+<g id="dust"></g>
+<ellipse class="floor" cx="108" cy="250" rx="90" ry="9" fill="url(#g)"/>
+<g class="float"><g id="all">
+<g class="base"><path d="M36 210L88 180H178L154 222H56Z" transform="translate(8.0 9.0)" fill="#1c0d68"/><path d="M36 210L88 180H178L154 222H56Z" transform="translate(7.2 8.1)" fill="#1c0d68"/><path d="M36 210L88 180H178L154 222H56Z" transform="translate(6.4 7.2)" fill="#1c0d68"/><path d="M36 210L88 180H178L154 222H56Z" transform="translate(5.6 6.3)" fill="#1c0d68"/><path d="M36 210L88 180H178L154 222H56Z" transform="translate(4.8 5.4)" fill="#1c0d68"/><path d="M36 210L88 180H178L154 222H56Z" transform="translate(4.0 4.5)" fill="#1c0d68"/><path d="M36 210L88 180H178L154 222H56Z" transform="translate(3.2 3.6)" fill="#1c0d68"/><path d="M36 210L88 180H178L154 222H56Z" transform="translate(2.4 2.7)" fill="#1c0d68"/><path d="M36 210L88 180H178L154 222H56Z" transform="translate(1.6 1.8)" fill="#1c0d68"/><path d="M36 210L88 180H178L154 222H56Z" transform="translate(0.8 0.9)" fill="#1c0d68"/><path d="M36 210L88 180H178L154 222H56Z" fill="url(#b)"/><path d="M36 210L88 180H178L154 222H56Z" fill="none" stroke="url(#rim)" stroke-width="1.2"/></g>
+<g class="stem"><path d="M36 42L88 14V180L36 210Z" transform="translate(8.0 9.0)" fill="#1c0d68"/><path d="M36 42L88 14V180L36 210Z" transform="translate(7.2 8.1)" fill="#1c0d68"/><path d="M36 42L88 14V180L36 210Z" transform="translate(6.4 7.2)" fill="#1c0d68"/><path d="M36 42L88 14V180L36 210Z" transform="translate(5.6 6.3)" fill="#1c0d68"/><path d="M36 42L88 14V180L36 210Z" transform="translate(4.8 5.4)" fill="#1c0d68"/><path d="M36 42L88 14V180L36 210Z" transform="translate(4.0 4.5)" fill="#1c0d68"/><path d="M36 42L88 14V180L36 210Z" transform="translate(3.2 3.6)" fill="#1c0d68"/><path d="M36 42L88 14V180L36 210Z" transform="translate(2.4 2.7)" fill="#1c0d68"/><path d="M36 42L88 14V180L36 210Z" transform="translate(1.6 1.8)" fill="#1c0d68"/><path d="M36 42L88 14V180L36 210Z" transform="translate(0.8 0.9)" fill="#1c0d68"/><path d="M36 42L88 14V180L36 210Z" fill="url(#a)"/><path d="M36 42L88 14V180L36 210Z" fill="none" stroke="url(#rim)" stroke-width="1.2"/></g>
+</g></g>
+</svg>
+</main>
+<script>
+const d=document.getElementById('dust');
+for(let i=0;i<40;i++){const c=document.createElementNS('http://www.w3.org/2000/svg','circle'),a=i*2.4,r=80+(i*37)%110;
+c.setAttribute('class','dust');c.setAttribute('cx',100+Math.cos(a)*r);c.setAttribute('cy',125+Math.sin(a)*r);c.setAttribute('r',.7+(i%3)*.6);c.setAttribute('fill',i%3?'#b9a8ff':'#9ff8ff');d.appendChild(c)}
+</script>
+</body>
+</html>

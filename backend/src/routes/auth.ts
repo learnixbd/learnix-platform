@@ -33,7 +33,7 @@ function attachHiddenAuthCookies(
   accessToken: string,
   refreshToken: string
 ) {
-  res.cookie(ACCESS_COOKIE_NAME, accessToken, getCookieOptions(req, 15 * 60 * 1000));
+  res.cookie(ACCESS_COOKIE_NAME, accessToken, getCookieOptions(req, 12 * 60 * 60 * 1000));
   res.cookie(
     REFRESH_COOKIE_NAME,
     refreshToken,
@@ -69,6 +69,71 @@ const loginSchema = z.object({
   deviceProof: deviceProofSchema,
 });
 
+export interface AcademicProfile {
+  stream: string;
+  level?: string;
+  version?: string;
+  batch?: string;
+  group?: string;
+}
+
+interface EncodedUserBio {
+  onboardingCompleted?: boolean;
+  stream?: string;
+  level?: string;
+  version?: string;
+  batch?: string;
+  group?: string;
+  textBio?: string | null;
+}
+
+const PROFILE_BIO_PREFIX = 'learnix-profile:';
+
+function parseUserBio(rawBio: string | null): {
+  onboardingCompleted: boolean;
+  academicProfile: AcademicProfile | null;
+  textBio: string | null;
+} {
+  if (!rawBio) {
+    return { onboardingCompleted: false, academicProfile: null, textBio: null };
+  }
+  if (!rawBio.startsWith(PROFILE_BIO_PREFIX)) {
+    return { onboardingCompleted: false, academicProfile: null, textBio: rawBio };
+  }
+  try {
+    const parsed = JSON.parse(rawBio.slice(PROFILE_BIO_PREFIX.length)) as EncodedUserBio;
+    const academicProfile: AcademicProfile | null = parsed.stream
+      ? {
+          stream: parsed.stream,
+          ...(parsed.level ? { level: parsed.level } : {}),
+          ...(parsed.version ? { version: parsed.version } : {}),
+          ...(parsed.batch ? { batch: parsed.batch } : {}),
+          ...(parsed.group ? { group: parsed.group } : {}),
+        }
+      : null;
+    return {
+      onboardingCompleted: Boolean(parsed.onboardingCompleted),
+      academicProfile,
+      textBio: typeof parsed.textBio === 'string' ? parsed.textBio : null,
+    };
+  } catch {
+    return { onboardingCompleted: false, academicProfile: null, textBio: rawBio };
+  }
+}
+
+function encodeUserBio(
+  onboardingCompleted: boolean,
+  academicProfile: AcademicProfile | null,
+  textBio: string | null
+): string {
+  const payload: EncodedUserBio = {
+    onboardingCompleted,
+    ...(academicProfile || {}),
+    ...(textBio ? { textBio } : {}),
+  };
+  return `${PROFILE_BIO_PREFIX}${JSON.stringify(payload)}`;
+}
+
 function serializeUser(user: {
   id: string;
   email: string;
@@ -81,12 +146,16 @@ function serializeUser(user: {
   boundExpiresAt?: Date | null;
   createdAt: Date;
 }) {
+  const parsedBio = parseUserBio(user.bio);
+  const isAdmin = user.role.name === 'ADMIN';
   return {
     id: user.id,
     email: user.email,
     fullName: user.fullName,
     avatarUrl: user.avatarUrl,
-    bio: user.bio,
+    bio: parsedBio.textBio,
+    onboardingCompleted: isAdmin ? true : parsedBio.onboardingCompleted,
+    academicProfile: parsedBio.academicProfile,
     emailVerified: user.emailVerified,
     role: user.role.name,
     boundPlatform: user.boundPlatform ?? null,
@@ -840,13 +909,72 @@ router.patch('/me', requireAuth, async (req: AuthRequest, res, next) => {
       })
       .parse(req.body);
 
+    let nextBioValue: string | undefined;
+    if (data.bio !== undefined) {
+      const existingUser = await prisma.user.findUnique({
+        where: { id: req.user!.sub },
+        select: { bio: true },
+      });
+      const parsedExisting = parseUserBio(existingUser?.bio ?? null);
+      if (parsedExisting.onboardingCompleted || parsedExisting.academicProfile) {
+        nextBioValue = encodeUserBio(
+          parsedExisting.onboardingCompleted,
+          parsedExisting.academicProfile,
+          data.bio || null
+        );
+      } else {
+        nextBioValue = data.bio;
+      }
+    }
+
     const updated = await prisma.user.update({
       where: { id: req.user!.sub },
       data: {
         ...(data.fullName ? { fullName: data.fullName.trim() } : {}),
-        ...(data.bio !== undefined ? { bio: data.bio } : {}),
+        ...(nextBioValue !== undefined ? { bio: nextBioValue } : {}),
         ...(data.avatarUrl !== undefined ? { avatarUrl: data.avatarUrl || null } : {}),
       },
+      include: { role: true },
+    });
+
+    return res.json({ user: serializeUser(updated) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const onboardingSchema = z.object({
+  stream: z.string().min(1).max(60),
+  level: z.string().max(60).optional(),
+  version: z.string().max(60).optional(),
+  batch: z.string().max(60).optional(),
+  group: z.string().max(60).optional(),
+});
+
+router.patch('/onboarding', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const data = onboardingSchema.parse(req.body);
+    const existing = await prisma.user.findUnique({
+      where: { id: req.user!.sub },
+      select: { bio: true },
+    });
+    const parsedExisting = parseUserBio(existing?.bio ?? null);
+
+    const encodedBio = encodeUserBio(
+      true,
+      {
+        stream: data.stream,
+        ...(data.level ? { level: data.level } : {}),
+        ...(data.version ? { version: data.version } : {}),
+        ...(data.batch ? { batch: data.batch } : {}),
+        ...(data.group ? { group: data.group } : {}),
+      },
+      parsedExisting.textBio
+    );
+
+    const updated = await prisma.user.update({
+      where: { id: req.user!.sub },
+      data: { bio: encodedBio },
       include: { role: true },
     });
 

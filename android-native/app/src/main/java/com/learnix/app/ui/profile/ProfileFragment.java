@@ -29,6 +29,7 @@ import com.google.gson.JsonParser;
 import com.learnix.app.BuildConfig;
 import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
+import com.learnix.app.core.ThemeManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
 import com.learnix.app.ui.MainActivity;
@@ -94,9 +95,17 @@ public class ProfileFragment extends Fragment {
                 getActivity().getOnBackPressedDispatcher().onBackPressed();
             }
         });
-        btnTheme.setOnClickListener(v ->
-                Toast.makeText(requireContext(), "Learnix লাইট মোড চালু আছে", Toast.LENGTH_SHORT).show()
-        );
+        boolean isDark = ThemeManager.isDarkMode(requireContext());
+        btnTheme.setImageResource(isDark ? R.drawable.ic_sun : R.drawable.ic_moon);
+        btnTheme.setOnClickListener(v -> {
+            boolean nextDark = ThemeManager.toggleTheme(requireContext());
+            btnTheme.setImageResource(nextDark ? R.drawable.ic_sun : R.drawable.ic_moon);
+            Toast.makeText(
+                    requireContext(),
+                    nextDark ? "ডার্ক মোড চালু হয়েছে" : "লাইট মোড চালু হয়েছে",
+                    Toast.LENGTH_SHORT
+            ).show();
+        });
         btnLogin.setOnClickListener(v -> startActivity(new Intent(requireContext(), AuthActivity.class)));
 
         View.OnClickListener openAvatarEditor = v ->

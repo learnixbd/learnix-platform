@@ -1070,7 +1070,7 @@ export const AdminDashboardPage: React.FC = () => {
 
             <div className="grid grid-cols-2 gap-2.5">
               <div className="space-y-1">
-                <label className="text-[11px] font-medium text-slate-400">Price (৳ / USD)</label>
+                <label className="text-[11px] font-medium text-slate-400">Price (৳ BDT)</label>
                 <input
                   type="number"
                   min={0}

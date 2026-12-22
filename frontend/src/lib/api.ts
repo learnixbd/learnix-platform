@@ -230,5 +230,6 @@ export function formatDuration(seconds: number): string {
 
 export function formatPrice(cents: number): string {
   if (cents <= 0) return 'Free';
-  return `$${(cents / 100).toFixed(2)}`;
+  const taka = cents / 100;
+  return Number.isInteger(taka) ? `৳${taka}` : `৳${taka.toFixed(2)}`;
 }

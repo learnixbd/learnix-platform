@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #F5F6F7;
+    color: #111827;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Bengali", sans-serif;
+    overflow: hidden;
+  }
+  .page {
+    width: 100%; height: 100%;
+    display: flex; flex-direction: column; justify-content: space-between;
+    padding: 12px 20px 26px;
+  }
+  .topbar { height: 44px; display: flex; align-items: center; }
+  .back-btn {
+    width: 40px; height: 40px; margin-left: -8px;
+    border: none; background: transparent; border-radius: 999px;
+    display: flex; align-items: center; justify-content: center;
+    color: #111827; cursor: pointer;
+  }
+  .back-btn:active { background: rgba(0,0,0,0.06); }
+  .center-wrap {
+    flex: 1; display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    margin-top: -28px;
+  }
+  .bubble-center {
+    position: relative;
+    background: #F5F6F7;
+    border: 1.5px solid #E2E5EA;
+    border-radius: 16px;
+    padding: 14px 24px;
+    margin-bottom: 18px;
+    max-width: 310px;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.03);
+  }
+  .bubble-center::after {
+    content: ""; position: absolute; bottom: -8px; left: 50%;
+    transform: translateX(-50%) rotate(45deg);
+    width: 14px; height: 14px;
+    background: #F5F6F7;
+    border-right: 1.5px solid #E2E5EA;
+    border-bottom: 1.5px solid #E2E5EA;
+  }
+  .bubble-title { font-size: 17px; font-weight: 700; color: #111827; line-height: 1.35; }
+  .bubble-sub { font-size: 16px; font-weight: 600; color: #111827; line-height: 1.35; }
+  .primary-btn {
+    width: 100%; height: 54px; border: none;
+    border-radius: 16px;
+    background: #067A46;
+    color: #FFFFFF;
+    font-size: 17px; font-weight: 700;
+    border-bottom: 4px solid #045430;
+    transition: transform 0.08s ease;
+  }
+  .primary-btn:active { transform: translateY(2px); border-bottom-width: 2px; }
+  .primary-btn:disabled { opacity: 0.6; }
+
+  .prompt-row {
+    display: flex; align-items: center; gap: 12px;
+    margin-top: 10px; margin-bottom: auto;
+  }
+  .bubble-left {
+    position: relative;
+    background: #F5F6F7;
+    border: 1.5px solid #E2E5EA;
+    border-radius: 16px;
+    padding: 12px 16px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.03);
+  }
+  .bubble-left::before {
+    content: ""; position: absolute; left: -8px; top: 50%;
+    transform: translateY(-50%) rotate(45deg);
+    width: 13px; height: 13px;
+    background: #F5F6F7;
+    border-left: 1.5px solid #E2E5EA;
+    border-bottom: 1.5px solid #E2E5EA;
+  }
+  .options { display: flex; flex-direction: column; gap: 14px; margin-top: 24px; }
+  .opt-card {
+    position: relative; width: 100%; min-height: 64px;
+    background: #FFFFFF;
+    border: 2px solid #D4D8DD;
+    border-bottom: 4px solid #C8CDD4;
+    border-radius: 16px;
+    padding: 0 20px;
+    display: flex; align-items: center; justify-content: space-between;
+    transition: transform 0.08s ease;
+  }
+  .opt-card.center { justify-content: center; }
+  .opt-card:active { transform: translateY(2px); border-bottom-width: 2px; border-color: #067A46; }
+  .opt-icon { margin: -14px 0 -10px -4px; display: flex; align-items: center; }
+  .opt-label { font-size: 17px; font-weight: 700; color: #111827; text-align: right; }
+  .opt-card.center .opt-label { text-align: center; }
+  .err-msg { color: #DC2626; font-size: 13px; font-weight: 600; text-align: center; margin-top: 12px; }
+</style>
+</head>
+<body>
+<div id="root" class="page"></div>
+<script>
+(function () {
+  var userName = "শিক্ষার্থী";
+  var historyStack = ["intro"];
+  var profile = { stream: "", level: "", version: "", batch: "", group: "" };
+  var saving = false;
+  var errText = "";
+
+  var SVG = {
+    back: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>',
+    wave: '<svg width="184" height="162" viewBox="0 0 180 158" fill="none"><ellipse cx="90" cy="147" rx="46" ry="7" fill="#D9DCE1"/><path d="M46 86 C26 78 14 60 18 46 C22 36 34 38 40 48 C46 58 52 68 60 72 Z" fill="#DC2626"/><path d="M134 86 C152 94 158 114 148 126 C140 132 130 124 126 112 Z" fill="#C81E1E"/><rect x="52" y="122" width="28" height="24" rx="10" fill="#B91C1C"/><rect x="100" y="122" width="28" height="24" rx="10" fill="#B91C1C"/><path d="M40 90 C40 48 62 32 90 32 C118 32 140 48 140 90 C140 124 120 136 90 136 C60 136 40 124 40 90 Z" fill="#DC2626"/><ellipse cx="58" cy="36" rx="7" ry="11" transform="rotate(-18 58 36)" fill="#B91C1C"/><ellipse cx="122" cy="36" rx="7" ry="11" transform="rotate(18 122 36)" fill="#B91C1C"/><ellipse cx="58" cy="36" rx="3.5" ry="6" transform="rotate(-18 58 36)" fill="#7F1D1D"/><ellipse cx="122" cy="36" rx="3.5" ry="6" transform="rotate(18 122 36)" fill="#7F1D1D"/><path d="M52 104 C52 72 68 60 90 60 C112 60 128 72 128 104 C128 125 112 132 90 132 C68 132 52 125 52 104 Z" fill="#FDF8F3"/><ellipse cx="75" cy="59" rx="9" ry="12" fill="#FFFFFF" stroke="#450A0A" stroke-width="2.2"/><ellipse cx="105" cy="59" rx="9" ry="12" fill="#FFFFFF" stroke="#450A0A" stroke-width="2.2"/><ellipse cx="76" cy="60" rx="5.2" ry="7.2" fill="#1F1212"/><ellipse cx="104" cy="60" rx="5.2" ry="7.2" fill="#1F1212"/><circle cx="78" cy="57" r="2" fill="#FFFFFF"/><circle cx="106" cy="57" r="2" fill="#FFFFFF"/><rect x="85" y="61" width="10" height="4.5" rx="2.2" fill="#450A0A"/><path d="M68 74 Q90 71 112 74 Q110 98 90 98 Q70 98 68 74 Z" fill="#450A0A"/><path d="M74 88 Q90 83 106 88 Q102 98 90 98 Q78 98 74 88 Z" fill="#FB7185"/><path d="M101 74 L107 74 L104 82 Z" fill="#FFFFFF"/></svg>',
+    flower: '<svg width="186" height="178" viewBox="0 0 180 172" fill="none"><ellipse cx="90" cy="158" rx="44" ry="8" fill="#D1D5DB"/><path d="M36 62 Q40 88 46 106" stroke="#16A34A" stroke-width="4.5" stroke-linecap="round"/><ellipse cx="42" cy="88" rx="7" ry="4" transform="rotate(-32 42 88)" fill="#22C55E"/><path d="M22 46 C22 30 48 26 52 44 C56 60 36 72 26 62 C20 56 22 50 22 46 Z" fill="#EC4899"/><path d="M30 42 C34 36 44 38 44 46 C44 52 34 54 32 48" stroke="#9D174D" stroke-width="2.5" stroke-linecap="round"/><path d="M52 84 C32 82 22 96 30 112 C38 122 52 114 58 102 Z" fill="#DC2626"/><ellipse cx="64" cy="144" rx="14" ry="10" fill="#B91C1C"/><ellipse cx="116" cy="144" rx="14" ry="10" fill="#B91C1C"/><ellipse cx="92" cy="98" rx="52" ry="50" fill="#DC2626"/><ellipse cx="62" cy="54" rx="7" ry="10" transform="rotate(-16 62 54)" fill="#B91C1C"/><ellipse cx="122" cy="54" rx="7" ry="10" transform="rotate(16 122 54)" fill="#B91C1C"/><ellipse cx="90" cy="110" rx="37" ry="34" fill="#FDF8F3"/><path d="M138 96 C146 112 134 132 114 130 C102 128 100 114 110 108 Z" fill="#C81E1E"/><ellipse cx="78" cy="77" rx="8.5" ry="11" fill="#FFFFFF" stroke="#450A0A" stroke-width="2.2"/><ellipse cx="106" cy="77" rx="8.5" ry="11" fill="#FFFFFF" stroke="#450A0A" stroke-width="2.2"/><ellipse cx="79" cy="77" rx="4.8" ry="6.4" fill="#1F1212"/><ellipse cx="105" cy="77" rx="4.8" ry="6.4" fill="#1F1212"/><circle cx="81" cy="74" r="2" fill="#FFFFFF"/><circle cx="107" cy="74" r="2" fill="#FFFFFF"/><rect x="87" y="80" width="9" height="4" rx="2" fill="#450A0A"/><path d="M77 92 Q92 90 105 92 Q103 108 91 108 Q79 108 77 92 Z" fill="#450A0A"/><path d="M81 101 Q91 98 101 101 Q98 108 91 108 Q84 108 81 101 Z" fill="#FB7185"/></svg>',
+    study: '<svg width="88" height="88" viewBox="0 0 110 110" fill="none"><ellipse cx="55" cy="98" rx="30" ry="7" fill="#D1D5DB"/><ellipse cx="55" cy="58" rx="36" ry="37" fill="#DC2626"/><ellipse cx="32" cy="26" rx="5.5" ry="8.5" transform="rotate(-18 32 26)" fill="#B91C1C"/><ellipse cx="78" cy="26" rx="5.5" ry="8.5" transform="rotate(18 78 26)" fill="#B91C1C"/><ellipse cx="55" cy="68" rx="26" ry="24" fill="#FDF8F3"/><ellipse cx="44" cy="43" rx="6.5" ry="8.5" fill="#FFFFFF" stroke="#450A0A" stroke-width="1.8"/><ellipse cx="66" cy="43" rx="6.5" ry="8.5" fill="#FFFFFF" stroke="#450A0A" stroke-width="1.8"/><ellipse cx="45" cy="44" rx="3.5" ry="4.8" fill="#1F1212"/><ellipse cx="65" cy="44" rx="3.5" ry="4.8" fill="#1F1212"/><circle cx="46" cy="42" r="1.4" fill="#FFFFFF"/><circle cx="66" cy="42" r="1.4" fill="#FFFFFF"/><path d="M44 55 Q55 52 67 55" stroke="#450A0A" stroke-width="2.4" stroke-linecap="round"/><path d="M62 55 L66 55 L64 60 Z" fill="#FFFFFF" stroke="#450A0A" stroke-width="1"/><path d="M27 72 L55 78 L83 72 L79 88 L55 93 L31 88 Z" fill="#0F766E"/><path d="M31 70 L55 76 L79 70 L76 84 L55 89 L34 84 Z" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/><line x1="55" y1="76" x2="55" y2="89" stroke="#94A3B8" stroke-width="1.4"/></svg>',
+    notebook: '<svg width="64" height="58" viewBox="0 0 76 66" fill="none"><rect x="6" y="8" width="38" height="48" rx="6" transform="rotate(-12 6 8)" fill="#84CC16"/><rect x="10" y="10" width="32" height="44" rx="4" transform="rotate(-12 10 10)" fill="#FEFCE8"/><rect x="26" y="16" width="40" height="46" rx="7" fill="#1D4ED8"/><rect x="30" y="16" width="36" height="44" rx="6" fill="#2563EB"/><text x="48" y="47" text-anchor="middle" fill="#FFFFFF" font-size="24" font-weight="800" font-family="sans-serif">A</text></svg>',
+    backpack: '<svg width="62" height="58" viewBox="0 0 72 68" fill="none"><path d="M24 14 C24 6 48 6 48 14" stroke="#334155" stroke-width="5" stroke-linecap="round"/><rect x="14" y="14" width="44" height="48" rx="14" fill="#3B82F6"/><rect x="14" y="14" width="12" height="48" rx="6" fill="#1E3A8A" opacity="0.25"/><rect x="52" y="18" width="8" height="42" rx="4" fill="#475569"/><rect x="16" y="38" width="32" height="22" rx="7" fill="#F59E0B"/><rect x="16" y="38" width="32" height="7" rx="3" fill="#FBBF24"/></svg>',
+    gradcap: '<svg width="68" height="56" viewBox="0 0 80 64" fill="none"><path d="M18 32 L18 52 C18 56 58 56 58 52 L58 32 Z" fill="#334155"/><polygon points="40,10 76,26 40,42 4,26" fill="#475569"/><path d="M40 26 L18 36 L14 54" stroke="#F59E0B" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="40" cy="26" r="4.5" fill="#FBBF24"/><circle cx="14" cy="55" r="4.5" fill="#FBBF24"/></svg>',
+    greenbook: '<svg width="60" height="58" viewBox="0 0 70 68" fill="none"><rect x="12" y="8" width="44" height="52" rx="5" transform="rotate(-14 12 8)" fill="#65A30D"/><rect x="16" y="10" width="38" height="46" rx="4" transform="rotate(-14 16 10)" fill="#84CC16"/><path d="M28 24 C28 19 36 16 40 20 C44 24 44 38 44 38 L28 42 Z" fill="#BEF264" stroke="#ECFCCB" stroke-width="2"/><rect x="20" y="54" width="38" height="7" rx="3" transform="rotate(-14 20 54)" fill="#F8FAFC"/></svg>',
+    science: '<svg width="64" height="56" viewBox="0 0 76 64" fill="none"><ellipse cx="34" cy="40" rx="22" ry="20" fill="#DC2626"/><ellipse cx="34" cy="46" rx="15" ry="13" fill="#FDF8F3"/><circle cx="28" cy="31" r="4" fill="#FFFFFF"/><circle cx="40" cy="31" r="4" fill="#FFFFFF"/><circle cx="28" cy="31" r="2" fill="#1F1212"/><circle cx="40" cy="31" r="2" fill="#1F1212"/><rect x="22" y="27" width="11" height="7" rx="3" stroke="#0EA5E9" stroke-width="2" fill="#E0F2FE" fill-opacity="0.6"/><rect x="35" y="27" width="11" height="7" rx="3" stroke="#0EA5E9" stroke-width="2" fill="#E0F2FE" fill-opacity="0.6"/><path d="M56 16 L64 36 C65 39 63 42 60 42 L52 42 C49 42 47 39 48 36 Z" fill="#34D399" stroke="#059669" stroke-width="2"/><circle cx="56" cy="12" r="2.5" fill="#6EE7B7"/></svg>',
+    humanities: '<svg width="64" height="56" viewBox="0 0 76 64" fill="none"><ellipse cx="34" cy="40" rx="22" ry="20" fill="#DC2626"/><ellipse cx="34" cy="46" rx="15" ry="13" fill="#FDF8F3"/><circle cx="28" cy="31" r="4" fill="#FFFFFF"/><circle cx="40" cy="31" r="4" fill="#FFFFFF"/><circle cx="28" cy="31" r="2" fill="#1F1212"/><circle cx="40" cy="31" r="2" fill="#1F1212"/><polygon points="34,8 54,16 34,24 14,16" fill="#1E293B"/><circle cx="57" cy="36" r="12" fill="#38BDF8" stroke="#0284C7" stroke-width="2"/><path d="M51 30 Q57 34 54 42 Q61 40 64 33" fill="#4ADE80"/></svg>',
+    commerce: '<svg width="64" height="56" viewBox="0 0 76 64" fill="none"><ellipse cx="34" cy="40" rx="22" ry="20" fill="#DC2626"/><ellipse cx="34" cy="46" rx="15" ry="13" fill="#FDF8F3"/><circle cx="28" cy="31" r="4" fill="#FFFFFF"/><circle cx="40" cy="31" r="4" fill="#FFFFFF"/><circle cx="28" cy="31" r="2" fill="#1F1212"/><circle cx="40" cy="31" r="2" fill="#1F1212"/><rect x="22" y="28" width="11" height="6" rx="2" stroke="#1E293B" stroke-width="2"/><rect x="35" y="28" width="11" height="6" rx="2" stroke="#1E293B" stroke-width="2"/><polygon points="34,42 38,54 34,58 30,54" fill="#2563EB"/><rect x="50" y="32" width="22" height="15" rx="2.5" fill="#1E293B"/><rect x="47" y="47" width="28" height="3" rx="1.5" fill="#475569"/></svg>'
+  };
+
+  function numIcon(d, front, side) {
+    return '<svg width="58" height="60" viewBox="0 0 66 68" fill="none">' +
+      '<text x="14" y="56" fill="' + side + '" font-size="56" font-weight="900" font-family="sans-serif">' + d + '</text>' +
+      '<text x="10" y="53" fill="' + front + '" font-size="56" font-weight="900" font-family="sans-serif">' + d + '</text></svg>';
+  }
+
+  function esc(s) {
+    return String(s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  }
+
+  function pushStep(s) { historyStack.push(s); render(); }
+  function goBack() {
+    if (historyStack.length > 1 && !saving) {
+      historyStack.pop();
+      errText = "";
+      render();
+      return true;
+    }
+    return false;
+  }
+
+  window.__onboardingHandleBack = goBack;
+  window.__setUserName = function(name) {
+    if (name && name.trim()) userName = name.trim();
+    render();
+  };
+  window.__setSavingError = function(msg) {
+    saving = false;
+    errText = msg || "সেভ করতে সমস্যা হয়েছে, আবার চেষ্টা করো।";
+    render();
+  };
+
+  function selectOption(step, val) {
+    if (step === "stream") {
+      profile = { stream: val, level: "", version: "", batch: "", group: "" };
+      pushStep(val === "class_5_8" ? "class_level" : "level");
+    } else if (step === "class_level") {
+      profile.level = val;
+      pushStep("version");
+    } else if (step === "level") {
+      profile.level = val;
+      pushStep((val === "dakhil" || val === "alim") ? "batch" : "version");
+    } else if (step === "version") {
+      profile.version = val;
+      pushStep(profile.stream === "class_5_8" ? "welcome" : "batch");
+    } else if (step === "batch") {
+      profile.batch = val;
+      pushStep("group");
+    } else if (step === "group") {
+      profile.group = val;
+      pushStep("welcome");
+    }
+  }
+
+  function finish() {
+    if (saving) return;
+    saving = true;
+    errText = "";
+    render();
+    if (window.LearnixOnboarding && window.LearnixOnboarding.submit) {
+      window.LearnixOnboarding.submit(
+        profile.stream || "ssc_dakhil",
+        profile.level || "",
+        profile.version || "",
+        profile.batch || "",
+        profile.group || ""
+      );
+    }
+  }
+
+  function render() {
+    var step = historyStack[historyStack.length - 1];
+    var root = document.getElementById("root");
+    var topHtml = '<div class="topbar">' +
+      (historyStack.length > 1 ? '<button class="back-btn" id="btnBack">' + SVG.back + '</button>' : '') +
+      '</div>';
+
+    if (step === "intro") {
+      root.innerHTML = topHtml +
+        '<div class="center-wrap">' +
+          '<div class="bubble-center"><div class="bubble-title">Hi, I am Lix</div></div>' +
+          SVG.wave +
+        '</div>' +
+        '<button class="primary-btn" id="btnStart">চলো শুরু করি</button>';
+      document.getElementById("btnStart").onclick = function () { pushStep("stream"); };
+      return;
+    }
+
+    if (step === "welcome") {
+      root.innerHTML = topHtml +
+        '<div class="center-wrap">' +
+          '<div class="bubble-center">' +
+            '<div class="bubble-sub">' + esc(userName) + ',</div>' +
+            '<div class="bubble-title" style="margin-top:2px;">তোমাকে লার্ণিক্স ফ্যামিলিতে স্বাগতম!</div>' +
+          '</div>' +
+          SVG.flower +
+          (errText ? '<div class="err-msg">' + esc(errText) + '</div>' : '') +
+        '</div>' +
+        '<button class="primary-btn" id="btnFinish"' + (saving ? ' disabled' : '') + '>' +
+          (saving ? 'প্রস্তুত হচ্ছে...' : 'চলো শুরু করি') +
+        '</button>';
+      var backBtn = document.getElementById("btnBack");
+      if (backBtn) backBtn.onclick = goBack;
+      document.getElementById("btnFinish").onclick = finish;
+      return;
+    }
+
+    var q = "";
+    var opts = [];
+    var centerOnly = false;
+
+    if (step === "stream") {
+      q = "তুমি কোন স্ট্রিমে পড়াশোনা করো ?";
+      opts = [
+        { v: "class_5_8", l: "ক্লাস ৫-৮", i: SVG.notebook },
+        { v: "ssc_dakhil", l: "এসএসসি / দাখিল", i: SVG.backpack },
+        { v: "hsc_alim_admission", l: "এইচএসসি / আলিম / অ্যাডমিশন", i: SVG.gradcap }
+      ];
+    } else if (step === "class_level") {
+      q = "তুমি কোন ক্লাসে পড়ো ?";
+      opts = [
+        { v: "class_5", l: "ক্লাস ৫", i: numIcon("5", "#F97316", "#EA580C") },
+        { v: "class_6", l: "ক্লাস ৬", i: numIcon("6", "#14B8A6", "#0D9488") },
+        { v: "class_7", l: "ক্লাস ৭", i: numIcon("7", "#84CC16", "#65A30D") },
+        { v: "class_8", l: "ক্লাস ৮", i: numIcon("8", "#A855F7", "#7E22CE") }
+      ];
+    } else if (step === "level") {
+      q = "তোমার লেভেল ?";
+      opts = profile.stream === "ssc_dakhil"
+        ? [{ v: "ssc", l: "এসএসসি", i: SVG.backpack }, { v: "dakhil", l: "দাখিল", i: SVG.greenbook }]
+        : [{ v: "hsc_admission", l: "এইচএসসি / অ্যাডমিশন", i: SVG.gradcap }, { v: "alim", l: "আলিম", i: SVG.greenbook }];
+    } else if (step === "version") {
+      q = "তুমি কোন ভার্সনে পড়ো ?";
+      centerOnly = true;
+      opts = [{ v: "bangla", l: "বাংলা ভার্সন" }, { v: "english", l: "ইংলিশ ভার্সন" }];
+    } else if (step === "batch") {
+      q = "তোমার ব্যাচ?";
+      centerOnly = true;
+      if (profile.level === "ssc") {
+        opts = [{ v: "ssc_2026", l: "এসএসসি ২০২৬" }, { v: "ssc_2027", l: "এসএসসি ২০২৭" }, { v: "ssc_2028", l: "এসএসসি ২০২৮" }];
+      } else if (profile.level === "dakhil") {
+        opts = [{ v: "dakhil_2026", l: "দাখিল ২০২৬" }, { v: "dakhil_2027", l: "দাখিল ২০২৭" }, { v: "dakhil_2028", l: "দাখিল ২০২৮" }];
+      } else if (profile.level === "alim") {
+        opts = [{ v: "alim_2026", l: "আলিম ২০২৬" }, { v: "alim_2027", l: "আলিম ২০২৭" }, { v: "alim_2028", l: "আলিম ২০২৮" }];
+      } else {
+        opts = [
+          { v: "readmission_2025", l: "রি-অ্যাডমিশন ২০২৫" },
+          { v: "admission_2026", l: "অ্যাডমিশন ২০২৬" },
+          { v: "hsc_2027", l: "এইচএসসি ২০২৭" },
+          { v: "hsc_2028", l: "এইচএসসি ২০২৮" }
+        ];
+      }
+    } else if (step === "group") {
+      q = "তুমি কোন বিভাগে পড়ো ?";
+      opts = [
+        { v: "science", l: "বিজ্ঞান", i: SVG.science },
+        { v: "humanities", l: "মানবিক", i: SVG.humanities },
+        { v: "commerce", l: "বাণিজ্য", i: SVG.commerce }
+      ];
+    }
+
+    var optsHtml = opts.map(function (o, idx) {
+      return '<button class="opt-card' + (centerOnly ? ' center' : '') + '" data-idx="' + idx + '">' +
+        (!centerOnly && o.i ? '<div class="opt-icon">' + o.i + '</div>' : '') +
+        '<span class="opt-label">' + o.l + '</span>' +
+      '</button>';
+    }).join("");
+
+    root.innerHTML = topHtml +
+      '<div class="prompt-row">' +
+        '<div style="flex-shrink:0;">' + SVG.study + '</div>' +
+        '<div class="bubble-left"><div class="bubble-title">' + q + '</div></div>' +
+      '</div>' +
+      '<div class="options">' + optsHtml + '</div>';
+
+    var bBtn = document.getElementById("btnBack");
+    if (bBtn) bBtn.onclick = goBack;
+    var cards = root.querySelectorAll(".opt-card");
+    for (var i = 0; i < cards.length; i++) {
+      (function (idx) {
+        cards[idx].onclick = function () { selectOption(step, opts[idx].v); };
+      })(i);
+    }
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>

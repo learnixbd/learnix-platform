@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { apiFetch, formatDuration, formatPrice } from '../lib/api';
 import { CourseCard, CourseCardData } from '../components/CourseCard';
+import { COURSE_BATCH_PILLS } from './CoursesPage';
 import { useAuth } from '../context/AuthContext';
 
 interface HomePayload {
@@ -95,6 +96,7 @@ export const HomePage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [heroIndex, setHeroIndex] = useState(0);
 
+  const activeBatch = searchParams.get('batch') || '';
   const activeCategory = searchParams.get('category') || '';
   const activeTier = searchParams.get('tier') || '';
   const activeQuery = searchParams.get('q') || '';
@@ -121,8 +123,8 @@ export const HomePage: React.FC = () => {
     return () => clearInterval(timer);
   }, [home?.featured?.length]);
 
-  // Fetch filtered courses when search/category/tier is active
-  const isFiltering = Boolean(activeCategory || activeTier || activeQuery);
+  // Fetch filtered courses when search/batch/category/tier is active
+  const isFiltering = Boolean(activeBatch || activeCategory || activeTier || activeQuery);
   useEffect(() => {
     if (!isFiltering) {
       setFilteredCourses(null);
@@ -130,12 +132,13 @@ export const HomePage: React.FC = () => {
     }
     const params = new URLSearchParams();
     if (activeQuery) params.set('q', activeQuery);
+    if (activeBatch) params.set('batch', activeBatch);
     if (activeCategory) params.set('category', activeCategory);
     if (activeTier) params.set('tier', activeTier);
     apiFetch<{ courses: CourseCardData[] }>(`/courses?${params.toString()}`)
       .then((res) => setFilteredCourses(res.courses))
       .catch(console.error);
-  }, [activeCategory, activeTier, activeQuery, isFiltering]);
+  }, [activeBatch, activeCategory, activeTier, activeQuery, isFiltering]);
 
   const updateFilter = (key: string, value: string) => {
     const next = new URLSearchParams(searchParams);
@@ -301,8 +304,41 @@ export const HomePage: React.FC = () => {
         </section>
       )}
 
-      {/* Categories & Filter Bar */}
+      {/* All Courses Batch / Class Pills + Filter Bar */}
       <section className="space-y-4">
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+              All Courses
+            </h2>
+            <Link
+              to="/courses"
+              className="text-xs font-semibold text-[#5CB4FF] hover:text-[#8FD0FF] transition-colors"
+            >
+              View All →
+            </Link>
+          </div>
+          <div className="no-scrollbar flex items-center gap-2.5 overflow-x-auto pb-1">
+            {COURSE_BATCH_PILLS.map((pill) => {
+              const active = activeBatch === pill.key;
+              return (
+                <button
+                  key={pill.label}
+                  type="button"
+                  onClick={() => updateFilter('batch', pill.key)}
+                  className={`shrink-0 rounded-full px-5 py-2.5 text-sm font-bold transition-all duration-150 ${
+                    active
+                      ? 'bg-[#5CB4FF] text-[#061021] border border-[#5CB4FF] shadow-[0_0_20px_rgba(92,180,255,0.28)]'
+                      : 'bg-[#131D33] text-slate-100 border border-slate-700/75 hover:border-[#5CB4FF]/85 hover:text-white'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1">
             <button

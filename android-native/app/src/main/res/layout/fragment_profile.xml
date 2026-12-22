@@ -2,15 +2,15 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#FFFFFF"
+    android:background="@color/bg_navy"
     android:orientation="vertical">
 
-    <!-- Top Header: Back Arrow + Sun Icon -->
+    <!-- Top Header: Back Arrow + Dark/Light Theme Toggle -->
     <LinearLayout
         android:id="@+id/profileTopBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#FFFFFF"
+        android:background="@color/bg_navy"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="12dp"
@@ -35,9 +35,9 @@
             android:layout_width="40dp"
             android:layout_height="40dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Theme"
+            android:contentDescription="Switch Theme"
             android:padding="8dp"
-            android:src="@drawable/ic_sun" />
+            android:src="@drawable/ic_moon" />
     </LinearLayout>
 
     <ScrollView

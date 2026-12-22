@@ -164,8 +164,12 @@ router.get('/', optionalAuth, async (req: AuthRequest, res, next) => {
   try {
     const q = (req.query.q as string)?.trim() || '';
     const category = (req.query.category as string)?.trim() || '';
-    const tier = (req.query.tier as string)?.trim() || ''; // free | premium
+    const rawTier = (req.query.tier as string)?.trim() || ''; // free | premium
+    const rawFree = (req.query.free as string)?.trim() || '';
+    const tier =
+      rawTier || (rawFree === 'true' ? 'free' : rawFree === 'false' ? 'premium' : '');
     const level = (req.query.level as string)?.trim() || '';
+    const batch = (req.query.batch as string)?.trim() || '';
 
     const courses = await prisma.course.findMany({
       where: {
@@ -196,6 +200,39 @@ router.get('/', optionalAuth, async (req: AuthRequest, res, next) => {
     }
 
     let result = courses.map((c) => formatCourseCard(c, enrollmentMap));
+
+    if (batch && batch.toLowerCase() !== 'all') {
+      const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      const target = norm(batch);
+      // Expand common shorthand aliases (e.g. "ssc 27" -> also match "ssc 2027" / "batch 2027")
+      const tokens = new Set<string>([target, target.replace(/\s+/g, '')]);
+      const yrMatch = target.match(/^(hsc|ssc)\s*(\d{2})$/);
+      if (yrMatch) {
+        tokens.add(`${yrMatch[1]} 20${yrMatch[2]}`);
+        tokens.add(`${yrMatch[1]}20${yrMatch[2]}`);
+        tokens.add(`${yrMatch[1]} batch 20${yrMatch[2]}`);
+      }
+      result = result.filter((c) => {
+        const haystack = norm(
+          [
+            c.batchName || '',
+            c.className || '',
+            c.title || '',
+            c.subtitle || '',
+            c.category?.name || '',
+            ...(Array.isArray(c.tags) ? c.tags : []),
+          ].join(' ')
+        );
+        const compact = haystack.replace(/\s+/g, '');
+        for (const t of tokens) {
+          if (haystack.includes(t) || compact.includes(t.replace(/\s+/g, ''))) {
+            return true;
+          }
+        }
+        return false;
+      });
+    }
+
     if (q) {
       const lower = q.toLowerCase();
       result = result.filter(
@@ -203,6 +240,8 @@ router.get('/', optionalAuth, async (req: AuthRequest, res, next) => {
           c.title.toLowerCase().includes(lower) ||
           c.subtitle.toLowerCase().includes(lower) ||
           c.instructorName.toLowerCase().includes(lower) ||
+          (c.batchName || '').toLowerCase().includes(lower) ||
+          (c.className || '').toLowerCase().includes(lower) ||
           c.category.name.toLowerCase().includes(lower) ||
           c.tags.some((t: string) => t.toLowerCase().includes(lower))
       );

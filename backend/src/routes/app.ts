@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 13;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.12';
-const LATEST_DEFAULT_SIZE_MB = 5.07;
+const LATEST_DEFAULT_VERSION_CODE = 14;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.13';
+const LATEST_DEFAULT_SIZE_MB = 5.15;
+
+const DEFAULT_V1_0_13_NOTES = [
+  '- All Courses batch & class filter pills (All, HSC 28, HSC 27, SSC 27, SSC 28, Class 9 & more)',
+  '- Dark & Light mode support across web and mobile',
+  '- UI polish and performance improvements',
+].join('\n');
 
 const DEFAULT_V1_0_12_NOTES = [
   '- Class & Batch organized courses with Subject-wise Class, Note & Exam tabs',
@@ -125,7 +131,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: 1,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_12_NOTES,
+        releaseNotes: DEFAULT_V1_0_13_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -152,11 +158,11 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
             ? {
                 latestVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
-                releaseNotes: DEFAULT_V1_0_12_NOTES,
+                releaseNotes: DEFAULT_V1_0_13_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
-          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_12_NOTES } : {}),
+          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_13_NOTES } : {}),
           ...(needsUrlFix
             ? {
                 websiteDownloadUrl: defaultWebsiteUrl,

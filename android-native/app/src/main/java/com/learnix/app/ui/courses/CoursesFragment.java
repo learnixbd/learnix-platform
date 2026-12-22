@@ -3,7 +3,10 @@ package com.learnix.app.ui.courses;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.os.Bundle;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -13,6 +16,7 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -28,17 +32,34 @@ import com.learnix.app.ui.exams.TakeExamActivity;
 import com.learnix.app.ui.home.CourseCardAdapter;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 public class CoursesFragment extends Fragment {
+    private static final List<String> BATCH_PILLS = Arrays.asList(
+            "All",
+            "HSC 28",
+            "HSC 27",
+            "SSC 27",
+            "SSC 28",
+            "Class 9",
+            "Class 8",
+            "Class 7",
+            "Class 6",
+            "Admission"
+    );
+
     private SwipeRefreshLayout swipeRefresh;
     private ProgressBar progressBar;
     private TextView tvEmpty;
+    private TextView tvPageTitle;
     private TextView btnModeCourses, btnModeExams;
-    private RecyclerView rvCourses, rvExams;
+    private RecyclerView rvBatchPills, rvCourses, rvExams;
+    private BatchPillAdapter batchPillAdapter;
     private CourseCardAdapter coursesAdapter;
     private ExamsAdapter examsAdapter;
     private boolean showingExams = false;
+    private String selectedBatch = "All";
 
     @Nullable
     @Override
@@ -54,10 +75,21 @@ public class CoursesFragment extends Fragment {
         swipeRefresh = view.findViewById(R.id.coursesSwipe);
         progressBar = view.findViewById(R.id.coursesProgress);
         tvEmpty = view.findViewById(R.id.tvCoursesEmpty);
+        tvPageTitle = view.findViewById(R.id.tvCoursesPageTitle);
         btnModeCourses = view.findViewById(R.id.btnModeCourses);
         btnModeExams = view.findViewById(R.id.btnModeExams);
+        rvBatchPills = view.findViewById(R.id.rvBatchPills);
         rvCourses = view.findViewById(R.id.rvCoursesList);
         rvExams = view.findViewById(R.id.rvCoursesExamsList);
+
+        rvBatchPills.setLayoutManager(new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false));
+        batchPillAdapter = new BatchPillAdapter(BATCH_PILLS, batch -> {
+            selectedBatch = batch;
+            if (!showingExams) {
+                loadCourses();
+            }
+        });
+        rvBatchPills.setAdapter(batchPillAdapter);
 
         rvCourses.setLayoutManager(new LinearLayoutManager(requireContext()));
         coursesAdapter = new CourseCardAdapter(true, course -> {
@@ -90,6 +122,8 @@ public class CoursesFragment extends Fragment {
 
     private void setMode(boolean exams) {
         showingExams = exams;
+        tvPageTitle.setText(exams ? "Exams" : "All Courses");
+
         btnModeCourses.setBackgroundResource(exams ? 0 : R.drawable.bg_nav_active_pill);
         btnModeCourses.setTextColor(exams ? Color.parseColor("#64748B") : Color.parseColor("#4F46E5"));
         btnModeCourses.setTypeface(null, exams ? Typeface.NORMAL : Typeface.BOLD);
@@ -98,6 +132,7 @@ public class CoursesFragment extends Fragment {
         btnModeExams.setTextColor(exams ? Color.parseColor("#4F46E5") : Color.parseColor("#64748B"));
         btnModeExams.setTypeface(null, exams ? Typeface.BOLD : Typeface.NORMAL);
 
+        rvBatchPills.setVisibility(exams ? View.GONE : View.VISIBLE);
         rvCourses.setVisibility(exams ? View.GONE : View.VISIBLE);
         rvExams.setVisibility(exams ? View.VISIBLE : View.GONE);
         loadCurrentMode();
@@ -115,7 +150,12 @@ public class CoursesFragment extends Fragment {
         if (!swipeRefresh.isRefreshing()) progressBar.setVisibility(View.VISIBLE);
         tvEmpty.setVisibility(View.GONE);
 
-        ApiClient.get("/courses", Models.CoursesSearchResponse.class, new ApiClient.Callback<Models.CoursesSearchResponse>() {
+        String path = "/courses";
+        if (selectedBatch != null && !"All".equalsIgnoreCase(selectedBatch)) {
+            path = "/courses?batch=" + Uri.encode(selectedBatch);
+        }
+
+        ApiClient.get(path, Models.CoursesSearchResponse.class, new ApiClient.Callback<Models.CoursesSearchResponse>() {
             @Override
             public void onSuccess(Models.CoursesSearchResponse data) {
                 if (!isAdded()) return;
@@ -123,7 +163,11 @@ public class CoursesFragment extends Fragment {
                 swipeRefresh.setRefreshing(false);
                 List<Models.CourseCard> list = data != null ? data.courses : null;
                 coursesAdapter.setItems(list);
-                tvEmpty.setText("No courses published yet.");
+                if (selectedBatch != null && !"All".equalsIgnoreCase(selectedBatch)) {
+                    tvEmpty.setText("No courses available for " + selectedBatch + " right now.");
+                } else {
+                    tvEmpty.setText("No courses published yet.");
+                }
                 tvEmpty.setVisibility(list == null || list.isEmpty() ? View.VISIBLE : View.GONE);
             }
 
@@ -163,6 +207,69 @@ public class CoursesFragment extends Fragment {
                 tvEmpty.setVisibility(View.VISIBLE);
             }
         });
+    }
+
+    private static class BatchPillAdapter extends RecyclerView.Adapter<BatchPillAdapter.PillVH> {
+        interface OnBatchSelected { void onSelect(String batch); }
+        private final List<String> items;
+        private final OnBatchSelected listener;
+        private String selected = "All";
+
+        BatchPillAdapter(List<String> items, OnBatchSelected listener) {
+            this.items = items;
+            this.listener = listener;
+        }
+
+        @NonNull
+        @Override
+        public PillVH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            float d = parent.getResources().getDisplayMetrics().density;
+            TextView tv = new TextView(parent.getContext());
+            RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    (int) (38 * d));
+            lp.setMarginEnd((int) (8 * d));
+            tv.setLayoutParams(lp);
+            tv.setGravity(Gravity.CENTER);
+            tv.setMinWidth((int) (58 * d));
+            tv.setPadding((int) (18 * d), 0, (int) (18 * d), 0);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            tv.setTypeface(null, Typeface.BOLD);
+            return new PillVH(tv);
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull PillVH holder, int position) {
+            String label = items.get(position);
+            boolean active = label.equalsIgnoreCase(selected);
+            holder.tv.setText(label);
+            holder.tv.setBackgroundResource(active
+                    ? R.drawable.bg_batch_pill_selected
+                    : R.drawable.bg_batch_pill_default);
+            holder.tv.setTextColor(active
+                    ? Color.parseColor("#061021")
+                    : ContextCompat.getColor(holder.tv.getContext(), R.color.text_primary));
+            holder.tv.setOnClickListener(v -> {
+                if (!label.equalsIgnoreCase(selected)) {
+                    selected = label;
+                    notifyDataSetChanged();
+                    listener.onSelect(label);
+                }
+            });
+        }
+
+        @Override
+        public int getItemCount() {
+            return items.size();
+        }
+
+        static class PillVH extends RecyclerView.ViewHolder {
+            final TextView tv;
+            PillVH(@NonNull TextView tv) {
+                super(tv);
+                this.tv = tv;
+            }
+        }
     }
 
     private static class ExamsAdapter extends RecyclerView.Adapter<ExamsAdapter.VH> {

@@ -1,13 +1,14 @@
 package com.learnix.app.ui;
 
-import android.animation.AnimatorSet;
-import android.animation.ObjectAnimator;
+import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.View;
-import android.view.animation.OvershootInterpolator;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
@@ -21,9 +22,16 @@ import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
 
 public class SplashActivity extends AppCompatActivity {
+    private static final long MIN_ANIMATION_MS = 2500L;
+    private static final long FALLBACK_TIMEOUT_MS = 3400L;
+
     private boolean navigated = false;
     private boolean updateBlocked = false;
+    private long launchClockMs = 0L;
+    private WebView introWebView;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
+    @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -33,25 +41,26 @@ public class SplashActivity extends AppCompatActivity {
         ForceUpdateManager.setCurrentActivity(this);
 
         setContentView(R.layout.activity_splash);
-        UiInsets.applyAllSystemBarInsets(findViewById(R.id.splashRoot));
+        launchClockMs = SystemClock.elapsedRealtime();
 
-        View glow = findViewById(R.id.splashGlow);
-        View logoGroup = findViewById(R.id.splashLogoGroup);
         TextView tvStatus = findViewById(R.id.splashStatus);
+        introWebView = findViewById(R.id.splashIntroWebView);
+        introWebView.setBackgroundColor(0xFF07061A);
+        introWebView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        introWebView.setHorizontalScrollBarEnabled(false);
+        introWebView.setVerticalScrollBarEnabled(false);
+        introWebView.setOnLongClickListener(v -> true);
+        introWebView.setLongClickable(false);
 
-        logoGroup.setScaleX(0.75f);
-        logoGroup.setScaleY(0.75f);
+        WebSettings settings = introWebView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(false);
+        settings.setAllowFileAccess(true);
+        settings.setSupportZoom(false);
+        settings.setBuiltInZoomControls(false);
+        settings.setDisplayZoomControls(false);
 
-        AnimatorSet set = new AnimatorSet();
-        set.playTogether(
-                ObjectAnimator.ofFloat(logoGroup, View.ALPHA, 0f, 1f),
-                ObjectAnimator.ofFloat(logoGroup, View.SCALE_X, 0.75f, 1f),
-                ObjectAnimator.ofFloat(logoGroup, View.SCALE_Y, 0.75f, 1f),
-                ObjectAnimator.ofFloat(glow, View.ALPHA, 0f, 0.95f)
-        );
-        set.setDuration(750);
-        set.setInterpolator(new OvershootInterpolator(1.1f));
-        set.start();
+        introWebView.loadUrl("file:///android_asset/splash/intro.html");
 
         // Check mandatory APK update before entering the app
         ApiClient.get("/app/version", Models.AppVersionResponse.class, new ApiClient.Callback<Models.AppVersionResponse>() {
@@ -60,10 +69,11 @@ public class SplashActivity extends AppCompatActivity {
                 if (data != null && ForceUpdateManager.isUpdateRequired(data.release)) {
                     updateBlocked = true;
                     tvStatus.setText("Update available");
+                    tvStatus.setVisibility(View.VISIBLE);
                     ForceUpdateManager.showUnclosableDialog(SplashActivity.this, data.release);
                     return;
                 }
-                proceedToMainDelayed();
+                proceedAfterAnimation();
             }
 
             @Override
@@ -72,24 +82,26 @@ public class SplashActivity extends AppCompatActivity {
                     updateBlocked = true;
                     return;
                 }
-                proceedToMainDelayed();
+                proceedAfterAnimation();
             }
         });
 
         // Safety fallback so splash never stalls on slow network
-        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+        mainHandler.postDelayed(() -> {
             if (!navigated && !updateBlocked) {
                 goMain();
             }
-        }, 2800);
+        }, FALLBACK_TIMEOUT_MS);
     }
 
-    private void proceedToMainDelayed() {
-        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+    private void proceedAfterAnimation() {
+        long elapsed = SystemClock.elapsedRealtime() - launchClockMs;
+        long remaining = Math.max(0L, MIN_ANIMATION_MS - elapsed);
+        mainHandler.postDelayed(() -> {
             if (!navigated && !updateBlocked) {
                 goMain();
             }
-        }, 900);
+        }, remaining);
     }
 
     private void goMain() {
@@ -97,7 +109,12 @@ public class SplashActivity extends AppCompatActivity {
         navigated = true;
         Intent next;
         if (ApiClient.isLoggedIn()) {
-            next = new Intent(this, MainActivity.class);
+            com.learnix.app.data.Models.User cached = ApiClient.getCachedUser();
+            if (cached != null && cached.needsOnboarding()) {
+                next = new Intent(this, com.learnix.app.ui.auth.OnboardingActivity.class);
+            } else {
+                next = new Intent(this, MainActivity.class);
+            }
         } else {
             next = new Intent(this, com.learnix.app.ui.auth.AuthActivity.class);
             next.putExtra(com.learnix.app.ui.auth.AuthActivity.EXTRA_FORCE_GATE, true);
@@ -105,5 +122,16 @@ public class SplashActivity extends AppCompatActivity {
         startActivity(next);
         overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
         finish();
+    }
+
+    @Override
+    protected void onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null);
+        if (introWebView != null) {
+            introWebView.stopLoading();
+            introWebView.destroy();
+            introWebView = null;
+        }
+        super.onDestroy();
     }
 }

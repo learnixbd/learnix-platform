@@ -17,6 +17,7 @@ import { ExamResultPage } from './pages/ExamResultPage';
 import { StudentDashboardPage } from './pages/StudentDashboardPage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { AuthPage } from './pages/AuthPage';
+import { OnboardingPage } from './pages/OnboardingPage';
 import { NotificationsPage } from './pages/NotificationsPage';
 import { getNativeAppVersion, initNativeSecurity, isNativeMobile } from './lib/nativeSecurity';
 import { initWebShield } from './lib/webShield';
@@ -26,13 +27,15 @@ const AppShell: React.FC = () => {
   const location = useLocation();
   const { user, loading } = useAuth();
   const isAuthPage = location.pathname === '/auth';
+  const isOnboardingPage = location.pathname === '/onboarding';
   const isPublicDownloadPage = location.pathname === '/download-app';
   const isDistractionFreeExam =
     /\/exams\/[^/]+\/take/.test(location.pathname) || /\/exams\/attempt\/[^/]+/.test(location.pathname);
   const isNotificationsPage = location.pathname === '/notifications';
   const isProfilePage = location.pathname === '/dashboard';
   const isStudyPage = /\/exams\/[^/]+\/study/.test(location.pathname);
-  const isLightFullScreen = isAuthPage || isNotificationsPage || isProfilePage || isStudyPage;
+  const isLightFullScreen = isAuthPage || isOnboardingPage || isNotificationsPage || isProfilePage || isStudyPage;
+  const needsOnboarding = Boolean(user && user.role !== 'ADMIN' && user.onboardingCompleted === false);
 
   // Mandatory Login-First Gate: prevent accessing any app screen without signing in
   if (loading && !isPublicDownloadPage) {
@@ -48,17 +51,29 @@ const AppShell: React.FC = () => {
   }
 
   if (user && isAuthPage) {
+    if (needsOnboarding) {
+      return <Navigate to="/onboarding" replace />;
+    }
+    return <Navigate to={user.role === 'ADMIN' ? '/admin' : '/'} replace />;
+  }
+
+  if (needsOnboarding && !isOnboardingPage && !isPublicDownloadPage) {
+    return <Navigate to="/onboarding" replace />;
+  }
+
+  if (user && !needsOnboarding && isOnboardingPage) {
     return <Navigate to={user.role === 'ADMIN' ? '/admin' : '/'} replace />;
   }
 
   return (
-      <div className={`min-h-screen ${isLightFullScreen ? 'bg-white text-[#0F172A]' : 'bg-[#060918] text-slate-100'} ${isAuthPage ? '' : 'pb-24 md:pb-0'}`}>
+      <div className={`min-h-screen ${isLightFullScreen ? 'bg-white text-[#0F172A]' : 'bg-[#060918] text-slate-100'} ${isAuthPage || isOnboardingPage ? '' : 'pb-24 md:pb-0'}`}>
       {!isDistractionFreeExam && !isLightFullScreen && <Navbar />}
       <main>
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/courses" element={<CoursesPage />} />
           <Route path="/auth" element={<AuthPage />} />
+          <Route path="/onboarding" element={<OnboardingPage />} />
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/courses/:slug" element={<CourseDetailsPage />} />
           <Route path="/watch/:lessonId" element={<WatchPage />} />
@@ -74,7 +89,7 @@ const AppShell: React.FC = () => {
           <Route path="*" element={<Navigate to={user ? '/' : '/auth'} replace />} />
         </Routes>
       </main>
-      {!isDistractionFreeExam && !isAuthPage && <MobileBottomNav />}
+      {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && <MobileBottomNav />}
     </div>
   );
 };

@@ -8,12 +8,22 @@ import {
 
 import { GoogleAuthCredential } from '../lib/googleAuth';
 
+export interface AcademicProfile {
+  stream: string;
+  level?: string;
+  version?: string;
+  batch?: string;
+  group?: string;
+}
+
 export interface UserProfile {
   id: string;
   email: string;
   fullName: string;
   avatarUrl: string | null;
   bio: string | null;
+  onboardingCompleted?: boolean;
+  academicProfile?: AcademicProfile | null;
   emailVerified: boolean;
   role: 'STUDENT' | 'ADMIN' | 'INSTRUCTOR';
   boundPlatform?: 'WEB' | 'APK' | null;
@@ -27,6 +37,7 @@ interface AuthContextValue {
   login: (email: string, password: string) => Promise<UserProfile>;
   loginWithGoogle: (credential: string | GoogleAuthCredential) => Promise<UserProfile>;
   register: (fullName: string, email: string, password: string) => Promise<UserProfile>;
+  completeOnboarding: (profile: AcademicProfile) => Promise<UserProfile>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
 }
@@ -115,6 +126,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return data.user;
   };
 
+  const completeOnboarding = async (profile: AcademicProfile) => {
+    const data = await apiFetch<{ user: UserProfile }>('/auth/onboarding', {
+      method: 'PATCH',
+      body: JSON.stringify(profile),
+    });
+    setUser(data.user);
+    return data.user;
+  };
+
   const logout = async () => {
     try {
       await apiFetch('/auth/logout', { method: 'POST' });
@@ -127,7 +147,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, loginWithGoogle, register, logout, refreshUser }}>
+    <AuthContext.Provider
+      value={{ user, loading, login, loginWithGoogle, register, completeOnboarding, logout, refreshUser }}
+    >
       {children}
     </AuthContext.Provider>
   );

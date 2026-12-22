@@ -44,11 +44,20 @@ public final class Models {
     public static class AuthResponse {
         public User user;
         public String accessToken;
+        public String refreshToken;
         public String message;
     }
 
     public static class MeResponse {
         public User user;
+    }
+
+    public static class AcademicProfile {
+        public String stream;
+        public String level;
+        public String version;
+        public String batch;
+        public String group;
     }
 
     public static class User {
@@ -57,9 +66,15 @@ public final class Models {
         public String fullName;
         public String avatarUrl;
         public String bio;
+        public Boolean onboardingCompleted;
+        public AcademicProfile academicProfile;
         public String role;
         public String boundPlatform;
         public String boundExpiresAt;
+
+        public boolean needsOnboarding() {
+            return !"ADMIN".equalsIgnoreCase(role) && Boolean.FALSE.equals(onboardingCompleted);
+        }
     }
 
     public static class Category {
@@ -414,9 +429,67 @@ public final class Models {
         public int unreadCount;
     }
 
+    public static class QuestionBankResponse {
+        public QbUserSummary userSummary;
+        public List<QbModelTestItem> modelTests;
+        public List<QbSubjectNode> subjects;
+    }
+
+    public static class QbUserSummary {
+        public int streakDays;
+        public int points;
+        public int totalSolved;
+        public int totalAttempts;
+    }
+
+    public static class QbModelTestItem {
+        public String id;
+        public String title;
+        public String description;
+        public String subject;
+        public boolean isLive;
+        public int durationMinutes;
+        public int questionCount;
+        public double totalMarks;
+    }
+
+    public static class QbSubjectNode {
+        public String name;
+        public int totalQuestions;
+        public int solvedQuestions;
+        public int wrongQuestions;
+        public java.util.Map<String, Integer> formats;
+        public List<QbChapterNode> chapters;
+        public List<ExamSummary> exams;
+    }
+
+    public static class QbChapterNode {
+        public String name;
+        public int totalQuestions;
+        public int solvedQuestions;
+        public int wrongQuestions;
+        public List<QbTopicNode> topics;
+    }
+
+    public static class QbTopicNode {
+        public String name;
+        public int totalQuestions;
+        public int solvedQuestions;
+        public int wrongQuestions;
+    }
+
+    public static class CustomExamStartResponse {
+        public String examId;
+        public String attemptId;
+        public String title;
+    }
+
     public static String formatPrice(int cents) {
         if (cents <= 0) return "Free";
-        return String.format("$%.2f", cents / 100.0);
+        if (cents % 100 == 0) {
+            return "৳" + (cents / 100);
+        }
+        return String.format(java.util.Locale.US, "৳%.2f", cents / 100.0);
     }
 
     public static String formatDuration(int totalSec) {

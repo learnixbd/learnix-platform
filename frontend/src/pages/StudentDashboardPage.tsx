@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   Sun,
+  Moon,
   LayoutGrid,
   UserPlus,
   ChevronRight,
@@ -30,6 +31,7 @@ import {
   BookOpen,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
+import { applyTheme, getStoredTheme, LearnixTheme, toggleStoredTheme } from '../lib/theme';
 import { useAuth } from '../context/AuthContext';
 import {
   AvatarConfig,
@@ -151,6 +153,17 @@ export const StudentDashboardPage: React.FC = () => {
   const [data, setData] = useState<DashboardData | null>(null);
   const [activeModal, setActiveModal] = useState<ModalType>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [theme, setTheme] = useState<LearnixTheme>(() => getStoredTheme());
+
+  useEffect(() => {
+    applyTheme(theme);
+  }, [theme]);
+
+  const handleToggleTheme = () => {
+    const next = toggleStoredTheme();
+    setTheme(next);
+    showToast(next === 'dark' ? 'ডার্ক মোড চালু হয়েছে' : 'লাইট মোড চালু হয়েছে');
+  };
 
   const meta = useMemo(() => parseProfileMeta(user?.bio), [user?.bio]);
   const [fullNameInput, setFullNameInput] = useState('');
@@ -249,26 +262,28 @@ export const StudentDashboardPage: React.FC = () => {
     else navigate('/');
   };
 
-  // Guest / Logged-out clean white state
+  const isDark = theme === 'dark';
+
+  // Guest / Logged-out state (supports Light & Dark mode)
   if (!user) {
     return (
-      <div className="min-h-screen bg-white text-[#0F172A] flex flex-col">
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between bg-white px-4 max-w-2xl mx-auto w-full">
+      <div className={`min-h-screen flex flex-col transition-colors ${isDark ? 'bg-[#0B1120] text-[#F8FAFC]' : 'bg-white text-[#0F172A]'}`}>
+        <header className={`sticky top-0 z-20 flex h-14 items-center justify-between px-4 max-w-2xl mx-auto w-full transition-colors ${isDark ? 'bg-[#0B1120]' : 'bg-white'}`}>
           <button
             type="button"
             onClick={handleBack}
             aria-label="Back"
-            className="flex h-10 w-10 items-center justify-center rounded-full text-[#111827] hover:bg-slate-100"
+            className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${isDark ? 'text-slate-100 hover:bg-slate-800' : 'text-[#111827] hover:bg-slate-100'}`}
           >
             <ArrowLeft className="h-5 w-5" strokeWidth={2} />
           </button>
           <button
             type="button"
-            onClick={() => showToast('হালকা থিম চালু আছে')}
-            aria-label="Theme"
-            className="flex h-10 w-10 items-center justify-center rounded-full text-[#111827] hover:bg-slate-100"
+            onClick={handleToggleTheme}
+            aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${isDark ? 'text-amber-300 hover:bg-slate-800' : 'text-[#111827] hover:bg-slate-100'}`}
           >
-            <Sun className="h-5 w-5" strokeWidth={2} />
+            {isDark ? <Sun className="h-5 w-5" strokeWidth={2} /> : <Moon className="h-5 w-5" strokeWidth={2} />}
           </button>
         </header>
 
@@ -276,8 +291,8 @@ export const StudentDashboardPage: React.FC = () => {
           <div className="h-24 w-24 rounded-full bg-[#788B95] flex items-center justify-center text-white mb-5 shadow-sm">
             <UserCircle2 className="h-12 w-12" strokeWidth={1.7} />
           </div>
-          <h1 className="text-[22px] font-bold text-[#111827]">তোমার প্রোফাইলে লগইন করো</h1>
-          <p className="mt-2 text-sm text-[#64748B]">
+          <h1 className={`text-[22px] font-bold ${isDark ? 'text-white' : 'text-[#111827]'}`}>তোমার প্রোফাইলে লগইন করো</h1>
+          <p className={`mt-2 text-sm ${isDark ? 'text-slate-400' : 'text-[#64748B]'}`}>
             কোর্স, পরীক্ষা, প্রশ্নব্যাংক এবং প্রোগ্রেস ট্র্যাক করতে অ্যাকাউন্টে সাইন ইন করো।
           </p>
           <button
@@ -444,31 +459,31 @@ export const StudentDashboardPage: React.FC = () => {
   ];
 
   return (
-    <div className="min-h-screen bg-white text-[#111827]">
+    <div className={`min-h-screen transition-colors ${isDark ? 'bg-[#0B1120] text-[#F8FAFC]' : 'bg-white text-[#111827]'}`}>
       {/* Toast feedback */}
       {toast && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 rounded-full bg-[#111827] px-4 py-2 text-xs font-semibold text-white shadow-lg">
+        <div className={`fixed top-4 left-1/2 -translate-x-1/2 z-50 rounded-full px-4 py-2 text-xs font-semibold shadow-lg ${isDark ? 'bg-slate-800 text-white border border-slate-700' : 'bg-[#111827] text-white'}`}>
           {toast}
         </div>
       )}
 
       {/* Top Bar */}
-      <header className="sticky top-0 z-20 flex h-14 items-center justify-between bg-white px-4 max-w-2xl mx-auto">
+      <header className={`sticky top-0 z-20 flex h-14 items-center justify-between px-4 max-w-2xl mx-auto transition-colors ${isDark ? 'bg-[#0B1120]' : 'bg-white'}`}>
         <button
           type="button"
           onClick={handleBack}
           aria-label="Back"
-          className="flex h-10 w-10 items-center justify-center rounded-full text-[#111827] hover:bg-slate-100 transition-colors"
+          className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${isDark ? 'text-slate-100 hover:bg-slate-800' : 'text-[#111827] hover:bg-slate-100'}`}
         >
           <ArrowLeft className="h-5 w-5" strokeWidth={2} />
         </button>
         <button
           type="button"
-          onClick={() => showToast('Learnix লাইট মোড চালু আছে')}
-          aria-label="Appearance"
-          className="flex h-10 w-10 items-center justify-center rounded-full text-[#111827] hover:bg-slate-100 transition-colors"
+          onClick={handleToggleTheme}
+          aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+          className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${isDark ? 'text-amber-300 hover:bg-slate-800' : 'text-[#111827] hover:bg-slate-100'}`}
         >
-          <Sun className="h-5 w-5" strokeWidth={2} />
+          {isDark ? <Sun className="h-5 w-5" strokeWidth={2} /> : <Moon className="h-5 w-5" strokeWidth={2} />}
         </button>
       </header>
 
