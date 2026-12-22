@@ -1,6 +1,11 @@
 import { Router } from 'express';
+import fs from 'fs';
+import path from 'path';
+import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
+import { env } from '../config/env';
+import { resolveR2Target } from '../lib/r2';
 import { isNativeAndroidClient } from '../lib/bsaSecurity';
 import { optionalAuth, requireAuth, AuthRequest } from '../middleware/auth';
 
@@ -16,6 +21,8 @@ function formatCourseCard(
     coverUrl: string;
     instructorName: string;
     instructorTitle: string;
+    className?: string | null;
+    batchName?: string | null;
     level: string;
     priceCents: number;
     originalCents: number | null;
@@ -47,6 +54,8 @@ function formatCourseCard(
     coverUrl: course.coverUrl,
     instructorName: course.instructorName,
     instructorTitle: course.instructorTitle,
+    className: course.className || null,
+    batchName: course.batchName || null,
     level: course.level,
     priceCents: course.priceCents,
     originalCents: course.originalCents,
@@ -205,18 +214,93 @@ router.get('/', optionalAuth, async (req: AuthRequest, res, next) => {
   }
 });
 
+// Public immutable media proxy strictly for course thumbnails & note resources (never private videos)
+router.get('/media', async (req, res, next) => {
+  try {
+    const key = String(req.query.key || '').trim();
+    if (!key || key.includes('..')) {
+      return res.status(400).json({ error: 'Invalid media key' });
+    }
+    const target = resolveR2Target(key);
+    const allowed =
+      target.rawKey.startsWith('courses/') &&
+      (target.rawKey.includes('/thumbnails/') || target.rawKey.includes('/resources/'));
+    if (!allowed) {
+      return res.status(403).json({ error: 'Media access forbidden' });
+    }
+
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+
+    if (target.client) {
+      const obj = await target.client.send(
+        new GetObjectCommand({ Bucket: target.bucketName, Key: target.rawKey })
+      );
+      if (obj.ContentType) res.setHeader('Content-Type', obj.ContentType);
+      if (obj.ContentLength) res.setHeader('Content-Length', String(obj.ContentLength));
+      if (obj.Body && typeof (obj.Body as any).pipe === 'function') {
+        (obj.Body as NodeJS.ReadableStream).pipe(res);
+        return;
+      }
+      if (obj.Body && typeof (obj.Body as any).transformToByteArray === 'function') {
+        const bytes = await (obj.Body as any).transformToByteArray();
+        return res.send(Buffer.from(bytes));
+      }
+      return res.status(404).json({ error: 'Media not found' });
+    }
+
+    const localPath = path.join(env.localStorageDir, target.rawKey);
+    if (!fs.existsSync(localPath)) {
+      return res.status(404).json({ error: 'Media not found' });
+    }
+    return res.sendFile(localPath);
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
   try {
     const course = await prisma.course.findUnique({
       where: { slug: String(req.params.slug) },
       include: {
         category: true,
+        subjects: {
+          orderBy: { sortOrder: 'asc' },
+          include: {
+            chapters: {
+              orderBy: { sortOrder: 'asc' },
+              include: {
+                lessons: {
+                  where: { isPublished: true },
+                  orderBy: [{ lectureNumber: 'asc' }, { sortOrder: 'asc' }],
+                  include: {
+                    videoAsset: {
+                      select: {
+                        processingStatus: true,
+                        qualitiesJson: true,
+                        subtitlesJson: true,
+                        fileSizeBytes: true,
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            notes: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }] },
+            exams: {
+              where: { isPublished: true },
+              orderBy: { createdAt: 'desc' },
+              include: { _count: { select: { questions: true } } },
+            },
+          },
+        },
         chapters: {
           orderBy: { sortOrder: 'asc' },
           include: {
             lessons: {
               where: { isPublished: true },
-              orderBy: { sortOrder: 'asc' },
+              orderBy: [{ lectureNumber: 'asc' }, { sortOrder: 'asc' }],
               include: {
                 videoAsset: {
                   select: {
@@ -230,6 +314,7 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
             },
           },
         },
+        notes: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }] },
         reviews: {
           orderBy: { createdAt: 'desc' },
           take: 20,
@@ -288,6 +373,8 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
         instructorAvatar: course.instructorAvatar,
         instructorBio: course.instructorBio,
         category: course.category,
+        className: course.className || null,
+        batchName: course.batchName || null,
         level: course.level,
         language: course.language,
         priceCents: course.priceCents,
@@ -301,8 +388,59 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
         tags: JSON.parse(course.tagsJson || '[]'),
         isEnrolled,
         progressPercent: enrollmentProgress,
+        subjects: course.subjects.map((sub) => ({
+          id: sub.id,
+          name: sub.name,
+          sortOrder: sub.sortOrder,
+          chapters: sub.chapters.map((ch) => ({
+            id: ch.id,
+            title: ch.title,
+            description: ch.description,
+            sortOrder: ch.sortOrder,
+            lessons: ch.lessons.map((l) => {
+              const canWatch = l.isDemo || !course.isPremium || isEnrolled;
+              const prog = progressByLesson.get(l.id);
+              return {
+                id: l.id,
+                title: l.title,
+                description: l.description,
+                topic: l.topic || null,
+                lectureNumber: l.lectureNumber,
+                thumbnailUrl: l.thumbnailUrl || null,
+                durationSec: l.durationSec,
+                isDemo: l.isDemo,
+                allowDownload: isNativeAndroidClient(req) && l.allowDownload && canWatch,
+                canWatch,
+                resources: canWatch ? JSON.parse(l.resourcesJson || '[]') : [],
+                videoStatus: l.videoAsset?.processingStatus || 'READY',
+                fileSizeBytes: l.videoAsset?.fileSizeBytes || 0,
+                positionSec: prog?.positionSec ?? 0,
+                completed: prog?.completed ?? false,
+              };
+            }),
+          })),
+          notes: sub.notes.map((n) => ({
+            id: n.id,
+            title: n.title,
+            topic: n.topic || null,
+            description: n.description || null,
+            chapterId: n.chapterId || null,
+            fileUrl: !course.isPremium || isEnrolled ? n.fileUrl || null : null,
+            content: !course.isPremium || isEnrolled ? n.content || null : null,
+            locked: course.isPremium && !isEnrolled,
+          })),
+          exams: sub.exams.map((ex) => ({
+            id: ex.id,
+            title: ex.title,
+            examType: ex.examType,
+            durationMinutes: ex.durationMinutes,
+            totalMarks: ex.totalMarks,
+            questionCount: ex._count.questions,
+          })),
+        })),
         chapters: course.chapters.map((ch) => ({
           id: ch.id,
+          subjectId: ch.subjectId || null,
           title: ch.title,
           description: ch.description,
           sortOrder: ch.sortOrder,
@@ -313,6 +451,9 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
               id: l.id,
               title: l.title,
               description: l.description,
+              topic: l.topic || null,
+              lectureNumber: l.lectureNumber,
+              thumbnailUrl: l.thumbnailUrl || null,
               durationSec: l.durationSec,
               isDemo: l.isDemo,
               allowDownload: isNativeAndroidClient(req) && l.allowDownload && canWatch,
@@ -324,6 +465,17 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
               completed: prog?.completed ?? false,
             };
           }),
+        })),
+        notes: course.notes.map((n) => ({
+          id: n.id,
+          subjectId: n.subjectId || null,
+          chapterId: n.chapterId || null,
+          title: n.title,
+          topic: n.topic || null,
+          description: n.description || null,
+          fileUrl: !course.isPremium || isEnrolled ? n.fileUrl || null : null,
+          content: !course.isPremium || isEnrolled ? n.content || null : null,
+          locked: course.isPremium && !isEnrolled,
         })),
         reviews: course.reviews,
         exams: course.exams.map((ex) => ({

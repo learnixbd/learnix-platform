@@ -78,6 +78,8 @@ public final class Models {
         public String coverUrl;
         public String instructorName;
         public String instructorTitle;
+        public String className;
+        public String batchName;
         public String level;
         public int priceCents;
         public Integer originalCents;
@@ -126,6 +128,8 @@ public final class Models {
         public String coverUrl;
         public String instructorName;
         public String instructorTitle;
+        public String className;
+        public String batchName;
         public String level;
         public int priceCents;
         public Integer originalCents;
@@ -137,11 +141,34 @@ public final class Models {
         public boolean isEnrolled;
         public int progressPercent;
         public List<String> features;
+        public List<CourseSubject> subjects;
         public List<Chapter> chapters;
+        public List<CourseNote> notes;
+        public List<ExamSummary> exams;
+    }
+
+    public static class CourseSubject {
+        public String id;
+        public String name;
+        public int sortOrder;
+        public List<Chapter> chapters;
+        public List<CourseNote> notes;
+        public List<ExamSummary> exams;
+    }
+
+    public static class CourseNote {
+        public String id;
+        public String title;
+        public String topic;
+        public String description;
+        public String fileUrl;
+        public String content;
+        public boolean locked;
     }
 
     public static class Chapter {
         public String id;
+        public String subjectId;
         public String title;
         public int sortOrder;
         public List<Lesson> lessons;
@@ -151,6 +178,9 @@ public final class Models {
         public String id;
         public String title;
         public String description;
+        public String topic;
+        public int lectureNumber;
+        public String thumbnailUrl;
         public int durationSec;
         public boolean isDemo;
         public boolean allowDownload;

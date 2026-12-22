@@ -1,11 +1,13 @@
 package com.learnix.app.ui.course;
 
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -26,15 +28,19 @@ import com.learnix.app.core.ForceUpdateManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
 import com.learnix.app.ui.auth.AuthActivity;
+import com.learnix.app.ui.exams.TakeExamActivity;
 import com.learnix.app.ui.player.VideoPlayerActivity;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 public class CourseDetailActivity extends AppCompatActivity {
     private String slug;
     private Models.CourseDetail course;
     private String appliedCouponCode = null;
+    private int selectedSubjectIdx = 0;
+    private String selectedSubTab = "class"; // class | note | exam
 
     private ProgressBar detailProgress;
     private ScrollView detailScroll;
@@ -128,8 +134,18 @@ public class CourseDetailActivity extends AppCompatActivity {
         tvDetailBarTitle.setText(course.title);
         tvDetailTitle.setText(course.title);
         tvDetailInstructor.setText("By " + course.instructorName + (course.instructorTitle != null ? " · " + course.instructorTitle : ""));
-        tvDetailMeta.setText(course.totalLessons + " lessons · " + Models.formatDuration(course.totalDurationSec)
-                + " · " + (course.level != null ? course.level : "All Levels") + " · BSA Encrypted");
+        StringBuilder meta = new StringBuilder();
+        if (course.className != null && !course.className.isEmpty()) {
+            meta.append(course.className).append(" · ");
+        }
+        if (course.batchName != null && !course.batchName.isEmpty()) {
+            meta.append(course.batchName).append(" · ");
+        }
+        meta.append(course.totalLessons).append(" lessons · ").append(Models.formatDuration(course.totalDurationSec));
+        if (course.level != null && !course.level.isEmpty()) {
+            meta.append(" · ").append(course.level);
+        }
+        tvDetailMeta.setText(meta.toString());
         tvDetailDesc.setText(course.description != null ? course.description : course.subtitle);
         tvDetailPrice.setText(Models.formatPrice(course.priceCents));
 
@@ -149,45 +165,204 @@ public class CourseDetailActivity extends AppCompatActivity {
             btnEnroll.setText(course.priceCents > 0 ? "Enroll Now · " + Models.formatPrice(course.priceCents) : "Enroll Free");
         }
 
+        renderCurriculum();
+    }
+
+    private void renderCurriculum() {
         curriculumContainer.removeAllViews();
         LayoutInflater inflater = LayoutInflater.from(this);
-        if (course.chapters != null) {
-            for (Models.Chapter ch : course.chapters) {
-                TextView chHeader = new TextView(this);
-                chHeader.setText(ch.title);
-                chHeader.setTextColor(ContextCompat.getColor(this, R.color.brand_violet));
-                chHeader.setTextSize(14f);
-                chHeader.setPadding(0, 18, 0, 10);
-                curriculumContainer.addView(chHeader);
 
-                if (ch.lessons != null) {
-                    for (Models.Lesson l : ch.lessons) {
+        if (course.subjects != null && !course.subjects.isEmpty()) {
+            if (selectedSubjectIdx >= course.subjects.size()) selectedSubjectIdx = 0;
+
+            // Horizontal Subject Chips
+            HorizontalScrollView hsv = new HorizontalScrollView(this);
+            hsv.setHorizontalScrollBarEnabled(false);
+            LinearLayout subRow = new LinearLayout(this);
+            subRow.setOrientation(LinearLayout.HORIZONTAL);
+            subRow.setPadding(0, 6, 0, 12);
+
+            for (int i = 0; i < course.subjects.size(); i++) {
+                final int idx = i;
+                Models.CourseSubject sub = course.subjects.get(i);
+                TextView chip = new TextView(this);
+                chip.setText(sub.name);
+                chip.setTextSize(13f);
+                chip.setPadding(28, 16, 28, 16);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                lp.setMarginEnd(14);
+                chip.setLayoutParams(lp);
+                if (i == selectedSubjectIdx) {
+                    chip.setBackgroundResource(R.drawable.bg_gradient_primary);
+                    chip.setTextColor(ContextCompat.getColor(this, R.color.white));
+                } else {
+                    chip.setBackgroundResource(R.drawable.bg_card_surface);
+                    chip.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+                }
+                chip.setOnClickListener(v -> {
+                    selectedSubjectIdx = idx;
+                    selectedSubTab = "class";
+                    renderCurriculum();
+                });
+                subRow.addView(chip);
+            }
+            hsv.addView(subRow);
+            curriculumContainer.addView(hsv);
+
+            Models.CourseSubject activeSub = course.subjects.get(selectedSubjectIdx);
+
+            // Sub-tabs: Class | Note | Exam
+            LinearLayout tabRow = new LinearLayout(this);
+            tabRow.setOrientation(LinearLayout.HORIZONTAL);
+            tabRow.setPadding(0, 4, 0, 14);
+            String[][] tabs = new String[][]{
+                    {"class", "Class (" + (activeSub.chapters != null ? activeSub.chapters.size() : 0) + ")"},
+                    {"note", "Note (" + (activeSub.notes != null ? activeSub.notes.size() : 0) + ")"},
+                    {"exam", "Exam (" + (activeSub.exams != null ? activeSub.exams.size() : 0) + ")"},
+            };
+            for (String[] t : tabs) {
+                final String key = t[0];
+                TextView tabBtn = new TextView(this);
+                tabBtn.setText(t[1]);
+                tabBtn.setTextSize(12f);
+                tabBtn.setPadding(24, 14, 24, 14);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                lp.setMarginEnd(12);
+                tabBtn.setLayoutParams(lp);
+                if (key.equals(selectedSubTab)) {
+                    tabBtn.setBackgroundResource(R.drawable.bg_gradient_primary);
+                    tabBtn.setTextColor(ContextCompat.getColor(this, R.color.white));
+                } else {
+                    tabBtn.setBackgroundResource(R.drawable.bg_input_field);
+                    tabBtn.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
+                }
+                tabBtn.setOnClickListener(v -> {
+                    selectedSubTab = key;
+                    renderCurriculum();
+                });
+                tabRow.addView(tabBtn);
+            }
+            curriculumContainer.addView(tabRow);
+
+            if ("class".equals(selectedSubTab)) {
+                renderChaptersList(inflater, activeSub.chapters);
+            } else if ("note".equals(selectedSubTab)) {
+                if (activeSub.notes == null || activeSub.notes.isEmpty()) {
+                    addEmptyMessage("No notes added for " + activeSub.name + " yet.");
+                } else {
+                    for (Models.CourseNote n : activeSub.notes) {
                         View row = inflater.inflate(R.layout.item_lesson_row, curriculumContainer, false);
                         ImageView ivState = row.findViewById(R.id.ivLessonState);
                         TextView tvTitle = row.findViewById(R.id.tvLessonTitle);
                         TextView tvMeta = row.findViewById(R.id.tvLessonMeta);
                         TextView btnAction = row.findViewById(R.id.btnLessonAction);
 
-                        tvTitle.setText(l.title);
-                        String badge = l.isDemo ? "FREE DEMO · " : (l.completed ? "COMPLETED · " : "");
-                        tvMeta.setText(badge + Models.formatDuration(l.durationSec));
-
-                        if (l.canWatch || l.isDemo || course.isEnrolled) {
+                        tvTitle.setText(n.title);
+                        tvMeta.setText(n.topic != null && !n.topic.isEmpty() ? n.topic : "Lecture Note / PDF");
+                        if (!n.locked && n.fileUrl != null && !n.fileUrl.isEmpty()) {
                             ivState.setImageResource(R.drawable.ic_play);
-                            btnAction.setText("Watch");
+                            btnAction.setText("Open");
                             btnAction.setBackgroundResource(R.drawable.bg_gradient_primary);
-                            row.setOnClickListener(v -> openPlayer(l));
+                            row.setOnClickListener(v -> {
+                                String resolved = ApiClient.resolveUrl(n.fileUrl);
+                                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(resolved)));
+                            });
                         } else {
                             ivState.setImageResource(R.drawable.ic_lock);
-                            btnAction.setText("Locked");
+                            btnAction.setText(n.locked ? "Locked" : "Note");
                             btnAction.setBackgroundResource(R.drawable.bg_input_field);
-                            row.setOnClickListener(v -> Toast.makeText(this, "Enroll in this course to unlock premium lessons.", Toast.LENGTH_SHORT).show());
                         }
                         curriculumContainer.addView(row);
                     }
                 }
+            } else if ("exam".equals(selectedSubTab)) {
+                if (activeSub.exams == null || activeSub.exams.isEmpty()) {
+                    addEmptyMessage("No exams added for " + activeSub.name + " yet.");
+                } else {
+                    for (Models.ExamSummary ex : activeSub.exams) {
+                        View row = inflater.inflate(R.layout.item_lesson_row, curriculumContainer, false);
+                        ImageView ivState = row.findViewById(R.id.ivLessonState);
+                        TextView tvTitle = row.findViewById(R.id.tvLessonTitle);
+                        TextView tvMeta = row.findViewById(R.id.tvLessonMeta);
+                        TextView btnAction = row.findViewById(R.id.btnLessonAction);
+
+                        ivState.setImageResource(R.drawable.ic_play);
+                        tvTitle.setText(ex.title);
+                        tvMeta.setText(ex.questionCount + " Qs · " + ex.durationMinutes + " min");
+                        btnAction.setText("Exam");
+                        btnAction.setBackgroundResource(R.drawable.bg_gradient_primary);
+                        row.setOnClickListener(v -> {
+                            Intent i = new Intent(this, TakeExamActivity.class);
+                            i.putExtra("examId", ex.id);
+                            i.putExtra("examTitle", ex.title);
+                            startActivity(i);
+                        });
+                        curriculumContainer.addView(row);
+                    }
+                }
+            }
+            return;
+        }
+
+        renderChaptersList(inflater, course.chapters);
+    }
+
+    private void renderChaptersList(LayoutInflater inflater, List<Models.Chapter> chapters) {
+        if (chapters == null || chapters.isEmpty()) {
+            addEmptyMessage("No classes uploaded yet.");
+            return;
+        }
+        for (Models.Chapter ch : chapters) {
+            TextView chHeader = new TextView(this);
+            chHeader.setText(ch.title);
+            chHeader.setTextColor(ContextCompat.getColor(this, R.color.brand_violet));
+            chHeader.setTextSize(14f);
+            chHeader.setPadding(0, 18, 0, 10);
+            curriculumContainer.addView(chHeader);
+
+            if (ch.lessons != null) {
+                for (Models.Lesson l : ch.lessons) {
+                    View row = inflater.inflate(R.layout.item_lesson_row, curriculumContainer, false);
+                    ImageView ivState = row.findViewById(R.id.ivLessonState);
+                    TextView tvTitle = row.findViewById(R.id.tvLessonTitle);
+                    TextView tvMeta = row.findViewById(R.id.tvLessonMeta);
+                    TextView btnAction = row.findViewById(R.id.btnLessonAction);
+
+                    String lecPrefix = l.lectureNumber > 0 ? "L-" + l.lectureNumber + " · " : "";
+                    tvTitle.setText(lecPrefix + l.title);
+                    StringBuilder meta = new StringBuilder();
+                    if (l.topic != null && !l.topic.isEmpty()) meta.append(l.topic).append(" · ");
+                    if (l.isDemo) meta.append("FREE DEMO · ");
+                    else if (l.completed) meta.append("COMPLETED · ");
+                    meta.append(Models.formatDuration(l.durationSec));
+                    tvMeta.setText(meta.toString());
+
+                    if (l.canWatch || l.isDemo || course.isEnrolled) {
+                        ivState.setImageResource(R.drawable.ic_play);
+                        btnAction.setText("Watch");
+                        btnAction.setBackgroundResource(R.drawable.bg_gradient_primary);
+                        row.setOnClickListener(v -> openPlayer(l));
+                    } else {
+                        ivState.setImageResource(R.drawable.ic_lock);
+                        btnAction.setText("Locked");
+                        btnAction.setBackgroundResource(R.drawable.bg_input_field);
+                        row.setOnClickListener(v -> Toast.makeText(this, "Enroll in this course to unlock premium lessons.", Toast.LENGTH_SHORT).show());
+                    }
+                    curriculumContainer.addView(row);
+                }
             }
         }
+    }
+
+    private void addEmptyMessage(String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
+        tv.setTextSize(13f);
+        tv.setPadding(0, 20, 0, 20);
+        curriculumContainer.addView(tv);
     }
 
     private void openPlayer(Models.Lesson lesson) {

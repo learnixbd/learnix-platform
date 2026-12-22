@@ -15,6 +15,13 @@ import {
   Eye,
   EyeOff,
   Smartphone,
+  Image as ImageIcon,
+  FileText,
+  Trash2,
+  FolderPlus,
+  ChevronDown,
+  ChevronUp,
+  Video,
 } from 'lucide-react';
 import { apiFetch, formatPrice, resolveApiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -49,24 +56,67 @@ interface AdminAnalytics {
   }>;
 }
 
+interface AdminLesson {
+  id: string;
+  title: string;
+  description?: string | null;
+  topic?: string | null;
+  lectureNumber?: number;
+  thumbnailUrl?: string | null;
+  isDemo: boolean;
+  videoAsset?: { processingStatus: string; storageProvider: string; r2ObjectKey: string } | null;
+}
+
+interface AdminChapter {
+  id: string;
+  subjectId?: string | null;
+  title: string;
+  lessons: AdminLesson[];
+}
+
+interface AdminNote {
+  id: string;
+  subjectId?: string | null;
+  chapterId?: string | null;
+  title: string;
+  topic?: string | null;
+  description?: string | null;
+  fileUrl?: string | null;
+}
+
+interface AdminSubjectExam {
+  id: string;
+  title: string;
+  examType: string;
+  durationMinutes: number;
+  totalMarks: number;
+  _count?: { questions: number };
+}
+
+interface AdminSubject {
+  id: string;
+  name: string;
+  sortOrder: number;
+  chapters: AdminChapter[];
+  notes: AdminNote[];
+  exams: AdminSubjectExam[];
+}
+
 interface AdminCourse {
   id: string;
   title: string;
   slug: string;
+  className?: string | null;
+  batchName?: string | null;
+  thumbnailUrl?: string;
   priceCents: number;
   isPremium: boolean;
   isPublished: boolean;
   category: { name: string };
-  chapters: Array<{
-    id: string;
-    title: string;
-    lessons: Array<{
-      id: string;
-      title: string;
-      isDemo: boolean;
-      videoAsset?: { processingStatus: string; storageProvider: string; r2ObjectKey: string } | null;
-    }>;
-  }>;
+  subjects?: AdminSubject[];
+  chapters: AdminChapter[];
+  notes?: AdminNote[];
+  exams?: AdminSubjectExam[];
   _count: { enrollments: number };
 }
 
@@ -114,18 +164,53 @@ export const AdminDashboardPage: React.FC = () => {
   const [newCourse, setNewCourse] = useState({
     title: '',
     slug: '',
+    className: 'Class 10',
+    batchName: 'SSC 2027',
     subtitle: '',
     description: '',
     thumbnailUrl: 'https://images.unsplash.com/photo-1555949963-aa79dcee981c?auto=format&fit=crop&w=900&q=80',
-    instructorName: 'Dr. Elena Vance',
+    instructorName: 'Learnix Academic Team',
     categoryId: '',
     priceDollars: '99',
     isPremium: true,
+    subjects: ['পদার্থবিজ্ঞান', 'রসায়ন', 'উচ্চতর গণিত'] as string[],
+  });
+  const [subjectInput, setSubjectInput] = useState('');
+  const [courseThumbUploading, setCourseThumbUploading] = useState(false);
+
+  // Course Structure Manager (Subjects -> Class / Note / Exam)
+  const [expandedCourseId, setExpandedCourseId] = useState<string | null>(null);
+  const [activeSubjectByCourse, setActiveSubjectByCourse] = useState<Record<string, string>>({});
+  const [activeSectionByCourse, setActiveSectionByCourse] = useState<Record<string, 'class' | 'note' | 'exam'>>({});
+  const [addSubjectName, setAddSubjectName] = useState('');
+  const [addChapterTitle, setAddChapterTitle] = useState('');
+  const [newNoteForm, setNewNoteForm] = useState({
+    title: '',
+    chapterId: '',
+    topic: '',
+    description: '',
+    fileUrl: '',
+  });
+  const [noteFileUploading, setNoteFileUploading] = useState(false);
+  const [quickExamForm, setQuickExamForm] = useState({
+    title: '',
+    durationMinutes: 20,
+    negativeMarking: 0.25,
   });
 
-  // R2 Uploader State
-  const [selectedLessonId, setSelectedLessonId] = useState('');
+  // R2 Structured Video Uploader State
   const [selectedCourseId, setSelectedCourseId] = useState('');
+  const [selectedSubjectId, setSelectedSubjectId] = useState('');
+  const [newUploadSubjectName, setNewUploadSubjectName] = useState('');
+  const [selectedChapterId, setSelectedChapterId] = useState('');
+  const [newUploadChapterTitle, setNewUploadChapterTitle] = useState('');
+  const [videoTopic, setVideoTopic] = useState('');
+  const [videoLectureNumber, setVideoLectureNumber] = useState(1);
+  const [videoTitle, setVideoTitle] = useState('');
+  const [videoDescription, setVideoDescription] = useState('');
+  const [videoThumbnailUrl, setVideoThumbnailUrl] = useState('');
+  const [videoThumbUploading, setVideoThumbUploading] = useState(false);
+  const [videoIsDemo, setVideoIsDemo] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadStatus, setUploadStatus] = useState<'idle' | 'uploading' | 'done' | 'error'>('idle');
@@ -284,9 +369,20 @@ export const AdminDashboardPage: React.FC = () => {
         setNewCourse((prev) => ({ ...prev, categoryId: cat.categories[0].id }));
       }
       if (co.courses[0] && !selectedCourseId) {
-        setSelectedCourseId(co.courses[0].id);
-        const firstLesson = co.courses[0].chapters[0]?.lessons[0];
-        if (firstLesson) setSelectedLessonId(firstLesson.id);
+        const firstCourse = co.courses[0];
+        setSelectedCourseId(firstCourse.id);
+        const firstSub = firstCourse.subjects?.[0];
+        if (firstSub) {
+          setSelectedSubjectId(firstSub.id);
+          const firstCh = firstSub.chapters?.[0];
+          if (firstCh) {
+            setSelectedChapterId(firstCh.id);
+            setVideoLectureNumber((firstCh.lessons?.length || 0) + 1);
+          }
+        } else if (firstCourse.chapters?.[0]) {
+          setSelectedChapterId(firstCourse.chapters[0].id);
+          setVideoLectureNumber((firstCourse.chapters[0].lessons?.length || 0) + 1);
+        }
       }
     } catch (err) {
       console.error(err);
@@ -305,29 +401,207 @@ export const AdminDashboardPage: React.FC = () => {
     loadAdminData();
   }, [user, navigate]);
 
+  // Helper: upload a thumbnail image or note PDF directly to R2 and return its public proxy URL
+  const uploadAssetToR2 = async (
+    file: File,
+    assetType: 'thumbnail' | 'resource',
+    courseId: string
+  ): Promise<string> => {
+    const presigned = await apiFetch<{
+      provider: 'R2' | 'LOCAL';
+      uploadUrl: string;
+      objectKey: string;
+      publicMediaUrl?: string;
+    }>('/admin/uploads/presign', {
+      method: 'POST',
+      body: JSON.stringify({
+        fileName: file.name,
+        contentType: file.type || (assetType === 'thumbnail' ? 'image/jpeg' : 'application/pdf'),
+        assetType,
+        courseId: courseId || 'general',
+        fileSizeBytes: file.size,
+      }),
+    });
+
+    const targetUrl =
+      presigned.provider === 'R2' ? presigned.uploadUrl : resolveApiUrl(presigned.uploadUrl);
+
+    await new Promise<void>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('PUT', targetUrl, true);
+      xhr.setRequestHeader(
+        'Content-Type',
+        file.type || (assetType === 'thumbnail' ? 'image/jpeg' : 'application/pdf')
+      );
+      if (presigned.provider === 'LOCAL') {
+        const token = localStorage.getItem('learnix_access_token');
+        if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      }
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) resolve();
+        else reject(new Error(`Upload rejected (${xhr.status})`));
+      };
+      xhr.onerror = () => reject(new Error('Network error during asset upload'));
+      xhr.send(file);
+    });
+
+    return presigned.publicMediaUrl || `/api/courses/media?key=${encodeURIComponent(presigned.objectKey)}`;
+  };
+
+  const handleCourseThumbnailFile = async (file: File | null) => {
+    if (!file) return;
+    setCourseThumbUploading(true);
+    setFeedback('');
+    try {
+      const url = await uploadAssetToR2(file, 'thumbnail', 'general');
+      setNewCourse((p) => ({ ...p, thumbnailUrl: url }));
+      setFeedback('Course thumbnail uploaded to Cloudflare R2.');
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Thumbnail upload failed');
+    } finally {
+      setCourseThumbUploading(false);
+    }
+  };
+
+  const handleVideoThumbnailFile = async (file: File | null) => {
+    if (!file) return;
+    setVideoThumbUploading(true);
+    setFeedback('');
+    try {
+      const url = await uploadAssetToR2(file, 'thumbnail', selectedCourseId || 'general');
+      setVideoThumbnailUrl(url);
+      setFeedback('Video thumbnail uploaded to Cloudflare R2.');
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Video thumbnail upload failed');
+    } finally {
+      setVideoThumbUploading(false);
+    }
+  };
+
+  const handleNoteFileUpload = async (file: File | null, courseId: string) => {
+    if (!file) return;
+    setNoteFileUploading(true);
+    setFeedback('');
+    try {
+      const url = await uploadAssetToR2(file, 'resource', courseId);
+      setNewNoteForm((p) => ({ ...p, fileUrl: url, title: p.title || file.name.replace(/\.[^.]+$/, '') }));
+      setFeedback('Note file uploaded to Cloudflare R2.');
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Note upload failed');
+    } finally {
+      setNoteFileUploading(false);
+    }
+  };
+
   const handleCreateCourse = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback('');
-    const slug =
-      newCourse.slug.trim() ||
-      newCourse.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-    await apiFetch('/admin/courses', {
+    try {
+      const slug =
+        newCourse.slug.trim() ||
+        newCourse.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+      const priceCents = Math.round(Number(newCourse.priceDollars || 0) * 100);
+      await apiFetch('/admin/courses', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: newCourse.title,
+          slug,
+          className: newCourse.className,
+          batchName: newCourse.batchName,
+          subtitle:
+            newCourse.subtitle.trim() ||
+            [newCourse.className, newCourse.batchName].filter(Boolean).join(' · '),
+          description: newCourse.description || `${newCourse.title} — ${newCourse.className} (${newCourse.batchName})`,
+          thumbnailUrl: newCourse.thumbnailUrl,
+          instructorName: newCourse.instructorName,
+          categoryId: newCourse.categoryId || undefined,
+          priceCents,
+          isPremium: priceCents > 0,
+          isPublished: true,
+          subjects: newCourse.subjects,
+        }),
+      });
+      setNewCourse((p) => ({
+        ...p,
+        title: '',
+        slug: '',
+        subtitle: '',
+        description: '',
+      }));
+      setFeedback('Course created with Class, Batch, Thumbnail & Subjects.');
+      await loadAdminData();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to create course');
+    }
+  };
+
+  const handleAddSubjectToCourse = async (courseId: string) => {
+    const name = addSubjectName.trim();
+    if (!name) return;
+    await apiFetch(`/admin/courses/${courseId}/subjects`, {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    });
+    setAddSubjectName('');
+    setFeedback(`Subject "${name}" added.`);
+    await loadAdminData();
+  };
+
+  const handleAddChapterToSubject = async (courseId: string, subjectId: string) => {
+    const title = addChapterTitle.trim();
+    if (!title) return;
+    await apiFetch(`/admin/courses/${courseId}/chapters`, {
+      method: 'POST',
+      body: JSON.stringify({ title, subjectId }),
+    });
+    setAddChapterTitle('');
+    setFeedback(`Chapter "${title}" added.`);
+    await loadAdminData();
+  };
+
+  const handleAddNoteToSubject = async (e: React.FormEvent, courseId: string, subjectId: string) => {
+    e.preventDefault();
+    if (!newNoteForm.title.trim()) return;
+    await apiFetch(`/admin/courses/${courseId}/notes`, {
       method: 'POST',
       body: JSON.stringify({
-        title: newCourse.title,
-        slug,
-        subtitle: newCourse.subtitle,
-        description: newCourse.description,
-        thumbnailUrl: newCourse.thumbnailUrl,
-        instructorName: newCourse.instructorName,
-        categoryId: newCourse.categoryId,
-        priceCents: Math.round(Number(newCourse.priceDollars || 0) * 100),
-        isPremium: newCourse.isPremium,
-        isPublished: true,
+        subjectId,
+        chapterId: newNoteForm.chapterId || null,
+        title: newNoteForm.title.trim(),
+        topic: newNoteForm.topic.trim() || null,
+        description: newNoteForm.description.trim() || null,
+        fileUrl: newNoteForm.fileUrl.trim() || null,
       }),
     });
-    setNewCourse((p) => ({ ...p, title: '', slug: '', subtitle: '', description: '' }));
-    setFeedback('Course created and published to the Learnix catalog.');
+    setNewNoteForm({ title: '', chapterId: '', topic: '', description: '', fileUrl: '' });
+    setFeedback('Note added to subject.');
+    await loadAdminData();
+  };
+
+  const handleDeleteNote = async (noteId: string) => {
+    await apiFetch(`/admin/notes/${noteId}`, { method: 'DELETE' });
+    setFeedback('Note deleted.');
+    await loadAdminData();
+  };
+
+  const handleAddSubjectExam = async (e: React.FormEvent, courseId: string, subject: AdminSubject) => {
+    e.preventDefault();
+    if (!quickExamForm.title.trim()) return;
+    await apiFetch('/admin/exams', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: quickExamForm.title.trim(),
+        description: `${subject.name} — ${quickExamForm.title.trim()}`,
+        examType: 'SUBJECT',
+        subject: subject.name,
+        courseId,
+        subjectId: subject.id,
+        durationMinutes: Number(quickExamForm.durationMinutes) || 20,
+        negativeMarking: Number(quickExamForm.negativeMarking) || 0,
+      }),
+    });
+    setQuickExamForm({ title: '', durationMinutes: 20, negativeMarking: 0.25 });
+    setFeedback(`Exam added under ${subject.name}.`);
     await loadAdminData();
   };
 
@@ -395,8 +669,23 @@ export const AdminDashboardPage: React.FC = () => {
   };
 
   const handleR2Upload = async () => {
-    if (!uploadFile || !selectedCourseId || !selectedLessonId) return;
-    if (storageUsage && uploadFile.size > storageUsage.remainingBytes) {
+    if (!uploadFile || !selectedCourseId) return;
+    if (!videoTitle.trim()) {
+      setUploadStatus('error');
+      setUploadError('Please enter a Video Title.');
+      return;
+    }
+    if (!selectedSubjectId && !newUploadSubjectName.trim()) {
+      setUploadStatus('error');
+      setUploadError('Please select a Subject or enter a new Subject name.');
+      return;
+    }
+    if (!selectedChapterId && !newUploadChapterTitle.trim()) {
+      setUploadStatus('error');
+      setUploadError('Please select a Chapter or enter a new Chapter title.');
+      return;
+    }
+    if (storageUsage && uploadFile.size > (storageUsage.maxSingleFileRemainingBytes ?? storageUsage.remainingBytes)) {
       setUploadStatus('error');
       setUploadError(
         `Upload blocked: file (${(uploadFile.size / (1024 * 1024 * 1024)).toFixed(2)} GB) exceeds your remaining safe free-tier quota (${storageUsage.remainingGb.toFixed(2)} GB of ${storageUsage.limitGb.toFixed(2)} GB cap).`
@@ -419,7 +708,6 @@ export const AdminDashboardPage: React.FC = () => {
           contentType: uploadFile.type || 'video/mp4',
           assetType: 'video',
           courseId: selectedCourseId,
-          lessonId: selectedLessonId,
           fileSizeBytes: uploadFile.size,
         }),
       });
@@ -448,9 +736,22 @@ export const AdminDashboardPage: React.FC = () => {
         xhr.send(uploadFile);
       });
 
-      await apiFetch(`/admin/lessons/${selectedLessonId}/attach-video`, {
+      await apiFetch('/admin/videos/publish', {
         method: 'POST',
         body: JSON.stringify({
+          courseId: selectedCourseId,
+          subjectId: selectedSubjectId && selectedSubjectId !== '__new__' ? selectedSubjectId : null,
+          newSubjectName:
+            !selectedSubjectId || selectedSubjectId === '__new__' ? newUploadSubjectName.trim() : undefined,
+          chapterId: selectedChapterId && selectedChapterId !== '__new__' ? selectedChapterId : null,
+          newChapterTitle:
+            !selectedChapterId || selectedChapterId === '__new__' ? newUploadChapterTitle.trim() : undefined,
+          title: videoTitle.trim(),
+          description: videoDescription.trim() || undefined,
+          topic: videoTopic.trim() || undefined,
+          lectureNumber: Number(videoLectureNumber) || 1,
+          thumbnailUrl: videoThumbnailUrl.trim() || null,
+          isDemo: videoIsDemo,
           objectKey: presigned.objectKey,
           mimeType: uploadFile.type || 'video/mp4',
           fileSizeBytes: uploadFile.size,
@@ -458,7 +759,14 @@ export const AdminDashboardPage: React.FC = () => {
       });
 
       setUploadStatus('done');
-      setFeedback(`Uploaded & published "${uploadFile.name}" (${presigned.provider}) to lesson.`);
+      setFeedback(
+        `Uploaded & published Lecture #${videoLectureNumber} "${videoTitle.trim()}" (${presigned.provider}).`
+      );
+      setVideoTitle('');
+      setVideoDescription('');
+      setVideoTopic('');
+      setVideoLectureNumber((n) => n + 1);
+      setUploadFile(null);
       await loadAdminData();
     } catch (err) {
       setUploadStatus('error');
@@ -555,8 +863,13 @@ export const AdminDashboardPage: React.FC = () => {
     );
   }
 
-  const allLessonsForSelectedCourse =
-    courses.find((c) => c.id === selectedCourseId)?.chapters.flatMap((ch) => ch.lessons) || [];
+  const selectedCourseObj = courses.find((c) => c.id === selectedCourseId) || null;
+  const subjectsForSelectedCourse = selectedCourseObj?.subjects || [];
+  const selectedSubjectObj =
+    subjectsForSelectedCourse.find((s) => s.id === selectedSubjectId) || null;
+  const chaptersForUpload = selectedSubjectObj
+    ? selectedSubjectObj.chapters
+    : selectedCourseObj?.chapters || [];
 
   return (
     <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 pb-20 space-y-8">
@@ -672,120 +985,570 @@ export const AdminDashboardPage: React.FC = () => {
 
       {/* TAB: Courses CRUD */}
       {tab === 'courses' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <form onSubmit={handleCreateCourse} className="glass-card rounded-3xl p-6 space-y-3.5 h-fit">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <form onSubmit={handleCreateCourse} className="lg:col-span-5 glass-card rounded-3xl p-6 space-y-3.5 h-fit">
             <div className="flex items-center gap-2">
               <Plus className="h-5 w-5 text-violet-400" />
               <h2 className="font-display text-lg font-bold text-white">Create New Course</h2>
             </div>
-            <input
-              required
-              placeholder="Course Title"
-              value={newCourse.title}
-              onChange={(e) => setNewCourse({ ...newCourse, title: e.target.value })}
-              className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2 text-xs text-white"
-            />
-            <input
-              required
-              placeholder="Subtitle"
-              value={newCourse.subtitle}
-              onChange={(e) => setNewCourse({ ...newCourse, subtitle: e.target.value })}
-              className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2 text-xs text-white"
-            />
-            <textarea
-              required
-              rows={3}
-              placeholder="Full Description"
-              value={newCourse.description}
-              onChange={(e) => setNewCourse({ ...newCourse, description: e.target.value })}
-              className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2 text-xs text-white"
-            />
-            <div className="grid grid-cols-2 gap-2">
-              <select
-                value={newCourse.categoryId}
-                onChange={(e) => setNewCourse({ ...newCourse, categoryId: e.target.value })}
-                className="rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
-              >
-                {categories.map((cat) => (
-                  <option key={cat.id} value={cat.id}>
-                    {cat.name}
-                  </option>
-                ))}
-              </select>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-medium text-slate-400">Course Name</label>
               <input
-                type="number"
-                placeholder="Price USD"
-                value={newCourse.priceDollars}
-                onChange={(e) => setNewCourse({ ...newCourse, priceDollars: e.target.value })}
-                className="rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
+                required
+                placeholder="e.g. ACS FRB 27 / SSC 2027 Full Course"
+                value={newCourse.title}
+                onChange={(e) => setNewCourse({ ...newCourse, title: e.target.value })}
+                className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2.5 text-xs text-white"
               />
             </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-slate-400">Class (কোন ক্লাস)</label>
+                <input
+                  required
+                  list="learnix-class-presets"
+                  placeholder="Class 10 / SSC / HSC"
+                  value={newCourse.className}
+                  onChange={(e) => setNewCourse({ ...newCourse, className: e.target.value })}
+                  className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
+                />
+                <datalist id="learnix-class-presets">
+                  <option value="Class 9" />
+                  <option value="Class 10" />
+                  <option value="SSC" />
+                  <option value="HSC" />
+                  <option value="Admission" />
+                </datalist>
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-slate-400">Batch (ওই ক্লাসের ব্যাচ)</label>
+                <input
+                  required
+                  placeholder="e.g. SSC 2027 / FRB 27"
+                  value={newCourse.batchName}
+                  onChange={(e) => setNewCourse({ ...newCourse, batchName: e.target.value })}
+                  className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
+                />
+              </div>
+            </div>
+
+            {/* Course Thumbnail Upload + URL + Preview */}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-medium text-slate-400 flex items-center gap-1.5">
+                <ImageIcon className="h-3.5 w-3.5 text-violet-400" />
+                Course Thumbnail
+              </label>
+              <div className="flex items-center gap-2">
+                <label className="cursor-pointer shrink-0 rounded-xl border border-violet-500/40 bg-violet-600/20 px-3 py-2 text-[11px] font-semibold text-violet-200 hover:bg-violet-600/30">
+                  {courseThumbUploading ? 'Uploading...' : 'Upload Image'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => handleCourseThumbnailFile(e.target.files?.[0] || null)}
+                  />
+                </label>
+                <input
+                  placeholder="or paste thumbnail URL"
+                  value={newCourse.thumbnailUrl}
+                  onChange={(e) => setNewCourse({ ...newCourse, thumbnailUrl: e.target.value })}
+                  className="flex-1 min-w-0 rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
+                />
+              </div>
+              {newCourse.thumbnailUrl && (
+                <div className="overflow-hidden rounded-xl border border-indigo-500/20 bg-[#080d22] h-28">
+                  <img
+                    src={resolveApiUrl(newCourse.thumbnailUrl)}
+                    alt="Course Thumbnail Preview"
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-slate-400">Price (৳ / USD)</label>
+                <input
+                  type="number"
+                  min={0}
+                  placeholder="Price"
+                  value={newCourse.priceDollars}
+                  onChange={(e) => setNewCourse({ ...newCourse, priceDollars: e.target.value })}
+                  className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-slate-400">Category</label>
+                <select
+                  value={newCourse.categoryId}
+                  onChange={(e) => setNewCourse({ ...newCourse, categoryId: e.target.value })}
+                  className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
+                >
+                  {categories.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-medium text-slate-400">Description</label>
+              <textarea
+                required
+                rows={2}
+                placeholder="Course details, syllabus overview..."
+                value={newCourse.description}
+                onChange={(e) => setNewCourse({ ...newCourse, description: e.target.value })}
+                className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2 text-xs text-white"
+              />
+            </div>
+
+            {/* Subjects Builder */}
+            <div className="space-y-2 rounded-2xl border border-indigo-500/20 bg-[#080d22]/80 p-3.5">
+              <div className="flex items-center justify-between">
+                <label className="text-[11px] font-semibold text-violet-200">
+                  Subjects ({newCourse.subjects.length}) — ভেতরে Class, Note ও Exam থাকবে
+                </label>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {newCourse.subjects.map((sub) => (
+                  <span
+                    key={sub}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-violet-600/25 border border-violet-400/30 px-2.5 py-1 text-[11px] font-medium text-violet-100"
+                  >
+                    {sub}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setNewCourse((p) => ({
+                          ...p,
+                          subjects: p.subjects.filter((item) => item !== sub),
+                        }))
+                      }
+                      className="text-violet-300 hover:text-rose-300"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+              <div className="flex gap-2">
+                <input
+                  placeholder="Add Subject (e.g. জীববিজ্ঞান, বাংলা, English)"
+                  value={subjectInput}
+                  onChange={(e) => setSubjectInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      const clean = subjectInput.trim();
+                      if (clean && !newCourse.subjects.includes(clean)) {
+                        setNewCourse((p) => ({ ...p, subjects: [...p.subjects, clean] }));
+                        setSubjectInput('');
+                      }
+                    }
+                  }}
+                  className="flex-1 rounded-xl border border-indigo-500/25 bg-[#0c1330] px-3 py-1.5 text-xs text-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const clean = subjectInput.trim();
+                    if (clean && !newCourse.subjects.includes(clean)) {
+                      setNewCourse((p) => ({ ...p, subjects: [...p.subjects, clean] }));
+                      setSubjectInput('');
+                    }
+                  }}
+                  className="rounded-xl bg-violet-600/30 border border-violet-500/40 px-3 py-1.5 text-xs font-semibold text-violet-100 hover:bg-violet-600/45"
+                >
+                  + Add
+                </button>
+              </div>
+            </div>
+
             <button type="submit" className="learnix-gradient-btn w-full rounded-xl py-2.5 text-xs font-semibold text-white">
               Create & Publish Course
             </button>
           </form>
 
-          <div className="lg:col-span-2 space-y-4">
-            {courses.map((c) => (
-              <div key={c.id} className="glass-card rounded-2xl p-5 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="font-display text-base font-bold text-white">{c.title}</h3>
-                    <p className="text-xs text-slate-400">
-                      {c.category.name} · {formatPrice(c.priceCents)} · {c._count.enrollments} enrolled
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => togglePublishCourse(c)}
-                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${
-                      c.isPublished
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : 'bg-slate-700/50 text-slate-300'
-                    }`}
-                  >
-                    {c.isPublished ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-                    {c.isPublished ? 'Published' : 'Draft'}
-                  </button>
-                </div>
+          {/* Existing Courses + Subject / Class / Note / Exam Manager */}
+          <div className="lg:col-span-7 space-y-4">
+            {courses.map((c) => {
+              const isExpanded = expandedCourseId === c.id;
+              const subjects = c.subjects || [];
+              const activeSubId = activeSubjectByCourse[c.id] || subjects[0]?.id || '';
+              const activeSubject = subjects.find((s) => s.id === activeSubId) || null;
+              const activeSec = activeSectionByCourse[c.id] || 'class';
 
-                <div className="space-y-1.5 pt-2 border-t border-white/5">
-                  {c.chapters.flatMap((ch) => ch.lessons).map((l) => (
-                    <div key={l.id} className="flex items-center justify-between text-xs bg-[#080d22] rounded-lg px-3 py-2">
-                      <span className="text-slate-200 truncate">{l.title}</span>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="text-[10px] text-slate-400">
-                          {l.videoAsset?.storageProvider || 'NO VIDEO'}
-                        </span>
-                        <button
-                          onClick={() => toggleDemoLesson(l.id, l.isDemo)}
-                          className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ${
-                            l.isDemo ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/10 text-slate-300'
-                          }`}
-                        >
-                          {l.isDemo ? 'Free Demo' : 'Premium'}
-                        </button>
+              return (
+                <div key={c.id} className="glass-card rounded-2xl p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {c.thumbnailUrl && (
+                        <img
+                          src={resolveApiUrl(c.thumbnailUrl)}
+                          alt={c.title}
+                          className="h-14 w-20 rounded-xl object-cover border border-white/10 shrink-0"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <h3 className="font-display text-base font-bold text-white truncate">{c.title}</h3>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                          {c.className && (
+                            <span className="rounded-full bg-indigo-500/20 border border-indigo-400/30 px-2 py-0.5 text-[10px] font-semibold text-indigo-200">
+                              {c.className}
+                            </span>
+                          )}
+                          {c.batchName && (
+                            <span className="rounded-full bg-violet-500/20 border border-violet-400/30 px-2 py-0.5 text-[10px] font-semibold text-violet-200">
+                              {c.batchName}
+                            </span>
+                          )}
+                          <span className="text-[11px] text-slate-400">
+                            {formatPrice(c.priceCents)} · {subjects.length} subjects · {c._count.enrollments} enrolled
+                          </span>
+                        </div>
                       </div>
                     </div>
-                  ))}
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedCourseId(isExpanded ? null : c.id)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-indigo-400/30 bg-indigo-500/15 px-3 py-1.5 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/25"
+                      >
+                        Manage Content
+                        {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => togglePublishCourse(c)}
+                        className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${
+                          c.isPublished
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-slate-700/50 text-slate-300'
+                        }`}
+                      >
+                        {c.isPublished ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                        {c.isPublished ? 'Published' : 'Draft'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {isExpanded && (
+                    <div className="pt-3 border-t border-white/10 space-y-4">
+                      {/* Subject Tabs + Add Subject */}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {subjects.map((sub) => (
+                          <button
+                            key={sub.id}
+                            type="button"
+                            onClick={() => setActiveSubjectByCourse((p) => ({ ...p, [c.id]: sub.id }))}
+                            className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors ${
+                              activeSubId === sub.id
+                                ? 'bg-violet-600 text-white'
+                                : 'bg-[#080d22] text-slate-300 border border-white/10 hover:text-white'
+                            }`}
+                          >
+                            {sub.name}
+                          </button>
+                        ))}
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            placeholder="+ New Subject"
+                            value={addSubjectName}
+                            onChange={(e) => setAddSubjectName(e.target.value)}
+                            className="w-32 rounded-xl border border-indigo-500/25 bg-[#080d22] px-2.5 py-1.5 text-xs text-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleAddSubjectToCourse(c.id)}
+                            className="rounded-xl bg-indigo-500/25 px-2.5 py-1.5 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/40"
+                          >
+                            Add
+                          </button>
+                        </div>
+                      </div>
+
+                      {activeSubject ? (
+                        <div className="rounded-2xl border border-indigo-500/20 bg-[#080d22]/90 p-4 space-y-4">
+                          {/* Sub-tabs: Class | Note | Exam */}
+                          <div className="flex items-center gap-2 border-b border-white/10 pb-2.5">
+                            {[
+                              { id: 'class', label: `Class (${activeSubject.chapters.length} ch)` },
+                              { id: 'note', label: `Note (${activeSubject.notes.length})` },
+                              { id: 'exam', label: `Exam (${activeSubject.exams.length})` },
+                            ].map((sec) => (
+                              <button
+                                key={sec.id}
+                                type="button"
+                                onClick={() =>
+                                  setActiveSectionByCourse((p) => ({
+                                    ...p,
+                                    [c.id]: sec.id as 'class' | 'note' | 'exam',
+                                  }))
+                                }
+                                className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                                  activeSec === sec.id
+                                    ? 'bg-indigo-600 text-white'
+                                    : 'text-slate-400 hover:text-white'
+                                }`}
+                              >
+                                {sec.label}
+                              </button>
+                            ))}
+                          </div>
+
+                          {/* CLASS SECTION: Chapters -> Topics -> Lectures */}
+                          {activeSec === 'class' && (
+                            <div className="space-y-3">
+                              <div className="flex gap-2">
+                                <input
+                                  placeholder={`Add Chapter in ${activeSubject.name}...`}
+                                  value={addChapterTitle}
+                                  onChange={(e) => setAddChapterTitle(e.target.value)}
+                                  className="flex-1 rounded-xl border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleAddChapterToSubject(c.id, activeSubject.id)}
+                                  className="inline-flex items-center gap-1 rounded-xl bg-violet-600 px-3.5 py-2 text-xs font-semibold text-white"
+                                >
+                                  <FolderPlus className="h-3.5 w-3.5" /> Add Chapter
+                                </button>
+                              </div>
+
+                              {activeSubject.chapters.length === 0 ? (
+                                <p className="text-xs text-slate-400">
+                                  No chapters yet. Add a chapter here or upload a video directly from the R2 Video Upload tab.
+                                </p>
+                              ) : (
+                                activeSubject.chapters.map((ch) => (
+                                  <div key={ch.id} className="rounded-xl border border-white/10 bg-[#0c1330] p-3 space-y-2">
+                                    <div className="flex items-center justify-between">
+                                      <span className="text-xs font-bold text-violet-200">{ch.title}</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setSelectedCourseId(c.id);
+                                          setSelectedSubjectId(activeSubject.id);
+                                          setSelectedChapterId(ch.id);
+                                          setVideoLectureNumber(ch.lessons.length + 1);
+                                          setTab('r2-upload');
+                                        }}
+                                        className="inline-flex items-center gap-1 rounded-lg bg-violet-500/20 px-2.5 py-1 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/35"
+                                      >
+                                        <Video className="h-3 w-3" /> + Upload Video
+                                      </button>
+                                    </div>
+                                    <div className="space-y-1.5">
+                                      {ch.lessons.map((l) => (
+                                        <div
+                                          key={l.id}
+                                          className="flex items-center justify-between gap-2 rounded-lg bg-[#080d22] px-3 py-2 text-xs"
+                                        >
+                                          <div className="min-w-0">
+                                            <span className="text-violet-300 font-semibold mr-1.5">
+                                              L-{l.lectureNumber || 1}
+                                            </span>
+                                            <span className="text-slate-100">{l.title}</span>
+                                            {l.topic && (
+                                              <span className="ml-2 rounded-full bg-indigo-500/20 px-2 py-0.5 text-[10px] text-indigo-200">
+                                                {l.topic}
+                                              </span>
+                                            )}
+                                          </div>
+                                          <div className="flex items-center gap-2 shrink-0">
+                                            <span className="text-[10px] text-slate-400">
+                                              {l.videoAsset?.storageProvider || 'NO VIDEO'}
+                                            </span>
+                                            <button
+                                              type="button"
+                                              onClick={() => toggleDemoLesson(l.id, l.isDemo)}
+                                              className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ${
+                                                l.isDemo ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/10 text-slate-300'
+                                              }`}
+                                            >
+                                              {l.isDemo ? 'Free Demo' : 'Premium'}
+                                            </button>
+                                          </div>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                          )}
+
+                          {/* NOTE SECTION */}
+                          {activeSec === 'note' && (
+                            <div className="space-y-3">
+                              <form
+                                onSubmit={(e) => handleAddNoteToSubject(e, c.id, activeSubject.id)}
+                                className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-xl border border-white/10 bg-[#0c1330] p-3"
+                              >
+                                <input
+                                  required
+                                  placeholder="Note Title (e.g. ভেক্টর লেকচার শিট ১)"
+                                  value={newNoteForm.title}
+                                  onChange={(e) => setNewNoteForm((p) => ({ ...p, title: e.target.value }))}
+                                  className="rounded-lg border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
+                                />
+                                <select
+                                  value={newNoteForm.chapterId}
+                                  onChange={(e) => setNewNoteForm((p) => ({ ...p, chapterId: e.target.value }))}
+                                  className="rounded-lg border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
+                                >
+                                  <option value="">All Chapters / General</option>
+                                  {activeSubject.chapters.map((ch) => (
+                                    <option key={ch.id} value={ch.id}>
+                                      {ch.title}
+                                    </option>
+                                  ))}
+                                </select>
+                                <input
+                                  placeholder="Topic (optional)"
+                                  value={newNoteForm.topic}
+                                  onChange={(e) => setNewNoteForm((p) => ({ ...p, topic: e.target.value }))}
+                                  className="rounded-lg border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
+                                />
+                                <div className="flex items-center gap-1.5">
+                                  <label className="cursor-pointer shrink-0 rounded-lg bg-violet-600/25 border border-violet-400/30 px-2.5 py-2 text-[11px] font-semibold text-violet-200">
+                                    {noteFileUploading ? 'Uploading...' : 'Upload PDF'}
+                                    <input
+                                      type="file"
+                                      accept=".pdf,image/*"
+                                      className="hidden"
+                                      onChange={(e) => handleNoteFileUpload(e.target.files?.[0] || null, c.id)}
+                                    />
+                                  </label>
+                                  <input
+                                    placeholder="or PDF/Drive URL"
+                                    value={newNoteForm.fileUrl}
+                                    onChange={(e) => setNewNoteForm((p) => ({ ...p, fileUrl: e.target.value }))}
+                                    className="flex-1 min-w-0 rounded-lg border border-indigo-500/25 bg-[#080d22] px-2.5 py-2 text-xs text-white"
+                                  />
+                                </div>
+                                <button
+                                  type="submit"
+                                  className="sm:col-span-2 rounded-lg bg-violet-600 py-2 text-xs font-semibold text-white hover:bg-violet-500"
+                                >
+                                  + Save Note to {activeSubject.name}
+                                </button>
+                              </form>
+
+                              {activeSubject.notes.length === 0 ? (
+                                <p className="text-xs text-slate-400">No notes added for this subject yet.</p>
+                              ) : (
+                                <div className="space-y-1.5">
+                                  {activeSubject.notes.map((n) => (
+                                    <div
+                                      key={n.id}
+                                      className="flex items-center justify-between rounded-lg bg-[#0c1330] px-3 py-2 text-xs"
+                                    >
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        <FileText className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                                        <span className="text-white truncate">{n.title}</span>
+                                        {n.topic && (
+                                          <span className="rounded-full bg-indigo-500/20 px-2 py-0.5 text-[10px] text-indigo-200">
+                                            {n.topic}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteNote(n.id)}
+                                        className="text-rose-400 hover:text-rose-300"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {/* EXAM SECTION */}
+                          {activeSec === 'exam' && (
+                            <div className="space-y-3">
+                              <form
+                                onSubmit={(e) => handleAddSubjectExam(e, c.id, activeSubject)}
+                                className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-xl border border-white/10 bg-[#0c1330] p-3"
+                              >
+                                <input
+                                  required
+                                  placeholder={`New Exam Title for ${activeSubject.name}`}
+                                  value={quickExamForm.title}
+                                  onChange={(e) => setQuickExamForm((p) => ({ ...p, title: e.target.value }))}
+                                  className="sm:col-span-2 rounded-lg border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
+                                />
+                                <input
+                                  type="number"
+                                  min={5}
+                                  placeholder="Minutes"
+                                  value={quickExamForm.durationMinutes}
+                                  onChange={(e) =>
+                                    setQuickExamForm((p) => ({ ...p, durationMinutes: Number(e.target.value) }))
+                                  }
+                                  className="rounded-lg border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
+                                />
+                                <button
+                                  type="submit"
+                                  className="sm:col-span-3 rounded-lg bg-emerald-600 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+                                >
+                                  + Create Subject Exam
+                                </button>
+                              </form>
+
+                              {activeSubject.exams.length === 0 ? (
+                                <p className="text-xs text-slate-400">No exams linked to this subject yet.</p>
+                              ) : (
+                                <div className="space-y-1.5">
+                                  {activeSubject.exams.map((ex) => (
+                                    <div
+                                      key={ex.id}
+                                      className="flex items-center justify-between rounded-lg bg-[#0c1330] px-3 py-2 text-xs"
+                                    >
+                                      <span className="text-white font-medium">{ex.title}</span>
+                                      <span className="text-[11px] text-slate-400">
+                                        {ex.durationMinutes}m · {ex._count?.questions ?? 0} Qs
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-slate-400">Add a subject above to organize Classes, Notes & Exams.</p>
+                      )}
+                    </div>
+                  )}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
 
       {/* TAB: Cloudflare R2 Video Uploader */}
       {tab === 'r2-upload' && (
-        <div className="glass-card max-w-3xl rounded-3xl p-8 space-y-6">
+        <div className="glass-card max-w-4xl rounded-3xl p-8 space-y-6">
           <div className="flex items-center gap-3">
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-violet-600/20 border border-violet-500/30">
               <UploadCloud className="h-6 w-6 text-violet-300" />
             </div>
             <div>
-              <h2 className="font-display text-xl font-bold text-white">Cloudflare R2 Direct Media Pipeline</h2>
+              <h2 className="font-display text-xl font-bold text-white">Structured Video Upload (Cloudflare R2)</h2>
               <p className="text-xs text-slate-400">
-                Upload videos directly via backend-presigned URLs into private bucket{' '}
-                <code className="text-violet-300">{analytics.r2Bucket}</code> (Mode: {analytics.storageMode}).
+                Course → Class → Batch → Subject → Chapter → Topic → Lecture No + Thumbnail, Title & Description.
               </p>
             </div>
           </div>
@@ -860,22 +1623,24 @@ export const AdminDashboardPage: React.FC = () => {
                   ))}
                 </div>
               )}
-
-              <p className="text-[11px] text-slate-400">
-                When Account 1 reaches 9.50 GB, uploads automatically route to Account 2 (also capped at 9.50 GB) so both Cloudflare R2 accounts stay strictly inside the 10 GB free tier.
-              </p>
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* Row 1: Course, Class, Batch */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="space-y-1">
-              <label className="text-xs text-slate-400">Target Course</label>
+              <label className="text-xs font-medium text-slate-300">Course (কোন কোর্স)</label>
               <select
                 value={selectedCourseId}
                 onChange={(e) => {
-                  setSelectedCourseId(e.target.value);
-                  const found = courses.find((c) => c.id === e.target.value);
-                  setSelectedLessonId(found?.chapters[0]?.lessons[0]?.id || '');
+                  const cid = e.target.value;
+                  setSelectedCourseId(cid);
+                  const found = courses.find((c) => c.id === cid);
+                  const firstSub = found?.subjects?.[0];
+                  setSelectedSubjectId(firstSub?.id || '');
+                  const firstCh = firstSub?.chapters?.[0] || found?.chapters?.[0];
+                  setSelectedChapterId(firstCh?.id || '');
+                  setVideoLectureNumber((firstCh?.lessons?.length || 0) + 1);
                 }}
                 className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2.5 text-xs text-white"
               >
@@ -888,18 +1653,177 @@ export const AdminDashboardPage: React.FC = () => {
             </div>
 
             <div className="space-y-1">
-              <label className="text-xs text-slate-400">Target Lesson</label>
+              <label className="text-xs font-medium text-slate-300">Class (কোন ক্লাস)</label>
+              <input
+                readOnly
+                value={selectedCourseObj?.className || 'General'}
+                className="w-full rounded-xl border border-indigo-500/20 bg-[#080d22]/60 px-3 py-2.5 text-xs text-indigo-200 font-semibold"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-300">Batch (কোন ব্যাচ)</label>
+              <input
+                readOnly
+                value={selectedCourseObj?.batchName || 'All Batch'}
+                className="w-full rounded-xl border border-indigo-500/20 bg-[#080d22]/60 px-3 py-2.5 text-xs text-violet-200 font-semibold"
+              />
+            </div>
+          </div>
+
+          {/* Row 2: Subject, Chapter, Topic, Lecture No */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-300">Subject (কোন সাবজেক্ট)</label>
               <select
-                value={selectedLessonId}
-                onChange={(e) => setSelectedLessonId(e.target.value)}
+                value={selectedSubjectId}
+                onChange={(e) => {
+                  const sid = e.target.value;
+                  setSelectedSubjectId(sid);
+                  const sub = subjectsForSelectedCourse.find((s) => s.id === sid);
+                  const firstCh = sub?.chapters?.[0];
+                  setSelectedChapterId(firstCh?.id || '');
+                  setVideoLectureNumber((firstCh?.lessons?.length || 0) + 1);
+                }}
                 className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2.5 text-xs text-white"
               >
-                {allLessonsForSelectedCourse.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.title}
+                <option value="">-- Select / Create New --</option>
+                {subjectsForSelectedCourse.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
                   </option>
                 ))}
+                <option value="__new__">+ New Subject</option>
               </select>
+              {(!selectedSubjectId || selectedSubjectId === '__new__') && (
+                <input
+                  placeholder="New Subject Name"
+                  value={newUploadSubjectName}
+                  onChange={(e) => setNewUploadSubjectName(e.target.value)}
+                  className="mt-1.5 w-full rounded-xl border border-violet-500/35 bg-[#0c1330] px-3 py-2 text-xs text-white"
+                />
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-300">Chapter (কোন অধ্যায়)</label>
+              <select
+                value={selectedChapterId}
+                onChange={(e) => {
+                  const chId = e.target.value;
+                  setSelectedChapterId(chId);
+                  const ch = chaptersForUpload.find((item) => item.id === chId);
+                  if (ch) setVideoLectureNumber((ch.lessons?.length || 0) + 1);
+                }}
+                className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2.5 text-xs text-white"
+              >
+                <option value="">-- Select / Create New --</option>
+                {chaptersForUpload.map((ch) => (
+                  <option key={ch.id} value={ch.id}>
+                    {ch.title}
+                  </option>
+                ))}
+                <option value="__new__">+ New Chapter</option>
+              </select>
+              {(!selectedChapterId || selectedChapterId === '__new__') && (
+                <input
+                  placeholder="New Chapter Title"
+                  value={newUploadChapterTitle}
+                  onChange={(e) => setNewUploadChapterTitle(e.target.value)}
+                  className="mt-1.5 w-full rounded-xl border border-violet-500/35 bg-[#0c1330] px-3 py-2 text-xs text-white"
+                />
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-300">Topic (টপিক)</label>
+              <input
+                placeholder="e.g. ভেক্টর বিভাজন"
+                value={videoTopic}
+                onChange={(e) => setVideoTopic(e.target.value)}
+                className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2.5 text-xs text-white"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-300">Lecture No (কত নং লেকচার)</label>
+              <input
+                type="number"
+                min={1}
+                value={videoLectureNumber}
+                onChange={(e) => setVideoLectureNumber(Math.max(1, Number(e.target.value) || 1))}
+                className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2.5 text-xs text-white font-semibold"
+              />
+            </div>
+          </div>
+
+          {/* Row 3: Video Title, Description, Thumbnail */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-300">Video Title</label>
+                <input
+                  required
+                  placeholder="e.g. অধ্যায় ২: গতি ও সমীকরণ — লেকচার ১"
+                  value={videoTitle}
+                  onChange={(e) => setVideoTitle(e.target.value)}
+                  className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2.5 text-xs text-white"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-300">Video Description</label>
+                <textarea
+                  rows={3}
+                  placeholder="What students will learn in this lecture..."
+                  value={videoDescription}
+                  onChange={(e) => setVideoDescription(e.target.value)}
+                  className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2 text-xs text-white"
+                />
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={videoIsDemo}
+                  onChange={(e) => setVideoIsDemo(e.target.checked)}
+                  className="rounded border-indigo-500/40 bg-[#080d22]"
+                />
+                Allow as Free Demo Lecture
+              </label>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs font-medium text-slate-300 flex items-center gap-1.5">
+                <ImageIcon className="h-3.5 w-3.5 text-violet-400" />
+                Video Thumbnail
+              </label>
+              <div className="flex items-center gap-2">
+                <label className="cursor-pointer shrink-0 rounded-xl border border-violet-500/40 bg-violet-600/20 px-3 py-2 text-xs font-semibold text-violet-200 hover:bg-violet-600/30">
+                  {videoThumbUploading ? 'Uploading...' : 'Upload Thumbnail'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => handleVideoThumbnailFile(e.target.files?.[0] || null)}
+                  />
+                </label>
+                <input
+                  placeholder="or thumbnail URL"
+                  value={videoThumbnailUrl}
+                  onChange={(e) => setVideoThumbnailUrl(e.target.value)}
+                  className="flex-1 min-w-0 rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
+                />
+              </div>
+              <div className="overflow-hidden rounded-2xl border border-indigo-500/20 bg-[#080d22] h-32 flex items-center justify-center">
+                {videoThumbnailUrl ? (
+                  <img
+                    src={resolveApiUrl(videoThumbnailUrl)}
+                    alt="Video Thumbnail Preview"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <span className="text-xs text-slate-500">Video thumbnail preview</span>
+                )}
+              </div>
             </div>
           </div>
 
@@ -954,7 +1878,8 @@ export const AdminDashboardPage: React.FC = () => {
             onClick={handleR2Upload}
             disabled={
               !uploadFile ||
-              !selectedLessonId ||
+              !selectedCourseId ||
+              !videoTitle.trim() ||
               uploadStatus === 'uploading' ||
               Boolean(
                 storageUsage &&
@@ -970,7 +1895,7 @@ export const AdminDashboardPage: React.FC = () => {
               ? 'Blocked: Exceeds 9.5 GB Safe Free Limit on All Buckets'
               : uploadStatus === 'uploading'
                 ? 'Uploading...'
-                : 'Upload & Publish to Lesson'}
+                : `Upload & Publish Lecture #${videoLectureNumber}`}
           </button>
         </div>
       )}

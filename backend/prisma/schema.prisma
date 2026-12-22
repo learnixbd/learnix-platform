@@ -120,6 +120,8 @@ model Course {
   instructorBio    String?
   categoryId       String
   category         Category @relation(fields: [categoryId], references: [id])
+  className        String?  // e.g., Class 10, SSC, HSC, Admission
+  batchName        String?  // e.g., SSC 2027, FRB 27, HSC 2026
   level            String   @default("Intermediate") // Beginner | Intermediate | Advanced
   language         String   @default("English")
   priceCents       Int      @default(0) // 0 = Free
@@ -136,7 +138,9 @@ model Course {
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
+  subjects     CourseSubject[]
   chapters     Chapter[]
+  notes        CourseNote[]
   enrollments  Enrollment[]
   payments     Payment[]
   coupons      Coupon[]
@@ -149,19 +153,59 @@ model Course {
   @@index([isPublished, isPopular])
 }
 
-model Chapter {
-  id          String   @id @default(cuid())
-  courseId    String
-  course      Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  title       String
-  description String?
-  sortOrder   Int      @default(0)
-  lessons     Lesson[]
-  exams       Exam[]
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+model CourseSubject {
+  id        String       @id @default(cuid())
+  courseId  String
+  course    Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  name      String
+  sortOrder Int          @default(0)
+  chapters  Chapter[]
+  notes     CourseNote[]
+  exams     Exam[]
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
 
   @@index([courseId, sortOrder])
+}
+
+model CourseNote {
+  id          String         @id @default(cuid())
+  courseId    String
+  course      Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  subjectId   String?
+  subject     CourseSubject? @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+  chapterId   String?
+  chapter     Chapter?       @relation(fields: [chapterId], references: [id], onDelete: SetNull)
+  title       String
+  topic       String?
+  description String?
+  fileUrl     String?
+  content     String?
+  sortOrder   Int            @default(0)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@index([courseId, subjectId])
+  @@index([chapterId])
+}
+
+model Chapter {
+  id          String         @id @default(cuid())
+  courseId    String
+  course      Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  subjectId   String?
+  subject     CourseSubject? @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+  title       String
+  description String?
+  sortOrder   Int            @default(0)
+  lessons     Lesson[]
+  notes       CourseNote[]
+  exams       Exam[]
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@index([courseId, sortOrder])
+  @@index([subjectId, sortOrder])
 }
 
 model Lesson {
@@ -170,6 +214,9 @@ model Lesson {
   chapter       Chapter      @relation(fields: [chapterId], references: [id], onDelete: Cascade)
   title         String
   description   String?
+  topic         String?
+  lectureNumber Int          @default(1)
+  thumbnailUrl  String?
   sortOrder     Int          @default(0)
   durationSec   Int          @default(0)
   isDemo        Boolean      @default(false)
@@ -369,9 +416,11 @@ model Exam {
   sourceTag          String        @default("BOARD") // BOARD | SCHOOL | MADRASA | TEST_PAPER | MODEL
   isLive             Boolean       @default(false)
   courseId           String?
-  course             Course?       @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  course             Course?        @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  subjectId          String?
+  courseSubject      CourseSubject? @relation(fields: [subjectId], references: [id], onDelete: SetNull)
   chapterId          String?
-  chapter            Chapter?      @relation(fields: [chapterId], references: [id], onDelete: SetNull)
+  chapter            Chapter?       @relation(fields: [chapterId], references: [id], onDelete: SetNull)
   durationMinutes    Int           @default(30)
   totalMarks         Float         @default(100)
   passingPercent     Float         @default(60)

@@ -129,14 +129,56 @@ router.get('/courses', async (_req, res, next) => {
     const courses = await prisma.course.findMany({
       include: {
         category: true,
+        subjects: {
+          orderBy: { sortOrder: 'asc' },
+          include: {
+            chapters: {
+              orderBy: { sortOrder: 'asc' },
+              include: {
+                lessons: {
+                  orderBy: [{ lectureNumber: 'asc' }, { sortOrder: 'asc' }],
+                  include: {
+                    videoAsset: {
+                      select: {
+                        processingStatus: true,
+                        storageProvider: true,
+                        r2ObjectKey: true,
+                        fileSizeBytes: true,
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            notes: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }] },
+            exams: {
+              orderBy: { createdAt: 'desc' },
+              include: { _count: { select: { questions: true } } },
+            },
+          },
+        },
         chapters: {
           orderBy: { sortOrder: 'asc' },
           include: {
             lessons: {
-              orderBy: { sortOrder: 'asc' },
-              include: { videoAsset: { select: { processingStatus: true, storageProvider: true, r2ObjectKey: true, fileSizeBytes: true } } },
+              orderBy: [{ lectureNumber: 'asc' }, { sortOrder: 'asc' }],
+              include: {
+                videoAsset: {
+                  select: {
+                    processingStatus: true,
+                    storageProvider: true,
+                    r2ObjectKey: true,
+                    fileSizeBytes: true,
+                  },
+                },
+              },
             },
           },
+        },
+        notes: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }] },
+        exams: {
+          orderBy: { createdAt: 'desc' },
+          include: { _count: { select: { questions: true } } },
         },
         _count: { select: { enrollments: true } },
       },
@@ -148,38 +190,104 @@ router.get('/courses', async (_req, res, next) => {
   }
 });
 
+const mediaUrlSchema = z
+  .string()
+  .trim()
+  .refine(
+    (v) => v.startsWith('http://') || v.startsWith('https://') || v.startsWith('/api/courses/media'),
+    'Must be a valid http(s) URL or uploaded media path'
+  );
+
 router.post('/courses', async (req, res, next) => {
   try {
     const data = z
       .object({
-        title: z.string().min(3).max(160),
-        slug: z.string().min(3).max(160),
-        subtitle: z.string().min(3).max(260),
-        description: z.string().min(10),
-        thumbnailUrl: z.string().url(),
-        coverUrl: z.string().url().optional(),
-        instructorName: z.string().min(2),
+        title: z.string().min(2).max(160),
+        slug: z.string().min(2).max(160).optional(),
+        subtitle: z.string().max(260).optional(),
+        description: z.string().min(2),
+        className: z.string().max(80).optional(),
+        batchName: z.string().max(80).optional(),
+        thumbnailUrl: mediaUrlSchema.optional(),
+        coverUrl: mediaUrlSchema.optional(),
+        instructorName: z.string().min(2).default('Learnix Academic Team'),
         instructorTitle: z.string().default('Senior Instructor'),
-        categoryId: z.string().min(1),
+        categoryId: z.string().optional(),
         level: z.enum(['Beginner', 'Intermediate', 'Advanced']).default('Intermediate'),
         priceCents: z.number().int().min(0).default(0),
         isPremium: z.boolean().default(true),
         isFeatured: z.boolean().default(false),
-        isPublished: z.boolean().default(false),
+        isPublished: z.boolean().default(true),
+        subjects: z.array(z.string().min(1).max(100)).optional(),
       })
       .parse(req.body);
 
+    let categoryId = data.categoryId?.trim() || '';
+    if (!categoryId) {
+      let defaultCat = await prisma.category.findFirst({ orderBy: { sortOrder: 'asc' } });
+      if (!defaultCat) {
+        defaultCat = await prisma.category.create({
+          data: { name: 'Academic', slug: 'academic', description: 'Academic & Batch Courses' },
+        });
+      }
+      categoryId = defaultCat.id;
+    }
+
+    const baseSlug =
+      (data.slug?.trim() || data.title)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/(^-|-$)/g, '') || `course-${Date.now()}`;
+    const existingSlug = await prisma.course.findUnique({ where: { slug: baseSlug } });
+    const finalSlug = existingSlug ? `${baseSlug}-${Date.now().toString(36)}` : baseSlug;
+
+    const cleanClass = data.className?.trim() || null;
+    const cleanBatch = data.batchName?.trim() || null;
+    const defaultThumb =
+      data.thumbnailUrl ||
+      'https://images.unsplash.com/photo-1555949963-aa79dcee981c?auto=format&fit=crop&w=900&q=80';
+    const computedSubtitle =
+      data.subtitle?.trim() ||
+      [cleanClass, cleanBatch].filter(Boolean).join(' · ') ||
+      data.title;
+
+    const cleanSubjects = Array.from(
+      new Set((data.subjects || []).map((s) => s.trim()).filter(Boolean))
+    );
+
     const course = await prisma.course.create({
       data: {
-        ...data,
-        coverUrl: data.coverUrl || data.thumbnailUrl,
+        title: data.title.trim(),
+        slug: finalSlug,
+        subtitle: computedSubtitle,
+        description: data.description.trim(),
+        className: cleanClass,
+        batchName: cleanBatch,
+        thumbnailUrl: defaultThumb,
+        coverUrl: data.coverUrl || defaultThumb,
+        instructorName: data.instructorName.trim(),
+        instructorTitle: data.instructorTitle.trim(),
+        categoryId,
+        level: data.level,
+        priceCents: data.priceCents,
+        isPremium: data.priceCents > 0 ? data.isPremium : false,
+        isFeatured: data.isFeatured,
+        isPublished: data.isPublished,
         featuresJson: JSON.stringify([
-          'Adaptive HD HLS streaming',
-          'Encrypted offline downloads',
-          'Verified completion certificate',
+          'Subject-wise Classes, Notes & Exams',
+          'Adaptive HD Streaming',
+          'Chapter & Topic structured lectures',
         ]),
+        subjects: cleanSubjects.length
+          ? {
+              create: cleanSubjects.map((name, idx) => ({
+                name,
+                sortOrder: idx + 1,
+              })),
+            }
+          : undefined,
       },
-      include: { category: true },
+      include: { category: true, subjects: { orderBy: { sortOrder: 'asc' } } },
     });
 
     return res.status(201).json({ course });
@@ -192,15 +300,17 @@ router.patch('/courses/:courseId', async (req, res, next) => {
   try {
     const data = z
       .object({
-        title: z.string().min(3).max(160).optional(),
+        title: z.string().min(2).max(160).optional(),
         subtitle: z.string().optional(),
         description: z.string().optional(),
+        className: z.string().max(80).nullable().optional(),
+        batchName: z.string().max(80).nullable().optional(),
         priceCents: z.number().int().min(0).optional(),
         isPremium: z.boolean().optional(),
         isFeatured: z.boolean().optional(),
         isPopular: z.boolean().optional(),
         isPublished: z.boolean().optional(),
-        thumbnailUrl: z.string().url().optional(),
+        thumbnailUrl: mediaUrlSchema.optional(),
       })
       .parse(req.body);
 
@@ -223,16 +333,95 @@ router.delete('/courses/:courseId', async (req, res, next) => {
   }
 });
 
+// Subjects inside a Course
+router.post('/courses/:courseId/subjects', async (req, res, next) => {
+  try {
+    const data = z.object({ name: z.string().min(1).max(100) }).parse(req.body);
+    const courseId = String(req.params.courseId);
+    const count = await prisma.courseSubject.count({ where: { courseId } });
+    const subject = await prisma.courseSubject.create({
+      data: { courseId, name: data.name.trim(), sortOrder: count + 1 },
+    });
+    return res.status(201).json({ subject });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/subjects/:subjectId', async (req, res, next) => {
+  try {
+    await prisma.courseSubject.delete({ where: { id: String(req.params.subjectId) } });
+    return res.json({ message: 'Subject deleted' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Notes inside a Course / Subject / Chapter
+router.post('/courses/:courseId/notes', async (req, res, next) => {
+  try {
+    const data = z
+      .object({
+        title: z.string().min(2).max(180),
+        subjectId: z.string().nullable().optional(),
+        chapterId: z.string().nullable().optional(),
+        topic: z.string().max(160).nullable().optional(),
+        description: z.string().max(1000).nullable().optional(),
+        fileUrl: mediaUrlSchema.nullable().optional(),
+        content: z.string().nullable().optional(),
+      })
+      .parse(req.body);
+
+    const courseId = String(req.params.courseId);
+    const count = await prisma.courseNote.count({ where: { courseId } });
+    const note = await prisma.courseNote.create({
+      data: {
+        courseId,
+        subjectId: data.subjectId || null,
+        chapterId: data.chapterId || null,
+        title: data.title.trim(),
+        topic: data.topic?.trim() || null,
+        description: data.description?.trim() || null,
+        fileUrl: data.fileUrl || null,
+        content: data.content?.trim() || null,
+        sortOrder: count + 1,
+      },
+    });
+    return res.status(201).json({ note });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/notes/:noteId', async (req, res, next) => {
+  try {
+    await prisma.courseNote.delete({ where: { id: String(req.params.noteId) } });
+    return res.json({ message: 'Note deleted' });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Chapters & Lessons
 router.post('/courses/:courseId/chapters', async (req, res, next) => {
   try {
     const data = z
-      .object({ title: z.string().min(2).max(160), description: z.string().optional() })
+      .object({
+        title: z.string().min(2).max(160),
+        description: z.string().optional(),
+        subjectId: z.string().nullable().optional(),
+      })
       .parse(req.body);
     const courseId = String(req.params.courseId);
     const count = await prisma.chapter.count({ where: { courseId } });
     const chapter = await prisma.chapter.create({
-      data: { courseId, title: data.title, description: data.description, sortOrder: count + 1 },
+      data: {
+        courseId,
+        subjectId: data.subjectId || null,
+        title: data.title.trim(),
+        description: data.description?.trim(),
+        sortOrder: count + 1,
+      },
     });
     return res.status(201).json({ chapter });
   } catch (err) {
@@ -246,6 +435,9 @@ router.post('/chapters/:chapterId/lessons', async (req, res, next) => {
       .object({
         title: z.string().min(2).max(160),
         description: z.string().optional(),
+        topic: z.string().max(160).optional(),
+        lectureNumber: z.number().int().min(1).default(1),
+        thumbnailUrl: mediaUrlSchema.nullable().optional(),
         durationSec: z.number().int().min(0).default(600),
         isDemo: z.boolean().default(false),
         allowDownload: z.boolean().default(true),
@@ -258,8 +450,11 @@ router.post('/chapters/:chapterId/lessons', async (req, res, next) => {
     const lesson = await prisma.lesson.create({
       data: {
         chapterId,
-        title: data.title,
-        description: data.description,
+        title: data.title.trim(),
+        description: data.description?.trim(),
+        topic: data.topic?.trim() || null,
+        lectureNumber: data.lectureNumber || count + 1,
+        thumbnailUrl: data.thumbnailUrl || null,
         durationSec: data.durationSec,
         isDemo: data.isDemo,
         allowDownload: data.allowDownload,
@@ -279,6 +474,129 @@ router.post('/chapters/:chapterId/lessons', async (req, res, next) => {
       include: { videoAsset: true },
     });
     return res.status(201).json({ lesson });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Structured Video Publish (Course -> Subject -> Chapter -> Topic -> Lecture No -> Video Asset)
+router.post('/videos/publish', async (req, res, next) => {
+  try {
+    const data = z
+      .object({
+        courseId: z.string().min(1),
+        subjectId: z.string().nullable().optional(),
+        newSubjectName: z.string().max(100).optional(),
+        chapterId: z.string().nullable().optional(),
+        newChapterTitle: z.string().max(160).optional(),
+        lessonId: z.string().nullable().optional(),
+        title: z.string().min(2).max(180),
+        description: z.string().max(2000).optional(),
+        topic: z.string().max(160).optional(),
+        lectureNumber: z.number().int().min(1).default(1),
+        thumbnailUrl: mediaUrlSchema.nullable().optional(),
+        durationSec: z.number().int().min(0).default(0),
+        isDemo: z.boolean().default(false),
+        objectKey: z.string().min(1),
+        mimeType: z.string().default('video/mp4'),
+        fileSizeBytes: z.number().int().min(0).default(0),
+        hlsManifestKey: z.string().optional(),
+      })
+      .parse(req.body);
+
+    const course = await prisma.course.findUnique({ where: { id: data.courseId } });
+    if (!course) return res.status(404).json({ error: 'Course not found' });
+
+    let subjectId = data.subjectId || null;
+    if (!subjectId && data.newSubjectName?.trim()) {
+      const subCount = await prisma.courseSubject.count({ where: { courseId: course.id } });
+      const createdSub = await prisma.courseSubject.create({
+        data: { courseId: course.id, name: data.newSubjectName.trim(), sortOrder: subCount + 1 },
+      });
+      subjectId = createdSub.id;
+    }
+
+    let chapterId = data.chapterId || null;
+    if (!chapterId) {
+      const chTitle = data.newChapterTitle?.trim() || 'Chapter 1';
+      const chCount = await prisma.chapter.count({ where: { courseId: course.id } });
+      const createdCh = await prisma.chapter.create({
+        data: {
+          courseId: course.id,
+          subjectId,
+          title: chTitle,
+          sortOrder: chCount + 1,
+        },
+      });
+      chapterId = createdCh.id;
+    }
+
+    const verification = await verifyObjectExists(data.objectKey);
+    const provider = isR2Configured ? 'R2' : 'LOCAL';
+
+    let lesson;
+    if (data.lessonId) {
+      lesson = await prisma.lesson.update({
+        where: { id: data.lessonId },
+        data: {
+          chapterId,
+          title: data.title.trim(),
+          description: data.description?.trim() || null,
+          topic: data.topic?.trim() || null,
+          lectureNumber: data.lectureNumber,
+          thumbnailUrl: data.thumbnailUrl || undefined,
+          durationSec: data.durationSec || undefined,
+          isDemo: data.isDemo,
+        },
+      });
+    } else {
+      const lessonCount = await prisma.lesson.count({ where: { chapterId } });
+      lesson = await prisma.lesson.create({
+        data: {
+          chapterId,
+          title: data.title.trim(),
+          description: data.description?.trim() || null,
+          topic: data.topic?.trim() || null,
+          lectureNumber: data.lectureNumber,
+          thumbnailUrl: data.thumbnailUrl || null,
+          durationSec: data.durationSec,
+          isDemo: data.isDemo,
+          sortOrder: lessonCount + 1,
+        },
+      });
+    }
+
+    const asset = await prisma.videoAsset.upsert({
+      where: { lessonId: lesson.id },
+      update: {
+        storageProvider: provider,
+        r2ObjectKey: data.objectKey,
+        hlsManifestKey: data.hlsManifestKey || null,
+        mimeType: data.mimeType,
+        fileSizeBytes: verification.size || data.fileSizeBytes,
+        processingStatus: 'READY',
+        processingError: null,
+      },
+      create: {
+        lessonId: lesson.id,
+        storageProvider: provider,
+        r2ObjectKey: data.objectKey,
+        hlsManifestKey: data.hlsManifestKey || null,
+        encryptionKeyHex: crypto.randomBytes(16).toString('hex'),
+        mimeType: data.mimeType,
+        fileSizeBytes: verification.size || data.fileSizeBytes,
+        processingStatus: 'READY',
+      },
+    });
+
+    invalidateStorageUsageCache();
+    return res.status(201).json({
+      lesson,
+      asset,
+      subjectId,
+      chapterId,
+      verifiedInStorage: verification.exists,
+    });
   } catch (err) {
     next(err);
   }
@@ -334,7 +652,8 @@ router.post('/uploads/presign', async (req, res, next) => {
     const { poolId, usage } = await selectUploadPool(data.fileSizeBytes);
 
     const safeName = data.fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
-    const rawKey = `courses/${data.courseId}/${data.assetType}s/${Date.now()}-${safeName}`;
+    const safeCourseFolder = data.courseId.replace(/[^a-zA-Z0-9_-]/g, '_') || 'general';
+    const rawKey = `courses/${safeCourseFolder}/${data.assetType}s/${Date.now()}-${safeName}`;
     const objectKey = encodePoolObjectKey(poolId, rawKey);
     const signed = await createPresignedUploadUrl(
       objectKey,
@@ -344,7 +663,12 @@ router.post('/uploads/presign', async (req, res, next) => {
       data.fileSizeBytes
     );
 
-    return res.json({ ...signed, usage });
+    const publicMediaUrl =
+      data.assetType === 'thumbnail' || data.assetType === 'resource'
+        ? `/api/courses/media?key=${encodeURIComponent(objectKey)}`
+        : undefined;
+
+    return res.json({ ...signed, publicMediaUrl, usage });
   } catch (err) {
     if (err instanceof StorageQuotaExceededError) {
       return res.status(413).json({ error: err.message, usage: err.usage });
@@ -792,6 +1116,7 @@ router.post('/exams', async (req, res, next) => {
         sourceTag: z.enum(['BOARD', 'SCHOOL', 'MADRASA', 'TEST_PAPER', 'MODEL']).default('BOARD'),
         isLive: z.boolean().default(false),
         courseId: z.string().nullable().optional(),
+        subjectId: z.string().nullable().optional(),
         durationMinutes: z.number().int().min(1).max(300).default(30),
         passingPercent: z.number().min(1).max(100).default(60),
         negativeMarking: z.number().min(0).max(5).default(0),
@@ -804,6 +1129,7 @@ router.post('/exams', async (req, res, next) => {
       data: {
         ...data,
         courseId: data.courseId || null,
+        subjectId: data.subjectId || null,
         totalMarks: 0,
         isPublished: true,
       },

@@ -15,8 +15,10 @@ import {
   Award,
   Pause,
   FileCheck2,
+  FileText,
+  ExternalLink,
 } from 'lucide-react';
-import { apiFetch, formatDuration, formatPrice } from '../lib/api';
+import { apiFetch, formatDuration, formatPrice, resolveApiUrl } from '../lib/api';
 import { isNativeMobile } from '../lib/nativeSecurity';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -25,6 +27,58 @@ import {
   resumeDownload,
   DownloadProgressState,
 } from '../lib/offlineVault';
+
+interface CourseLessonItem {
+  id: string;
+  title: string;
+  description: string | null;
+  topic?: string | null;
+  lectureNumber?: number;
+  thumbnailUrl?: string | null;
+  durationSec: number;
+  isDemo: boolean;
+  allowDownload: boolean;
+  canWatch: boolean;
+  completed: boolean;
+  positionSec: number;
+}
+
+interface CourseChapterItem {
+  id: string;
+  subjectId?: string | null;
+  title: string;
+  lessons: CourseLessonItem[];
+}
+
+interface CourseNoteItem {
+  id: string;
+  subjectId?: string | null;
+  chapterId?: string | null;
+  title: string;
+  topic?: string | null;
+  description?: string | null;
+  fileUrl?: string | null;
+  content?: string | null;
+  locked?: boolean;
+}
+
+interface CourseExamItem {
+  id: string;
+  title: string;
+  examType: string;
+  durationMinutes: number;
+  totalMarks: number;
+  questionCount: number;
+}
+
+interface CourseSubjectItem {
+  id: string;
+  name: string;
+  sortOrder: number;
+  chapters: CourseChapterItem[];
+  notes: CourseNoteItem[];
+  exams: CourseExamItem[];
+}
 
 interface CourseDetail {
   id: string;
@@ -38,6 +92,8 @@ interface CourseDetail {
   instructorTitle: string;
   instructorBio: string | null;
   category: { name: string; slug: string };
+  className?: string | null;
+  batchName?: string | null;
   level: string;
   language: string;
   priceCents: number;
@@ -51,21 +107,9 @@ interface CourseDetail {
   tags: string[];
   isEnrolled: boolean;
   progressPercent: number;
-  chapters: Array<{
-    id: string;
-    title: string;
-    lessons: Array<{
-      id: string;
-      title: string;
-      description: string | null;
-      durationSec: number;
-      isDemo: boolean;
-      allowDownload: boolean;
-      canWatch: boolean;
-      completed: boolean;
-      positionSec: number;
-    }>;
-  }>;
+  subjects?: CourseSubjectItem[];
+  chapters: CourseChapterItem[];
+  notes?: CourseNoteItem[];
   reviews: Array<{
     id: string;
     rating: number;
@@ -73,14 +117,7 @@ interface CourseDetail {
     createdAt: string;
     user: { fullName: string };
   }>;
-  exams: Array<{
-    id: string;
-    title: string;
-    examType: string;
-    durationMinutes: number;
-    totalMarks: number;
-    questionCount: number;
-  }>;
+  exams: CourseExamItem[];
 }
 
 export const CourseDetailsPage: React.FC = () => {
@@ -92,6 +129,8 @@ export const CourseDetailsPage: React.FC = () => {
   const [course, setCourse] = useState<CourseDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [expandedChapters, setExpandedChapters] = useState<Record<string, boolean>>({});
+  const [activeSubjectId, setActiveSubjectId] = useState<string>('');
+  const [activeSubjectTab, setActiveSubjectTab] = useState<'class' | 'note' | 'exam'>('class');
   const [couponInput, setCouponInput] = useState('');
   const [couponResult, setCouponResult] = useState<{
     code: string;
@@ -121,6 +160,12 @@ export const CourseDetailsPage: React.FC = () => {
       data.course.chapters.forEach((ch, idx) => {
         initialExpand[ch.id] = idx === 0;
       });
+      if (data.course.subjects && data.course.subjects.length > 0) {
+        setActiveSubjectId(data.course.subjects[0].id);
+        data.course.subjects[0].chapters.forEach((ch, idx) => {
+          initialExpand[ch.id] = idx === 0;
+        });
+      }
       setExpandedChapters(initialExpand);
     } catch (err) {
       console.error(err);
@@ -243,7 +288,7 @@ export const CourseDetailsPage: React.FC = () => {
       {/* Hero Banner */}
       <section className="relative overflow-hidden rounded-3xl border border-indigo-500/20 bg-[#0b1129]">
         <img
-          src={course.coverUrl || course.thumbnailUrl}
+          src={resolveApiUrl(course.coverUrl || course.thumbnailUrl)}
           alt={course.title}
           className="absolute inset-0 h-full w-full object-cover opacity-35"
         />
@@ -255,6 +300,16 @@ export const CourseDetailsPage: React.FC = () => {
               <span className="rounded-full bg-violet-600/25 border border-violet-400/30 px-3 py-1 text-xs font-semibold text-violet-200">
                 {course.category.name}
               </span>
+              {course.className && (
+                <span className="rounded-full bg-indigo-500/25 border border-indigo-400/30 px-3 py-1 text-xs font-semibold text-indigo-200">
+                  {course.className}
+                </span>
+              )}
+              {course.batchName && (
+                <span className="rounded-full bg-emerald-500/20 border border-emerald-400/30 px-3 py-1 text-xs font-semibold text-emerald-200">
+                  {course.batchName}
+                </span>
+              )}
               <span className="rounded-full bg-white/10 px-3 py-1 text-xs text-slate-200">
                 {course.level}
               </span>
@@ -396,6 +451,241 @@ export const CourseDetailsPage: React.FC = () => {
         <div className="lg:col-span-2 space-y-5">
           <h2 className="font-display text-2xl font-bold text-white">Course Curriculum</h2>
 
+          {/* Subject Tabs (Class / Note / Exam inside each Subject) */}
+          {course.subjects && course.subjects.length > 0 && (() => {
+            const activeSubject =
+              course.subjects.find((s) => s.id === activeSubjectId) || course.subjects[0];
+            return (
+              <div className="space-y-4">
+                <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1">
+                  {course.subjects.map((sub) => (
+                    <button
+                      key={sub.id}
+                      onClick={() => {
+                        setActiveSubjectId(sub.id);
+                        setActiveSubjectTab('class');
+                        if (sub.chapters[0]) {
+                          setExpandedChapters((prev) => ({ ...prev, [sub.chapters[0].id]: true }));
+                        }
+                      }}
+                      className={`shrink-0 rounded-xl px-4 py-2 text-xs font-bold transition-colors ${
+                        activeSubject.id === sub.id
+                          ? 'bg-violet-600 text-white shadow-lg shadow-violet-600/25'
+                          : 'bg-[#0d1430] text-slate-300 border border-indigo-500/20 hover:text-white'
+                      }`}
+                    >
+                      {sub.name}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Sub-tabs: Class | Note | Exam */}
+                <div className="inline-flex items-center gap-1 rounded-2xl border border-indigo-500/20 bg-[#0d1430] p-1">
+                  {[
+                    { id: 'class', label: `Class (${activeSubject.chapters.length})` },
+                    { id: 'note', label: `Note (${activeSubject.notes.length})` },
+                    { id: 'exam', label: `Exam (${activeSubject.exams.length})` },
+                  ].map((st) => (
+                    <button
+                      key={st.id}
+                      onClick={() => setActiveSubjectTab(st.id as 'class' | 'note' | 'exam')}
+                      className={`rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${
+                        activeSubjectTab === st.id
+                          ? 'bg-indigo-600 text-white'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* CLASS TAB */}
+                {activeSubjectTab === 'class' && (
+                  <div className="space-y-3">
+                    {activeSubject.chapters.length === 0 ? (
+                      <div className="glass-card rounded-2xl p-6 text-center text-xs text-slate-400">
+                        No classes uploaded in {activeSubject.name} yet.
+                      </div>
+                    ) : (
+                      activeSubject.chapters.map((chapter) => {
+                        const open = expandedChapters[chapter.id];
+                        return (
+                          <div key={chapter.id} className="glass-card rounded-2xl overflow-hidden">
+                            <button
+                              onClick={() =>
+                                setExpandedChapters((prev) => ({ ...prev, [chapter.id]: !prev[chapter.id] }))
+                              }
+                              className="flex w-full items-center justify-between px-5 py-4 text-left hover:bg-white/[0.02]"
+                            >
+                              <div>
+                                <h3 className="font-display text-base font-bold text-white">{chapter.title}</h3>
+                                <p className="text-xs text-slate-400 mt-0.5">
+                                  {chapter.lessons.length} lectures
+                                </p>
+                              </div>
+                              {open ? (
+                                <ChevronUp className="h-5 w-5 text-slate-400" />
+                              ) : (
+                                <ChevronDown className="h-5 w-5 text-slate-400" />
+                              )}
+                            </button>
+
+                            {open && (
+                              <div className="divide-y divide-white/5 border-t border-white/5">
+                                {chapter.lessons.map((lesson) => (
+                                  <div
+                                    key={lesson.id}
+                                    className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 hover:bg-indigo-500/5 transition-colors"
+                                  >
+                                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                                      {lesson.thumbnailUrl ? (
+                                        <img
+                                          src={resolveApiUrl(lesson.thumbnailUrl)}
+                                          alt={lesson.title}
+                                          className="h-12 w-20 rounded-lg object-cover border border-white/10 shrink-0"
+                                        />
+                                      ) : lesson.completed ? (
+                                        <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0" />
+                                      ) : lesson.canWatch ? (
+                                        <Play className="h-4 w-4 text-violet-400 shrink-0" />
+                                      ) : (
+                                        <Lock className="h-4 w-4 text-slate-500 shrink-0" />
+                                      )}
+                                      <div className="min-w-0">
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          <span className="rounded-md bg-violet-500/20 px-1.5 py-0.5 text-[10px] font-bold text-violet-200">
+                                            Lecture {lesson.lectureNumber || 1}
+                                          </span>
+                                          {lesson.topic && (
+                                            <span className="rounded-md bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-medium text-indigo-200">
+                                              {lesson.topic}
+                                            </span>
+                                          )}
+                                          {lesson.isDemo && (
+                                            <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                              FREE DEMO
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="text-sm font-medium text-white truncate mt-1">
+                                          {lesson.title}
+                                        </div>
+                                        {lesson.description && (
+                                          <p className="text-xs text-slate-400 truncate mt-0.5">
+                                            {lesson.description}
+                                          </p>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    <div className="flex items-center gap-2.5 shrink-0">
+                                      <span className="text-xs text-slate-400">
+                                        {formatDuration(lesson.durationSec)}
+                                      </span>
+                                      {lesson.canWatch ? (
+                                        <Link
+                                          to={`/watch/${lesson.id}`}
+                                          className="rounded-lg bg-violet-600/90 hover:bg-violet-500 px-3 py-1.5 text-xs font-semibold text-white"
+                                        >
+                                          Watch
+                                        </Link>
+                                      ) : (
+                                        <span className="text-xs text-slate-500">Locked</span>
+                                      )}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+
+                {/* NOTE TAB */}
+                {activeSubjectTab === 'note' && (
+                  <div className="space-y-3">
+                    {activeSubject.notes.length === 0 ? (
+                      <div className="glass-card rounded-2xl p-6 text-center text-xs text-slate-400">
+                        No notes uploaded in {activeSubject.name} yet.
+                      </div>
+                    ) : (
+                      activeSubject.notes.map((n) => (
+                        <div
+                          key={n.id}
+                          className="glass-card rounded-2xl p-4 flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <FileText className="h-5 w-5 text-emerald-400 shrink-0" />
+                            <div className="min-w-0">
+                              <div className="text-sm font-semibold text-white truncate">{n.title}</div>
+                              {n.topic && <div className="text-xs text-indigo-300 mt-0.5">{n.topic}</div>}
+                              {n.description && (
+                                <p className="text-xs text-slate-400 mt-0.5 truncate">{n.description}</p>
+                              )}
+                            </div>
+                          </div>
+                          {n.locked ? (
+                            <span className="inline-flex items-center gap-1 text-xs text-slate-500 shrink-0">
+                              <Lock className="h-3.5 w-3.5" /> Locked
+                            </span>
+                          ) : n.fileUrl ? (
+                            <a
+                              href={resolveApiUrl(n.fileUrl)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-white shrink-0"
+                            >
+                              Open Note <ExternalLink className="h-3 w-3" />
+                            </a>
+                          ) : (
+                            <span className="text-xs text-slate-400">Available</span>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+
+                {/* EXAM TAB */}
+                {activeSubjectTab === 'exam' && (
+                  <div className="space-y-3">
+                    {activeSubject.exams.length === 0 ? (
+                      <div className="glass-card rounded-2xl p-6 text-center text-xs text-slate-400">
+                        No exams added in {activeSubject.name} yet.
+                      </div>
+                    ) : (
+                      activeSubject.exams.map((ex) => (
+                        <div
+                          key={ex.id}
+                          className="glass-card rounded-2xl p-4 flex items-center justify-between gap-3"
+                        >
+                          <div>
+                            <div className="text-sm font-semibold text-white">{ex.title}</div>
+                            <div className="text-xs text-slate-400 mt-1">
+                              {ex.questionCount} Qs · {ex.durationMinutes} min · {ex.totalMarks} marks
+                            </div>
+                          </div>
+                          <Link
+                            to={`/exams/${ex.id}/take`}
+                            className="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3.5 py-2 text-xs font-semibold text-white shrink-0"
+                          >
+                            Start Exam →
+                          </Link>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Fallback flat chapters if course has no subjects */}
+          {(!course.subjects || course.subjects.length === 0) && (
           <div className="space-y-3">
             {course.chapters.map((chapter) => {
               const open = expandedChapters[chapter.id];
@@ -423,7 +713,6 @@ export const CourseDetailsPage: React.FC = () => {
                   {open && (
                     <div className="divide-y divide-white/5 border-t border-white/5">
                       {chapter.lessons.map((lesson) => {
-                        const dl = dlState[lesson.id];
                         return (
                           <div
                             key={lesson.id}
@@ -481,6 +770,7 @@ export const CourseDetailsPage: React.FC = () => {
               );
             })}
           </div>
+          )}
         </div>
 
         {/* Right Sidebar: Exams + Student Reviews */}

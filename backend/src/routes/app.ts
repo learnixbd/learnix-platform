@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 12;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.11';
+const LATEST_DEFAULT_VERSION_CODE = 13;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.12';
 const LATEST_DEFAULT_SIZE_MB = 5.07;
+
+const DEFAULT_V1_0_12_NOTES = [
+  '- Class & Batch organized courses with Subject-wise Class, Note & Exam tabs',
+  '- Chapter, Topic & Lecture Number structured lessons with video thumbnails',
+  '- General UI & performance improvements',
+].join('\n');
 
 const DEFAULT_V1_0_11_NOTES = [
   '- All exam questions on a single scrollable page with quick jump navigator',
@@ -119,7 +125,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: 1,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_11_NOTES,
+        releaseNotes: DEFAULT_V1_0_12_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -146,11 +152,11 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
             ? {
                 latestVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
-                releaseNotes: DEFAULT_V1_0_11_NOTES,
+                releaseNotes: DEFAULT_V1_0_12_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
-          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_11_NOTES } : {}),
+          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_12_NOTES } : {}),
           ...(needsUrlFix
             ? {
                 websiteDownloadUrl: defaultWebsiteUrl,
