@@ -50,7 +50,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
                 android:text="Home"
-                android:textColor="#FFFFFF"
+                android:textColor="@color/brand_indigo"
                 android:textSize="11sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -78,7 +78,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
                 android:text="Courses"
-                android:textColor="#8E929B"
+                android:textColor="@color/text_muted"
                 android:textSize="11sp" />
         </LinearLayout>
 
@@ -105,7 +105,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
                 android:text="Exams"
-                android:textColor="#8E929B"
+                android:textColor="@color/text_muted"
                 android:textSize="11sp" />
         </LinearLayout>
 
@@ -132,7 +132,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
                 android:text="Downloads"
-                android:textColor="#8E929B"
+                android:textColor="@color/text_muted"
                 android:textSize="11sp" />
         </LinearLayout>
 
@@ -147,6 +147,12 @@
             android:gravity="center"
             android:orientation="vertical">
 
+            <ImageView
+                android:id="@+id/ivTabProfile"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:src="@drawable/ic_profile" />
+
             <TextView
                 android:id="@+id/tvProfileAvatarBadge"
                 android:layout_width="24dp"
@@ -156,7 +162,8 @@
                 android:text="L"
                 android:textColor="#FFFFFF"
                 android:textSize="12sp"
-                android:textStyle="bold" />
+                android:textStyle="bold"
+                android:visibility="gone" />
 
             <TextView
                 android:id="@+id/tvTabProfile"
@@ -164,7 +171,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:text="Profile"
-                android:textColor="#8E929B"
+                android:textColor="@color/text_muted"
                 android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>

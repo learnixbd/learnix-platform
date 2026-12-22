@@ -32,6 +32,8 @@ export const env = {
     secretAccessKey: process.env.R2_SECRET_ACCESS_KEY || '',
     bucketName: process.env.R2_BUCKET_NAME || 'learnix-private-media',
     publicAssetsUrl: process.env.R2_PUBLIC_ASSETS_URL || '',
+    // Hard safe cap below Cloudflare R2's 10 GB free-tier limit (default: 9.5 GiB = 10,200,547,328 bytes)
+    maxStorageBytes: Number(process.env.R2_MAX_STORAGE_BYTES || Math.floor(9.5 * 1024 * 1024 * 1024)),
   },
 
   cdn: {

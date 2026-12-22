@@ -35,7 +35,7 @@ public class MainActivity extends AppCompatActivity {
     private int currentTab = -1;
 
     private LinearLayout tabHome, tabCourses, tabExams, tabDownloads, tabProfile;
-    private ImageView ivTabHome, ivTabCourses, ivTabExams, ivTabDownloads;
+    private ImageView ivTabHome, ivTabCourses, ivTabExams, ivTabDownloads, ivTabProfile;
     private TextView tvTabHome, tvTabCourses, tvTabExams, tvTabDownloads, tvTabProfile, tvProfileAvatarBadge;
 
     @Override
@@ -60,6 +60,7 @@ public class MainActivity extends AppCompatActivity {
         ivTabCourses = findViewById(R.id.ivTabCourses);
         ivTabExams = findViewById(R.id.ivTabExams);
         ivTabDownloads = findViewById(R.id.ivTabDownloads);
+        ivTabProfile = findViewById(R.id.ivTabProfile);
 
         tvTabHome = findViewById(R.id.tvTabHome);
         tvTabCourses = findViewById(R.id.tvTabCourses);
@@ -91,18 +92,24 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void refreshProfileInitialBadge() {
-        if (tvProfileAvatarBadge == null) return;
+        if (tvProfileAvatarBadge == null || ivTabProfile == null) return;
         Models.User user = ApiClient.getCachedUser();
-        String letter = "L";
-        if (user != null) {
-            String src = (user.fullName != null && !user.fullName.trim().isEmpty())
-                    ? user.fullName.trim()
-                    : (user.email != null ? user.email.trim() : "");
-            if (!src.isEmpty()) {
-                letter = String.valueOf(Character.toUpperCase(src.charAt(0)));
-            }
+        if (user == null) {
+            // Logged out: show clean Profile icon (matching website navbar)
+            tvProfileAvatarBadge.setVisibility(View.GONE);
+            ivTabProfile.setVisibility(View.VISIBLE);
+            return;
+        }
+        String letter = "U";
+        String src = (user.fullName != null && !user.fullName.trim().isEmpty())
+                ? user.fullName.trim()
+                : (user.email != null ? user.email.trim() : "");
+        if (!src.isEmpty()) {
+            letter = String.valueOf(Character.toUpperCase(src.charAt(0)));
         }
         tvProfileAvatarBadge.setText(letter);
+        tvProfileAvatarBadge.setVisibility(View.VISIBLE);
+        ivTabProfile.setVisibility(View.GONE);
     }
 
     private void selectTab(int tab) {
@@ -132,8 +139,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void updateNavPillVisuals(int activeTab) {
-        int activeText = Color.WHITE;
-        int inactiveText = Color.parseColor("#8E929B");
+        int activeColor = Color.parseColor("#4F46E5");
+        int inactiveColor = Color.parseColor("#64748B");
 
         LinearLayout[] containers = {tabHome, tabCourses, tabExams, tabDownloads, tabProfile};
         TextView[] labels = {tvTabHome, tvTabCourses, tvTabExams, tvTabDownloads, tvTabProfile};
@@ -141,7 +148,7 @@ public class MainActivity extends AppCompatActivity {
         for (int i = 0; i < containers.length; i++) {
             boolean isActive = (i == activeTab);
             containers[i].setBackgroundResource(isActive ? R.drawable.bg_nav_active_pill : 0);
-            labels[i].setTextColor(isActive ? activeText : inactiveText);
+            labels[i].setTextColor(isActive ? activeColor : inactiveColor);
             labels[i].setTypeface(null, isActive ? Typeface.BOLD : Typeface.NORMAL);
             if (isActive) {
                 containers[i].setScaleX(0.95f);
@@ -150,23 +157,22 @@ public class MainActivity extends AppCompatActivity {
             }
         }
 
-        // Home icon toggles between filled (reference #4) and outline (reference #1)
+        // Home icon toggles between filled and outline
         if (activeTab == TAB_HOME) {
             ivTabHome.setImageResource(R.drawable.ic_nav_home_filled);
-            ivTabHome.setColorFilter(activeText);
+            ivTabHome.setColorFilter(activeColor);
         } else {
             ivTabHome.setImageResource(R.drawable.ic_nav_home_outline);
-            ivTabHome.clearColorFilter();
+            ivTabHome.setColorFilter(inactiveColor);
         }
 
-        // Courses icon tint
-        ivTabCourses.setColorFilter(activeTab == TAB_COURSES ? activeText : inactiveText);
-
-        // Exams A+ icon tint
-        ivTabExams.setColorFilter(activeTab == TAB_EXAMS ? activeText : inactiveText);
-
-        // Downloads icon tint
-        ivTabDownloads.setColorFilter(activeTab == TAB_DOWNLOADS ? activeText : inactiveText);
+        // Courses, Exams, Downloads, and Logged-out Profile icon tints
+        ivTabCourses.setColorFilter(activeTab == TAB_COURSES ? activeColor : inactiveColor);
+        ivTabExams.setColorFilter(activeTab == TAB_EXAMS ? activeColor : inactiveColor);
+        ivTabDownloads.setColorFilter(activeTab == TAB_DOWNLOADS ? activeColor : inactiveColor);
+        if (ivTabProfile != null) {
+            ivTabProfile.setColorFilter(activeTab == TAB_PROFILE ? activeColor : inactiveColor);
+        }
 
         // Profile avatar ring subtle lift when active
         tvProfileAvatarBadge.setAlpha(activeTab == TAB_PROFILE ? 1.0f : 0.88f);

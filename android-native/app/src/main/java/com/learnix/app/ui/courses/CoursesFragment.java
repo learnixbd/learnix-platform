@@ -91,11 +91,11 @@ public class CoursesFragment extends Fragment {
     private void setMode(boolean exams) {
         showingExams = exams;
         btnModeCourses.setBackgroundResource(exams ? 0 : R.drawable.bg_nav_active_pill);
-        btnModeCourses.setTextColor(exams ? Color.parseColor("#8E929B") : Color.WHITE);
+        btnModeCourses.setTextColor(exams ? Color.parseColor("#64748B") : Color.parseColor("#4F46E5"));
         btnModeCourses.setTypeface(null, exams ? Typeface.NORMAL : Typeface.BOLD);
 
         btnModeExams.setBackgroundResource(exams ? R.drawable.bg_nav_active_pill : 0);
-        btnModeExams.setTextColor(exams ? Color.WHITE : Color.parseColor("#8E929B"));
+        btnModeExams.setTextColor(exams ? Color.parseColor("#4F46E5") : Color.parseColor("#64748B"));
         btnModeExams.setTypeface(null, exams ? Typeface.BOLD : Typeface.NORMAL);
 
         rvCourses.setVisibility(exams ? View.GONE : View.VISIBLE);

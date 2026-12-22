@@ -30,10 +30,23 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 3;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.2';
-const LATEST_DEFAULT_SHA256 = 'a9ad17adc124a22772b7c13ea3b7c8f9ea90974183e31bf9ea10b276b2e46541';
+const LATEST_DEFAULT_VERSION_CODE = 5;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.4';
+const LATEST_DEFAULT_SHA256 = 'ba56ee628bfca87389b3d03dbc4ac8e18af113b057752f4d46acfc88a8a76fa3';
 const LATEST_DEFAULT_SIZE_MB = 4.67;
+
+const DEFAULT_V1_0_4_NOTES = [
+  '- Switched Android app to a crisp Pure White Light UI theme across all screens and bottom navigation bar',
+  '- Synced logged-out Profile icon and circular initial avatar badge across both website and Android app',
+  '- Upgraded YouTube-smooth Cloudflare Edge HTTP 206 caching, larger video read-ahead buffer, and 120 MB local stream cache',
+  '- Enforced strict 9.5 GB R2 free-tier storage cap on Admin uploads to prevent overage charges',
+].join('\n');
+
+const DEFAULT_V1_0_3_NOTES = [
+  '- Synced unified navigation bar and Subject/Chapter/Topic Question Bank & Exam flows across app and web',
+  '- Added login gate for Question Bank and Exams so each student gets personalized progress',
+  '- Improved Google Sign-In retry and desktop popup account chooser flow',
+].join('\n');
 
 const DEFAULT_V1_0_2_NOTES = [
   '- Enabled one-tap Google Sign-In on both Android app and website',
@@ -85,7 +98,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: 1,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_2_NOTES,
+        releaseNotes: DEFAULT_V1_0_4_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         apkSha256: LATEST_DEFAULT_SHA256,
@@ -109,7 +122,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
             ? {
                 latestVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
-                releaseNotes: DEFAULT_V1_0_2_NOTES,
+                releaseNotes: DEFAULT_V1_0_4_NOTES,
                 apkSha256: LATEST_DEFAULT_SHA256,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
@@ -181,6 +194,32 @@ export async function getAndroidReleaseHistory(): Promise<AppReleaseHistoryItem[
         releaseNotes: DEFAULT_V1_0_1_NOTES,
         apkDownloadUrl: release.apkDownloadUrl,
         releasedAt: new Date(Date.now() - 86_400_000),
+      },
+    });
+
+    await prisma.appReleaseHistory.upsert({
+      where: { platform_versionCode: { platform: 'ANDROID', versionCode: 3 } },
+      update: { releaseNotes: DEFAULT_V1_0_2_NOTES },
+      create: {
+        platform: 'ANDROID',
+        versionCode: 3,
+        versionName: '1.0.2',
+        releaseNotes: DEFAULT_V1_0_2_NOTES,
+        apkDownloadUrl: release.apkDownloadUrl,
+        releasedAt: new Date(Date.now() - 43_200_000),
+      },
+    });
+
+    await prisma.appReleaseHistory.upsert({
+      where: { platform_versionCode: { platform: 'ANDROID', versionCode: 4 } },
+      update: { releaseNotes: DEFAULT_V1_0_3_NOTES },
+      create: {
+        platform: 'ANDROID',
+        versionCode: 4,
+        versionName: '1.0.3',
+        releaseNotes: DEFAULT_V1_0_3_NOTES,
+        apkDownloadUrl: release.apkDownloadUrl,
+        releasedAt: new Date(Date.now() - 21_600_000),
       },
     });
 

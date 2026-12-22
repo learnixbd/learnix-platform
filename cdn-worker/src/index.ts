@@ -342,11 +342,14 @@ export default {
     const rangeHeader = request.headers.get('Range');
 
     // Canonical cache URL has NO signature, NO user ID, NO query string, NO cookies.
-    const canonicalCacheUrl = `https://${url.hostname}/__cache/${parsed.objectKey}`;
-    const cacheKey = new Request(canonicalCacheUrl, {
-      method: 'GET',
-      headers: rangeHeader ? { Range: rangeHeader } : undefined,
-    });
+    // Note: Cloudflare's caches.default.put() rejects HTTP 206 Partial Content directly,
+    // so for Range requests we key by normalized Range query param and store a synthetic 200
+    // with X-Learnix-Orig-Status=206 & X-Learnix-Orig-Range, restoring 206 on cache HIT!
+    const normalizedRange = rangeHeader ? rangeHeader.trim().toLowerCase() : '';
+    const canonicalCacheUrl = normalizedRange
+      ? `https://${url.hostname}/__cache/${parsed.objectKey}?r=${encodeURIComponent(normalizedRange)}`
+      : `https://${url.hostname}/__cache/${parsed.objectKey}`;
+    const cacheKey = new Request(canonicalCacheUrl, { method: 'GET' });
 
     const cache = caches.default;
 
@@ -354,14 +357,20 @@ export default {
       const cachedResp = await cache.match(cacheKey);
       if (cachedResp) {
         const hitHeaders = new Headers(cachedResp.headers);
+        const origStatus = Number(hitHeaders.get('X-Learnix-Orig-Status') || cachedResp.status || 200);
+        const origRange = hitHeaders.get('X-Learnix-Orig-Range');
+        hitHeaders.delete('X-Learnix-Orig-Status');
+        hitHeaders.delete('X-Learnix-Orig-Range');
+        if (origRange) {
+          hitHeaders.set('Content-Range', origRange);
+        }
         Object.entries(cors).forEach(([k, v]) => hitHeaders.set(k, v));
         hitHeaders.set('X-Learnix-Cache', 'HIT');
         hitHeaders.set('X-Learnix-R2-Origin', '0');
         hitHeaders.set('X-Learnix-Edge-Colo', colo);
         hitHeaders.set('Server-Timing', `edge;dur=${Date.now() - t0}, r2;dur=0`);
         return new Response(request.method === 'HEAD' ? null : cachedResp.body, {
-          status: cachedResp.status,
-          statusText: cachedResp.statusText,
+          status: origStatus,
           headers: hitHeaders,
         });
       }
@@ -455,18 +464,31 @@ export default {
     responseHeaders.set('Accept-Ranges', 'bytes');
     responseHeaders.set('ETag', r2Object.httpEtag);
     responseHeaders.set('Cache-Control', cacheControl);
+    if (isCacheable) {
+      responseHeaders.set('CDN-Cache-Control', cacheControl);
+      responseHeaders.set('Cloudflare-CDN-Cache-Control', cacheControl);
+    }
     responseHeaders.set('X-Content-Type-Options', 'nosniff');
     if (contentRangeHeader) {
       responseHeaders.set('Content-Range', contentRangeHeader);
     }
 
-    // Store clean, CORS-neutral copy in Cloudflare Edge Cache for all subsequent authorized viewers
+    // Store clean, CORS-neutral copy in Cloudflare Edge Cache for all subsequent authorized viewers.
+    // Cloudflare Cache API requires status 200 to cache, so 206 chunks are persisted as synthetic 200
+    // with X-Learnix-Orig-Status=206 + X-Learnix-Orig-Range and restored to 206 on every edge HIT.
     const [bodyForClient, bodyForCache] = isCacheable ? r2Object.body.tee() : [r2Object.body, null];
 
     if (isCacheable && bodyForCache && (statusCode === 200 || statusCode === 206)) {
       const cacheHeaders = new Headers(responseHeaders);
+      if (statusCode === 206) {
+        cacheHeaders.set('X-Learnix-Orig-Status', '206');
+        if (contentRangeHeader) {
+          cacheHeaders.set('X-Learnix-Orig-Range', contentRangeHeader);
+          cacheHeaders.delete('Content-Range');
+        }
+      }
       const cacheResponse = new Response(bodyForCache, {
-        status: statusCode,
+        status: 200,
         headers: cacheHeaders,
       });
       ctx.waitUntil(cache.put(cacheKey, cacheResponse));

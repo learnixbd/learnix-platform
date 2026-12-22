@@ -11,11 +11,15 @@ import { getAndroidReleaseConfig, getAndroidReleaseHistory, invalidateAppRelease
 import { getQbankSyncState, startSsc2027QbankSync } from '../services/qbankImporter';
 import {
   abortMultipartUpload,
+  assertWithinSafeStorageQuota,
   completeMultipartUpload,
   createMultipartPartUrl,
   createPresignedUploadUrl,
   ensureLocalStorageDir,
+  getStorageUsage,
   initiateMultipartUpload,
+  invalidateStorageUsageCache,
+  StorageQuotaExceededError,
   verifyObjectExists,
 } from '../lib/r2';
 import { env, isR2Configured } from '../config/env';
@@ -300,7 +304,17 @@ router.patch('/lessons/:lessonId', async (req, res, next) => {
 
 // ------------------------------------------------------------
 // 3. Cloudflare R2 Secure Direct & Multipart Upload Pipeline
+//    (Enforces <10 GB Free-Tier Safe Storage Cap: 9.5 GB hard limit)
 // ------------------------------------------------------------
+router.get('/storage-usage', async (_req, res, next) => {
+  try {
+    const usage = await getStorageUsage(true);
+    return res.json({ usage });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/uploads/presign', async (req, res, next) => {
   try {
     const data = z
@@ -310,15 +324,27 @@ router.post('/uploads/presign', async (req, res, next) => {
         assetType: z.enum(['video', 'thumbnail', 'resource']),
         courseId: z.string().min(1),
         lessonId: z.string().optional(),
+        fileSizeBytes: z.number().int().min(1),
       })
       .parse(req.body);
 
+    const usage = await assertWithinSafeStorageQuota(data.fileSizeBytes);
+
     const safeName = data.fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
     const objectKey = `courses/${data.courseId}/${data.assetType}s/${Date.now()}-${safeName}`;
-    const signed = await createPresignedUploadUrl(objectKey, data.contentType, 900);
+    const signed = await createPresignedUploadUrl(
+      objectKey,
+      data.contentType,
+      900,
+      undefined,
+      data.fileSizeBytes
+    );
 
-    return res.json(signed);
+    return res.json({ ...signed, usage });
   } catch (err) {
+    if (err instanceof StorageQuotaExceededError) {
+      return res.status(413).json({ error: err.message, usage: err.usage });
+    }
     next(err);
   }
 });
@@ -393,14 +419,20 @@ router.post('/uploads/multipart/init', async (req, res, next) => {
         fileName: z.string().min(1),
         contentType: z.string().min(3),
         courseId: z.string().min(1),
+        fileSizeBytes: z.number().int().min(1),
       })
       .parse(req.body);
+
+    const usage = await assertWithinSafeStorageQuota(data.fileSizeBytes);
 
     const safeName = data.fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
     const objectKey = `courses/${data.courseId}/videos/${Date.now()}-${safeName}`;
     const result = await initiateMultipartUpload(objectKey, data.contentType);
-    return res.json(result);
+    return res.json({ ...result, usage });
   } catch (err) {
+    if (err instanceof StorageQuotaExceededError) {
+      return res.status(413).json({ error: err.message, usage: err.usage });
+    }
     next(err);
   }
 });
@@ -433,6 +465,7 @@ router.post('/uploads/multipart/complete', async (req, res, next) => {
       .parse(req.body);
 
     const result = await completeMultipartUpload(data.objectKey, data.uploadId, data.parts);
+    invalidateStorageUsageCache();
     return res.json(result);
   } catch (err) {
     next(err);
@@ -455,17 +488,43 @@ router.put('/uploads/local-put', async (req, res, next) => {
     const key = String(req.query.key || '');
     if (!key || key.includes('..')) return res.status(400).json({ error: 'Invalid object key' });
 
+    const declaredLength = Number(req.headers['content-length'] || 0);
+    const usage = await assertWithinSafeStorageQuota(declaredLength);
+
     const fullPath = path.join(env.localStorageDir, key);
     ensureLocalStorageDir(path.dirname(key));
 
+    let receivedBytes = 0;
+    const maxAllowedBytes = usage.remainingBytes;
+    let aborted = false;
+
     const writeStream = fs.createWriteStream(fullPath);
+    req.on('data', (chunk: Buffer) => {
+      receivedBytes += chunk.length;
+      if (receivedBytes > maxAllowedBytes && !aborted) {
+        aborted = true;
+        req.unpipe(writeStream);
+        writeStream.destroy();
+        if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath);
+        res.status(413).json({
+          error: 'Upload aborted: file exceeded the 9.5 GB safe free-tier storage limit.',
+        });
+      }
+    });
     req.pipe(writeStream);
     writeStream.on('finish', () => {
+      if (aborted) return;
+      invalidateStorageUsageCache();
       const size = fs.statSync(fullPath).size;
       res.status(200).json({ ok: true, objectKey: key, size });
     });
-    writeStream.on('error', next);
+    writeStream.on('error', (err) => {
+      if (!aborted) next(err);
+    });
   } catch (err) {
+    if (err instanceof StorageQuotaExceededError) {
+      return res.status(413).json({ error: err.message, usage: err.usage });
+    }
     next(err);
   }
 });
@@ -508,6 +567,7 @@ router.post('/lessons/:lessonId/attach-video', async (req, res, next) => {
       },
     });
 
+    invalidateStorageUsageCache();
     return res.json({ asset, verifiedInStorage: verification.exists });
   } catch (err) {
     next(err);

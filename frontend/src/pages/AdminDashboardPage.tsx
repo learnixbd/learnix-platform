@@ -167,6 +167,18 @@ export const AdminDashboardPage: React.FC = () => {
     fileSizeMb: '',
   });
   const [savingRelease, setSavingRelease] = useState(false);
+  const [storageUsage, setStorageUsage] = useState<{
+    provider: 'R2' | 'LOCAL';
+    bucketName: string;
+    usedBytes: number;
+    limitBytes: number;
+    remainingBytes: number;
+    usedGb: number;
+    limitGb: number;
+    remainingGb: number;
+    usedPercent: number;
+    objectCount: number;
+  } | null>(null);
   const [releaseHistory, setReleaseHistory] = useState<
     Array<{
       id: string;
@@ -183,7 +195,7 @@ export const AdminDashboardPage: React.FC = () => {
 
   const loadAdminData = async () => {
     try {
-      const [an, co, cat, cp, st, rel] = await Promise.all([
+      const [an, co, cat, cp, st, rel, stg] = await Promise.all([
         apiFetch<AdminAnalytics>('/admin/analytics'),
         apiFetch<{ courses: AdminCourse[] }>('/admin/courses'),
         apiFetch<{ categories: Array<{ id: string; name: string }> }>('/admin/categories'),
@@ -213,12 +225,29 @@ export const AdminDashboardPage: React.FC = () => {
             publishedAt: string;
           }>;
         }>('/admin/app-release').catch(() => null),
+        apiFetch<{
+          usage: {
+            provider: 'R2' | 'LOCAL';
+            bucketName: string;
+            usedBytes: number;
+            limitBytes: number;
+            remainingBytes: number;
+            usedGb: number;
+            limitGb: number;
+            remainingGb: number;
+            usedPercent: number;
+            objectCount: number;
+          };
+        }>('/admin/storage-usage').catch(() => null),
       ]);
       setAnalytics(an);
       setCourses(co.courses);
       setCategories(cat.categories);
       setCoupons(cp.coupons);
       setStudents(st.students);
+      if (stg?.usage) {
+        setStorageUsage(stg.usage);
+      }
       if (rel?.release) {
         setAppRelease({
           latestVersionCode: rel.release.latestVersionCode,
@@ -349,6 +378,13 @@ export const AdminDashboardPage: React.FC = () => {
 
   const handleR2Upload = async () => {
     if (!uploadFile || !selectedCourseId || !selectedLessonId) return;
+    if (storageUsage && uploadFile.size > storageUsage.remainingBytes) {
+      setUploadStatus('error');
+      setUploadError(
+        `Upload blocked: file (${(uploadFile.size / (1024 * 1024 * 1024)).toFixed(2)} GB) exceeds your remaining safe free-tier quota (${storageUsage.remainingGb.toFixed(2)} GB of ${storageUsage.limitGb.toFixed(2)} GB cap).`
+      );
+      return;
+    }
     setUploadStatus('uploading');
     setUploadProgress(0);
     setUploadError('');
@@ -366,6 +402,7 @@ export const AdminDashboardPage: React.FC = () => {
           assetType: 'video',
           courseId: selectedCourseId,
           lessonId: selectedLessonId,
+          fileSizeBytes: uploadFile.size,
         }),
       });
 
@@ -735,6 +772,34 @@ export const AdminDashboardPage: React.FC = () => {
             </div>
           </div>
 
+          {storageUsage && (
+            <div className="rounded-2xl border border-emerald-500/25 bg-[#080d22] p-4 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-emerald-300">
+                  Free-Tier Safe Storage Cap ({storageUsage.limitGb.toFixed(2)} GB Max / 10 GB Free Limit)
+                </span>
+                <span className="font-mono text-slate-200">
+                  {storageUsage.usedGb.toFixed(2)} GB used · {storageUsage.remainingGb.toFixed(2)} GB free ({storageUsage.objectCount} files)
+                </span>
+              </div>
+              <div className="h-2.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className={`h-full transition-all ${
+                    storageUsage.usedPercent >= 90
+                      ? 'bg-rose-500'
+                      : storageUsage.usedPercent >= 75
+                        ? 'bg-amber-400'
+                        : 'bg-emerald-400'
+                  }`}
+                  style={{ width: `${Math.min(100, storageUsage.usedPercent)}%` }}
+                />
+              </div>
+              <p className="text-[11px] text-slate-400">
+                Uploads automatically stop at {storageUsage.limitGb.toFixed(2)} GB so your Cloudflare R2 account stays strictly inside the 10 GB free tier with zero charges.
+              </p>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1">
               <label className="text-xs text-slate-400">Target Course</label>
@@ -820,10 +885,19 @@ export const AdminDashboardPage: React.FC = () => {
 
           <button
             onClick={handleR2Upload}
-            disabled={!uploadFile || !selectedLessonId || uploadStatus === 'uploading'}
+            disabled={
+              !uploadFile ||
+              !selectedLessonId ||
+              uploadStatus === 'uploading' ||
+              Boolean(storageUsage && uploadFile && uploadFile.size > storageUsage.remainingBytes)
+            }
             className="learnix-gradient-btn rounded-xl px-6 py-3 text-sm font-semibold text-white disabled:opacity-40"
           >
-            {uploadStatus === 'uploading' ? 'Uploading...' : 'Upload & Publish to Lesson'}
+            {storageUsage && uploadFile && uploadFile.size > storageUsage.remainingBytes
+              ? 'Blocked: Exceeds 9.5 GB Safe Free Limit'
+              : uploadStatus === 'uploading'
+                ? 'Uploading...'
+                : 'Upload & Publish to Lesson'}
           </button>
         </div>
       )}

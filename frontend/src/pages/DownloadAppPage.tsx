@@ -57,15 +57,15 @@ export const DownloadAppPage: React.FC = () => {
       })
       .catch(() => {
         const fallback: AppReleaseData = {
-          latestVersionCode: 3,
-          latestVersionName: '1.0.2',
+          latestVersionCode: 5,
+          latestVersionName: '1.0.4',
           minSupportedVersionCode: 1,
           forceUpdate: true,
           releaseNotes:
-            '- Enabled one-tap Google Sign-In across Android app and website\n- Added password show/hide toggle and cleaner, user-friendly interface\n- Connected official custom domain (learnix.krishnodiaraisaobayedhighschool.site)\n- Synced all app features and version changelog directly with the website',
+            '- Switched Android app to a crisp Pure White Light UI theme across all screens and bottom navigation bar\n- Synced logged-out Profile icon and circular initial avatar badge across both website and Android app\n- Upgraded YouTube-smooth Cloudflare Edge HTTP 206 caching, larger video read-ahead buffer, and 120 MB local stream cache\n- Enforced strict 9.5 GB R2 free-tier storage cap on Admin uploads to prevent overage charges',
           websiteDownloadUrl: window.location.href,
           apkDownloadUrl: '/downloads/learnix-latest.apk',
-          apkSha256: 'a9ad17adc124a22772b7c13ea3b7c8f9ea90974183e31bf9ea10b276b2e46541',
+          apkSha256: 'ba56ee628bfca87389b3d03dbc4ac8e18af113b057752f4d46acfc88a8a76fa3',
           fileSizeMb: 4.67,
           updatedAt: new Date().toISOString(),
         };

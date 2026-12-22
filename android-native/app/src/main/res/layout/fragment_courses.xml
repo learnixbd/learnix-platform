@@ -48,7 +48,7 @@
                 android:background="@drawable/bg_nav_active_pill"
                 android:gravity="center"
                 android:text="All Courses"
-                android:textColor="#FFFFFF"
+                android:textColor="@color/brand_indigo"
                 android:textSize="13sp"
                 android:textStyle="bold" />
 
@@ -59,7 +59,7 @@
                 android:layout_weight="1"
                 android:gravity="center"
                 android:text="Exams"
-                android:textColor="#8E929B"
+                android:textColor="@color/text_muted"
                 android:textSize="13sp" />
         </LinearLayout>
     </LinearLayout>

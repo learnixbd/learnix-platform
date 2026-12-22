@@ -277,8 +277,10 @@ public class VideoPlayerActivity extends AppCompatActivity {
                             : ApiClient.resolveUrl(unlocked.gatewayPath);
                     OkHttpClient streamClient = isCdnEdge
                             ? new OkHttpClient.Builder()
-                                .connectTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+                                .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
                                 .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+                                .connectionPool(new okhttp3.ConnectionPool(8, 5, java.util.concurrent.TimeUnit.MINUTES))
+                                .cache(new okhttp3.Cache(new File(getCacheDir(), "learnix_edge_stream_cache"), 120L * 1024L * 1024L))
                                 .retryOnConnectionFailure(true)
                                 .build()
                             : bsaClient;
@@ -296,14 +298,15 @@ public class VideoPlayerActivity extends AppCompatActivity {
         DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(this)
                 .setDataSourceFactory(dataSourceFactory);
 
-        // Fast startup + smooth Bangladesh 3G/4G recovery buffer profile
+        // YouTube-smooth instant startup + aggressive ahead/back buffer profile
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                        15_000, // minBufferMs
-                        50_000, // maxBufferMs
-                        1_500,  // bufferForPlaybackMs (fast Time-to-First-Frame)
-                        3_000   // bufferForPlaybackAfterRebufferMs
+                        20_000, // minBufferMs (keeps smooth cushion ahead)
+                        90_000, // maxBufferMs (pre-buffers up to 90s for zero-stall playback)
+                        800,    // bufferForPlaybackMs (sub-second Time-to-First-Frame)
+                        1_500   // bufferForPlaybackAfterRebufferMs (instant recovery)
                 )
+                .setBackBuffer(30_000, true) // 30s instant backward seek with 0 network fetch
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
 

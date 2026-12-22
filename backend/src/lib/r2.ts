@@ -8,6 +8,7 @@ import {
   CompleteMultipartUploadCommand,
   AbortMultipartUploadCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import fs from 'fs';
@@ -38,6 +39,123 @@ export function ensureLocalStorageDir(subPath = ''): string {
   return full;
 }
 
+export interface StorageUsageSummary {
+  provider: 'R2' | 'LOCAL';
+  bucketName: string;
+  usedBytes: number;
+  limitBytes: number;
+  remainingBytes: number;
+  usedGb: number;
+  limitGb: number;
+  remainingGb: number;
+  usedPercent: number;
+  objectCount: number;
+}
+
+let cachedUsage: { data: StorageUsageSummary; expiresAt: number } | null = null;
+
+export function invalidateStorageUsageCache(): void {
+  cachedUsage = null;
+}
+
+function walkLocalDirBytes(dirPath: string): { bytes: number; count: number } {
+  if (!fs.existsSync(dirPath)) return { bytes: 0, count: 0 };
+  let bytes = 0;
+  let count = 0;
+  for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+    const full = path.join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      const sub = walkLocalDirBytes(full);
+      bytes += sub.bytes;
+      count += sub.count;
+    } else if (entry.isFile()) {
+      bytes += fs.statSync(full).size;
+      count += 1;
+    }
+  }
+  return { bytes, count };
+}
+
+/**
+ * Calculates total bucket storage usage (R2 via ListObjectsV2 or local fallback)
+ * and enforces the 9.5 GB safe free-tier cap so Cloudflare R2 never incurs billing charges.
+ */
+export async function getStorageUsage(forceRefresh = false): Promise<StorageUsageSummary> {
+  const now = Date.now();
+  if (!forceRefresh && cachedUsage && cachedUsage.expiresAt > now) {
+    return cachedUsage.data;
+  }
+
+  const limitBytes = env.r2.maxStorageBytes;
+  const client = getR2Client();
+  let usedBytes = 0;
+  let objectCount = 0;
+  let provider: 'R2' | 'LOCAL' = 'LOCAL';
+
+  if (client) {
+    provider = 'R2';
+    let continuationToken: string | undefined;
+    do {
+      const res = await client.send(
+        new ListObjectsV2Command({
+          Bucket: env.r2.bucketName,
+          ContinuationToken: continuationToken,
+        })
+      );
+      for (const obj of res.Contents || []) {
+        usedBytes += Number(obj.Size || 0);
+        objectCount += 1;
+      }
+      continuationToken = res.IsTruncated ? res.NextContinuationToken : undefined;
+    } while (continuationToken);
+  } else {
+    const local = walkLocalDirBytes(env.localStorageDir);
+    usedBytes = local.bytes;
+    objectCount = local.count;
+  }
+
+  const remainingBytes = Math.max(0, limitBytes - usedBytes);
+  const toGb = (b: number) => Number((b / (1024 * 1024 * 1024)).toFixed(3));
+  const summary: StorageUsageSummary = {
+    provider,
+    bucketName: env.r2.bucketName,
+    usedBytes,
+    limitBytes,
+    remainingBytes,
+    usedGb: toGb(usedBytes),
+    limitGb: toGb(limitBytes),
+    remainingGb: toGb(remainingBytes),
+    usedPercent: limitBytes > 0 ? Number(Math.min(100, (usedBytes / limitBytes) * 100).toFixed(2)) : 0,
+    objectCount,
+  };
+
+  cachedUsage = { data: summary, expiresAt: now + 15_000 };
+  return summary;
+}
+
+export class StorageQuotaExceededError extends Error {
+  status = 413;
+  usage: StorageUsageSummary;
+  constructor(message: string, usage: StorageUsageSummary) {
+    super(message);
+    this.name = 'StorageQuotaExceededError';
+    this.usage = usage;
+  }
+}
+
+export async function assertWithinSafeStorageQuota(incomingFileSizeBytes: number): Promise<StorageUsageSummary> {
+  const usage = await getStorageUsage(true);
+  const incoming = Math.max(0, Math.floor(incomingFileSizeBytes || 0));
+  if (usage.usedBytes + incoming > usage.limitBytes) {
+    const incomingGb = (incoming / (1024 * 1024 * 1024)).toFixed(2);
+    throw new StorageQuotaExceededError(
+      `Upload blocked to protect your 10 GB Cloudflare R2 Free Tier. Current usage: ${usage.usedGb.toFixed(2)} GB, file: ${incomingGb} GB, safe cap: ${usage.limitGb.toFixed(2)} GB (${usage.remainingGb.toFixed(2)} GB remaining). Delete old media first.`,
+      usage
+    );
+  }
+  return usage;
+}
+
 /**
  * Generates a short-lived presigned PUT URL for direct Admin uploads to private Cloudflare R2.
  */
@@ -45,7 +163,8 @@ export async function createPresignedUploadUrl(
   objectKey: string,
   contentType: string,
   expiresIn = 900,
-  cacheControl?: string
+  cacheControl?: string,
+  expectedFileSizeBytes?: number
 ): Promise<{
   provider: 'R2' | 'LOCAL';
   uploadUrl: string;
@@ -63,6 +182,9 @@ export async function createPresignedUploadUrl(
       Key: objectKey,
       ContentType: resolvedContentType,
       CacheControl: resolvedCacheControl,
+      ...(expectedFileSizeBytes && expectedFileSizeBytes > 0
+        ? { ContentLength: expectedFileSizeBytes }
+        : {}),
     });
     const uploadUrl = await getSignedUrl(client, command, { expiresIn });
     return {
@@ -201,10 +323,12 @@ export async function deleteStorageObject(objectKey: string): Promise<void> {
     await client.send(
       new DeleteObjectCommand({ Bucket: env.r2.bucketName, Key: objectKey })
     );
+    invalidateStorageUsageCache();
     return;
   }
   const localPath = path.join(env.localStorageDir, objectKey);
   if (fs.existsSync(localPath)) {
     fs.unlinkSync(localPath);
   }
+  invalidateStorageUsageCache();
 }
