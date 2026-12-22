@@ -1,0 +1,15 @@
+{
+  "name": "learnix-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Learnix — Premium EdTech Learning Platform (Mobile APK + Admin Web Panel + API)",
+  "scripts": {
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build": "npm --prefix backend run build && npm --prefix frontend run build",
+    "render:build": "npm --prefix backend install --include=dev && npm --prefix backend exec prisma generate && npm --prefix backend run build && npm --prefix frontend install --include=dev && npm --prefix frontend run build",
+    "render:start": "cd backend && npx prisma db push --skip-generate && node dist/server.js",
+    "db:push": "npm --prefix backend run db:push",
+    "db:bootstrap": "npm --prefix backend run db:seed"
+  }
+}

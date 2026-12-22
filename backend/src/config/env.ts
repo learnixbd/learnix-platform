@@ -1,0 +1,54 @@
+import dotenv from 'dotenv';
+import path from 'path';
+
+dotenv.config();
+
+export const env = {
+  nodeEnv: process.env.NODE_ENV || 'development',
+  port: Number(process.env.PORT || 4000),
+  clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
+
+  jwtAccessSecret: process.env.JWT_ACCESS_SECRET || 'learnix_dev_access_secret_change_in_prod',
+  jwtRefreshSecret: process.env.JWT_REFRESH_SECRET || 'learnix_dev_refresh_secret_change_in_prod',
+  jwtAccessExpiresIn: process.env.JWT_ACCESS_EXPIRES_IN || '15m',
+  jwtRefreshExpiresDays: Number(process.env.JWT_REFRESH_EXPIRES_DAYS || 30),
+
+  videoSigningSecret: process.env.VIDEO_SIGNING_SECRET || 'learnix_video_hmac_secret',
+  offlineLicenseSecret:
+    process.env.OFFLINE_LICENSE_SECRET ||
+    '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+  signedUrlTtlSeconds: Number(process.env.SIGNED_URL_TTL_SECONDS || 900),
+  offlineLicenseTtlDays: Number(process.env.OFFLINE_LICENSE_TTL_DAYS || 14),
+
+  r2: {
+    accountId: process.env.R2_ACCOUNT_ID || '',
+    accessKeyId: process.env.R2_ACCESS_KEY_ID || '',
+    secretAccessKey: process.env.R2_SECRET_ACCESS_KEY || '',
+    bucketName: process.env.R2_BUCKET_NAME || 'learnix-private-media',
+    publicAssetsUrl: process.env.R2_PUBLIC_ASSETS_URL || '',
+  },
+
+  localStorageFallback: (process.env.LOCAL_STORAGE_FALLBACK || 'true').toLowerCase() === 'true',
+  localStorageDir: path.resolve(process.cwd(), process.env.LOCAL_STORAGE_DIR || './storage'),
+
+  drmLicenseServerUrl: process.env.DRM_LICENSE_SERVER_URL || '',
+  drmApiKey: process.env.DRM_API_KEY || '',
+
+  googleWebClientId: process.env.GOOGLE_WEB_CLIENT_ID || '',
+  googleAndroidClientId: process.env.GOOGLE_ANDROID_CLIENT_ID || '',
+  googleClientIds: [
+    ...(process.env.GOOGLE_WEB_CLIENT_ID ? [process.env.GOOGLE_WEB_CLIENT_ID] : []),
+    ...(process.env.GOOGLE_ANDROID_CLIENT_ID ? [process.env.GOOGLE_ANDROID_CLIENT_ID] : []),
+    ...(process.env.GOOGLE_CLIENT_IDS
+      ? process.env.GOOGLE_CLIENT_IDS.split(',').map((s) => s.trim()).filter(Boolean)
+      : []),
+  ],
+
+  adminEmail: process.env.ADMIN_EMAIL || '',
+  adminPassword: process.env.ADMIN_PASSWORD || '',
+  adminName: process.env.ADMIN_NAME || 'Learnix Administrator',
+};
+
+export const isR2Configured = Boolean(
+  env.r2.accountId && env.r2.accessKeyId && env.r2.secretAccessKey && env.r2.bucketName
+);

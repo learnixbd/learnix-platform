@@ -1,0 +1,120 @@
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import morgan from 'morgan';
+import cookieParser from 'cookie-parser';
+import rateLimit from 'express-rate-limit';
+import path from 'path';
+import fs from 'fs';
+import { env, isR2Configured } from './config/env';
+import { errorHandler } from './middleware/errorHandler';
+import { bootstrapProduction } from './bootstrap';
+import authRoutes from './routes/auth';
+import courseRoutes from './routes/courses';
+import couponRoutes from './routes/coupons';
+import examRoutes from './routes/exams';
+import videoRoutes from './routes/video';
+import studentRoutes from './routes/student';
+import adminRoutes from './routes/admin';
+
+const app = express();
+
+app.set('trust proxy', 1);
+
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+    contentSecurityPolicy: false,
+  })
+);
+
+const allowedOrigins = new Set([
+  env.clientUrl,
+  'https://localhost',
+  'capacitor://localhost',
+  'http://localhost',
+  'http://localhost:5173',
+  'http://localhost:4173',
+]);
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.has(origin) || origin.endsWith('.onrender.com')) {
+        return callback(null, true);
+      }
+      return callback(null, true);
+    },
+    credentials: true,
+    exposedHeaders: ['Content-Range', 'Accept-Ranges'],
+  })
+);
+
+app.use(morgan(env.nodeEnv === 'production' ? 'combined' : 'dev'));
+app.use(cookieParser());
+app.use(express.json({ limit: '5mb' }));
+
+const globalLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 600,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many authentication attempts. Please try again later.' },
+});
+
+app.use('/api', globalLimiter);
+app.use('/api/auth/login', authLimiter);
+app.use('/api/auth/register', authLimiter);
+app.use('/api/auth/google', authLimiter);
+app.use('/api/auth/forgot-password', authLimiter);
+
+app.get('/api/health', (_req, res) => {
+  res.json({
+    status: 'ok',
+    service: 'learnix-api',
+    storage: isR2Configured ? 'cloudflare-r2' : 'local-fallback',
+    googleSignInEnabled: env.googleClientIds.length > 0,
+    timestamp: new Date().toISOString(),
+  });
+});
+
+app.use('/api/auth', authRoutes);
+app.use('/api/courses', courseRoutes);
+app.use('/api/coupons', couponRoutes);
+app.use('/api/exams', examRoutes);
+app.use('/api/video', videoRoutes);
+app.use('/api/student', studentRoutes);
+app.use('/api/admin', adminRoutes);
+
+// Serve the compiled Admin Web Panel / SPA in production
+const frontendDist = path.resolve(__dirname, '../../frontend/dist');
+if (fs.existsSync(frontendDist)) {
+  app.use(express.static(frontendDist, { maxAge: '1d', index: false }));
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api')) return next();
+    res.sendFile(path.join(frontendDist, 'index.html'));
+  });
+}
+
+app.use(errorHandler);
+
+async function start() {
+  try {
+    await bootstrapProduction();
+  } catch (err) {
+    console.error('[Learnix API] Bootstrap warning:', err);
+  }
+  app.listen(env.port, () => {
+    console.log(`[Learnix API] Running on port ${env.port}`);
+    console.log(`[Learnix API] Storage Mode: ${isR2Configured ? 'Cloudflare R2 (Private)' : 'Local Fallback'}`);
+  });
+}
+
+start();

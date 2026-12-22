@@ -1,0 +1,16 @@
+node_modules/
+dist/
+backend/.env
+backend/prisma/dev.db
+backend/prisma/dev.db-journal
+backend/storage/
+frontend/.env
+frontend/.env.production
+frontend/android/.gradle/
+frontend/android/build/
+frontend/android/app/build/
+*.jks
+*.keystore
+*.apk
+.DS_Store
+*.log

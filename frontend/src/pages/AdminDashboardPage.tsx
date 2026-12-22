@@ -1,0 +1,850 @@
+import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  ShieldCheck,
+  DollarSign,
+  Users,
+  BookOpen,
+  UploadCloud,
+  Tag,
+  FileCheck2,
+  Plus,
+  CheckCircle2,
+  AlertCircle,
+  RefreshCw,
+  Eye,
+  EyeOff,
+} from 'lucide-react';
+import { apiFetch, formatPrice, resolveApiUrl } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
+
+interface AdminAnalytics {
+  storageMode: string;
+  r2Bucket: string;
+  metrics: {
+    totalStudents: number;
+    totalCourses: number;
+    totalEnrollments: number;
+    totalExams: number;
+    totalRevenueCents: number;
+    totalTransactions: number;
+  };
+  recentPayments: Array<{
+    id: string;
+    finalCents: number;
+    createdAt: string;
+    user: { fullName: string; email: string };
+    course: { title: string };
+    coupon?: { code: string } | null;
+  }>;
+  recentAccessLogs: Array<{
+    id: string;
+    action: string;
+    granted: boolean;
+    reason: string | null;
+    createdAt: string;
+    user?: { email: string } | null;
+    lesson: { title: string };
+  }>;
+}
+
+interface AdminCourse {
+  id: string;
+  title: string;
+  slug: string;
+  priceCents: number;
+  isPremium: boolean;
+  isPublished: boolean;
+  category: { name: string };
+  chapters: Array<{
+    id: string;
+    title: string;
+    lessons: Array<{
+      id: string;
+      title: string;
+      isDemo: boolean;
+      videoAsset?: { processingStatus: string; storageProvider: string; r2ObjectKey: string } | null;
+    }>;
+  }>;
+  _count: { enrollments: number };
+}
+
+interface AdminCoupon {
+  id: string;
+  code: string;
+  discountType: string;
+  discountValue: number;
+  usedCount: number;
+  maxUses: number | null;
+  isActive: boolean;
+  expiresAt: string | null;
+}
+
+interface AdminStudent {
+  id: string;
+  fullName: string;
+  email: string;
+  role: string;
+  enrollments: Array<{ id: string; course: { title: string } }>;
+  examCount: number;
+}
+
+export const AdminDashboardPage: React.FC = () => {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+
+  const [tab, setTab] = useState<'analytics' | 'courses' | 'r2-upload' | 'coupons' | 'exams' | 'students'>('analytics');
+  const [analytics, setAnalytics] = useState<AdminAnalytics | null>(null);
+  const [courses, setCourses] = useState<AdminCourse[]>([]);
+  const [categories, setCategories] = useState<Array<{ id: string; name: string }>>([]);
+  const [coupons, setCoupons] = useState<AdminCoupon[]>([]);
+  const [students, setStudents] = useState<AdminStudent[]>([]);
+  const [feedback, setFeedback] = useState('');
+
+  // New Course Form
+  const [newCourse, setNewCourse] = useState({
+    title: '',
+    slug: '',
+    subtitle: '',
+    description: '',
+    thumbnailUrl: 'https://images.unsplash.com/photo-1555949963-aa79dcee981c?auto=format&fit=crop&w=900&q=80',
+    instructorName: 'Dr. Elena Vance',
+    categoryId: '',
+    priceDollars: '99',
+    isPremium: true,
+  });
+
+  // R2 Uploader State
+  const [selectedLessonId, setSelectedLessonId] = useState('');
+  const [selectedCourseId, setSelectedCourseId] = useState('');
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadStatus, setUploadStatus] = useState<'idle' | 'uploading' | 'done' | 'error'>('idle');
+  const [uploadError, setUploadError] = useState('');
+
+  // New Coupon Form
+  const [newCoupon, setNewCoupon] = useState({
+    code: '',
+    description: '',
+    discountType: 'PERCENTAGE' as 'PERCENTAGE' | 'FIXED',
+    discountValue: 20,
+    maxUses: 100,
+  });
+
+  // New Exam Form
+  const [newExam, setNewExam] = useState({
+    title: '',
+    description: '',
+    examType: 'PRACTICE' as 'PRACTICE' | 'MODEL' | 'CHAPTER' | 'SUBJECT' | 'FULL_LENGTH',
+    subject: 'AI & Machine Learning',
+    durationMinutes: 20,
+    negativeMarking: 0.25,
+  });
+
+  const loadAdminData = async () => {
+    try {
+      const [an, co, cat, cp, st] = await Promise.all([
+        apiFetch<AdminAnalytics>('/admin/analytics'),
+        apiFetch<{ courses: AdminCourse[] }>('/admin/courses'),
+        apiFetch<{ categories: Array<{ id: string; name: string }> }>('/admin/categories'),
+        apiFetch<{ coupons: AdminCoupon[] }>('/admin/coupons'),
+        apiFetch<{ students: AdminStudent[] }>('/admin/students'),
+      ]);
+      setAnalytics(an);
+      setCourses(co.courses);
+      setCategories(cat.categories);
+      setCoupons(cp.coupons);
+      setStudents(st.students);
+      if (cat.categories[0] && !newCourse.categoryId) {
+        setNewCourse((prev) => ({ ...prev, categoryId: cat.categories[0].id }));
+      }
+      if (co.courses[0] && !selectedCourseId) {
+        setSelectedCourseId(co.courses[0].id);
+        const firstLesson = co.courses[0].chapters[0]?.lessons[0];
+        if (firstLesson) setSelectedLessonId(firstLesson.id);
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  useEffect(() => {
+    if (!user) {
+      navigate('/auth');
+      return;
+    }
+    if (user.role !== 'ADMIN') {
+      navigate('/dashboard');
+      return;
+    }
+    loadAdminData();
+  }, [user, navigate]);
+
+  const handleCreateCourse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback('');
+    const slug =
+      newCourse.slug.trim() ||
+      newCourse.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    await apiFetch('/admin/courses', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: newCourse.title,
+        slug,
+        subtitle: newCourse.subtitle,
+        description: newCourse.description,
+        thumbnailUrl: newCourse.thumbnailUrl,
+        instructorName: newCourse.instructorName,
+        categoryId: newCourse.categoryId,
+        priceCents: Math.round(Number(newCourse.priceDollars || 0) * 100),
+        isPremium: newCourse.isPremium,
+        isPublished: true,
+      }),
+    });
+    setNewCourse((p) => ({ ...p, title: '', slug: '', subtitle: '', description: '' }));
+    setFeedback('Course created and published to the Learnix catalog.');
+    await loadAdminData();
+  };
+
+  const togglePublishCourse = async (course: AdminCourse) => {
+    await apiFetch(`/admin/courses/${course.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ isPublished: !course.isPublished }),
+    });
+    await loadAdminData();
+  };
+
+  const toggleDemoLesson = async (lessonId: string, current: boolean) => {
+    await apiFetch(`/admin/lessons/${lessonId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ isDemo: !current }),
+    });
+    await loadAdminData();
+  };
+
+  const handleR2Upload = async () => {
+    if (!uploadFile || !selectedCourseId || !selectedLessonId) return;
+    setUploadStatus('uploading');
+    setUploadProgress(0);
+    setUploadError('');
+
+    try {
+      const presigned = await apiFetch<{
+        provider: 'R2' | 'LOCAL';
+        uploadUrl: string;
+        objectKey: string;
+      }>('/admin/uploads/presign', {
+        method: 'POST',
+        body: JSON.stringify({
+          fileName: uploadFile.name,
+          contentType: uploadFile.type || 'video/mp4',
+          assetType: 'video',
+          courseId: selectedCourseId,
+          lessonId: selectedLessonId,
+        }),
+      });
+
+      const targetUrl =
+        presigned.provider === 'R2' ? presigned.uploadUrl : resolveApiUrl(presigned.uploadUrl);
+
+      await new Promise<void>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('PUT', targetUrl, true);
+        xhr.setRequestHeader('Content-Type', uploadFile.type || 'video/mp4');
+        if (presigned.provider === 'LOCAL') {
+          const token = localStorage.getItem('learnix_access_token');
+          if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+        }
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable) {
+            setUploadProgress(Math.round((ev.loaded / ev.total) * 100));
+          }
+        };
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) resolve();
+          else reject(new Error(`Upload rejected (${xhr.status})`));
+        };
+        xhr.onerror = () => reject(new Error('Network error during upload'));
+        xhr.send(uploadFile);
+      });
+
+      await apiFetch(`/admin/lessons/${selectedLessonId}/attach-video`, {
+        method: 'POST',
+        body: JSON.stringify({
+          objectKey: presigned.objectKey,
+          mimeType: uploadFile.type || 'video/mp4',
+          fileSizeBytes: uploadFile.size,
+        }),
+      });
+
+      setUploadStatus('done');
+      setFeedback(`Uploaded & published "${uploadFile.name}" (${presigned.provider}) to lesson.`);
+      await loadAdminData();
+    } catch (err) {
+      setUploadStatus('error');
+      setUploadError(err instanceof Error ? err.message : 'Upload failed');
+    }
+  };
+
+  const handleCreateCoupon = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await apiFetch('/admin/coupons', {
+      method: 'POST',
+      body: JSON.stringify({
+        code: newCoupon.code,
+        description: newCoupon.description,
+        discountType: newCoupon.discountType,
+        discountValue:
+          newCoupon.discountType === 'FIXED'
+            ? Number(newCoupon.discountValue) * 100
+            : Number(newCoupon.discountValue),
+        maxUses: Number(newCoupon.maxUses) || null,
+      }),
+    });
+    setNewCoupon({ code: '', description: '', discountType: 'PERCENTAGE', discountValue: 20, maxUses: 100 });
+    setFeedback('Coupon created.');
+    await loadAdminData();
+  };
+
+  const toggleCouponActive = async (coupon: AdminCoupon) => {
+    await apiFetch(`/admin/coupons/${coupon.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ isActive: !coupon.isActive }),
+    });
+    await loadAdminData();
+  };
+
+  const handleCreateExam = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await apiFetch<{ exam: { id: string } }>('/admin/exams', {
+      method: 'POST',
+      body: JSON.stringify(newExam),
+    });
+    // Add an initial starter question so exam is immediately testable
+    await apiFetch(`/admin/exams/${res.exam.id}/questions`, {
+      method: 'POST',
+      body: JSON.stringify({
+        prompt: `Sample verification question for ${newExam.title}: Which principle guarantees zero-trust media delivery?`,
+        options: [
+          { id: 'a', text: 'Short-lived signed URLs + enrollment verification' },
+          { id: 'b', text: 'Public unauthenticated storage buckets' },
+          { id: 'c', text: 'Hardcoded client API keys' },
+          { id: 'd', text: 'Plaintext local MP4 downloads' },
+        ],
+        correctOption: 'a',
+        explanation: 'Short-lived backend-signed URLs bound to authenticated enrollments protect private R2 buckets.',
+        marks: 4,
+        topic: newExam.subject,
+        difficulty: 'Medium',
+      }),
+    });
+    setNewExam({
+      title: '',
+      description: '',
+      examType: 'PRACTICE',
+      subject: 'AI & Machine Learning',
+      durationMinutes: 20,
+      negativeMarking: 0.25,
+    });
+    setFeedback('Exam created and published to the Examination Center.');
+    await loadAdminData();
+  };
+
+  if (!analytics) {
+    return (
+      <div className="mx-auto max-w-7xl px-4 py-10 space-y-6">
+        <div className="h-32 rounded-3xl skeleton-shimmer" />
+        <div className="h-96 rounded-3xl skeleton-shimmer" />
+      </div>
+    );
+  }
+
+  const allLessonsForSelectedCourse =
+    courses.find((c) => c.id === selectedCourseId)?.chapters.flatMap((ch) => ch.lessons) || [];
+
+  return (
+    <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 pb-20 space-y-8">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <div className="inline-flex items-center gap-1.5 rounded-full bg-violet-500/15 border border-violet-400/30 px-3 py-1 text-xs font-semibold text-violet-200 mb-2">
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+            Admin Studio · Storage: {analytics.storageMode} ({analytics.r2Bucket})
+          </div>
+          <h1 className="font-display text-3xl font-extrabold text-white">Learnix Control Plane</h1>
+        </div>
+
+        <div className="no-scrollbar flex items-center gap-1 overflow-x-auto rounded-2xl border border-indigo-500/20 bg-[#0d1430] p-1">
+          {[
+            { id: 'analytics', label: 'Analytics' },
+            { id: 'courses', label: 'Courses' },
+            { id: 'r2-upload', label: 'R2 Video Upload' },
+            { id: 'coupons', label: 'Coupons' },
+            { id: 'exams', label: 'Exams' },
+            { id: 'students', label: 'Students' },
+          ].map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setTab(t.id as typeof tab)}
+              className={`shrink-0 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
+                tab === t.id ? 'bg-violet-600 text-white' : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {feedback && (
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200 flex items-center gap-2">
+          <CheckCircle2 className="h-4 w-4 shrink-0" /> {feedback}
+        </div>
+      )}
+
+      {/* Metrics Row */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {[
+          { label: 'Total Revenue', val: formatPrice(analytics.metrics.totalRevenueCents), icon: DollarSign, color: 'text-emerald-400' },
+          { label: 'Active Students', val: analytics.metrics.totalStudents, icon: Users, color: 'text-indigo-400' },
+          { label: 'Published Courses', val: analytics.metrics.totalCourses, icon: BookOpen, color: 'text-violet-400' },
+          { label: 'Active Enrollments', val: analytics.metrics.totalEnrollments, icon: FileCheck2, color: 'text-amber-400' },
+        ].map((m) => {
+          const Icon = m.icon;
+          return (
+            <div key={m.label} className="glass-card rounded-2xl p-5 flex items-center justify-between">
+              <div>
+                <p className="text-xs text-slate-400">{m.label}</p>
+                <p className="font-display text-2xl font-extrabold text-white mt-1">{m.val}</p>
+              </div>
+              <Icon className={`h-6 w-6 ${m.color}`} />
+            </div>
+          );
+        })}
+      </div>
+
+      {/* TAB: Analytics & Security Logs */}
+      {tab === 'analytics' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="glass-card rounded-3xl p-6 space-y-4">
+            <h2 className="font-display text-lg font-bold text-white">Recent Transactions</h2>
+            {analytics.recentPayments.length === 0 ? (
+              <p className="text-xs text-slate-400">No paid transactions recorded yet.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {analytics.recentPayments.map((p) => (
+                  <div key={p.id} className="flex items-center justify-between rounded-xl bg-[#080d22] p-3 text-xs">
+                    <div>
+                      <div className="font-semibold text-white">{p.course.title}</div>
+                      <div className="text-slate-400">{p.user.email}</div>
+                    </div>
+                    <div className="text-right">
+                      <div className="font-bold text-emerald-400">{formatPrice(p.finalCents)}</div>
+                      {p.coupon && <div className="text-[10px] text-violet-300">Code: {p.coupon.code}</div>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="glass-card rounded-3xl p-6 space-y-4">
+            <h2 className="font-display text-lg font-bold text-white">Secure Video Access Audit Log</h2>
+            <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+              {analytics.recentAccessLogs.map((log) => (
+                <div key={log.id} className="flex items-center justify-between rounded-xl bg-[#080d22] p-3 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-white truncate">{log.lesson.title}</div>
+                    <div className="text-slate-400">
+                      {log.user?.email || 'Guest'} · {log.action} ({log.reason})
+                    </div>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      log.granted ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'
+                    }`}
+                  >
+                    {log.granted ? 'GRANTED' : 'DENIED'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: Courses CRUD */}
+      {tab === 'courses' && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <form onSubmit={handleCreateCourse} className="glass-card rounded-3xl p-6 space-y-3.5 h-fit">
+            <div className="flex items-center gap-2">
+              <Plus className="h-5 w-5 text-violet-400" />
+              <h2 className="font-display text-lg font-bold text-white">Create New Course</h2>
+            </div>
+            <input
+              required
+              placeholder="Course Title"
+              value={newCourse.title}
+              onChange={(e) => setNewCourse({ ...newCourse, title: e.target.value })}
+              className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2 text-xs text-white"
+            />
+            <input
+              required
+              placeholder="Subtitle"
+              value={newCourse.subtitle}
+              onChange={(e) => setNewCourse({ ...newCourse, subtitle: e.target.value })}
+              className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2 text-xs text-white"
+            />
+            <textarea
+              required
+              rows={3}
+              placeholder="Full Description"
+              value={newCourse.description}
+              onChange={(e) => setNewCourse({ ...newCourse, description: e.target.value })}
+              className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2 text-xs text-white"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={newCourse.categoryId}
+                onChange={(e) => setNewCourse({ ...newCourse, categoryId: e.target.value })}
+                className="rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
+              >
+                {categories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.name}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="number"
+                placeholder="Price USD"
+                value={newCourse.priceDollars}
+                onChange={(e) => setNewCourse({ ...newCourse, priceDollars: e.target.value })}
+                className="rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
+              />
+            </div>
+            <button type="submit" className="learnix-gradient-btn w-full rounded-xl py-2.5 text-xs font-semibold text-white">
+              Create & Publish Course
+            </button>
+          </form>
+
+          <div className="lg:col-span-2 space-y-4">
+            {courses.map((c) => (
+              <div key={c.id} className="glass-card rounded-2xl p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-display text-base font-bold text-white">{c.title}</h3>
+                    <p className="text-xs text-slate-400">
+                      {c.category.name} · {formatPrice(c.priceCents)} · {c._count.enrollments} enrolled
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => togglePublishCourse(c)}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${
+                      c.isPublished
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'bg-slate-700/50 text-slate-300'
+                    }`}
+                  >
+                    {c.isPublished ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                    {c.isPublished ? 'Published' : 'Draft'}
+                  </button>
+                </div>
+
+                <div className="space-y-1.5 pt-2 border-t border-white/5">
+                  {c.chapters.flatMap((ch) => ch.lessons).map((l) => (
+                    <div key={l.id} className="flex items-center justify-between text-xs bg-[#080d22] rounded-lg px-3 py-2">
+                      <span className="text-slate-200 truncate">{l.title}</span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[10px] text-slate-400">
+                          {l.videoAsset?.storageProvider || 'NO VIDEO'}
+                        </span>
+                        <button
+                          onClick={() => toggleDemoLesson(l.id, l.isDemo)}
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ${
+                            l.isDemo ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/10 text-slate-300'
+                          }`}
+                        >
+                          {l.isDemo ? 'Free Demo' : 'Premium'}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* TAB: Cloudflare R2 Video Uploader */}
+      {tab === 'r2-upload' && (
+        <div className="glass-card max-w-3xl rounded-3xl p-8 space-y-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-violet-600/20 border border-violet-500/30">
+              <UploadCloud className="h-6 w-6 text-violet-300" />
+            </div>
+            <div>
+              <h2 className="font-display text-xl font-bold text-white">Cloudflare R2 Direct Media Pipeline</h2>
+              <p className="text-xs text-slate-400">
+                Upload videos directly via backend-presigned URLs into private bucket{' '}
+                <code className="text-violet-300">{analytics.r2Bucket}</code> (Mode: {analytics.storageMode}).
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1">
+              <label className="text-xs text-slate-400">Target Course</label>
+              <select
+                value={selectedCourseId}
+                onChange={(e) => {
+                  setSelectedCourseId(e.target.value);
+                  const found = courses.find((c) => c.id === e.target.value);
+                  setSelectedLessonId(found?.chapters[0]?.lessons[0]?.id || '');
+                }}
+                className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2.5 text-xs text-white"
+              >
+                {courses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs text-slate-400">Target Lesson</label>
+              <select
+                value={selectedLessonId}
+                onChange={(e) => setSelectedLessonId(e.target.value)}
+                className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2.5 text-xs text-white"
+              >
+                {allLessonsForSelectedCourse.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border-2 border-dashed border-indigo-500/35 bg-[#080d22] p-8 text-center space-y-3">
+            <input
+              type="file"
+              accept="video/*,.m3u8,.mp4,.webm"
+              onChange={(e) => {
+                setUploadFile(e.target.files?.[0] || null);
+                setUploadStatus('idle');
+                setUploadProgress(0);
+              }}
+              className="text-xs text-slate-300 file:mr-4 file:rounded-xl file:border-0 file:bg-violet-600 file:px-4 file:py-2 file:text-xs file:font-semibold file:text-white hover:file:bg-violet-500"
+            />
+            {uploadFile && (
+              <p className="text-xs text-violet-200">
+                Selected: {uploadFile.name} ({(uploadFile.size / (1024 * 1024)).toFixed(2)} MB)
+              </p>
+            )}
+          </div>
+
+          {uploadStatus === 'uploading' && (
+            <div className="space-y-1.5">
+              <div className="flex justify-between text-xs text-violet-200">
+                <span>Uploading to private storage...</span>
+                <span>{uploadProgress}%</span>
+              </div>
+              <div className="h-2.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-indigo-500 to-violet-400 transition-all"
+                  style={{ width: `${uploadProgress}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {uploadStatus === 'error' && (
+            <div className="flex items-center justify-between rounded-xl border border-rose-500/30 bg-rose-500/10 p-3.5 text-xs text-rose-200">
+              <span className="flex items-center gap-2">
+                <AlertCircle className="h-4 w-4" /> {uploadError}
+              </span>
+              <button
+                onClick={handleR2Upload}
+                className="inline-flex items-center gap-1 rounded-lg bg-rose-500/30 px-3 py-1 font-semibold text-white"
+              >
+                <RefreshCw className="h-3 w-3" /> Retry
+              </button>
+            </div>
+          )}
+
+          <button
+            onClick={handleR2Upload}
+            disabled={!uploadFile || !selectedLessonId || uploadStatus === 'uploading'}
+            className="learnix-gradient-btn rounded-xl px-6 py-3 text-sm font-semibold text-white disabled:opacity-40"
+          >
+            {uploadStatus === 'uploading' ? 'Uploading...' : 'Upload & Publish to Lesson'}
+          </button>
+        </div>
+      )}
+
+      {/* TAB: Coupons */}
+      {tab === 'coupons' && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <form onSubmit={handleCreateCoupon} className="glass-card rounded-3xl p-6 space-y-3.5 h-fit">
+            <div className="flex items-center gap-2">
+              <Tag className="h-5 w-5 text-violet-400" />
+              <h2 className="font-display text-lg font-bold text-white">Create Coupon</h2>
+            </div>
+            <input
+              required
+              placeholder="CODE (e.g. LAUNCH40)"
+              value={newCoupon.code}
+              onChange={(e) => setNewCoupon({ ...newCoupon, code: e.target.value.toUpperCase() })}
+              className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2 text-xs text-white"
+            />
+            <input
+              placeholder="Description"
+              value={newCoupon.description}
+              onChange={(e) => setNewCoupon({ ...newCoupon, description: e.target.value })}
+              className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2 text-xs text-white"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={newCoupon.discountType}
+                onChange={(e) =>
+                  setNewCoupon({ ...newCoupon, discountType: e.target.value as 'PERCENTAGE' | 'FIXED' })
+                }
+                className="rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
+              >
+                <option value="PERCENTAGE">Percentage (%)</option>
+                <option value="FIXED">Fixed ($)</option>
+              </select>
+              <input
+                type="number"
+                min={1}
+                value={newCoupon.discountValue}
+                onChange={(e) => setNewCoupon({ ...newCoupon, discountValue: Number(e.target.value) })}
+                className="rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
+              />
+            </div>
+            <button type="submit" className="learnix-gradient-btn w-full rounded-xl py-2.5 text-xs font-semibold text-white">
+              Create Coupon
+            </button>
+          </form>
+
+          <div className="lg:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4 h-fit">
+            {coupons.map((cp) => (
+              <div key={cp.id} className="glass-card rounded-2xl p-5 flex items-center justify-between">
+                <div>
+                  <div className="font-mono text-base font-bold text-white">{cp.code}</div>
+                  <div className="text-xs text-violet-300 mt-0.5">
+                    {cp.discountType === 'PERCENTAGE'
+                      ? `${cp.discountValue}% OFF`
+                      : `${formatPrice(cp.discountValue)} OFF`}
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-1">
+                    Used {cp.usedCount} / {cp.maxUses ?? '∞'}
+                  </div>
+                </div>
+                <button
+                  onClick={() => toggleCouponActive(cp)}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-semibold ${
+                    cp.isActive ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'
+                  }`}
+                >
+                  {cp.isActive ? 'Active' : 'Paused'}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* TAB: Exams Builder */}
+      {tab === 'exams' && (
+        <form onSubmit={handleCreateExam} className="glass-card max-w-2xl rounded-3xl p-6 space-y-4">
+          <h2 className="font-display text-xl font-bold text-white">Create Timed Examination</h2>
+          <input
+            required
+            placeholder="Exam Title"
+            value={newExam.title}
+            onChange={(e) => setNewExam({ ...newExam, title: e.target.value })}
+            className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2.5 text-sm text-white"
+          />
+          <textarea
+            required
+            rows={2}
+            placeholder="Exam description & instructions"
+            value={newExam.description}
+            onChange={(e) => setNewExam({ ...newExam, description: e.target.value })}
+            className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] px-3.5 py-2.5 text-sm text-white"
+          />
+          <div className="grid grid-cols-3 gap-3">
+            <select
+              value={newExam.examType}
+              onChange={(e) => setNewExam({ ...newExam, examType: e.target.value as typeof newExam.examType })}
+              className="rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
+            >
+              <option value="PRACTICE">Practice</option>
+              <option value="MODEL">Model Test</option>
+              <option value="CHAPTER">Chapter-wise</option>
+              <option value="SUBJECT">Subject-wise</option>
+              <option value="FULL_LENGTH">Full-Length</option>
+            </select>
+            <input
+              type="number"
+              min={1}
+              value={newExam.durationMinutes}
+              onChange={(e) => setNewExam({ ...newExam, durationMinutes: Number(e.target.value) })}
+              placeholder="Minutes"
+              className="rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
+            />
+            <input
+              type="number"
+              step={0.25}
+              min={0}
+              value={newExam.negativeMarking}
+              onChange={(e) => setNewExam({ ...newExam, negativeMarking: Number(e.target.value) })}
+              placeholder="Negative Mark"
+              className="rounded-xl border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
+            />
+          </div>
+          <button type="submit" className="learnix-gradient-btn rounded-xl px-6 py-2.5 text-sm font-semibold text-white">
+            Create & Publish Exam
+          </button>
+        </form>
+      )}
+
+      {/* TAB: Students */}
+      {tab === 'students' && (
+        <div className="glass-card rounded-3xl p-6 overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-white/10 text-xs uppercase text-slate-400">
+              <tr>
+                <th className="py-3 pr-4">Name</th>
+                <th className="py-3 pr-4">Email</th>
+                <th className="py-3 pr-4">Role</th>
+                <th className="py-3 pr-4">Enrollments</th>
+                <th className="py-3">Exams Taken</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/5">
+              {students.map((s) => (
+                <tr key={s.id}>
+                  <td className="py-3.5 pr-4 font-semibold text-white">{s.fullName}</td>
+                  <td className="py-3.5 pr-4 text-slate-300">{s.email}</td>
+                  <td className="py-3.5 pr-4">
+                    <span className="rounded-full bg-indigo-500/20 px-2.5 py-0.5 text-xs text-indigo-200">
+                      {s.role}
+                    </span>
+                  </td>
+                  <td className="py-3.5 pr-4 text-slate-300">{s.enrollments.length}</td>
+                  <td className="py-3.5 text-slate-300">{s.examCount}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+};
