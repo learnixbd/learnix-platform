@@ -64,7 +64,7 @@ export const DownloadAppPage: React.FC = () => {
           releaseNotes:
             '- Switched Android app to a crisp Pure White Light UI theme across all screens and bottom navigation bar\n- Synced logged-out Profile icon and circular initial avatar badge across both website and Android app\n- Upgraded YouTube-smooth Cloudflare Edge HTTP 206 caching, larger video read-ahead buffer, and 120 MB local stream cache\n- Enforced strict 9.5 GB R2 free-tier storage cap on Admin uploads to prevent overage charges',
           websiteDownloadUrl: window.location.href,
-          apkDownloadUrl: '/downloads/learnix-latest.apk',
+          apkDownloadUrl: '/api/app/download',
           apkSha256: 'ba56ee628bfca87389b3d03dbc4ac8e18af113b057752f4d46acfc88a8a76fa3',
           fileSizeMb: 4.67,
           updatedAt: new Date().toISOString(),
@@ -74,7 +74,12 @@ export const DownloadAppPage: React.FC = () => {
       .finally(() => setLoading(false));
   }, []);
 
-  const downloadHref = release ? resolveApiUrl(release.apkDownloadUrl) : '#';
+  const rawApkUrl = release?.apkDownloadUrl || '/api/app/download';
+  const downloadHref = release
+    ? rawApkUrl.includes('/downloads/')
+      ? resolveApiUrl('/api/app/download')
+      : resolveApiUrl(rawApkUrl)
+    : '#';
   const latestBullets = release ? parseNotesLines(release.releaseNotes) : [];
 
   return (

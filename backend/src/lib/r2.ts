@@ -515,3 +515,146 @@ export async function deleteStorageObject(objectKey: string): Promise<void> {
   }
   invalidateStorageUsageCache();
 }
+
+/**
+ * Generates a short-lived signed GET URL with forced attachment download headers
+ * (used for serving official Learnix signed APK binaries directly from private R2).
+ */
+export async function createPresignedDownloadUrl(
+  objectKey: string,
+  downloadFilename: string,
+  contentType = 'application/vnd.android.package-archive',
+  expiresIn = 300
+): Promise<string | null> {
+  const target = resolveR2Target(objectKey);
+  if (!target.client) return null;
+
+  const safeFilename = downloadFilename.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const command = new GetObjectCommand({
+    Bucket: target.bucketName,
+    Key: target.rawKey,
+    ResponseContentDisposition: `attachment; filename="${safeFilename}"`,
+    ResponseContentType: contentType,
+  });
+  return getSignedUrl(target.client, command, { expiresIn });
+}
+
+/**
+ * Finds the active APK binary in R2 (checking preferredKey first, then newest releases/*.apk).
+ */
+export async function findLatestApkObjectKey(preferredKey?: string): Promise<string | null> {
+  if (preferredKey) {
+    const check = await verifyObjectExists(preferredKey);
+    if (check.exists && check.size > 0) {
+      return preferredKey;
+    }
+  }
+
+  const pools: R2PoolId[] = ['primary', 'overflow'];
+  let newest: { key: string; lastModified: number } | null = null;
+
+  for (const poolId of pools) {
+    const client = getR2Client(poolId);
+    if (!client) continue;
+    const bucketName = poolId === 'overflow' ? env.r2Overflow.bucketName : env.r2.bucketName;
+    try {
+      const res = await client.send(
+        new ListObjectsV2Command({
+          Bucket: bucketName,
+          Prefix: 'releases/',
+        })
+      );
+      for (const obj of res.Contents || []) {
+        if (!obj.Key || !obj.Key.toLowerCase().endsWith('.apk')) continue;
+        const ts = obj.LastModified ? obj.LastModified.getTime() : 0;
+        if (!newest || ts >= newest.lastModified) {
+          newest = {
+            key: encodePoolObjectKey(poolId, obj.Key),
+            lastModified: ts,
+          };
+        }
+      }
+    } catch {
+      // Ignore pool listing error and continue checking other pools
+    }
+  }
+
+  if (newest) return newest.key;
+
+  // Local fallback check
+  const localReleasesDir = path.join(env.localStorageDir, 'releases');
+  if (fs.existsSync(localReleasesDir)) {
+    const apks = fs
+      .readdirSync(localReleasesDir)
+      .filter((f) => f.toLowerCase().endsWith('.apk'))
+      .map((f) => ({
+        key: `releases/${f}`,
+        mtime: fs.statSync(path.join(localReleasesDir, f)).mtimeMs,
+      }))
+      .sort((a, b) => b.mtime - a.mtime);
+    if (apks.length > 0) return apks[0].key;
+  }
+
+  return null;
+}
+
+/**
+ * Deletes all older APK files under `releases/` across R2 pools (and local fallback)
+ * while preserving only `keepObjectKey`.
+ */
+export async function cleanupOldApkReleases(keepObjectKey: string): Promise<string[]> {
+  const deleted: string[] = [];
+  const keepTarget = resolveR2Target(keepObjectKey);
+
+  const pools: R2PoolId[] = ['primary', 'overflow'];
+  for (const poolId of pools) {
+    const client = getR2Client(poolId);
+    if (!client) continue;
+    const bucketName = poolId === 'overflow' ? env.r2Overflow.bucketName : env.r2.bucketName;
+    try {
+      let continuationToken: string | undefined;
+      do {
+        const res = await client.send(
+          new ListObjectsV2Command({
+            Bucket: bucketName,
+            Prefix: 'releases/',
+            ContinuationToken: continuationToken,
+          })
+        );
+        for (const obj of res.Contents || []) {
+          if (!obj.Key || !obj.Key.toLowerCase().endsWith('.apk')) continue;
+          const isKept = poolId === keepTarget.poolId && obj.Key === keepTarget.rawKey;
+          if (!isKept) {
+            await client.send(new DeleteObjectCommand({ Bucket: bucketName, Key: obj.Key }));
+            deleted.push(encodePoolObjectKey(poolId, obj.Key));
+          }
+        }
+        continuationToken = res.IsTruncated ? res.NextContinuationToken : undefined;
+      } while (continuationToken);
+    } catch {
+      // Continue cleanup even if a secondary pool fails
+    }
+  }
+
+  // Also clean local fallback releases/ directory if present
+  const localReleasesDir = path.join(env.localStorageDir, 'releases');
+  if (fs.existsSync(localReleasesDir)) {
+    for (const file of fs.readdirSync(localReleasesDir)) {
+      if (!file.toLowerCase().endsWith('.apk')) continue;
+      const relKey = `releases/${file}`;
+      if (relKey !== keepTarget.rawKey) {
+        try {
+          fs.unlinkSync(path.join(localReleasesDir, file));
+          deleted.push(relKey);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  if (deleted.length > 0) {
+    invalidateStorageUsageCache();
+  }
+  return deleted;
+}

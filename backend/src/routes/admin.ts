@@ -12,6 +12,7 @@ import { getQbankSyncState, startSsc2027QbankSync } from '../services/qbankImpor
 import {
   abortMultipartUpload,
   assertWithinSafeStorageQuota,
+  cleanupOldApkReleases,
   completeMultipartUpload,
   createMultipartPartUrl,
   createPresignedUploadUrl,
@@ -877,6 +878,40 @@ router.get('/app-release', async (_req, res, next) => {
   }
 });
 
+router.post('/app-release/presign-apk', async (req, res, next) => {
+  try {
+    const data = z
+      .object({
+        versionName: z.string().min(1).max(32),
+        fileSizeBytes: z.number().int().positive(),
+      })
+      .parse(req.body);
+
+    const cleanVersion = data.versionName.trim().replace(/^v/i, '').replace(/[^a-zA-Z0-9._-]/g, '');
+    const selected = await selectUploadPool(data.fileSizeBytes);
+    const rawKey = `releases/Learnix-v${cleanVersion}-signed.apk`;
+    const objectKey = encodePoolObjectKey(selected.poolId, rawKey);
+
+    const presigned = await createPresignedUploadUrl(
+      objectKey,
+      'application/vnd.android.package-archive',
+      900,
+      'no-cache',
+      data.fileSizeBytes
+    );
+
+    return res.json({
+      ...presigned,
+      downloadEndpoint: '/api/app/download',
+    });
+  } catch (err) {
+    if (err instanceof StorageQuotaExceededError) {
+      return res.status(413).json({ error: err.message, code: 'R2_FREE_TIER_LIMIT_REACHED', usage: err.usage });
+    }
+    next(err);
+  }
+});
+
 router.put('/app-release', async (req, res, next) => {
   try {
     const data = z
@@ -887,7 +922,8 @@ router.put('/app-release', async (req, res, next) => {
         forceUpdate: z.boolean().default(true),
         releaseNotes: z.string().min(1).max(2000),
         websiteDownloadUrl: z.string().url(),
-        apkDownloadUrl: z.string().min(1).max(1000),
+        apkDownloadUrl: z.string().min(1).max(1000).optional(),
+        apkObjectKey: z.string().min(1).max(500).optional(),
         apkSha256: z.string().max(128).nullable().optional(),
         fileSizeMb: z.number().positive().nullable().optional(),
       })
@@ -896,8 +932,16 @@ router.put('/app-release', async (req, res, next) => {
     const trimmedName = data.latestVersionName.trim().replace(/^v/i, '');
     const trimmedNotes = data.releaseNotes.trim();
     const trimmedWebsiteUrl = data.websiteDownloadUrl.trim();
-    const trimmedApkUrl = data.apkDownloadUrl.trim();
+    const baseUrl = env.clientUrl.replace(/\/$/, '');
+    const trimmedApkUrl =
+      data.apkDownloadUrl && !data.apkDownloadUrl.includes('/downloads/learnix-latest.apk')
+        ? data.apkDownloadUrl.trim()
+        : `${baseUrl}/api/app/download`;
     const trimmedSha = data.apkSha256?.trim() || null;
+
+    // Auto-delete all older APK versions from R2 so only the newest APK remains on the server
+    const keepObjectKey = data.apkObjectKey?.trim() || `releases/Learnix-v${trimmedName}-signed.apk`;
+    const deletedOldApks = await cleanupOldApkReleases(keepObjectKey);
 
     const release = await prisma.appRelease.upsert({
       where: { platform: 'ANDROID' },
@@ -956,7 +1000,8 @@ router.put('/app-release', async (req, res, next) => {
     return res.json({
       release,
       history,
-      message: `Android APK v${trimmedName} published and added to website changelog.`,
+      deletedOldApks,
+      message: `Android APK v${trimmedName} published. Removed ${deletedOldApks.length} old APK file(s) from server storage.`,
     });
   } catch (err) {
     next(err);

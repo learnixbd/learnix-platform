@@ -1,6 +1,13 @@
 import { Router, Request, Response, NextFunction } from 'express';
+import fs from 'fs';
+import path from 'path';
 import { prisma } from '../lib/prisma';
 import { env } from '../config/env';
+import {
+  createPresignedDownloadUrl,
+  findLatestApkObjectKey,
+  resolveR2Target,
+} from '../lib/r2';
 
 const router = Router();
 
@@ -87,7 +94,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
 
   const baseUrl = env.clientUrl.replace(/\/$/, '');
   const defaultWebsiteUrl = `${baseUrl}/download-app`;
-  const defaultApkUrl = `${baseUrl}/downloads/learnix-latest.apk`;
+  const defaultApkUrl = `${baseUrl}/api/app/download`;
 
   let row = await prisma.appRelease.findUnique({ where: { platform: 'ANDROID' } });
   if (!row) {
@@ -108,11 +115,12 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
   } else {
     const isProdBase = !baseUrl.includes('localhost') && !baseUrl.includes('127.0.0.1');
     const needsUrlFix =
-      isProdBase &&
-      (row.websiteDownloadUrl.includes('localhost') ||
-        row.websiteDownloadUrl.includes('127.0.0.1') ||
-        row.apkDownloadUrl.includes('localhost') ||
-        row.apkDownloadUrl.includes('127.0.0.1'));
+      (isProdBase &&
+        (row.websiteDownloadUrl.includes('localhost') ||
+          row.websiteDownloadUrl.includes('127.0.0.1') ||
+          row.apkDownloadUrl.includes('localhost') ||
+          row.apkDownloadUrl.includes('127.0.0.1'))) ||
+      row.apkDownloadUrl.includes('/downloads/learnix-latest.apk');
 
     if (row.latestVersionCode < LATEST_DEFAULT_VERSION_CODE || needsUrlFix) {
       row = await prisma.appRelease.update({
@@ -286,6 +294,53 @@ router.get('/version', async (_req: Request, res: Response, next: NextFunction) 
 });
 
 /**
+ * Direct binary APK download endpoint backed by Cloudflare R2 (with local fallback).
+ * Redirects to a short-lived signed R2 download URL with forced attachment headers
+ * so browsers always download the real signed .apk file and never an HTML page.
+ */
+router.get('/download', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const release = await getAndroidReleaseConfig();
+    const cleanVersion = release.latestVersionName.replace(/^v/i, '').trim() || 'latest';
+    const downloadFilename = `Learnix-v${cleanVersion}-signed.apk`;
+    const preferredKey = `releases/${downloadFilename}`;
+
+    const objectKey = await findLatestApkObjectKey(preferredKey);
+    if (!objectKey) {
+      return res.status(404).json({
+        error: `Learnix v${cleanVersion} APK binary is not uploaded to storage yet.`,
+      });
+    }
+
+    const signedUrl = await createPresignedDownloadUrl(
+      objectKey,
+      downloadFilename,
+      'application/vnd.android.package-archive',
+      300
+    );
+
+    if (signedUrl) {
+      res.setHeader('Cache-Control', 'no-store');
+      return res.redirect(302, signedUrl);
+    }
+
+    // Local fallback download
+    const target = resolveR2Target(objectKey);
+    const localPath = path.join(env.localStorageDir, target.rawKey);
+    if (!fs.existsSync(localPath)) {
+      return res.status(404).json({ error: 'APK binary not found in local storage.' });
+    }
+
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', `attachment; filename="${downloadFilename}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.sendFile(path.resolve(localPath));
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
  * Server-side mandatory update enforcement middleware.
  * Even if someone tries to bypass the Android UI popup, the backend rejects
  * outdated APKs with HTTP 426 Upgrade Required.
@@ -296,8 +351,12 @@ export async function enforceAndroidMinVersion(
   next: NextFunction
 ): Promise<void> {
   try {
-    // Allow version check and health check unconditionally
-    if (req.path === '/health' || req.path.startsWith('/app/version')) {
+    // Allow version check, APK download, and health check unconditionally
+    if (
+      req.path === '/health' ||
+      req.path.startsWith('/app/version') ||
+      req.path.startsWith('/app/download')
+    ) {
       return next();
     }
 

@@ -135,12 +135,20 @@ app.use('/api/video', videoRoutes);
 app.use('/api/student', studentRoutes);
 app.use('/api/admin', adminRoutes);
 
+// Redirect any legacy /downloads/*.apk links to the real R2-backed APK download endpoint
+app.get('/downloads/:file', (req, res, next) => {
+  if (String(req.params.file || '').toLowerCase().endsWith('.apk')) {
+    return res.redirect(302, '/api/app/download');
+  }
+  return next();
+});
+
 // Serve the compiled Admin Web Panel / SPA in production
 const frontendDist = path.resolve(__dirname, '../../frontend/dist');
 if (fs.existsSync(frontendDist)) {
   app.use(express.static(frontendDist, { maxAge: '1d', index: false }));
   app.get('*', (req, res, next) => {
-    if (req.path.startsWith('/api')) return next();
+    if (req.path.startsWith('/api') || req.path.toLowerCase().endsWith('.apk')) return next();
     res.sendFile(path.join(frontendDist, 'index.html'));
   });
 }
