@@ -339,7 +339,7 @@ export function verifyRequestProof(req: Request, ticket: BsaTicket): { ok: boole
 
   const ts = Number(tsStr);
   const now = Date.now();
-  if (!Number.isFinite(ts) || Math.abs(now - ts) > 45_000) {
+  if (!Number.isFinite(ts) || Math.abs(now - ts) > 120_000) {
     return { ok: false, reason: 'BSA proof timestamp expired' };
   }
 

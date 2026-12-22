@@ -194,6 +194,23 @@ export async function apiFetch<T = unknown>(
     headers,
   });
 
+  // Continuously keep client clock synced with backend to prevent BSA/DPoP timestamp expiry
+  const serverTimeHeader = res.headers.get('X-Server-Time');
+  if (serverTimeHeader) {
+    const parsed = Number(serverTimeHeader);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      syncServerClock(parsed);
+    }
+  } else {
+    const dateHeader = res.headers.get('Date');
+    if (dateHeader) {
+      const parsed = Date.parse(dateHeader);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        syncServerClock(parsed);
+      }
+    }
+  }
+
   if (res.status === 401 && retry && endpoint !== '/auth/refresh') {
     const refreshed = await attemptTokenRefresh();
     if (refreshed) {

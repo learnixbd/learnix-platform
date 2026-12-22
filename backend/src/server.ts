@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
+import compression from 'compression';
 import morgan from 'morgan';
 import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
@@ -36,7 +37,7 @@ app.use(
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://accounts.google.com'],
         fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
         imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
-        mediaSrc: ["'self'", 'blob:'],
+        mediaSrc: ["'self'", 'blob:', 'https:'],
         connectSrc: ["'self'", 'https:', 'http://localhost:*', 'capacitor://localhost'],
         frameSrc: ["'self'", 'https://accounts.google.com'],
         frameAncestors: ["'none'"],
@@ -86,9 +87,27 @@ app.use(
       'X-Learnix-App-Version',
       'X-Learnix-Native-Sig',
     ],
-    exposedHeaders: ['Content-Range'],
+    exposedHeaders: ['Content-Range', 'X-Server-Time', 'Date'],
   })
 );
+
+// Enable gzip compression for JS/CSS/JSON responses (skip already-compressed media streams)
+app.use(
+  compression({
+    threshold: 1024,
+    level: 6,
+    filter: (req, res) => {
+      if (req.path.startsWith('/api/video/bsa/c/')) return false;
+      return compression.filter(req, res);
+    },
+  })
+);
+
+// Attach authoritative server clock header on every API response so clients never hit clock-skew expiry
+app.use('/api', (_req, res, next) => {
+  res.setHeader('X-Server-Time', String(Date.now()));
+  next();
+});
 
 app.use(morgan(env.nodeEnv === 'production' ? 'combined' : 'dev'));
 app.use(cookieParser());
@@ -143,12 +162,24 @@ app.get('/downloads/:file', (req, res, next) => {
   return next();
 });
 
-// Serve the compiled Admin Web Panel / SPA in production
+// Serve the compiled Admin Web Panel / SPA in production with aggressive immutable asset caching
 const frontendDist = path.resolve(__dirname, '../../frontend/dist');
 if (fs.existsSync(frontendDist)) {
-  app.use(express.static(frontendDist, { maxAge: '1d', index: false }));
+  const assetsDir = path.join(frontendDist, 'assets');
+  if (fs.existsSync(assetsDir)) {
+    app.use(
+      '/assets',
+      express.static(assetsDir, {
+        maxAge: '365d',
+        immutable: true,
+        etag: true,
+      })
+    );
+  }
+  app.use(express.static(frontendDist, { maxAge: '1h', index: false }));
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api') || req.path.toLowerCase().endsWith('.apk')) return next();
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     res.sendFile(path.join(frontendDist, 'index.html'));
   });
 }

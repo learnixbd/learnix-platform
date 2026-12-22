@@ -240,6 +240,7 @@ router.post(
           // Opaque BSA unlock hash — real stream ID & R2 object key NEVER leave the backend
           bsaHash: ticket.bsaHash,
           proofSeed: ticket.proofSeed,
+          serverTimeMs: Date.now(),
           unlockEndpoint: '/api/video/bsa/unlock',
           streamType: ticket.streamType,
           expiresInSeconds: Math.min(env.signedUrlTtlSeconds, 600),

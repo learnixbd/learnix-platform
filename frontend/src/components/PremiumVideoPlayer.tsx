@@ -16,6 +16,7 @@ import {
   Shield,
 } from 'lucide-react';
 import { apiFetch, resolveApiUrl } from '../lib/api';
+import { syncServerClock } from '../lib/deviceCrypto';
 import { isNativeMobile } from '../lib/nativeSecurity';
 import { buildBsaProofHeaders, onTamperDetected, secureFetch } from '../lib/webShield';
 
@@ -30,6 +31,7 @@ export interface PlayerSubtitle {
 export interface PremiumVideoPlayerProps {
   bsaHash: string;
   proofSeed: string;
+  serverTimeMs?: number;
   streamType?: 'HLS' | 'MP4';
   title: string;
   subtitleTrack?: PlayerSubtitle[];
@@ -55,6 +57,7 @@ function fmtTime(sec: number): string {
 export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
   bsaHash,
   proofSeed,
+  serverTimeMs,
   streamType = 'HLS',
   subtitleTrack = [],
   resumePositionSec = 0,
@@ -153,18 +156,36 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
 
     (async () => {
       try {
+        if (serverTimeMs) {
+          syncServerClock(serverTimeMs);
+        }
         const unlockPath = '/api/video/bsa/unlock';
-        const unlockHeaders = await buildBsaProofHeaders('POST', unlockPath, proofSeed);
-        const unlocked = await apiFetch<{
-          deliveryMode?: 'CDN_EDGE' | 'BSA_PROXY';
-          cdnStreamUrl?: string;
-          gatewayPath: string;
-          streamType: 'HLS' | 'MP4';
-        }>('/video/bsa/unlock', {
-          method: 'POST',
-          headers: unlockHeaders,
-          body: JSON.stringify({ bsaHash }),
-        });
+        const attemptUnlock = async () => {
+          const unlockHeaders = await buildBsaProofHeaders('POST', unlockPath, proofSeed);
+          return apiFetch<{
+            deliveryMode?: 'CDN_EDGE' | 'BSA_PROXY';
+            cdnStreamUrl?: string;
+            gatewayPath: string;
+            streamType: 'HLS' | 'MP4';
+          }>('/video/bsa/unlock', {
+            method: 'POST',
+            headers: unlockHeaders,
+            body: JSON.stringify({ bsaHash }),
+          });
+        };
+
+        let unlocked;
+        try {
+          unlocked = await attemptUnlock();
+        } catch (firstErr) {
+          const msg = firstErr instanceof Error ? firstErr.message : '';
+          if (msg.toLowerCase().includes('timestamp')) {
+            // Clock was just synced from X-Server-Time response header; retry once seamlessly
+            unlocked = await attemptUnlock();
+          } else {
+            throw firstErr;
+          }
+        }
 
         if (cancelled) return;
 

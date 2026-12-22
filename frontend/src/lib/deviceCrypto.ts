@@ -153,7 +153,7 @@ export function syncServerClock(serverTimeMs: number): void {
   }
 }
 
-function getSyncedTimestampMs(): number {
+export function getSyncedTimestampMs(): number {
   return Date.now() + serverClockOffsetMs;
 }
 

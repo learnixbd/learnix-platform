@@ -1,27 +1,54 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { SplashScreen } from './components/SplashScreen';
 import { Navbar } from './components/Navbar';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { ForceUpdateModal, MandatoryUpdateInfo } from './components/ForceUpdateModal';
-import { HomePage } from './pages/HomePage';
-import { CoursesPage } from './pages/CoursesPage';
-import { CourseDetailsPage } from './pages/CourseDetailsPage';
-import { WatchPage } from './pages/WatchPage';
-import { DownloadAppPage } from './pages/DownloadAppPage';
-import { ExamsPage } from './pages/ExamsPage';
-import { QuestionBankStudyPage } from './pages/QuestionBankStudyPage';
-import { TakeExamPage } from './pages/TakeExamPage';
-import { ExamResultPage } from './pages/ExamResultPage';
-import { StudentDashboardPage } from './pages/StudentDashboardPage';
-import { AdminDashboardPage } from './pages/AdminDashboardPage';
-import { AuthPage } from './pages/AuthPage';
-import { OnboardingPage } from './pages/OnboardingPage';
-import { NotificationsPage } from './pages/NotificationsPage';
 import { getNativeAppVersion, initNativeSecurity, isNativeMobile } from './lib/nativeSecurity';
 import { initWebShield } from './lib/webShield';
 import { apiFetch } from './lib/api';
+
+const HomePage = lazy(() => import('./pages/HomePage').then((m) => ({ default: m.HomePage })));
+const CoursesPage = lazy(() => import('./pages/CoursesPage').then((m) => ({ default: m.CoursesPage })));
+const CourseDetailsPage = lazy(() =>
+  import('./pages/CourseDetailsPage').then((m) => ({ default: m.CourseDetailsPage }))
+);
+const WatchPage = lazy(() => import('./pages/WatchPage').then((m) => ({ default: m.WatchPage })));
+const DownloadAppPage = lazy(() =>
+  import('./pages/DownloadAppPage').then((m) => ({ default: m.DownloadAppPage }))
+);
+const ExamsPage = lazy(() => import('./pages/ExamsPage').then((m) => ({ default: m.ExamsPage })));
+const QuestionBankStudyPage = lazy(() =>
+  import('./pages/QuestionBankStudyPage').then((m) => ({ default: m.QuestionBankStudyPage }))
+);
+const TakeExamPage = lazy(() => import('./pages/TakeExamPage').then((m) => ({ default: m.TakeExamPage })));
+const ExamResultPage = lazy(() =>
+  import('./pages/ExamResultPage').then((m) => ({ default: m.ExamResultPage }))
+);
+const StudentDashboardPage = lazy(() =>
+  import('./pages/StudentDashboardPage').then((m) => ({ default: m.StudentDashboardPage }))
+);
+const AdminDashboardPage = lazy(() =>
+  import('./pages/AdminDashboardPage').then((m) => ({ default: m.AdminDashboardPage }))
+);
+const AuthPage = lazy(() => import('./pages/AuthPage').then((m) => ({ default: m.AuthPage })));
+const OnboardingPage = lazy(() =>
+  import('./pages/OnboardingPage').then((m) => ({ default: m.OnboardingPage }))
+);
+const NotificationsPage = lazy(() =>
+  import('./pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage }))
+);
+
+const RouteFallback: React.FC<{ light?: boolean }> = ({ light }) => (
+  <div
+    className={`min-h-[60vh] flex items-center justify-center ${
+      light ? 'bg-white' : 'bg-[#060918]'
+    }`}
+  >
+    <div className="h-7 w-7 animate-spin rounded-full border-2 border-indigo-500 border-t-transparent" />
+  </div>
+);
 
 const AppShell: React.FC = () => {
   const location = useLocation();
@@ -69,25 +96,27 @@ const AppShell: React.FC = () => {
       <div className={`min-h-screen ${isLightFullScreen ? 'bg-white text-[#0F172A]' : 'bg-[#060918] text-slate-100'} ${isAuthPage || isOnboardingPage ? '' : 'pb-24 md:pb-0'}`}>
       {!isDistractionFreeExam && !isLightFullScreen && <Navbar />}
       <main>
-        <Routes>
-          <Route path="/" element={<HomePage />} />
-          <Route path="/courses" element={<CoursesPage />} />
-          <Route path="/auth" element={<AuthPage />} />
-          <Route path="/onboarding" element={<OnboardingPage />} />
-          <Route path="/notifications" element={<NotificationsPage />} />
-          <Route path="/courses/:slug" element={<CourseDetailsPage />} />
-          <Route path="/watch/:lessonId" element={<WatchPage />} />
-          <Route path="/download-app" element={<DownloadAppPage />} />
-          <Route path="/downloads" element={<Navigate to="/" replace />} />
-          <Route path="/exams" element={<ExamsPage />} />
-          <Route path="/exams/:examId/study" element={<QuestionBankStudyPage />} />
-          <Route path="/exams/:examId/take" element={<TakeExamPage />} />
-          <Route path="/exams/attempt/:attemptId" element={<TakeExamPage />} />
-          <Route path="/exams/results/:attemptId" element={<ExamResultPage />} />
-          <Route path="/dashboard" element={<StudentDashboardPage />} />
-          <Route path="/admin" element={<AdminDashboardPage />} />
-          <Route path="*" element={<Navigate to={user ? '/' : '/auth'} replace />} />
-        </Routes>
+        <Suspense fallback={<RouteFallback light={isLightFullScreen} />}>
+          <Routes>
+            <Route path="/" element={<HomePage />} />
+            <Route path="/courses" element={<CoursesPage />} />
+            <Route path="/auth" element={<AuthPage />} />
+            <Route path="/onboarding" element={<OnboardingPage />} />
+            <Route path="/notifications" element={<NotificationsPage />} />
+            <Route path="/courses/:slug" element={<CourseDetailsPage />} />
+            <Route path="/watch/:lessonId" element={<WatchPage />} />
+            <Route path="/download-app" element={<DownloadAppPage />} />
+            <Route path="/downloads" element={<Navigate to="/" replace />} />
+            <Route path="/exams" element={<ExamsPage />} />
+            <Route path="/exams/:examId/study" element={<QuestionBankStudyPage />} />
+            <Route path="/exams/:examId/take" element={<TakeExamPage />} />
+            <Route path="/exams/attempt/:attemptId" element={<TakeExamPage />} />
+            <Route path="/exams/results/:attemptId" element={<ExamResultPage />} />
+            <Route path="/dashboard" element={<StudentDashboardPage />} />
+            <Route path="/admin" element={<AdminDashboardPage />} />
+            <Route path="*" element={<Navigate to={user ? '/' : '/auth'} replace />} />
+          </Routes>
+        </Suspense>
       </main>
       {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && <MobileBottomNav />}
     </div>

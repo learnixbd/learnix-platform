@@ -1,4 +1,5 @@
 import { isNativeMobile } from './nativeSecurity';
+import { getSyncedTimestampMs } from './deviceCrypto';
 
 /**
  * Capture native browser fetch immediately at module load inside a private closure
@@ -43,7 +44,7 @@ export async function buildBsaProofHeaders(
     pathname = urlOrPath.split('?')[0];
   }
 
-  const ts = String(Date.now());
+  const ts = String(getSyncedTimestampMs());
   const nonceBytes = new Uint8Array(12);
   crypto.getRandomValues(nonceBytes);
   const nonce = bytesToHex(nonceBytes);
@@ -70,6 +71,24 @@ type TamperListener = (reason: string) => void;
 const tamperListeners = new Set<TamperListener>();
 let shieldInitialized = false;
 let tamperDetected = false;
+let devToolsIntervalId: number | null = null;
+
+function syncDevToolsWatcher() {
+  if (typeof window === 'undefined' || isNativeMobile()) return;
+  if (tamperListeners.size > 0 && devToolsIntervalId === null) {
+    devToolsIntervalId = window.setInterval(() => {
+      if (tamperListeners.size === 0) return;
+      const widthGap = window.outerWidth - window.innerWidth;
+      const heightGap = window.outerHeight - window.innerHeight;
+      if (widthGap > 180 || heightGap > 180) {
+        triggerTamper('Browser inspection panel detected');
+      }
+    }, 2000);
+  } else if (tamperListeners.size === 0 && devToolsIntervalId !== null) {
+    window.clearInterval(devToolsIntervalId);
+    devToolsIntervalId = null;
+  }
+}
 
 export function isTamperActive(): boolean {
   return tamperDetected;
@@ -77,8 +96,10 @@ export function isTamperActive(): boolean {
 
 export function onTamperDetected(listener: TamperListener): () => void {
   tamperListeners.add(listener);
+  syncDevToolsWatcher();
   return () => {
     tamperListeners.delete(listener);
+    syncDevToolsWatcher();
   };
 }
 
@@ -160,14 +181,4 @@ export function initWebShield() {
     },
     { capture: true }
   );
-
-  // Periodic DevTools docked-window detection (active when watching protected streams)
-  window.setInterval(() => {
-    if (tamperListeners.size === 0) return;
-    const widthGap = window.outerWidth - window.innerWidth;
-    const heightGap = window.outerHeight - window.innerHeight;
-    if (widthGap > 180 || heightGap > 180) {
-      triggerTamper('Browser inspection panel detected');
-    }
-  }, 1500);
 }

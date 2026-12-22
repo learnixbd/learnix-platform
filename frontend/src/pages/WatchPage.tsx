@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { ArrowLeft, ShieldCheck, Download, CheckCircle2, Lock } from 'lucide-react';
 import { apiFetch, getDeviceId } from '../lib/api';
+import { syncServerClock } from '../lib/deviceCrypto';
 import { PremiumVideoPlayer, PlayerSubtitle } from '../components/PremiumVideoPlayer';
 import { downloadEncryptedLesson, DownloadProgressState } from '../lib/offlineVault';
 import { isNativeMobile } from '../lib/nativeSecurity';
@@ -23,6 +24,7 @@ interface AuthPlaybackResponse {
   playback: {
     bsaHash: string;
     proofSeed: string;
+    serverTimeMs?: number;
     unlockEndpoint: string;
     streamType: 'HLS' | 'MP4';
     expiresInSeconds: number;
@@ -60,7 +62,12 @@ export const WatchPage: React.FC = () => {
         riskSignals: { isRooted: false, isDebuggerAttached: false },
       }),
     })
-      .then((res) => setData(res))
+      .then((res) => {
+        if (res.playback?.serverTimeMs) {
+          syncServerClock(res.playback.serverTimeMs);
+        }
+        setData(res);
+      })
       .catch((err) => setError(err instanceof Error ? err.message : 'Unable to authorize video'))
       .finally(() => setLoading(false));
   }, [lessonId]);
@@ -165,6 +172,7 @@ export const WatchPage: React.FC = () => {
       <PremiumVideoPlayer
         bsaHash={data.playback.bsaHash}
         proofSeed={data.playback.proofSeed}
+        serverTimeMs={data.playback.serverTimeMs}
         streamType={data.playback.streamType}
         title={`${data.lesson.chapterTitle} — ${data.lesson.title}`}
         subtitleTrack={data.playback.subtitles}

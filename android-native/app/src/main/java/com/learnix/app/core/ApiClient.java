@@ -353,15 +353,23 @@ public final class ApiClient {
     private static <T> void executeJsonWithRetry(Request req, Class<T> clazz, Callback<T> callback, boolean allowRefresh) throws IOException {
         String tokenBefore = getAccessToken();
         try (Response resp = client.newCall(req).execute()) {
-            // Sync server clock from Date header if available to prevent DPoP clock drift
-            String dateHeader = resp.header("Date");
-            if (dateHeader != null) {
+            // Sync server clock from X-Server-Time or Date header to prevent DPoP/BSA clock drift
+            String serverTimeHdr = resp.header("X-Server-Time");
+            if (serverTimeHdr != null && !serverTimeHdr.isEmpty()) {
                 try {
-                    java.util.Date serverDate = okhttp3.internal.http.DatesKt.toHttpDateOrNull(dateHeader);
-                    if (serverDate != null) {
-                        syncServerClock(serverDate.getTime());
-                    }
+                    syncServerClock(Long.parseLong(serverTimeHdr.trim()));
                 } catch (Exception ignored) {
+                }
+            } else {
+                String dateHeader = resp.header("Date");
+                if (dateHeader != null) {
+                    try {
+                        java.util.Date serverDate = okhttp3.internal.http.DatesKt.toHttpDateOrNull(dateHeader);
+                        if (serverDate != null) {
+                            syncServerClock(serverDate.getTime());
+                        }
+                    } catch (Exception ignored) {
+                    }
                 }
             }
 
@@ -413,7 +421,7 @@ public final class ApiClient {
                 .addInterceptor(chain -> {
                     Request orig = chain.request();
                     String path = orig.url().encodedPath();
-                    String ts = String.valueOf(System.currentTimeMillis());
+                    String ts = String.valueOf(System.currentTimeMillis() + serverClockOffsetMs);
                     String nonce = DeviceCrypto.randomNonceHex(12);
                     Request.Builder b = orig.newBuilder();
                     try {
