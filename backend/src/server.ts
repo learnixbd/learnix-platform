@@ -29,7 +29,7 @@ app.use(
     crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
     crossOriginResourcePolicy: { policy: 'same-site' },
     referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
-    frameguard: { action: 'deny' },
+    frameguard: { action: 'sameorigin' },
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
@@ -40,7 +40,7 @@ app.use(
         mediaSrc: ["'self'", 'blob:', 'https:'],
         connectSrc: ["'self'", 'https:', 'http://localhost:*', 'capacitor://localhost'],
         frameSrc: ["'self'", 'https://accounts.google.com'],
-        frameAncestors: ["'none'"],
+        frameAncestors: ["'self'"],
         objectSrc: ["'none'"],
       },
     },

@@ -190,6 +190,7 @@ router.post(
         streamType = 'HLS';
       }
 
+      const bsaTtlSec = Math.max(env.signedUrlTtlSeconds, 3600);
       const ticket = issueBsaTicket({
         userId: req.user?.sub || `guest-${req.ip}`,
         sessionId: req.user?.sessionId || 'guest-session',
@@ -200,14 +201,14 @@ router.post(
         sourceMode,
         sourceTarget,
         mimeType: asset?.mimeType || 'video/mp4',
-        ttlSeconds: Math.min(env.signedUrlTtlSeconds, 600),
+        ttlSeconds: bsaTtlSec,
       });
 
       // Bind hidden HttpOnly BSA cookie to browser session so scripts/DevTools cannot read it
       res.cookie(
         BSA_COOKIE_NAME,
         signBsaCookieValue(ticket.ticketId),
-        getCookieOptions(req, Math.min(env.signedUrlTtlSeconds, 600) * 1000)
+        getCookieOptions(req, bsaTtlSec * 1000)
       );
 
       let resumePositionSec = 0;
@@ -364,20 +365,20 @@ router.post('/bsa/unlock', playbackRateLimiter, antiBotStreamGuard, async (req, 
     let resolvedUpstream = ticket.sourceTarget;
 
     if (ticket.sourceMode === 'R2' && isR2Configured) {
-      const signed = await createPresignedPlaybackUrl(ticket.sourceTarget, 300);
+      const signed = await createPresignedPlaybackUrl(ticket.sourceTarget, 3600);
       if (!signed) return res.status(503).json({ error: 'Private storage temporarily unavailable' });
       resolvedUpstream = signed;
     }
 
     if (ticket.streamType === 'HLS') {
-      const manifestHash = registerOpaqueResource(ticket.ticketId, resolvedUpstream, 'MANIFEST', 300_000);
+      const manifestHash = registerOpaqueResource(ticket.ticketId, resolvedUpstream, 'MANIFEST', 3600_000);
       return res.json({
         deliveryMode: 'BSA_PROXY',
         gatewayPath: `/api/video/bsa/m/${manifestHash}`,
         streamType: 'HLS',
       });
     } else {
-      const chunkHash = registerOpaqueResource(ticket.ticketId, resolvedUpstream, 'CHUNK', 300_000);
+      const chunkHash = registerOpaqueResource(ticket.ticketId, resolvedUpstream, 'CHUNK', 3600_000);
       return res.json({
         deliveryMode: 'BSA_PROXY',
         gatewayPath: `/api/video/bsa/c/${chunkHash}`,
@@ -446,7 +447,16 @@ router.get('/bsa/c/:hash', bsaChunkRateLimiter, antiBotStreamGuard, async (req, 
       return res.status(403).json({ error: 'Invalid or expired media chunk hash' });
     }
 
-    const check = validateBsaTicketForRequest(req, entry.ticketId, true);
+    // For native HTML5 <video src="/api/video/bsa/c/:hash"> streaming (MP4 Range requests),
+    // browsers automatically send the hidden HttpOnly __lx_bsa cookie & User-Agent, but cannot attach
+    // custom JS proof headers. If proof headers are present (HLS/Android), verify them strictly.
+    const hasProofHeaders = Boolean(req.headers['x-learnix-proof'] && req.headers['x-learnix-ts']);
+    const isBrowserMediaStream =
+      !isNativeAndroidClient(req) &&
+      entry.kind === 'CHUNK' &&
+      !hasProofHeaders;
+
+    const check = validateBsaTicketForRequest(req, entry.ticketId, !isBrowserMediaStream);
     if (!check.ok) {
       return res.status(check.status).json({ error: check.reason });
     }
@@ -492,8 +502,9 @@ router.get('/bsa/c/:hash', bsaChunkRateLimiter, antiBotStreamGuard, async (req, 
     }
 
     res.status(upstream.status);
-    const ct = upstream.headers.get('content-type');
-    if (ct) res.setHeader('Content-Type', ct);
+    const ct = upstream.headers.get('content-type') || ticket.mimeType || 'video/mp4';
+    res.setHeader('Content-Type', ct);
+    res.setHeader('Accept-Ranges', 'bytes');
     const cl = upstream.headers.get('content-length');
     if (cl) res.setHeader('Content-Length', cl);
     const cr = upstream.headers.get('content-range');

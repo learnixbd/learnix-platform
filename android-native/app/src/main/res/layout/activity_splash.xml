@@ -3,13 +3,13 @@
     android:id="@+id/splashRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#07061A">
+    android:background="#7A18EA">
 
     <WebView
         android:id="@+id/splashIntroWebView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#07061A"
+        android:background="#7A18EA"
         android:overScrollMode="never"
         android:scrollbars="none" />
 

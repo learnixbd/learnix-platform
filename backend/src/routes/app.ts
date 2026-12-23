@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 19;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.18';
-const LATEST_DEFAULT_SIZE_MB = 5.16;
+const LATEST_DEFAULT_VERSION_CODE = 20;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.19';
+const LATEST_DEFAULT_SIZE_MB = 5.19;
+
+const DEFAULT_V1_0_19_NOTES = [
+  '- New Learnix brand logo and animated opening screen',
+  '- Faster, smoother video streaming with instant seeking',
+  '- General UI polish and reliability improvements',
+].join('\n');
 
 const DEFAULT_V1_0_18_NOTES = [
   '- New lecture playlist panel below the video player with thumbnails, duration badges, and Autoplay toggle',
@@ -160,7 +166,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: 1,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_18_NOTES,
+        releaseNotes: DEFAULT_V1_0_19_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -187,11 +193,11 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
             ? {
                 latestVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
-                releaseNotes: DEFAULT_V1_0_18_NOTES,
+                releaseNotes: DEFAULT_V1_0_19_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
-          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_18_NOTES } : {}),
+          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_19_NOTES } : {}),
           ...(needsUrlFix
             ? {
                 websiteDownloadUrl: defaultWebsiteUrl,

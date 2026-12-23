@@ -341,6 +341,7 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
         } else if (isCdnEdge) {
           video.crossOrigin = 'anonymous';
           video.src = gatewayUrl;
+          video.load();
           video.onloadedmetadata = () => {
             if (video.videoHeight > 0) {
               const hLabel = `${video.videoHeight}p`;
@@ -354,20 +355,18 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
             video.playbackRate = playbackRate;
             setBuffering(false);
           };
+          video.onerror = () => {
+            if (!cancelled) {
+              setBuffering(false);
+              setStreamError('Unable to stream video. Please refresh or check your connection.');
+            }
+          };
         } else {
-          const proofHeaders = await buildBsaProofHeaders('GET', gatewayUrl, proofSeed);
-          const hdrs: Record<string, string> = { ...proofHeaders };
-          if (isNativeMobile()) hdrs['X-Learnix-Client'] = 'android-native';
-          const resp = await secureFetch(gatewayUrl, {
-            method: 'GET',
-            credentials: 'include',
-            headers: hdrs,
-          });
-          if (!resp.ok) throw new Error('Unable to load video stream');
-          const blob = await resp.blob();
-          if (cancelled) return;
-          objectBlobUrl = URL.createObjectURL(blob);
-          video.src = objectBlobUrl;
+          // Stream MP4 directly via browser native HTTP 206 Range requests using hidden HttpOnly __lx_bsa cookie.
+          // Never buffer full MP4 files into memory via resp.blob() — instant startup & instant seeking.
+          video.crossOrigin = 'use-credentials';
+          video.src = gatewayUrl;
+          video.load();
           video.onloadedmetadata = () => {
             if (video.videoHeight > 0) {
               const hLabel = `${video.videoHeight}p`;
@@ -380,6 +379,12 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
             if (resumePositionSec > 2) video.currentTime = resumePositionSec;
             video.playbackRate = playbackRate;
             setBuffering(false);
+          };
+          video.onerror = () => {
+            if (!cancelled) {
+              setBuffering(false);
+              setStreamError('Unable to stream video. Please refresh or check your connection.');
+            }
           };
         }
       } catch (err) {

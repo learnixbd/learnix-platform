@@ -73,20 +73,29 @@ let shieldInitialized = false;
 let tamperDetected = false;
 let devToolsIntervalId: number | null = null;
 
+let devToolsStrikeCount = 0;
+
 function syncDevToolsWatcher() {
   if (typeof window === 'undefined' || isNativeMobile()) return;
   if (tamperListeners.size > 0 && devToolsIntervalId === null) {
+    devToolsStrikeCount = 0;
     devToolsIntervalId = window.setInterval(() => {
       if (tamperListeners.size === 0) return;
       const widthGap = window.outerWidth - window.innerWidth;
       const heightGap = window.outerHeight - window.innerHeight;
-      if (widthGap > 180 || heightGap > 180) {
-        triggerTamper('Browser inspection panel detected');
+      if (widthGap > 360 || heightGap > 360) {
+        devToolsStrikeCount += 1;
+        if (devToolsStrikeCount >= 2) {
+          triggerTamper('Browser inspection panel detected');
+        }
+      } else {
+        devToolsStrikeCount = 0;
       }
-    }, 2000);
+    }, 2500);
   } else if (tamperListeners.size === 0 && devToolsIntervalId !== null) {
     window.clearInterval(devToolsIntervalId);
     devToolsIntervalId = null;
+    devToolsStrikeCount = 0;
   }
 }
 

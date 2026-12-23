@@ -135,7 +135,9 @@ export function isNativeAndroidClient(req: Request): boolean {
 }
 
 export function extractIpPrefix(req: Request): string {
-  const raw = String(req.ip || req.socket.remoteAddress || '0.0.0.0').replace(/^::ffff:/, '');
+  const cfIp = String(req.headers['cf-connecting-ip'] || req.headers['true-client-ip'] || '').trim();
+  const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  const raw = (cfIp || xff || String(req.ip || req.socket.remoteAddress || '0.0.0.0')).replace(/^::ffff:/, '');
   if (raw.includes('.')) {
     const parts = raw.split('.');
     return parts.slice(0, 3).join('.');
@@ -339,7 +341,7 @@ export function verifyRequestProof(req: Request, ticket: BsaTicket): { ok: boole
 
   const ts = Number(tsStr);
   const now = Date.now();
-  if (!Number.isFinite(ts) || Math.abs(now - ts) > 120_000) {
+  if (!Number.isFinite(ts) || Math.abs(now - ts) > 180_000) {
     return { ok: false, reason: 'BSA proof timestamp expired' };
   }
 
@@ -392,12 +394,11 @@ export function validateBsaTicketForRequest(
     }
   }
 
-  // Bind to User-Agent and IP prefix to stop link sharing / server-side downloading
+  // Bind to User-Agent to stop link sharing / server-side downloading.
+  // Note: Do NOT hard-reject on req.ip prefix because Cloudflare/Render proxy hops and mobile IPv4/IPv6 dual-stack
+  // rotate edge IPs between /authorize and /bsa/unlock on the exact same browser session.
   if (ticket.uaHash !== hashUserAgent(req)) {
     return { ok: false, status: 403, reason: 'Client fingerprint mismatch' };
-  }
-  if (ticket.ipPrefix !== extractIpPrefix(req)) {
-    return { ok: false, status: 403, reason: 'Network binding mismatch' };
   }
 
   if (requireProof) {

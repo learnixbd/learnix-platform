@@ -22,8 +22,8 @@ import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
 
 public class SplashActivity extends AppCompatActivity {
-    private static final long MIN_ANIMATION_MS = 2500L;
-    private static final long FALLBACK_TIMEOUT_MS = 3400L;
+    private static final long MIN_ANIMATION_MS = 2700L;
+    private static final long FALLBACK_TIMEOUT_MS = 3600L;
 
     private boolean navigated = false;
     private boolean updateBlocked = false;
@@ -45,7 +45,7 @@ public class SplashActivity extends AppCompatActivity {
 
         TextView tvStatus = findViewById(R.id.splashStatus);
         introWebView = findViewById(R.id.splashIntroWebView);
-        introWebView.setBackgroundColor(0xFF07061A);
+        introWebView.setBackgroundColor(0xFF7A18EA);
         introWebView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         introWebView.setHorizontalScrollBarEnabled(false);
         introWebView.setVerticalScrollBarEnabled(false);
