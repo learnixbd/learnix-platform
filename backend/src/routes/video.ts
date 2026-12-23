@@ -64,7 +64,16 @@ async function checkLessonAccess(lessonId: string, user?: { sub: string; role: s
                   lessons: {
                     where: { isPublished: true },
                     orderBy: { sortOrder: 'asc' },
-                    select: { id: true, title: true, durationSec: true, isDemo: true },
+                    select: {
+                      id: true,
+                      title: true,
+                      durationSec: true,
+                      isDemo: true,
+                      thumbnailUrl: true,
+                      lectureNumber: true,
+                      sortOrder: true,
+                      topic: true,
+                    },
                   },
                 },
               },
@@ -213,9 +222,36 @@ router.post(
         }
       }
 
+      const courseThumb = lesson.chapter.course.thumbnailUrl || null;
+      const hasFullCourseAccess =
+        !lesson.chapter.course.isPremium ||
+        req.user?.role === 'ADMIN' ||
+        access.reason === 'ENROLLED';
+
       const flatLessons = lesson.chapter.course.chapters.flatMap((ch) =>
-        ch.lessons.map((l) => ({ ...l, chapterTitle: ch.title }))
+        ch.lessons.map((l) => ({
+          id: l.id,
+          title: l.title,
+          durationSec: l.durationSec,
+          isDemo: l.isDemo,
+          thumbnailUrl: l.thumbnailUrl || courseThumb,
+          lectureNumber: l.lectureNumber,
+          topic: l.topic || null,
+          chapterId: ch.id,
+          chapterTitle: ch.title,
+          isLocked: !hasFullCourseAccess && !l.isDemo,
+        }))
       );
+      const currentChapterLessons = flatLessons.filter((l) => l.chapterId === lesson.chapter.id);
+      const playlistLessons =
+        currentChapterLessons.length > 1 || flatLessons.length <= 1
+          ? currentChapterLessons
+          : flatLessons;
+      const playlistCurrentIndex = Math.max(
+        0,
+        playlistLessons.findIndex((l) => l.id === lesson.id)
+      );
+
       const currentIndex = flatLessons.findIndex((l) => l.id === lesson.id);
       const prevLesson = currentIndex > 0 ? flatLessons[currentIndex - 1] : null;
       const nextLesson = currentIndex < flatLessons.length - 1 ? flatLessons[currentIndex + 1] : null;
@@ -234,7 +270,9 @@ router.post(
           courseId: lesson.chapter.course.id,
           courseSlug: lesson.chapter.course.slug,
           courseTitle: lesson.chapter.course.title,
+          chapterId: lesson.chapter.id,
           chapterTitle: lesson.chapter.title,
+          thumbnailUrl: lesson.thumbnailUrl || courseThumb,
         },
         playback: {
           // Opaque BSA unlock hash — real stream ID & R2 object key NEVER leave the backend
@@ -268,6 +306,20 @@ router.post(
         resumePositionSec,
         savedPlaybackRate,
         navigation: { prevLesson, nextLesson },
+        playlist: {
+          title:
+            currentChapterLessons.length > 1 || flatLessons.length <= 1
+              ? lesson.chapter.title
+              : lesson.chapter.course.title,
+          courseTitle: lesson.chapter.course.title,
+          chapterTitle: lesson.chapter.title,
+          courseThumbnailUrl: courseThumb,
+          currentIndex: playlistCurrentIndex,
+          totalLessons: playlistLessons.length,
+          hasMultipleChapters: lesson.chapter.course.chapters.length > 1,
+          lessons: playlistLessons,
+          allLessons: flatLessons,
+        },
       });
     } catch (err) {
       next(err);

@@ -40,6 +40,7 @@ export interface PremiumVideoPlayerProps {
   watermarkText?: string;
   hasPrev?: boolean;
   hasNext?: boolean;
+  autoPlayNext?: boolean;
   onPrev?: () => void;
   onNext?: () => void;
   onProgressSync?: (positionSec: number, durationSec: number, rate: number, completed?: boolean) => void;
@@ -63,6 +64,7 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
   resumePositionSec = 0,
   initialPlaybackRate = 1,
   hasNext,
+  autoPlayNext = true,
   onNext,
   onProgressSync,
 }) => {
@@ -661,7 +663,7 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
               true
             );
           }
-          if (hasNext) {
+          if (autoPlayNext && hasNext) {
             setNextCountdown(5);
           }
         }}

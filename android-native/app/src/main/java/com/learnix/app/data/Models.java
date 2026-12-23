@@ -232,6 +232,32 @@ public final class Models {
         public int resumePositionSec;
         public float savedPlaybackRate;
         public NavigationInfo navigation;
+        public PlaylistInfo playlist;
+    }
+
+    public static class PlaylistInfo {
+        public String title;
+        public String courseTitle;
+        public String chapterTitle;
+        public String courseThumbnailUrl;
+        public int currentIndex;
+        public int totalLessons;
+        public boolean hasMultipleChapters;
+        public List<PlaylistLesson> lessons;
+        public List<PlaylistLesson> allLessons;
+    }
+
+    public static class PlaylistLesson {
+        public String id;
+        public String title;
+        public int durationSec;
+        public boolean isDemo;
+        public String thumbnailUrl;
+        public int lectureNumber;
+        public String topic;
+        public String chapterId;
+        public String chapterTitle;
+        public boolean isLocked;
     }
 
     public static class AuthorizedLesson {

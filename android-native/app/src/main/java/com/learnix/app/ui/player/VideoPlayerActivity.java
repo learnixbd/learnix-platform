@@ -4,26 +4,35 @@ import android.annotation.SuppressLint;
 import android.app.AlertDialog;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
 import android.view.GestureDetector;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.OptIn;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.widget.SwitchCompat;
+import com.bumptech.glide.Glide;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -125,6 +134,10 @@ public class VideoPlayerActivity extends AppCompatActivity {
     private TextView tvCurrentTime, tvRemainingTime;
     private TextView tvSub, tvError, tvFullTitle, tvFullDesc;
     private Button btnPrev, btnNext;
+    private LinearLayout playlistCard, playlistContainer;
+    private TextView tvPlaylistTitle, tvPlaylistCount;
+    private SwitchCompat switchAutoplay;
+    private boolean autoplayEnabled = true;
 
     private Models.NavLesson prevLesson;
     private Models.NavLesson nextLesson;
@@ -197,6 +210,23 @@ public class VideoPlayerActivity extends AppCompatActivity {
         tvFullDesc = findViewById(R.id.tvLessonFullDesc);
         btnPrev = findViewById(R.id.btnPrevLesson);
         btnNext = findViewById(R.id.btnNextLesson);
+        playlistCard = findViewById(R.id.playlistCard);
+        playlistContainer = findViewById(R.id.playlistContainer);
+        tvPlaylistTitle = findViewById(R.id.tvPlaylistTitle);
+        tvPlaylistCount = findViewById(R.id.tvPlaylistCount);
+        switchAutoplay = findViewById(R.id.switchAutoplay);
+
+        if (playlistCard != null) {
+            GradientDrawable cardBg = new GradientDrawable();
+            cardBg.setColor(Color.parseColor("#141519"));
+            cardBg.setCornerRadius(dp(16));
+            cardBg.setStroke(dp(1), Color.parseColor("#1FFFFFFF"));
+            playlistCard.setBackground(cardBg);
+        }
+        if (switchAutoplay != null) {
+            switchAutoplay.setChecked(autoplayEnabled);
+            switchAutoplay.setOnCheckedChangeListener((buttonView, isChecked) -> autoplayEnabled = isChecked);
+        }
 
         // Apply status bar height cleanly to black spacer in portrait
         ViewCompat.setOnApplyWindowInsetsListener(playerStatusSpacer, (v, insets) -> {
@@ -600,6 +630,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
                             currentSpeed = auth.savedPlaybackRate;
                         }
 
+                        renderPlaylist(auth);
                         unlockBsaAndPlay(auth);
                     }
 
@@ -724,7 +755,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
                     setControlsVisible(true);
                     updatePlayPauseIcons();
                     syncProgress(true);
-                    if (nextLesson != null) {
+                    if (autoplayEnabled && nextLesson != null) {
                         loadLesson(nextLesson.id, nextLesson.title);
                     }
                 }
@@ -837,6 +868,171 @@ public class VideoPlayerActivity extends AppCompatActivity {
             @Override public void onSuccess(Void data) {}
             @Override public void onError(String message, int statusCode) {}
         });
+    }
+
+    private int dp(int val) {
+        return Math.round(val * getResources().getDisplayMetrics().density);
+    }
+
+    private String formatDurationSec(int sec) {
+        if (sec <= 0) return "HD";
+        int h = sec / 3600;
+        int m = (sec % 3600) / 60;
+        int s = sec % 60;
+        if (h > 0) {
+            return String.format(Locale.US, "%d:%02d:%02d", h, m, s);
+        }
+        return String.format(Locale.US, "%d:%02d", m, s);
+    }
+
+    private void renderPlaylist(Models.VideoAuthorizeResponse auth) {
+        if (playlistCard == null || playlistContainer == null) return;
+        if (auth == null || auth.playlist == null || auth.playlist.lessons == null || auth.playlist.lessons.isEmpty()) {
+            playlistCard.setVisibility(View.GONE);
+            return;
+        }
+        playlistCard.setVisibility(View.VISIBLE);
+        playlistContainer.removeAllViews();
+
+        List<Models.PlaylistLesson> list = auth.playlist.lessons;
+        String titleText = auth.playlist.title != null && !auth.playlist.title.isEmpty()
+                ? auth.playlist.title
+                : (auth.lesson != null ? auth.lesson.chapterTitle : "Lectures");
+        if (tvPlaylistTitle != null) tvPlaylistTitle.setText(titleText);
+
+        int activeIdx = 0;
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i).id != null && list.get(i).id.equals(lessonId)) {
+                activeIdx = i;
+                break;
+            }
+        }
+        if (tvPlaylistCount != null) {
+            tvPlaylistCount.setText("Lesson " + (activeIdx + 1) + " of " + list.size());
+        }
+
+        for (int i = 0; i < list.size(); i++) {
+            Models.PlaylistLesson item = list.get(i);
+            boolean isActive = item.id != null && item.id.equals(lessonId);
+            final int lessonIndex = i + 1;
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(8), dp(8), dp(10), dp(8));
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rowLp.bottomMargin = dp(8);
+            row.setLayoutParams(rowLp);
+
+            GradientDrawable rowBg = new GradientDrawable();
+            rowBg.setCornerRadius(dp(12));
+            if (isActive) {
+                rowBg.setColor(Color.parseColor("#124552"));
+                rowBg.setStroke(dp(1), Color.parseColor("#662DD4BF"));
+            } else {
+                rowBg.setColor(Color.parseColor("#0DFFFFFF"));
+            }
+            row.setBackground(rowBg);
+
+            // 16:9 Thumbnail Frame
+            FrameLayout thumbFrame = new FrameLayout(this);
+            LinearLayout.LayoutParams thumbLp = new LinearLayout.LayoutParams(dp(122), dp(68));
+            thumbLp.setMarginEnd(dp(12));
+            thumbFrame.setLayoutParams(thumbLp);
+            thumbFrame.setClipToOutline(true);
+            GradientDrawable thumbBg = new GradientDrawable();
+            thumbBg.setColor(Color.parseColor("#0F172A"));
+            thumbBg.setCornerRadius(dp(8));
+            thumbFrame.setBackground(thumbBg);
+
+            ImageView ivThumb = new ImageView(this);
+            ivThumb.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            ivThumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            String rawThumb = item.thumbnailUrl != null && !item.thumbnailUrl.isEmpty()
+                    ? item.thumbnailUrl
+                    : auth.playlist.courseThumbnailUrl;
+            if (rawThumb != null && !rawThumb.isEmpty()) {
+                Glide.with(this).load(ApiClient.resolveUrl(rawThumb)).centerCrop().into(ivThumb);
+            }
+            thumbFrame.addView(ivThumb);
+
+            if (isActive) {
+                ImageView ivPlay = new ImageView(this);
+                FrameLayout.LayoutParams playLp = new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER);
+                ivPlay.setLayoutParams(playLp);
+                ivPlay.setImageResource(R.drawable.ic_play);
+                ivPlay.setColorFilter(Color.WHITE);
+                ivPlay.setPadding(dp(6), dp(6), dp(6), dp(6));
+                GradientDrawable playCircle = new GradientDrawable();
+                playCircle.setShape(GradientDrawable.OVAL);
+                playCircle.setColor(Color.parseColor("#99000000"));
+                ivPlay.setBackground(playCircle);
+                thumbFrame.addView(ivPlay);
+            }
+
+            TextView tvDur = new TextView(this);
+            tvDur.setText(formatDurationSec(item.durationSec));
+            tvDur.setTextColor(Color.WHITE);
+            tvDur.setTextSize(10f);
+            tvDur.setTypeface(null, Typeface.BOLD);
+            tvDur.setPadding(dp(5), dp(2), dp(5), dp(2));
+            GradientDrawable durBg = new GradientDrawable();
+            durBg.setColor(Color.parseColor("#CC000000"));
+            durBg.setCornerRadius(dp(4));
+            tvDur.setBackground(durBg);
+            FrameLayout.LayoutParams durLp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM | Gravity.END);
+            durLp.setMargins(0, 0, dp(4), dp(4));
+            tvDur.setLayoutParams(durLp);
+            thumbFrame.addView(tvDur);
+
+            row.addView(thumbFrame);
+
+            // Text Column
+            LinearLayout textCol = new LinearLayout(this);
+            textCol.setOrientation(LinearLayout.VERTICAL);
+            textCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView tvItemTitle = new TextView(this);
+            tvItemTitle.setText(item.title != null ? item.title : "Lesson " + lessonIndex);
+            tvItemTitle.setTextColor(Color.WHITE);
+            tvItemTitle.setTextSize(13f);
+            tvItemTitle.setTypeface(null, Typeface.BOLD);
+            tvItemTitle.setMaxLines(2);
+            tvItemTitle.setEllipsize(TextUtils.TruncateAt.END);
+            textCol.addView(tvItemTitle);
+
+            TextView tvStatus = new TextView(this);
+            if (isActive) {
+                tvStatus.setText("Now playing");
+                tvStatus.setTextColor(Color.parseColor("#99F6E4"));
+            } else if (item.isLocked) {
+                tvStatus.setText("Lesson " + lessonIndex + " · Enroll to unlock");
+                tvStatus.setTextColor(Color.parseColor("#FCD34D"));
+            } else {
+                tvStatus.setText("Lesson " + lessonIndex);
+                tvStatus.setTextColor(Color.parseColor("#94A3B8"));
+            }
+            tvStatus.setTextSize(11.5f);
+            tvStatus.setPadding(0, dp(4), 0, 0);
+            textCol.addView(tvStatus);
+
+            row.addView(textCol);
+
+            row.setOnClickListener(v -> {
+                if (isActive) return;
+                if (item.isLocked) {
+                    Toast.makeText(this, "Enroll in this course to watch this lecture.", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                loadLesson(item.id, item.title);
+            });
+
+            playlistContainer.addView(row);
+        }
     }
 
     private void showError(String msg) {

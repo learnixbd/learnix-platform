@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 18;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.17';
+const LATEST_DEFAULT_VERSION_CODE = 19;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.18';
 const LATEST_DEFAULT_SIZE_MB = 5.16;
+
+const DEFAULT_V1_0_18_NOTES = [
+  '- New lecture playlist panel below the video player with thumbnails, duration badges, and Autoplay toggle',
+  '- Faster video startup and smoother lecture switching',
+  '- General stability and UI refinements',
+].join('\n');
 
 const DEFAULT_V1_0_17_NOTES = [
   '- Cleaner Question Bank subjects organized by Class 10 · Science · SSC 27',
@@ -154,7 +160,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: 1,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_17_NOTES,
+        releaseNotes: DEFAULT_V1_0_18_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -181,11 +187,11 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
             ? {
                 latestVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
-                releaseNotes: DEFAULT_V1_0_17_NOTES,
+                releaseNotes: DEFAULT_V1_0_18_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
-          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_17_NOTES } : {}),
+          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_18_NOTES } : {}),
           ...(needsUrlFix
             ? {
                 websiteDownloadUrl: defaultWebsiteUrl,
