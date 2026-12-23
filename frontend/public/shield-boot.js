@@ -12,11 +12,29 @@
   var lockOverlay = null;
   var guardSentinel = null;
   var guardStyleEl = null;
+  var dynamicGuardEl = null;
+  var dynamicGuardStyleEl = null;
+  var dynamicGuardClass = 'lx_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+  var timerCanaryScheduled = false;
   var lastRightDownAt = 0;
   var lastRightDownX = 0;
   var lastRightDownY = 0;
   var lastContextMenuAt = 0;
   var swallowedRightClickCount = 0;
+
+  function hasExtensionStackFrame(err) {
+    try {
+      var stack = String((err && err.stack) || '');
+      return (
+        stack.indexOf('chrome-extension://') !== -1 ||
+        stack.indexOf('moz-extension://') !== -1 ||
+        stack.indexOf('safari-web-extension://') !== -1 ||
+        stack.indexOf('edge-extension://') !== -1
+      );
+    } catch (_) {
+      return false;
+    }
+  }
 
   // Built-in non-constructor methods & getters NEVER have a `prototype` property in V8/SpiderMonkey/JSC,
   // even when an extension masks Function.prototype.toString via a WeakMap returning "[native code]".
@@ -131,6 +149,24 @@
       guardSentinel = el;
       bodyOrRoot.appendChild(el);
     }
+
+    // Randomized-class optical canary without any fixed attribute so `:not([data-lx-guard])` CSS rules cannot dodge it
+    if (rootNode && (!dynamicGuardStyleEl || !dynamicGuardStyleEl.isConnected)) {
+      var dst = document.createElement('style');
+      dst.textContent = '.' + dynamicGuardClass + '{-webkit-user-select:none;user-select:none;}';
+      dynamicGuardStyleEl = dst;
+      rootNode.appendChild(dst);
+    }
+    if (bodyOrRoot && (!dynamicGuardEl || !dynamicGuardEl.isConnected)) {
+      var del = document.createElement('span');
+      del.className = dynamicGuardClass;
+      del.setAttribute('aria-hidden', 'true');
+      del.textContent = 'x';
+      del.style.cssText =
+        'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none;z-index:-1;';
+      dynamicGuardEl = del;
+      bodyOrRoot.appendChild(del);
+    }
   }
 
   function detectBypassExtension() {
@@ -188,15 +224,88 @@
       }
     } catch (_) {}
 
-    // 4. Blob constructor & WebWorker anti-debugger injection size canary (CSP-safe, 0ms synchronous)
+    // 4. Blob constructor & WebWorker anti-debugger injection size + Proxy stack canary (CSP-safe, 0ms synchronous)
     try {
       if (window.Blob) {
         if (window.Blob.prototype && window.Blob.prototype.constructor !== window.Blob) {
           return 'Blob-hook bypass extension detected';
         }
-        var probeBlob = new window.Blob(['if(0){debugger;}'], { type: 'text/javascript' });
-        if (probeBlob.size !== 16) {
+        var probeBlobSmall = new window.Blob(['if(0){debugger;}'], { type: 'text/javascript' });
+        if (probeBlobSmall.size !== 16) {
           return 'Worker-patching bypass extension detected';
+        }
+        // Exceeds 64-byte threshold used by stealth extensions to skip small canary blobs
+        var probeLongStr =
+          '/* learnix_integrity_padding_0123456789012345678901234567890123456789 */ if(0){debugger;}';
+        var probeBlobLong = new window.Blob([probeLongStr], { type: 'text/javascript' });
+        if (probeBlobLong.size !== probeLongStr.length) {
+          return 'Worker-patching bypass extension detected';
+        }
+        try {
+          new window.Blob(123);
+        } catch (blobErr) {
+          if (hasExtensionStackFrame(blobErr)) {
+            return 'Proxy Blob-hook bypass extension detected';
+          }
+        }
+      }
+    } catch (_) {}
+
+    // 4b. ES6 Proxy trap stack-frame & receiver-check probes (defeats native-preserving Proxy wrappers)
+    try {
+      try {
+        window.setTimeout.call({});
+      } catch (tErr) {
+        if (hasExtensionStackFrame(tErr)) {
+          return 'Proxy timer-hook bypass extension detected';
+        }
+      }
+      try {
+        window.setInterval.call({});
+      } catch (iErr) {
+        if (hasExtensionStackFrame(iErr)) {
+          return 'Proxy interval-hook bypass extension detected';
+        }
+      }
+      var cwProto = window.HTMLIFrameElement && window.HTMLIFrameElement.prototype;
+      if (cwProto) {
+        var cwGetter = Object.getOwnPropertyDescriptor(cwProto, 'contentWindow');
+        if (cwGetter && typeof cwGetter.get === 'function') {
+          var cwThrew = false;
+          try {
+            cwGetter.get.call({});
+          } catch (cwErr) {
+            cwThrew = true;
+            if (hasExtensionStackFrame(cwErr)) {
+              return 'Proxy iframe-hook bypass extension detected';
+            }
+          }
+          if (!cwThrew) {
+            return 'Iframe-getter spoof extension detected';
+          }
+        }
+      }
+      try {
+        new window.Function('(');
+      } catch (fnErr) {
+        if (hasExtensionStackFrame(fnErr)) {
+          return 'Proxy Function-hook bypass extension detected';
+        }
+      }
+      if (typeof Proxy === 'function' && window.console && typeof window.console.log === 'function' && !window.console.log.__lx_noop__) {
+        var consoleProbed = false;
+        var probeProxy = new Proxy(
+          {},
+          {
+            getOwnPropertyDescriptor: function () {
+              consoleProbed = true;
+              return undefined;
+            },
+          }
+        );
+        window.console.log(probeProxy);
+        if (consoleProbed) {
+          return 'Proxy console-hook bypass extension detected';
         }
       }
     } catch (_) {}
@@ -218,7 +327,7 @@
       }
     } catch (_) {}
 
-    // 6. outerWidth / outerHeight descriptor & innerWidth coupling probe (defeats arrow/concise/Proxy spoofing)
+    // 6. outerWidth / outerHeight descriptor, receiver-validation & innerWidth coupling probe (defeats ES6 Proxy spoofing)
     try {
       var ow = Object.getOwnPropertyDescriptor(window, 'outerWidth');
       var oh = Object.getOwnPropertyDescriptor(window, 'outerHeight');
@@ -227,6 +336,35 @@
         (oh && oh.get && !isGenuineNativeMethod(oh.get, ['get outerHeight', 'outerHeight', '']))
       ) {
         return 'DevTools size-spoofing extension detected';
+      }
+      // Genuine native Window getters MUST throw TypeError (Illegal invocation) on a foreign receiver `{}`
+      if (ow && typeof ow.get === 'function') {
+        var owThrew = false;
+        try {
+          ow.get.call({});
+        } catch (owErr) {
+          owThrew = true;
+          if (hasExtensionStackFrame(owErr)) {
+            return 'Proxy viewport-spoofing extension detected';
+          }
+        }
+        if (!owThrew) {
+          return 'Viewport-spoofing inspect extension detected';
+        }
+      }
+      if (oh && typeof oh.get === 'function') {
+        var ohThrew = false;
+        try {
+          oh.get.call({});
+        } catch (ohErr) {
+          ohThrew = true;
+          if (hasExtensionStackFrame(ohErr)) {
+            return 'Proxy viewport-spoofing extension detected';
+          }
+        }
+        if (!ohThrew) {
+          return 'Viewport-spoofing inspect extension detected';
+        }
       }
       var iwDesc = Object.getOwnPropertyDescriptor(window, 'innerWidth');
       if (iwDesc && iwDesc.get && iwDesc.configurable) {
@@ -318,6 +456,14 @@
         var us = String((cs && (cs.userSelect || cs.webkitUserSelect)) || '').toLowerCase();
         if (us === 'text' || us === 'all') {
           return 'Global user-select unlocker extension detected';
+        }
+      }
+
+      if (dynamicGuardEl && dynamicGuardEl.isConnected && dynamicGuardStyleEl && dynamicGuardStyleEl.isConnected) {
+        var dcs = window.getComputedStyle(dynamicGuardEl);
+        var dus = String((dcs && (dcs.userSelect || dcs.webkitUserSelect)) || '').toLowerCase();
+        if (dus === 'text' || dus === 'all') {
+          return 'Global CSS user-select unlocker extension detected';
         }
       }
     } catch (_) {}
@@ -488,6 +634,27 @@
     return Boolean(el.closest && el.closest('input, textarea, [contenteditable="true"]'));
   }
 
+  // Async canary: catches Proxy timer wrappers that silently replace callbacks containing `debugger` with noop
+  function runAsyncTimerCanary() {
+    if (timerCanaryScheduled || lockedReason) return;
+    if (document.visibilityState === 'hidden') return;
+    timerCanaryScheduled = true;
+    try {
+      var callbackExecuted = false;
+      window.setTimeout(function () {
+        callbackExecuted = true;
+        if (0) {
+          debugger;
+        }
+      }, 0);
+      window.setTimeout(function () {
+        if (!lockedReason && document.visibilityState !== 'hidden' && !callbackExecuted) {
+          triggerGlobalLockdown('Timer callback-swallowing bypass extension detected');
+        }
+      }, 240);
+    } catch (_) {}
+  }
+
   // Run immediate pre-React integrity check BEFORE attempting any cleanup so tampered descriptors cannot hide
   ensureSentinel();
   var immediateHit = detectBypassExtension() || checkCrossRealmIntegrity();
@@ -498,43 +665,40 @@
       });
     }
     triggerGlobalLockdown(immediateHit);
+  } else {
+    runAsyncTimerCanary();
   }
 
-  // Detect capture-phase `isTrusted` event-swallowing extensions via pointer/mouse right-click correlation
-  window.addEventListener(
-    'mousedown',
-    function (e) {
-      if (e && e.isTrusted && e.button === 2) {
-        lastRightDownAt = Date.now();
-        lastRightDownX = e.clientX || 0;
-        lastRightDownY = e.clientY || 0;
-      }
-    },
-    true
-  );
-
-  window.addEventListener(
-    'mouseup',
-    function (e) {
-      if (!e || !e.isTrusted || e.button !== 2 || lockedReason) return;
-      var downAt = lastRightDownAt;
-      var dx = Math.abs((e.clientX || 0) - lastRightDownX);
-      var dy = Math.abs((e.clientY || 0) - lastRightDownY);
-      if (downAt > 0 && Date.now() - downAt < 550 && dx < 6 && dy < 6) {
-        window.setTimeout(function () {
-          if (lockedReason) return;
-          if (document.hasFocus && !document.hasFocus()) return;
-          if (lastContextMenuAt < downAt - 15) {
-            swallowedRightClickCount += 1;
-            if (swallowedRightClickCount >= 2) {
-              triggerGlobalLockdown('Trusted-event interception extension detected');
-            }
+  // Detect capture-phase `isTrusted` event-swallowing extensions via pointer & mouse right-click correlation
+  function handleRightDown(e) {
+    if (e && e.isTrusted && e.button === 2) {
+      lastRightDownAt = Date.now();
+      lastRightDownX = e.clientX || 0;
+      lastRightDownY = e.clientY || 0;
+    }
+  }
+  function handleRightUp(e) {
+    if (!e || !e.isTrusted || e.button !== 2 || lockedReason) return;
+    var downAt = lastRightDownAt;
+    var dx = Math.abs((e.clientX || 0) - lastRightDownX);
+    var dy = Math.abs((e.clientY || 0) - lastRightDownY);
+    if (downAt > 0 && Date.now() - downAt < 550 && dx < 6 && dy < 6) {
+      window.setTimeout(function () {
+        if (lockedReason) return;
+        if (document.hasFocus && !document.hasFocus()) return;
+        if (lastContextMenuAt < downAt - 15) {
+          swallowedRightClickCount += 1;
+          if (swallowedRightClickCount >= 2) {
+            triggerGlobalLockdown('Trusted-event interception extension detected');
           }
-        }, 90);
-      }
-    },
-    true
-  );
+        }
+      }, 90);
+    }
+  }
+  window.addEventListener('mousedown', handleRightDown, true);
+  window.addEventListener('pointerdown', handleRightDown, true);
+  window.addEventListener('mouseup', handleRightUp, true);
+  window.addEventListener('pointerup', handleRightUp, true);
 
   // Block right-click & non-input copy/drag at capture phase
   window.addEventListener(

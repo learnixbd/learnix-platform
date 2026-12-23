@@ -86,6 +86,20 @@ let baselineDpr: number | null = null;
 let baselineWidthGap: number | null = null;
 let baselineHeightGap: number | null = null;
 
+function hasExtensionFrame(err: unknown): boolean {
+  try {
+    const stack = String((err as Error)?.stack || '');
+    return (
+      stack.includes('chrome-extension://') ||
+      stack.includes('moz-extension://') ||
+      stack.includes('safari-web-extension://') ||
+      stack.includes('edge-extension://')
+    );
+  } catch {
+    return false;
+  }
+}
+
 function isNativeMethod(fn: unknown, expectedName?: string | string[]): boolean {
   if (typeof fn !== 'function') return false;
   try {
@@ -209,6 +223,50 @@ function detectExtensionOrPrototypeTamper(): string | null {
       if (probeBlob.size !== 16) {
         return 'Worker-patching bypass extension detected';
       }
+      const probeLongStr =
+        '/* learnix_integrity_padding_0123456789012345678901234567890123456789 */ if(0){debugger;}';
+      const probeLongBlob = new window.Blob([probeLongStr], { type: 'text/javascript' });
+      if (probeLongBlob.size !== probeLongStr.length) {
+        return 'Worker-patching bypass extension detected';
+      }
+      try {
+        new (window.Blob as unknown as new (x: number) => Blob)(123);
+      } catch (blobErr) {
+        if (hasExtensionFrame(blobErr)) {
+          return 'Proxy Blob-hook bypass extension detected';
+        }
+      }
+    }
+    try {
+      (window.setTimeout as unknown as (this: unknown) => void).call({});
+    } catch (tErr) {
+      if (hasExtensionFrame(tErr)) {
+        return 'Proxy timer-hook bypass extension detected';
+      }
+    }
+    try {
+      (window.setInterval as unknown as (this: unknown) => void).call({});
+    } catch (iErr) {
+      if (hasExtensionFrame(iErr)) {
+        return 'Proxy interval-hook bypass extension detected';
+      }
+    }
+    const cwDesc = window.HTMLIFrameElement?.prototype
+      ? Object.getOwnPropertyDescriptor(window.HTMLIFrameElement.prototype, 'contentWindow')
+      : undefined;
+    if (cwDesc?.get) {
+      let cwThrew = false;
+      try {
+        cwDesc.get.call({});
+      } catch (cwErr) {
+        cwThrew = true;
+        if (hasExtensionFrame(cwErr)) {
+          return 'Proxy iframe-hook bypass extension detected';
+        }
+      }
+      if (!cwThrew) {
+        return 'Iframe-getter spoof extension detected';
+      }
     }
   } catch {
     // ignore
@@ -222,6 +280,34 @@ function detectExtensionOrPrototypeTamper(): string | null {
       (oh?.get && !isNativeMethod(oh.get, ['get outerHeight', 'outerHeight', '']))
     ) {
       return 'Viewport-spoofing inspect extension detected';
+    }
+    if (ow?.get) {
+      let owThrew = false;
+      try {
+        ow.get.call({});
+      } catch (owErr) {
+        owThrew = true;
+        if (hasExtensionFrame(owErr)) {
+          return 'Proxy viewport-spoofing extension detected';
+        }
+      }
+      if (!owThrew) {
+        return 'Viewport-spoofing inspect extension detected';
+      }
+    }
+    if (oh?.get) {
+      let ohThrew = false;
+      try {
+        oh.get.call({});
+      } catch (ohErr) {
+        ohThrew = true;
+        if (hasExtensionFrame(ohErr)) {
+          return 'Proxy viewport-spoofing extension detected';
+        }
+      }
+      if (!ohThrew) {
+        return 'Viewport-spoofing inspect extension detected';
+      }
     }
     const iwDesc = Object.getOwnPropertyDescriptor(window, 'innerWidth');
     if (iwDesc?.get && iwDesc.configurable) {
