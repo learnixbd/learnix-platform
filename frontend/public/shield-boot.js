@@ -149,10 +149,14 @@
             }
           }
         }
-        // Unpatched about:blank iframe reflects true top-level browser outerWidth/outerHeight.
+        // Unpatched about:blank iframe reflects true top-level browser outerWidth/outerHeight on desktop.
         // Any discrepancy > 4px proves window.outerWidth / window.outerHeight is being spoofed.
+        var isMobileEnv =
+          /Android|iPhone|iPad|iPod|Mobile|LearnixAndroid/i.test(ua) ||
+          (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
         if (
           !verdict &&
+          !isMobileEnv &&
           cleanWin &&
           typeof cleanWin.outerWidth === 'number' &&
           typeof cleanWin.outerHeight === 'number' &&
@@ -194,12 +198,30 @@
         void e.stack;
       }
       if (Array.isArray(capturedFrames) && capturedFrames.length > 0) {
-        var topName = '';
-        try {
-          topName = String(capturedFrames[0].getFunctionName() || '');
-        } catch (_) {}
-        if (topName !== '_lxNativeGetterProbe') {
+        var probeIdx = -1;
+        for (var fi = 0; fi < capturedFrames.length; fi++) {
+          var fnName = '';
+          try {
+            fnName = String(capturedFrames[fi].getFunctionName() || '');
+          } catch (_) {}
+          if (fnName === '_lxNativeGetterProbe') {
+            probeIdx = fi;
+            break;
+          }
+        }
+        if (probeIdx > 1) {
           return true;
+        }
+        if (probeIdx === 1) {
+          var topFile = null;
+          var topLine = null;
+          try {
+            topFile = capturedFrames[0].getFileName();
+            topLine = capturedFrames[0].getLineNumber();
+          } catch (_) {}
+          if (topFile || topLine != null) {
+            return true;
+          }
         }
       }
     } catch (_) {
@@ -503,27 +525,8 @@
           return 'Viewport-spoofing inspect extension detected';
         }
       }
-      // On desktop non-fullscreen, non-standalone windows, browser chrome (tabs + address bar)
-      // guarantees outerHeight > innerHeight. Exact equality proves outerHeight is aliased to innerHeight.
-      var isMobileUa = /Android|iPhone|iPad|iPod|Mobile|LearnixAndroid/i.test(ua);
-      var isCoarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
-      var isStandalone = typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches;
-      var isF11Fullscreen = Boolean(window.screen && window.innerHeight >= window.screen.height - 2);
-      if (
-        !isMobileUa &&
-        !isCoarse &&
-        !isStandalone &&
-        !document.fullscreenElement &&
-        !isF11Fullscreen &&
-        window.outerWidth > 0 &&
-        window.outerHeight > 0 &&
-        window.innerWidth > 0 &&
-        window.innerHeight > 0 &&
-        window.outerHeight === window.innerHeight &&
-        window.outerWidth === window.innerWidth
-      ) {
-        return 'Viewport-spoofing inspect extension detected';
-      }
+      // Note: Do not compare outerHeight === innerHeight directly here, as macOS fullscreen,
+      // tiling WMs, or mobile "Desktop site" mode can legitimately have outerHeight === innerHeight.
     } catch (_) {}
 
     // 7. Synthetic event & inline handler integrity canary

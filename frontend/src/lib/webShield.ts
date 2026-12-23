@@ -130,36 +130,71 @@ function hasExtensionFrame(err: unknown): boolean {
 
 function isNativeGetterProxied(getterFn: unknown): boolean {
   if (typeof getterFn !== 'function' || typeof Error !== 'function') return false;
-  const errCtor = Error as ErrorConstructor & {
-    prepareStackTrace?: (err: Error, stackTraces: Array<{ getFunctionName?: () => string | null }>) => unknown;
-  };
-  const prevPrepare = errCtor.prepareStackTrace;
-  let capturedFrames: Array<{ getFunctionName?: () => string | null }> | null = null;
-  try {
-    errCtor.prepareStackTrace = (_err, structuredStack) => {
-      capturedFrames = structuredStack;
-      return '';
+    const errCtor = Error as ErrorConstructor & {
+      prepareStackTrace?: (
+        err: Error,
+        stackTraces: Array<{
+          getFunctionName?: () => string | null;
+          getFileName?: () => string | null;
+          getLineNumber?: () => number | null;
+        }>
+      ) => unknown;
     };
-    function _lxNativeGetterProbe() {
-      (getterFn as (this: unknown) => unknown).call({});
-    }
+    const prevPrepare = errCtor.prepareStackTrace;
+    let capturedFrames: Array<{
+      getFunctionName?: () => string | null;
+      getFileName?: () => string | null;
+      getLineNumber?: () => number | null;
+    }> | null = null;
     try {
-      _lxNativeGetterProbe();
-    } catch (e) {
-      void (e as Error).stack;
-    }
-    const frames = capturedFrames as Array<{ getFunctionName?: () => string | null }> | null;
-    if (Array.isArray(frames) && frames.length > 0) {
-      let topName = '';
+      errCtor.prepareStackTrace = (_err, structuredStack) => {
+        capturedFrames = structuredStack;
+        return '';
+      };
+      function _lxNativeGetterProbe() {
+        (getterFn as (this: unknown) => unknown).call({});
+      }
       try {
-        topName = String(frames[0]?.getFunctionName?.() || '');
-      } catch {
-        // ignore
+        _lxNativeGetterProbe();
+      } catch (e) {
+        void (e as Error).stack;
       }
-      if (topName !== '_lxNativeGetterProbe') {
-        return true;
+      const frames = capturedFrames as Array<{
+        getFunctionName?: () => string | null;
+        getFileName?: () => string | null;
+        getLineNumber?: () => number | null;
+      }> | null;
+      if (Array.isArray(frames) && frames.length > 0) {
+        let probeIdx = -1;
+        for (let fi = 0; fi < frames.length; fi += 1) {
+          let fnName = '';
+          try {
+            fnName = String(frames[fi]?.getFunctionName?.() || '');
+          } catch {
+            // ignore
+          }
+          if (fnName === '_lxNativeGetterProbe') {
+            probeIdx = fi;
+            break;
+          }
+        }
+        if (probeIdx > 1) {
+          return true;
+        }
+        if (probeIdx === 1) {
+          let topFile: string | null | undefined = null;
+          let topLine: number | null | undefined = null;
+          try {
+            topFile = frames[0]?.getFileName?.();
+            topLine = frames[0]?.getLineNumber?.();
+          } catch {
+            // ignore
+          }
+          if (topFile || topLine != null) {
+            return true;
+          }
+        }
       }
-    }
   } catch {
     // ignore
   } finally {
@@ -431,24 +466,8 @@ function detectExtensionOrPrototypeTamper(): string | null {
         return 'Viewport-spoofing inspect extension detected';
       }
     }
-    const isStandalone =
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(display-mode: standalone)').matches;
-    const isF11Fullscreen = Boolean(window.screen && window.innerHeight >= window.screen.height - 2);
-    if (
-      isDesktopBrowser() &&
-      !isStandalone &&
-      !document.fullscreenElement &&
-      !isF11Fullscreen &&
-      window.outerWidth > 0 &&
-      window.outerHeight > 0 &&
-      window.innerWidth > 0 &&
-      window.innerHeight > 0 &&
-      window.outerHeight === window.innerHeight &&
-      window.outerWidth === window.innerWidth
-    ) {
-      return 'Viewport-spoofing inspect extension detected';
-    }
+    // Note: Do not compare outerHeight === innerHeight directly here, as macOS fullscreen,
+    // tiling WMs, or mobile "Desktop site" mode can legitimately have outerHeight === innerHeight.
   } catch {
     // ignore
   }
