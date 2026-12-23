@@ -86,9 +86,20 @@ let baselineDpr: number | null = null;
 let baselineWidthGap: number | null = null;
 let baselineHeightGap: number | null = null;
 
-function isNativeFn(fn: unknown): boolean {
+function isNativeMethod(fn: unknown, expectedName?: string | string[]): boolean {
   if (typeof fn !== 'function') return false;
   try {
+    const fnObj = fn as unknown as Record<string, unknown>;
+    if ('prototype' in fnObj || Object.getOwnPropertyDescriptor(fnObj, 'prototype') !== undefined) {
+      return false;
+    }
+    const fnName = typeof fnObj.name === 'string' ? fnObj.name : '';
+    if (typeof expectedName === 'string' && fnName !== expectedName) {
+      return false;
+    }
+    if (Array.isArray(expectedName) && !expectedName.includes(fnName)) {
+      return false;
+    }
     return nativeFnToString.call(fn).includes('[native code]');
   } catch {
     return false;
@@ -158,12 +169,45 @@ function detectExtensionOrPrototypeTamper(): string | null {
   }
 
   try {
-    if (!isNativeFn(window.Function)) {
-      // Extensions like Copy Enable strip /\bdebugger\b/g from Function strings
-      // eslint-disable-next-line no-new-func
-      const testFn = new window.Function('return "debugger";');
-      if (testFn() !== 'debugger') {
-        return 'Anti-protection script extension detected';
+    if (!isNativeMethod(Function.prototype.toString, 'toString')) {
+      return 'Stealth prototype-masking extension detected';
+    }
+    try {
+      Function.prototype.toString.call(null);
+      return 'Tampered Function.prototype.toString detected';
+    } catch (err) {
+      const stack = String((err as Error)?.stack || '');
+      const frameLines = stack.split('\n').slice(1).join('\n');
+      if (
+        stack.includes('chrome-extension://') ||
+        stack.includes('moz-extension://') ||
+        stack.includes('safari-web-extension://') ||
+        (frameLines.match(/\btoString\b/g)?.length ?? 0) >= 2
+      ) {
+        return 'Wrapped Function.prototype.toString extension detected';
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    if (
+      (window.eval && !isNativeMethod(window.eval, 'eval')) ||
+      (window.setTimeout && !isNativeMethod(window.setTimeout, 'setTimeout')) ||
+      (window.setInterval && !isNativeMethod(window.setInterval, 'setInterval')) ||
+      (window.EventTarget?.prototype?.addEventListener &&
+        !isNativeMethod(window.EventTarget.prototype.addEventListener, 'addEventListener'))
+    ) {
+      return 'Anti-protection hook extension detected';
+    }
+    if (window.Blob) {
+      if (window.Blob.prototype && window.Blob.prototype.constructor !== window.Blob) {
+        return 'Blob-hook bypass extension detected';
+      }
+      const probeBlob = new window.Blob(['if(0){debugger;}'], { type: 'text/javascript' });
+      if (probeBlob.size !== 16) {
+        return 'Worker-patching bypass extension detected';
       }
     }
   } catch {
@@ -173,8 +217,51 @@ function detectExtensionOrPrototypeTamper(): string | null {
   try {
     const ow = Object.getOwnPropertyDescriptor(window, 'outerWidth');
     const oh = Object.getOwnPropertyDescriptor(window, 'outerHeight');
-    if ((ow?.get && !isNativeFn(ow.get)) || (oh?.get && !isNativeFn(oh.get))) {
+    if (
+      (ow?.get && !isNativeMethod(ow.get, ['get outerWidth', 'outerWidth', ''])) ||
+      (oh?.get && !isNativeMethod(oh.get, ['get outerHeight', 'outerHeight', '']))
+    ) {
       return 'Viewport-spoofing inspect extension detected';
+    }
+    const iwDesc = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+    if (iwDesc?.get && iwDesc.configurable) {
+      let innerReads = 0;
+      Object.defineProperty(window, 'innerWidth', {
+        get() {
+          innerReads += 1;
+          return iwDesc.get!.call(window);
+        },
+        configurable: true,
+      });
+      try {
+        void window.outerWidth;
+      } finally {
+        Object.defineProperty(window, 'innerWidth', iwDesc);
+      }
+      if (innerReads > 0) {
+        return 'Viewport-spoofing inspect extension detected';
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    const adopted = (document as Document & { adoptedStyleSheets?: CSSStyleSheet[] }).adoptedStyleSheets;
+    if (Array.isArray(adopted)) {
+      for (const sheet of adopted) {
+        try {
+          const rules = sheet?.cssRules || [];
+          for (let i = 0; i < rules.length; i += 1) {
+            const txt = String(rules[i].cssText || '').replace(/\s+/g, '').toLowerCase();
+            if (txt.includes('user-select:text!important')) {
+              return 'Adopted-stylesheet bypass extension detected';
+            }
+          }
+        } catch {
+          // ignore cross-origin sheets
+        }
+      }
     }
   } catch {
     // ignore
@@ -256,10 +343,11 @@ export function initWebShield(): boolean {
     // ignore
   }
 
-  // Silence console inspection helpers in production web builds
+  // Silence console inspection helpers in production web builds (tagged so shield-boot recognizes our own noop)
   if (import.meta.env.PROD) {
-    const noop = () => {};
+    const noop: (() => void) & { __lx_noop__?: number } = () => {};
     try {
+      Object.defineProperty(noop, '__lx_noop__', { value: 1 });
       console.log = noop;
       console.info = noop;
       console.debug = noop;

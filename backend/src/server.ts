@@ -176,6 +176,10 @@ if (fs.existsSync(frontendDist)) {
       })
     );
   }
+  app.get('/shield-boot.js', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.sendFile(path.join(frontendDist, 'shield-boot.js'));
+  });
   app.use(express.static(frontendDist, { maxAge: '1h', index: false }));
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api') || req.path.toLowerCase().endsWith('.apk')) return next();
