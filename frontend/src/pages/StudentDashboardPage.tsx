@@ -2,8 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
-  Sun,
-  Moon,
   LayoutGrid,
   UserPlus,
   ChevronRight,
@@ -31,7 +29,7 @@ import {
   BookOpen,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
-import { applyTheme, getStoredTheme, LearnixTheme, toggleStoredTheme } from '../lib/theme';
+import { useLearnixTheme } from '../lib/theme';
 import { useAuth } from '../context/AuthContext';
 import {
   AvatarConfig,
@@ -153,17 +151,7 @@ export const StudentDashboardPage: React.FC = () => {
   const [data, setData] = useState<DashboardData | null>(null);
   const [activeModal, setActiveModal] = useState<ModalType>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [theme, setTheme] = useState<LearnixTheme>(() => getStoredTheme());
-
-  useEffect(() => {
-    applyTheme(theme);
-  }, [theme]);
-
-  const handleToggleTheme = () => {
-    const next = toggleStoredTheme();
-    setTheme(next);
-    showToast(next === 'dark' ? 'ডার্ক মোড চালু হয়েছে' : 'লাইট মোড চালু হয়েছে');
-  };
+  const [theme] = useLearnixTheme();
 
   const meta = useMemo(() => parseProfileMeta(user?.bio), [user?.bio]);
   const [fullNameInput, setFullNameInput] = useState('');
@@ -276,14 +264,6 @@ export const StudentDashboardPage: React.FC = () => {
             className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${isDark ? 'text-slate-100 hover:bg-slate-800' : 'text-[#111827] hover:bg-slate-100'}`}
           >
             <ArrowLeft className="h-5 w-5" strokeWidth={2} />
-          </button>
-          <button
-            type="button"
-            onClick={handleToggleTheme}
-            aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${isDark ? 'text-amber-300 hover:bg-slate-800' : 'text-[#111827] hover:bg-slate-100'}`}
-          >
-            {isDark ? <Sun className="h-5 w-5" strokeWidth={2} /> : <Moon className="h-5 w-5" strokeWidth={2} />}
           </button>
         </header>
 
@@ -477,14 +457,6 @@ export const StudentDashboardPage: React.FC = () => {
         >
           <ArrowLeft className="h-5 w-5" strokeWidth={2} />
         </button>
-        <button
-          type="button"
-          onClick={handleToggleTheme}
-          aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-          className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${isDark ? 'text-amber-300 hover:bg-slate-800' : 'text-[#111827] hover:bg-slate-100'}`}
-        >
-          {isDark ? <Sun className="h-5 w-5" strokeWidth={2} /> : <Moon className="h-5 w-5" strokeWidth={2} />}
-        </button>
       </header>
 
       <div className="max-w-2xl mx-auto">
@@ -504,7 +476,7 @@ export const StudentDashboardPage: React.FC = () => {
             )}
           </button>
 
-          <h1 className="mt-4 text-[22px] font-bold tracking-tight text-[#111827] text-center">
+          <h1 className={`mt-4 text-[22px] font-bold tracking-tight text-center ${isDark ? 'text-white' : 'text-[#111827]'}`}>
             {displayName}
           </h1>
 
@@ -522,16 +494,20 @@ export const StudentDashboardPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setActiveModal('widget')}
-            className="w-full flex items-center gap-3.5 rounded-[18px] border border-[#E5E7EB] bg-[#F3F4F6] px-4 py-4 text-left hover:bg-[#ECEEF2] transition-colors"
+            className={`w-full flex items-center gap-3.5 rounded-[18px] border px-4 py-4 text-left transition-colors ${
+              isDark
+                ? 'border-slate-700/80 bg-[#111827] hover:bg-[#1E293B]'
+                : 'border-[#E5E7EB] bg-[#F3F4F6] hover:bg-[#ECEEF2]'
+            }`}
           >
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#F97316] text-white">
               <LayoutGrid className="h-5 w-5" strokeWidth={2.2} />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-[15.5px] font-bold text-[#111827] leading-snug">
+              <p className={`text-[15.5px] font-bold leading-snug ${isDark ? 'text-white' : 'text-[#111827]'}`}>
                 হোম স্ক্রিনে স্ট্রিক উইজেট যোগ করো!
               </p>
-              <p className="mt-0.5 text-[13px] text-[#4B5563] leading-relaxed">
+              <p className={`mt-0.5 text-[13px] leading-relaxed ${isDark ? 'text-slate-400' : 'text-[#4B5563]'}`}>
                 ফোন খুললেই এক নজরে তোমার স্ট্রিক দেখতে পাবে
               </p>
             </div>
@@ -541,16 +517,20 @@ export const StudentDashboardPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setActiveModal('personal')}
-            className="w-full flex items-center gap-3.5 rounded-[18px] border border-[#E5E7EB] bg-[#F3F4F6] px-4 py-4 text-left hover:bg-[#ECEEF2] transition-colors"
+            className={`w-full flex items-center gap-3.5 rounded-[18px] border px-4 py-4 text-left transition-colors ${
+              isDark
+                ? 'border-slate-700/80 bg-[#111827] hover:bg-[#1E293B]'
+                : 'border-[#E5E7EB] bg-[#F3F4F6] hover:bg-[#ECEEF2]'
+            }`}
           >
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#9333EA] text-white">
               <UserPlus className="h-5 w-5" strokeWidth={2.2} />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-[15.5px] font-bold text-[#111827] leading-snug">
+              <p className={`text-[15.5px] font-bold leading-snug ${isDark ? 'text-white' : 'text-[#111827]'}`}>
                 {hasPhone ? 'প্রোফাইল কমপ্লিট হয়েছে' : 'প্রোফাইল কমপ্লিট না'}
               </p>
-              <p className="mt-0.5 text-[13px] text-[#4B5563] leading-relaxed">
+              <p className={`mt-0.5 text-[13px] leading-relaxed ${isDark ? 'text-slate-400' : 'text-[#4B5563]'}`}>
                 প্রোফাইল সম্পূর্ণ করো, আর খুঁজে নাও নতুন নতুন বন্ধু
               </p>
             </div>
@@ -559,9 +539,9 @@ export const StudentDashboardPage: React.FC = () => {
         </section>
 
         {/* Link Account Row */}
-        <section className="flex items-center justify-between px-4 py-4 border-b border-[#F1F5F9]">
-          <span className="text-[17px] font-bold text-[#111827]">লিংক অ্যাকাউন্ট</span>
-          <div className="flex items-center gap-2 rounded-full border border-[#E5E7EB] bg-white px-3.5 py-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+        <section className={`flex items-center justify-between px-4 py-4 border-b ${isDark ? 'border-slate-800' : 'border-[#F1F5F9]'}`}>
+          <span className={`text-[17px] font-bold ${isDark ? 'text-white' : 'text-[#111827]'}`}>লিংক অ্যাকাউন্ট</span>
+          <div className={`flex items-center gap-2 rounded-full border px-3.5 py-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] ${isDark ? 'border-slate-700 bg-[#111827]' : 'border-[#E5E7EB] bg-white'}`}>
             <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
               <path
                 fill="#4285F4"
@@ -585,13 +565,17 @@ export const StudentDashboardPage: React.FC = () => {
         </section>
 
         {/* Full Menu List */}
-        <section className="divide-y divide-[#F1F5F9]">
+        <section className={`divide-y ${isDark ? 'divide-slate-800/80' : 'divide-[#F1F5F9]'}`}>
           {menuRows.map((row) => (
             <button
               key={row.key}
               type="button"
               onClick={row.onClick}
-              className="w-full flex items-center gap-3.5 px-4 py-3.5 bg-white hover:bg-[#F8FAFC] active:bg-[#F1F5F9] transition-colors text-left"
+              className={`w-full flex items-center gap-3.5 px-4 py-3.5 transition-colors text-left ${
+                isDark
+                  ? 'bg-[#0B1120] hover:bg-[#111827] active:bg-[#1E293B]'
+                  : 'bg-white hover:bg-[#F8FAFC] active:bg-[#F1F5F9]'
+              }`}
             >
               <div
                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px]"
@@ -600,7 +584,7 @@ export const StudentDashboardPage: React.FC = () => {
                 {row.icon}
               </div>
 
-              <span className="flex-1 text-[16px] font-medium text-[#111827] truncate">
+              <span className={`flex-1 text-[16px] font-medium truncate ${isDark ? 'text-slate-100' : 'text-[#111827]'}`}>
                 {row.label}
               </span>
 
@@ -616,8 +600,8 @@ export const StudentDashboardPage: React.FC = () => {
         </section>
 
         {/* Footer Copyright Strip */}
-        <footer className="mt-2 bg-[#F3F4F6] px-4 py-7 text-center">
-          <p className="text-[14px] font-medium text-[#111827]">
+        <footer className={`mt-2 px-4 py-7 text-center ${isDark ? 'bg-[#111827]' : 'bg-[#F3F4F6]'}`}>
+          <p className={`text-[14px] font-medium ${isDark ? 'text-slate-300' : 'text-[#111827]'}`}>
             Learnix EdTech © 2026. All rights reserved.
           </p>
         </footer>

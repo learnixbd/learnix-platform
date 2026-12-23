@@ -8,10 +8,13 @@ import {
   AppProfileIcon,
 } from './AppNavIcons';
 import { useAuth } from '../context/AuthContext';
+import { useLearnixTheme } from '../lib/theme';
 
 export const MobileBottomNav: React.FC = () => {
   const location = useLocation();
   const { user } = useAuth();
+  const [theme] = useLearnixTheme();
+  const isDark = theme === 'dark';
   const userInitial = user?.fullName?.trim().charAt(0).toUpperCase() || 'L';
 
   const items = [
@@ -29,7 +32,13 @@ export const MobileBottomNav: React.FC = () => {
 
   return (
     <nav className="fixed bottom-3 inset-x-3 z-40 md:hidden">
-      <div className="grid grid-cols-5 h-[66px] items-center rounded-full border border-white/10 bg-[#111524]/95 p-1 shadow-2xl backdrop-blur-xl">
+      <div
+        className={`grid grid-cols-5 h-[66px] items-center rounded-full border p-1 shadow-xl backdrop-blur-xl transition-colors ${
+          isDark
+            ? 'border-white/10 bg-[#111524]/95'
+            : 'border-slate-200 bg-white/95'
+        }`}
+      >
         {items.map((item) => {
           const active = item.exact
             ? location.pathname === item.to
@@ -41,8 +50,12 @@ export const MobileBottomNav: React.FC = () => {
               to={item.to}
               className={`flex h-full flex-col items-center justify-center gap-0.5 rounded-full text-[11px] transition-all ${
                 active
-                  ? 'bg-white/15 font-bold text-white'
-                  : 'font-medium text-[#8E929B] hover:text-slate-200'
+                  ? isDark
+                    ? 'bg-white/15 font-bold text-white'
+                    : 'bg-indigo-50 font-bold text-indigo-600'
+                  : isDark
+                    ? 'font-medium text-[#8E929B] hover:text-slate-200'
+                    : 'font-medium text-slate-500 hover:text-slate-900'
               }`}
             >
               <Icon className="h-[20px] w-[20px]" />
@@ -55,8 +68,12 @@ export const MobileBottomNav: React.FC = () => {
           to={profileTarget}
           className={`flex h-full flex-col items-center justify-center gap-0.5 rounded-full text-[11px] transition-all ${
             profileActive
-              ? 'bg-white/15 font-bold text-white'
-              : 'font-medium text-[#8E929B] hover:text-slate-200'
+              ? isDark
+                ? 'bg-white/15 font-bold text-white'
+                : 'bg-indigo-50 font-bold text-indigo-600'
+              : isDark
+                ? 'font-medium text-[#8E929B] hover:text-slate-200'
+                : 'font-medium text-slate-500 hover:text-slate-900'
           }`}
         >
           {user ? (

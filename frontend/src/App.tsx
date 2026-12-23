@@ -8,6 +8,7 @@ import { ForceUpdateModal, MandatoryUpdateInfo } from './components/ForceUpdateM
 import { getNativeAppVersion, initNativeSecurity, isNativeMobile } from './lib/nativeSecurity';
 import { initWebShield } from './lib/webShield';
 import { apiFetch } from './lib/api';
+import { applyTheme, getStoredTheme, useLearnixTheme } from './lib/theme';
 
 const HomePage = lazy(() => import('./pages/HomePage').then((m) => ({ default: m.HomePage })));
 const CoursesPage = lazy(() => import('./pages/CoursesPage').then((m) => ({ default: m.CoursesPage })));
@@ -53,6 +54,8 @@ const RouteFallback: React.FC<{ light?: boolean }> = ({ light }) => (
 const AppShell: React.FC = () => {
   const location = useLocation();
   const { user, loading } = useAuth();
+  const [theme] = useLearnixTheme();
+  const isDark = theme === 'dark';
   const isAuthPage = location.pathname === '/auth';
   const isOnboardingPage = location.pathname === '/onboarding';
   const isPublicDownloadPage = location.pathname === '/download-app';
@@ -93,10 +96,10 @@ const AppShell: React.FC = () => {
   }
 
   return (
-      <div className={`min-h-screen ${isLightFullScreen ? 'bg-white text-[#0F172A]' : 'bg-[#060918] text-slate-100'} ${isAuthPage || isOnboardingPage ? '' : 'pb-24 md:pb-0'}`}>
+      <div className={`min-h-screen transition-colors ${isDark && !isLightFullScreen ? 'bg-[#060918] text-slate-100' : isDark && isProfilePage ? 'bg-[#0B1120] text-[#F8FAFC]' : 'bg-white text-[#0F172A]'} ${isAuthPage || isOnboardingPage ? '' : 'pb-24 md:pb-0'}`}>
       {!isDistractionFreeExam && !isLightFullScreen && <Navbar />}
       <main>
-        <Suspense fallback={<RouteFallback light={isLightFullScreen} />}>
+        <Suspense fallback={<RouteFallback light={!isDark || isLightFullScreen} />}>
           <Routes>
             <Route path="/" element={<HomePage />} />
             <Route path="/courses" element={<CoursesPage />} />
@@ -128,6 +131,7 @@ export const App: React.FC = () => {
   const [mandatoryUpdate, setMandatoryUpdate] = useState<MandatoryUpdateInfo | null>(null);
 
   useEffect(() => {
+    applyTheme(getStoredTheme());
     initWebShield();
 
     const onForceUpdate = (evt: Event) => {

@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="#FFFFFF"
+    android:background="@color/bg_navy"
     android:orientation="vertical">
 
     <LinearLayout
@@ -40,7 +40,7 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="#111827"
+            android:textColor="@color/text_primary"
             android:textSize="16sp" />
 
         <TextView
@@ -66,5 +66,5 @@
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:background="#F1F5F9" />
+        android:background="@color/bg_card_stroke" />
 </LinearLayout>

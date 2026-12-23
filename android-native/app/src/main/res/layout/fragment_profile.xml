@@ -83,7 +83,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="18dp"
                     android:text="তোমার প্রোফাইলে লগইন করো"
-                    android:textColor="#111827"
+                    android:textColor="@color/text_primary"
                     android:textSize="21sp"
                     android:textStyle="bold" />
 
@@ -93,7 +93,7 @@
                     android:layout_marginTop="8dp"
                     android:gravity="center"
                     android:text="কোর্স, পরীক্ষা, প্রশ্নব্যাংক এবং প্রোগ্রেস ট্র্যাক করতে অ্যাকাউন্টে সাইন ইন করো।"
-                    android:textColor="#64748B"
+                    android:textColor="@color/text_secondary"
                     android:textSize="13.5sp" />
 
                 <Button
@@ -155,7 +155,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="14dp"
                         android:gravity="center"
-                        android:textColor="#111827"
+                        android:textColor="@color/text_primary"
                         android:textSize="22sp"
                         android:textStyle="bold" />
 
@@ -213,7 +213,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="হোম স্ক্রিনে স্ট্রিক উইজেট যোগ করো!"
-                            android:textColor="#111827"
+                            android:textColor="@color/text_primary"
                             android:textSize="15sp"
                             android:textStyle="bold" />
 
@@ -222,7 +222,7 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="3dp"
                             android:text="ফোন খুললেই এক নজরে তোমার স্ট্রিক দেখতে পাবে"
-                            android:textColor="#4B5563"
+                            android:textColor="@color/text_secondary"
                             android:textSize="12.5sp" />
                     </LinearLayout>
 
@@ -275,7 +275,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="প্রোফাইল কমপ্লিট না"
-                            android:textColor="#111827"
+                            android:textColor="@color/text_primary"
                             android:textSize="15sp"
                             android:textStyle="bold" />
 
@@ -284,7 +284,7 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="3dp"
                             android:text="প্রোফাইল সম্পূর্ণ করো, আর খুঁজে নাও নতুন নতুন বন্ধু"
-                            android:textColor="#4B5563"
+                            android:textColor="@color/text_secondary"
                             android:textSize="12.5sp" />
                     </LinearLayout>
 
@@ -311,7 +311,7 @@
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:text="লিংক অ্যাকাউন্ট"
-                        android:textColor="#111827"
+                        android:textColor="@color/text_primary"
                         android:textSize="17sp"
                         android:textStyle="bold" />
 
@@ -342,7 +342,7 @@
                 <View
                     android:layout_width="match_parent"
                     android:layout_height="1dp"
-                    android:background="#F1F5F9" />
+                    android:background="@color/bg_card_stroke" />
 
                 <!-- 19-Row Menu Container -->
                 <LinearLayout
@@ -356,7 +356,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:background="#F3F4F6"
+                    android:background="@color/bg_surface"
                     android:gravity="center"
                     android:paddingHorizontal="16dp"
                     android:paddingVertical="26dp">
@@ -365,7 +365,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="Learnix EdTech © 2026. All rights reserved."
-                        android:textColor="#111827"
+                        android:textColor="@color/text_secondary"
                         android:textSize="14sp" />
                 </LinearLayout>
             </LinearLayout>

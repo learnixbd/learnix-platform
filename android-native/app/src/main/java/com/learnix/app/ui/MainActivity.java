@@ -35,6 +35,7 @@ public class MainActivity extends AppCompatActivity {
     private static final int TAB_DOWNLOADS = 3;
     private static final int TAB_PROFILE = 4;
 
+    private static final String STATE_SELECTED_TAB = "selected_tab";
     private int currentTab = -1;
 
     private LinearLayout tabHome, tabCourses, tabExams, tabDownloads, tabProfile;
@@ -96,7 +97,17 @@ public class MainActivity extends AppCompatActivity {
 
         if (savedInstanceState == null) {
             selectTab(TAB_HOME);
+        } else {
+            int restoredTab = savedInstanceState.getInt(STATE_SELECTED_TAB, TAB_HOME);
+            currentTab = restoredTab;
+            updateNavPillVisuals(restoredTab);
         }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putInt(STATE_SELECTED_TAB, currentTab >= 0 ? currentTab : TAB_HOME);
     }
 
     @Override
@@ -173,8 +184,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void updateNavPillVisuals(int activeTab) {
-        int activeColor = Color.parseColor("#4F46E5");
-        int inactiveColor = Color.parseColor("#64748B");
+        int activeColor = ContextCompat.getColor(this, R.color.brand_indigo);
+        int inactiveColor = ContextCompat.getColor(this, R.color.text_muted);
 
         LinearLayout[] containers = {tabHome, tabCourses, tabExams, tabDownloads, tabProfile};
         TextView[] labels = {tvTabHome, tvTabCourses, tvTabExams, tvTabDownloads, tvTabProfile};

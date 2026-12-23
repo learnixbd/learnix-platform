@@ -2,19 +2,31 @@
 
 @layer base {
   :root {
-    --learnix-navy: #060918;
-    --learnix-surface: #0d132b;
-    --learnix-indigo: #312e81;
+    --learnix-navy: #ffffff;
+    --learnix-surface: #f8fafc;
+    --learnix-indigo: #4f46e5;
     --learnix-purple: #7c3aed;
     --learnix-violet: #6366f1;
     --learnix-blue: #3b82f6;
   }
 
+  html[data-theme="dark"] {
+    --learnix-navy: #060918;
+    --learnix-surface: #0d132b;
+    --learnix-indigo: #312e81;
+  }
+
   body {
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: #ffffff;
+    color: #0f172a;
+    overflow-x: hidden;
+    transition: background-color 0.2s ease, color 0.2s ease;
+  }
+
+  html[data-theme="dark"] body {
     background-color: #060918;
     color: #f1f5f9;
-    overflow-x: hidden;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -31,41 +43,148 @@
   scrollbar-width: none;
 }
 
+/* Light Mode default surfaces */
 .glass-panel {
-  background: rgba(15, 23, 52, 0.78);
+  background: rgba(255, 255, 255, 0.92);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  border: 1px solid rgba(139, 92, 246, 0.16);
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 4px 16px -6px rgba(15, 23, 42, 0.08);
 }
 
 .glass-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 6px 20px -8px rgba(15, 23, 42, 0.08);
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.6s infinite linear;
+}
+
+/* Dark Mode glass & skeleton surfaces */
+html[data-theme="dark"] .glass-panel {
+  background: rgba(15, 23, 52, 0.78);
+  border: 1px solid rgba(139, 92, 246, 0.16);
+  box-shadow: none;
+}
+
+html[data-theme="dark"] .glass-card {
   background: linear-gradient(145deg, rgba(17, 25, 58, 0.9), rgba(10, 15, 36, 0.95));
   border: 1px solid rgba(99, 102, 241, 0.18);
   box-shadow: 0 8px 24px -10px rgba(2, 6, 23, 0.6);
 }
 
+html[data-theme="dark"] .skeleton-shimmer {
+  background: linear-gradient(90deg, #0f1734 25%, #1c2856 50%, #0f1734 75%);
+  background-size: 200% 100%;
+}
+
 .learnix-gradient-btn {
   background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 55%, #3b82f6 100%);
-  box-shadow: 0 8px 28px -6px rgba(124, 58, 237, 0.55);
+  box-shadow: 0 8px 28px -6px rgba(124, 58, 237, 0.45);
   transition: transform 0.18s ease, box-shadow 0.2s ease, filter 0.2s ease;
 }
 
 .learnix-gradient-btn:hover {
   filter: brightness(1.08);
-  box-shadow: 0 12px 32px -4px rgba(124, 58, 237, 0.72);
+  box-shadow: 0 12px 32px -4px rgba(124, 58, 237, 0.65);
 }
 
 .learnix-gradient-btn:active {
   transform: scale(0.98);
 }
 
-.skeleton-shimmer {
-  background: linear-gradient(90deg, #0f1734 25%, #1c2856 50%, #0f1734 75%);
-  background-size: 200% 100%;
-  animation: shimmer 1.6s infinite linear;
-}
-
 @keyframes shimmer {
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
+}
+
+/*
+ * Light Mode Adaptation Layer (default when data-theme is light or unset)
+ * Adapts dark-authored page utility classes cleanly while keeping buttons,
+ * video players, thumbnails, and colorful gradient subject cards crisp.
+ */
+html:not([data-theme="dark"]) main .bg-\[\#060918\],
+html:not([data-theme="dark"]) main .bg-\[\#080c1f\],
+html:not([data-theme="dark"]) main .bg-\[\#090e24\] {
+  background-color: #ffffff !important;
+}
+
+html:not([data-theme="dark"]) main .bg-\[\#0d132b\],
+html:not([data-theme="dark"]) main .bg-\[\#0d1430\],
+html:not([data-theme="dark"]) main .bg-\[\#0e1530\],
+html:not([data-theme="dark"]) main .bg-\[\#0f1734\],
+html:not([data-theme="dark"]) main .bg-\[\#111524\],
+html:not([data-theme="dark"]) main .bg-\[\#141519\],
+html:not([data-theme="dark"]) main .bg-\[\#0c1229\] {
+  background-color: #f8fafc !important;
+}
+
+html:not([data-theme="dark"]) main .bg-slate-900\/80,
+html:not([data-theme="dark"]) main .bg-slate-900\/70,
+html:not([data-theme="dark"]) main .bg-slate-900\/60,
+html:not([data-theme="dark"]) main .bg-slate-900,
+html:not([data-theme="dark"]) main .bg-slate-800\/80,
+html:not([data-theme="dark"]) main .bg-slate-800\/70,
+html:not([data-theme="dark"]) main .bg-slate-800 {
+  background-color: #f1f5f9 !important;
+}
+
+html:not([data-theme="dark"]) main .bg-white\/5,
+html:not([data-theme="dark"]) main .bg-white\/10 {
+  background-color: #f1f5f9 !important;
+}
+
+html:not([data-theme="dark"]) main .border-white\/5,
+html:not([data-theme="dark"]) main .border-white\/10,
+html:not([data-theme="dark"]) main .border-white\/15,
+html:not([data-theme="dark"]) main .border-indigo-500\/15,
+html:not([data-theme="dark"]) main .border-indigo-500\/20,
+html:not([data-theme="dark"]) main .border-indigo-500\/25,
+html:not([data-theme="dark"]) main .border-indigo-500\/30,
+html:not([data-theme="dark"]) main .border-slate-800,
+html:not([data-theme="dark"]) main .border-slate-700 {
+  border-color: #e2e8f0 !important;
+}
+
+/* Text contrast in Light Mode (skip explicit colored/gradient buttons & dark player surfaces) */
+html:not([data-theme="dark"]) main .text-white:not(.learnix-gradient-btn):not([class*="bg-indigo-"]):not([class*="bg-violet-"]):not([class*="bg-emerald-"]):not([class*="bg-purple-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-amber-"]):not([class*="bg-orange-"]):not([class*="bg-blue-"]):not([class*="bg-teal-"]):not([class*="bg-black"]):not([class*="bg-gradient-"]) {
+  color: #0f172a;
+}
+
+html:not([data-theme="dark"]) main .text-slate-100,
+html:not([data-theme="dark"]) main .text-slate-200 {
+  color: #1e293b;
+}
+
+html:not([data-theme="dark"]) main .text-slate-300 {
+  color: #475569;
+}
+
+html:not([data-theme="dark"]) main .text-slate-400 {
+  color: #64748b;
+}
+
+html:not([data-theme="dark"]) main .text-violet-300,
+html:not([data-theme="dark"]) main .text-indigo-300,
+html:not([data-theme="dark"]) main .text-violet-200,
+html:not([data-theme="dark"]) main .text-indigo-200 {
+  color: #4f46e5;
+}
+
+/* Preserve white text inside gradient cards, colored buttons, thumbnails, and video player */
+html:not([data-theme="dark"]) main .learnix-gradient-btn,
+html:not([data-theme="dark"]) main .learnix-gradient-btn *,
+html:not([data-theme="dark"]) main [class*="bg-gradient-to-"] .text-white,
+html:not([data-theme="dark"]) main [class*="bg-indigo-6"] .text-white,
+html:not([data-theme="dark"]) main [class*="bg-violet-6"] .text-white,
+html:not([data-theme="dark"]) main [class*="bg-emerald-6"] .text-white,
+html:not([data-theme="dark"]) main [class*="bg-black"] .text-white,
+html:not([data-theme="dark"]) main [class*="bg-black"] .text-slate-200,
+html:not([data-theme="dark"]) main [style*="linear-gradient"] .text-white,
+html:not([data-theme="dark"]) main [style*="linear-gradient"] {
+  color: #ffffff;
 }
