@@ -197,6 +197,22 @@
                 android:src="@drawable/ic_fullscreen"
                 app:tint="@color/white" />
         </LinearLayout>
+
+        <!-- Bottom-Right Floating Glassmorphism Settings Menu (anchored right above settings gear) -->
+        <LinearLayout
+            android:id="@+id/playerSettingsGlassMenu"
+            android:layout_width="206dp"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|end"
+            android:layout_marginEnd="12dp"
+            android:layout_marginBottom="54dp"
+            android:background="@drawable/bg_player_glass_menu"
+            android:clickable="true"
+            android:elevation="12dp"
+            android:focusable="true"
+            android:orientation="vertical"
+            android:padding="6dp"
+            android:visibility="gone" />
     </FrameLayout>
 
     <!-- YouTube-Style Clean Info Area Below Video (hidden in landscape fullscreen) -->

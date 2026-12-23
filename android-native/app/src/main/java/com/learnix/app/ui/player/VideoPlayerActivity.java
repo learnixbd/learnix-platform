@@ -18,11 +18,13 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
@@ -112,10 +114,15 @@ public class VideoPlayerActivity extends AppCompatActivity {
     private static final String PREFS_PLAYER = "learnix_player_prefs";
     private static final String KEY_PREFERRED_DL_QUALITY = "preferred_dl_quality";
 
-    private static final float[] SPEEDS = {0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f};
+    private static final float[] SPEEDS = {0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f, 4.0f};
     private static final String[] SPEED_LABELS = {
-            "0.25x", "0.5x", "0.75x", "Normal", "1.25x", "1.5x", "1.75x", "2x"
+            "0.25×", "0.5×", "0.75×", "1×", "1.25×", "1.5×", "1.75×", "2×", "2.5×", "3×", "4×"
     };
+
+    private static final int SETTINGS_NONE = 0;
+    private static final int SETTINGS_MAIN = 1;
+    private static final int SETTINGS_QUALITY = 2;
+    private static final int SETTINGS_SPEED = 3;
 
     private static final class QualityOption {
         final int width;
@@ -170,6 +177,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
     private boolean isUserSeeking = false;
     private int selectedQualityHeight = -1; // -1 = Auto
     private int activeAutoHeight = 0;
+    private int currentSettingsMode = SETTINGS_NONE;
     private final List<QualityOption> availableQualities = new ArrayList<>();
     private File tempDecryptedFile;
 
@@ -185,6 +193,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
     private FrameLayout videoContainer;
     private ScrollView infoScroll;
     private LinearLayout playerBottomBar;
+    private LinearLayout playerSettingsGlassMenu;
     private LinearLayout seekLeftFeedback, seekRightFeedback;
     private TextView tvSeekLeftLabel, tvSeekRightLabel;
     private ImageButton btnCenterPlayPause, btnBarPlayPause, btnBarMute, btnBarSettings, btnBarFullscreen;
@@ -216,7 +225,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
 
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private final Runnable hideControlsTask = () -> {
-        if (player != null && player.isPlaying()) {
+        if (player != null && player.isPlaying() && currentSettingsMode == SETTINGS_NONE) {
             setControlsVisible(false);
         }
     };
@@ -286,6 +295,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
         infoScroll = findViewById(R.id.playerInfoScroll);
 
         playerBottomBar = findViewById(R.id.playerBottomBar);
+        playerSettingsGlassMenu = findViewById(R.id.playerSettingsGlassMenu);
         seekLeftFeedback = findViewById(R.id.seekLeftFeedback);
         seekRightFeedback = findViewById(R.id.seekRightFeedback);
         tvSeekLeftLabel = findViewById(R.id.tvSeekLeftLabel);
@@ -361,6 +371,10 @@ public class VideoPlayerActivity extends AppCompatActivity {
 
             @Override
             public boolean onSingleTapConfirmed(@NonNull MotionEvent e) {
+                if (currentSettingsMode != SETTINGS_NONE) {
+                    hideSettingsGlassMenu(true);
+                    return true;
+                }
                 if (controlsVisible && player != null && player.isPlaying()) {
                     setControlsVisible(false);
                 } else {
@@ -386,7 +400,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
         btnCenterPlayPause.setOnClickListener(v -> togglePlayPause());
         btnBarPlayPause.setOnClickListener(v -> togglePlayPause());
         btnBarMute.setOnClickListener(v -> toggleMute());
-        btnBarSettings.setOnClickListener(v -> showSettingsMenu());
+        btnBarSettings.setOnClickListener(v -> toggleSettingsGlassMenu());
         btnBarFullscreen.setOnClickListener(v -> toggleFullscreen());
         tvRemainingTime.setOnClickListener(v -> {
             showRemainingTime = !showRemainingTime;
@@ -1296,6 +1310,9 @@ public class VideoPlayerActivity extends AppCompatActivity {
         controlsVisible = visible;
         int vis = visible ? View.VISIBLE : View.GONE;
         playerBottomBar.setVisibility(vis);
+        if (!visible && currentSettingsMode != SETTINGS_NONE) {
+            hideSettingsGlassMenu(false);
+        }
         if (loader.getVisibility() == View.VISIBLE) {
             btnCenterPlayPause.setVisibility(View.GONE);
         } else {
@@ -1428,87 +1445,310 @@ public class VideoPlayerActivity extends AppCompatActivity {
     }
 
     private String getCurrentSpeedDisplay() {
-        if (Math.abs(currentSpeed - 1.0f) < 0.01f) return "Normal";
-        return currentSpeed + "x";
+        if (Math.abs(currentSpeed - (int) currentSpeed) < 0.01f) {
+            return ((int) currentSpeed) + "×";
+        }
+        return currentSpeed + "×";
     }
 
-    private void showSettingsMenu() {
+    private void toggleSettingsGlassMenu() {
+        if (currentSettingsMode != SETTINGS_NONE) {
+            hideSettingsGlassMenu(true);
+        } else {
+            openSettingsGlassMenu(SETTINGS_MAIN);
+        }
+    }
+
+    private void updateSettingsGearVisual() {
+        if (btnBarSettings == null) return;
+        boolean active = currentSettingsMode != SETTINGS_NONE;
+        if (active) {
+            GradientDrawable activePill = new GradientDrawable();
+            activePill.setShape(GradientDrawable.OVAL);
+            activePill.setColor(Color.parseColor("#ECE4E4E7"));
+            btnBarSettings.setBackground(activePill);
+            btnBarSettings.setColorFilter(Color.parseColor("#18181B"));
+            btnBarSettings.animate().rotation(35f).setDuration(160).start();
+        } else {
+            TypedValue outVal = new TypedValue();
+            getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, outVal, true);
+            btnBarSettings.setBackgroundResource(outVal.resourceId);
+            btnBarSettings.setColorFilter(Color.WHITE);
+            btnBarSettings.animate().rotation(0f).setDuration(160).start();
+        }
+    }
+
+    private void openSettingsGlassMenu(int mode) {
+        if (playerSettingsGlassMenu == null) return;
         uiHandler.removeCallbacks(hideControlsTask);
+        setControlsVisible(true);
         extractAvailableQualities();
-        String[] items = new String[]{
-                "Quality   ·   " + getCurrentQualityDisplay(),
-                "Playback speed   ·   " + getCurrentSpeedDisplay()
-        };
-        new AlertDialog.Builder(this)
-                .setTitle("Settings")
-                .setItems(items, (dialog, which) -> {
-                    if (which == 0) {
-                        showQualityPicker();
-                    } else {
-                        showSpeedPicker();
-                    }
-                })
-                .setOnDismissListener(d -> showControlsTemporarily())
-                .show();
+
+        boolean wasHidden = (currentSettingsMode == SETTINGS_NONE || playerSettingsGlassMenu.getVisibility() != View.VISIBLE);
+        currentSettingsMode = mode;
+        updateSettingsGearVisual();
+        renderSettingsGlassMenuContent(mode);
+
+        playerSettingsGlassMenu.setVisibility(View.VISIBLE);
+        if (wasHidden) {
+            playerSettingsGlassMenu.setAlpha(0f);
+            playerSettingsGlassMenu.setTranslationY(dp(10));
+            playerSettingsGlassMenu.setScaleX(0.92f);
+            playerSettingsGlassMenu.setScaleY(0.92f);
+            playerSettingsGlassMenu.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(170)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .start();
+        }
     }
 
-    private void showQualityPicker() {
-        extractAvailableQualities();
-        List<String> labels = new ArrayList<>();
-        String autoLabel = activeAutoHeight > 0 ? "Auto (" + activeAutoHeight + "p)" : "Auto";
-        labels.add((selectedQualityHeight <= 0 ? "✓  " : "    ") + autoLabel);
-
-        for (QualityOption q : availableQualities) {
-            boolean selected = selectedQualityHeight == q.height;
-            labels.add((selected ? "✓  " : "    ") + q.label);
+    private void hideSettingsGlassMenu(boolean restartHideTimer) {
+        if (playerSettingsGlassMenu == null) return;
+        currentSettingsMode = SETTINGS_NONE;
+        updateSettingsGearVisual();
+        if (playerSettingsGlassMenu.getVisibility() == View.VISIBLE) {
+            playerSettingsGlassMenu.animate()
+                    .alpha(0f)
+                    .translationY(dp(8))
+                    .scaleX(0.94f)
+                    .scaleY(0.94f)
+                    .setDuration(120)
+                    .withEndAction(() -> {
+                        if (currentSettingsMode == SETTINGS_NONE) {
+                            playerSettingsGlassMenu.setVisibility(View.GONE);
+                        }
+                    })
+                    .start();
         }
-
-        new AlertDialog.Builder(this)
-                .setTitle("Video Quality")
-                .setItems(labels.toArray(new String[0]), (d, which) -> {
-                    if (which == 0) {
-                        selectedQualityHeight = -1;
-                        if (trackSelector != null) {
-                            trackSelector.setParameters(
-                                    trackSelector.buildUponParameters()
-                                            .clearVideoSizeConstraints()
-                                            .setForceHighestSupportedBitrate(false)
-                            );
-                        }
-                    } else {
-                        QualityOption chosen = availableQualities.get(which - 1);
-                        selectedQualityHeight = chosen.height;
-                        if (trackSelector != null) {
-                            trackSelector.setParameters(
-                                    trackSelector.buildUponParameters()
-                                            .setMaxVideoSize(chosen.width > 0 ? chosen.width : Integer.MAX_VALUE, chosen.height)
-                                            .setMinVideoSize(0, chosen.height)
-                            );
-                        }
-                    }
-                    showControlsTemporarily();
-                })
-                .setNegativeButton("Back", (d, w) -> showSettingsMenu())
-                .show();
+        if (restartHideTimer) {
+            showControlsTemporarily();
+        }
     }
 
-    private void showSpeedPicker() {
-        String[] labels = new String[SPEED_LABELS.length];
-        for (int i = 0; i < SPEED_LABELS.length; i++) {
-            boolean selected = Math.abs(currentSpeed - SPEEDS[i]) < 0.01f;
-            labels[i] = (selected ? "✓  " : "    ") + SPEED_LABELS[i];
+    private void renderSettingsGlassMenuContent(int mode) {
+        if (playerSettingsGlassMenu == null) return;
+        playerSettingsGlassMenu.removeAllViews();
+
+        ViewGroup.LayoutParams cardLp = playerSettingsGlassMenu.getLayoutParams();
+        if (cardLp != null) {
+            cardLp.width = dp(isFullscreen ? 224 : 206);
+            playerSettingsGlassMenu.setLayoutParams(cardLp);
         }
-        new AlertDialog.Builder(this)
-                .setTitle("Playback Speed")
-                .setItems(labels, (d, which) -> {
-                    currentSpeed = SPEEDS[which];
+
+        if (mode == SETTINGS_MAIN) {
+            playerSettingsGlassMenu.addView(buildGlassMainRow(
+                    "Quality",
+                    getCurrentQualityDisplay(),
+                    () -> openSettingsGlassMenu(SETTINGS_QUALITY)
+            ));
+            playerSettingsGlassMenu.addView(buildGlassMainRow(
+                    "Playback speed",
+                    getCurrentSpeedDisplay(),
+                    () -> openSettingsGlassMenu(SETTINGS_SPEED)
+            ));
+            return;
+        }
+
+        // Submenu Header (Back chevron + title)
+        String headerTitle = (mode == SETTINGS_QUALITY) ? "Quality" : "Playback speed";
+        LinearLayout headerRow = new LinearLayout(this);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+        headerRow.setPadding(dp(8), dp(7), dp(10), dp(7));
+        headerRow.setClickable(true);
+        headerRow.setFocusable(true);
+        headerRow.setOnClickListener(v -> openSettingsGlassMenu(SETTINGS_MAIN));
+
+        ImageView ivBack = new ImageView(this);
+        LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(dp(16), dp(16));
+        backLp.setMarginEnd(dp(6));
+        ivBack.setLayoutParams(backLp);
+        ivBack.setImageResource(R.drawable.ic_chevron_left);
+        ivBack.setColorFilter(Color.parseColor("#E6FFFFFF"));
+        headerRow.addView(ivBack);
+
+        TextView tvHeader = new TextView(this);
+        tvHeader.setText(headerTitle);
+        tvHeader.setTextColor(Color.parseColor("#F4F4F5"));
+        tvHeader.setTextSize(12.5f);
+        tvHeader.setTypeface(null, Typeface.BOLD);
+        headerRow.addView(tvHeader);
+        playerSettingsGlassMenu.addView(headerRow);
+
+        View divider = new View(this);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        divLp.bottomMargin = dp(4);
+        divider.setLayoutParams(divLp);
+        divider.setBackgroundColor(Color.parseColor("#22FFFFFF"));
+        playerSettingsGlassMenu.addView(divider);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+
+        LinearLayout listCol = new LinearLayout(this);
+        listCol.setOrientation(LinearLayout.VERTICAL);
+
+        final View[] activePillHolder = new View[1];
+        int itemCount = 0;
+
+        if (mode == SETTINGS_QUALITY) {
+            String autoLabel = activeAutoHeight > 0 ? "Auto (" + activeAutoHeight + "p)" : "Auto";
+            boolean autoSel = (selectedQualityHeight <= 0);
+            View autoRow = buildGlassOptionPill(autoLabel, null, autoSel, () -> {
+                selectedQualityHeight = -1;
+                if (trackSelector != null) {
+                    trackSelector.setParameters(
+                            trackSelector.buildUponParameters()
+                                    .clearVideoSizeConstraints()
+                                    .setForceHighestSupportedBitrate(false)
+                    );
+                }
+                hideSettingsGlassMenu(true);
+            });
+            if (autoSel) activePillHolder[0] = autoRow;
+            listCol.addView(autoRow);
+            itemCount++;
+
+            for (QualityOption q : availableQualities) {
+                boolean sel = (selectedQualityHeight == q.height);
+                final QualityOption chosen = q;
+                View qRow = buildGlassOptionPill(q.label, null, sel, () -> {
+                    selectedQualityHeight = chosen.height;
+                    if (trackSelector != null) {
+                        trackSelector.setParameters(
+                                trackSelector.buildUponParameters()
+                                        .setMaxVideoSize(chosen.width > 0 ? chosen.width : Integer.MAX_VALUE, chosen.height)
+                                        .setMinVideoSize(0, chosen.height)
+                        );
+                    }
+                    hideSettingsGlassMenu(true);
+                });
+                if (sel) activePillHolder[0] = qRow;
+                listCol.addView(qRow);
+                itemCount++;
+            }
+        } else {
+            for (int i = 0; i < SPEEDS.length; i++) {
+                final float rate = SPEEDS[i];
+                String label = SPEED_LABELS[i];
+                String badge = Math.abs(rate - 1.0f) < 0.01f ? "Normal" : null;
+                boolean sel = Math.abs(currentSpeed - rate) < 0.01f;
+                View sRow = buildGlassOptionPill(label, badge, sel, () -> {
+                    currentSpeed = rate;
                     if (player != null) {
                         player.setPlaybackParameters(new PlaybackParameters(currentSpeed));
                     }
-                    showControlsTemporarily();
-                })
-                .setNegativeButton("Back", (d, w) -> showSettingsMenu())
-                .show();
+                    hideSettingsGlassMenu(true);
+                });
+                if (sel) activePillHolder[0] = sRow;
+                listCol.addView(sRow);
+                itemCount++;
+            }
+        }
+
+        scroll.addView(listCol);
+        int maxScrollH = dp(isFullscreen ? 196 : 128);
+        int estimatedListH = itemCount * dp(38);
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                estimatedListH > maxScrollH ? maxScrollH : ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        scroll.setLayoutParams(scrollLp);
+        playerSettingsGlassMenu.addView(scroll);
+
+        if (activePillHolder[0] != null && estimatedListH > maxScrollH) {
+            scroll.post(() -> {
+                int targetY = Math.max(0, activePillHolder[0].getTop() - (maxScrollH / 2) + dp(18));
+                scroll.scrollTo(0, targetY);
+            });
+        }
+    }
+
+    private View buildGlassMainRow(String title, String value, Runnable onClick) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), dp(10), dp(10), dp(10));
+        row.setClickable(true);
+        row.setFocusable(true);
+        TypedValue ripple = new TypedValue();
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true);
+        row.setBackgroundResource(ripple.resourceId);
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText(title);
+        tvTitle.setTextColor(Color.WHITE);
+        tvTitle.setTextSize(13.5f);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        tvTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(tvTitle);
+
+        TextView tvVal = new TextView(this);
+        tvVal.setText(value);
+        tvVal.setTextColor(Color.parseColor("#CCFFFFFF"));
+        tvVal.setTextSize(12.5f);
+        row.addView(tvVal);
+
+        ImageView ivArrow = new ImageView(this);
+        LinearLayout.LayoutParams arrowLp = new LinearLayout.LayoutParams(dp(16), dp(16));
+        arrowLp.setMarginStart(dp(4));
+        ivArrow.setLayoutParams(arrowLp);
+        ivArrow.setImageResource(R.drawable.ic_chevron_right);
+        ivArrow.setColorFilter(Color.parseColor("#99FFFFFF"));
+        row.addView(ivArrow);
+
+        row.setOnClickListener(v -> onClick.run());
+        return row;
+    }
+
+    private View buildGlassOptionPill(String label, String rightHint, boolean selected, Runnable onClick) {
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setPadding(dp(13), dp(8), dp(13), dp(8));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(1);
+        lp.bottomMargin = dp(2);
+        pill.setLayoutParams(lp);
+        pill.setClickable(true);
+        pill.setFocusable(true);
+
+        if (selected) {
+            GradientDrawable selBg = new GradientDrawable();
+            selBg.setColor(Color.parseColor("#EBE4E4E7"));
+            selBg.setCornerRadius(dp(10));
+            pill.setBackground(selBg);
+        } else {
+            TypedValue ripple = new TypedValue();
+            getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true);
+            pill.setBackgroundResource(ripple.resourceId);
+        }
+
+        TextView tvLabel = new TextView(this);
+        tvLabel.setText(label);
+        tvLabel.setTextColor(selected ? Color.parseColor("#141519") : Color.parseColor("#F4F4F5"));
+        tvLabel.setTextSize(14f);
+        tvLabel.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
+        tvLabel.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        pill.addView(tvLabel);
+
+        if (rightHint != null && !rightHint.isEmpty()) {
+            TextView tvHint = new TextView(this);
+            tvHint.setText(rightHint);
+            tvHint.setTextColor(selected ? Color.parseColor("#52525B") : Color.parseColor("#80FFFFFF"));
+            tvHint.setTextSize(11.5f);
+            pill.addView(tvHint);
+        }
+
+        pill.setOnClickListener(v -> onClick.run());
+        return pill;
     }
 
     private void playOfflineVaultLesson() {
@@ -1542,6 +1782,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
     private void loadLesson(String targetLessonId, String fallbackTitle) {
         this.lessonId = targetLessonId;
         this.isDescriptionExpanded = false;
+        hideSettingsGlassMenu(false);
         refreshDownloadActionVisual();
         releasePlayer();
         availableQualities.clear();
@@ -1599,7 +1840,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
                         prevLesson = auth.navigation != null ? auth.navigation.prevLesson : null;
                         nextLesson = auth.navigation != null ? auth.navigation.nextLesson : null;
 
-                        if (auth.savedPlaybackRate >= 0.25f && auth.savedPlaybackRate <= 2.0f) {
+                        if (auth.savedPlaybackRate >= 0.25f && auth.savedPlaybackRate <= 4.0f) {
                             currentSpeed = auth.savedPlaybackRate;
                         }
 
@@ -1790,6 +2031,14 @@ public class VideoPlayerActivity extends AppCompatActivity {
 
     @Override
     public void onBackPressed() {
+        if (currentSettingsMode == SETTINGS_QUALITY || currentSettingsMode == SETTINGS_SPEED) {
+            openSettingsGlassMenu(SETTINGS_MAIN);
+            return;
+        }
+        if (currentSettingsMode == SETTINGS_MAIN) {
+            hideSettingsGlassMenu(true);
+            return;
+        }
         if (isFullscreen) {
             toggleFullscreen();
             return;
@@ -1804,6 +2053,9 @@ public class VideoPlayerActivity extends AppCompatActivity {
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
 
         btnBarFullscreen.setImageResource(isFullscreen ? R.drawable.ic_fullscreen_exit : R.drawable.ic_fullscreen);
+        if (currentSettingsMode != SETTINGS_NONE) {
+            renderSettingsGlassMenuContent(currentSettingsMode);
+        }
 
         if (isFullscreen) {
             playerStatusSpacer.setVisibility(View.GONE);

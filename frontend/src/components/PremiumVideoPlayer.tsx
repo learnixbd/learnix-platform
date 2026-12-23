@@ -20,7 +20,7 @@ import { syncServerClock } from '../lib/deviceCrypto';
 import { isNativeMobile } from '../lib/nativeSecurity';
 import { buildBsaProofHeaders, onTamperDetected, secureFetch } from '../lib/webShield';
 
-const SPEED_OPTIONS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+const SPEED_OPTIONS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
 
 export interface PlayerSubtitle {
   lang: string;
@@ -94,6 +94,9 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [nextCountdown, setNextCountdown] = useState<number | null>(null);
   const [settingsMenu, setSettingsMenu] = useState<'none' | 'main' | 'quality' | 'speed'>('none');
+  const settingsMenuRef = useRef<'none' | 'main' | 'quality' | 'speed'>('none');
+  const activeOptionRef = useRef<HTMLButtonElement | null>(null);
+  settingsMenuRef.current = settingsMenu;
   const [qualities, setQualities] = useState<Array<{ index: number; label: string; height: number }>>([
     { index: -1, label: 'Auto', height: 0 },
   ]);
@@ -107,13 +110,21 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
     setShowControls(true);
     if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
     hideTimerRef.current = window.setTimeout(() => {
-      if (videoRef.current && !videoRef.current.paused) {
+      if (videoRef.current && !videoRef.current.paused && settingsMenuRef.current === 'none') {
         setShowControls(false);
-        setSettingsMenu('none');
         setShowVolumeSlider(false);
       }
     }, 3000);
   }, []);
+
+  useEffect(() => {
+    if (settingsMenu === 'quality' || settingsMenu === 'speed') {
+      const id = window.requestAnimationFrame(() => {
+        activeOptionRef.current?.scrollIntoView({ block: 'center', behavior: 'instant' as ScrollBehavior });
+      });
+      return () => window.cancelAnimationFrame(id);
+    }
+  }, [settingsMenu]);
 
   // Anti-Inspect / Tamper listener: immediately kills MSE buffer & revokes BSA hash on server
   useEffect(() => {
@@ -540,7 +551,7 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
   };
 
   const handleSpeedChange = (rate: number) => {
-    const clamped = Math.max(0.25, Math.min(2.0, rate));
+    const clamped = Math.max(0.25, Math.min(4.0, rate));
     setPlaybackRate(clamped);
     if (videoRef.current) videoRef.current.playbackRate = clamped;
     setSettingsMenu('none');
@@ -609,7 +620,7 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
         : 'Auto'
       : qualities.find((q) => q.index === activeQuality)?.label || 'Auto';
 
-  const currentSpeedLabel = playbackRate === 1 ? 'Normal' : `${playbackRate}x`;
+  const currentSpeedLabel = playbackRate === 1 ? '1×' : `${playbackRate}×`;
   const playedPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const remainingSec = Math.max(0, duration - currentTime);
 
@@ -786,50 +797,50 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
         </div>
       )}
 
-      {/* YouTube-style Settings Popup (Quality + Speed) */}
+      {/* Bottom-Right Frosted Glassmorphism Settings Menu (Quality + Speed) */}
       {settingsMenu !== 'none' && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="absolute right-3 bottom-16 z-30 w-56 overflow-hidden rounded-xl border border-white/15 bg-[#12141a]/95 text-white shadow-2xl backdrop-blur-xl"
+          className="absolute right-3 bottom-[54px] z-30 flex max-h-[calc(100%-64px)] w-[212px] sm:w-[228px] flex-col overflow-hidden rounded-2xl border border-white/20 bg-gradient-to-b from-zinc-800/68 via-zinc-900/68 to-zinc-950/76 text-white shadow-[0_16px_40px_rgba(0,0,0,0.62),inset_0_1px_0_rgba(255,255,255,0.22)] backdrop-blur-2xl backdrop-saturate-150"
         >
           {settingsMenu === 'main' && (
-            <div className="py-1.5">
+            <div className="p-1.5 space-y-0.5">
               <button
                 type="button"
                 onClick={() => setSettingsMenu('quality')}
-                className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs hover:bg-white/10 transition"
+                className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-[13px] hover:bg-white/12 active:bg-white/20 transition"
               >
                 <span className="font-medium text-white">Quality</span>
-                <span className="flex items-center gap-1 text-slate-300">
+                <span className="flex items-center gap-1 text-white/75 font-medium">
                   {currentQualityLabel}
-                  <ChevronRight className="h-3.5 w-3.5" />
+                  <ChevronRight className="h-3.5 w-3.5 text-white/60" />
                 </span>
               </button>
               <button
                 type="button"
                 onClick={() => setSettingsMenu('speed')}
-                className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs hover:bg-white/10 transition"
+                className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-[13px] hover:bg-white/12 active:bg-white/20 transition"
               >
                 <span className="font-medium text-white">Playback speed</span>
-                <span className="flex items-center gap-1 text-slate-300">
+                <span className="flex items-center gap-1 text-white/75 font-medium">
                   {currentSpeedLabel}
-                  <ChevronRight className="h-3.5 w-3.5" />
+                  <ChevronRight className="h-3.5 w-3.5 text-white/60" />
                 </span>
               </button>
             </div>
           )}
 
           {settingsMenu === 'quality' && (
-            <div className="py-1.5">
+            <div className="flex min-h-0 flex-col">
               <button
                 type="button"
                 onClick={() => setSettingsMenu('main')}
-                className="flex w-full items-center gap-1.5 border-b border-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/10"
+                className="flex w-full shrink-0 items-center gap-1.5 border-b border-white/12 px-3 py-2 text-xs font-semibold text-white/95 hover:bg-white/10 transition"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
                 Quality
               </button>
-              <div className="max-h-52 overflow-y-auto py-1">
+              <div className="min-h-0 flex-1 overflow-y-auto no-scrollbar p-1.5 space-y-1">
                 {qualities.map((q) => {
                   const selected = activeQuality === q.index;
                   const label =
@@ -837,14 +848,17 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
                   return (
                     <button
                       key={q.index}
+                      ref={selected ? activeOptionRef : null}
                       type="button"
                       onClick={() => handleQualityChange(q.index)}
-                      className={`flex w-full items-center justify-between px-3.5 py-2 text-left text-xs hover:bg-white/10 transition ${
-                        selected ? 'text-teal-300 font-semibold' : 'text-slate-200'
+                      className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2 text-left text-[13.5px] transition ${
+                        selected
+                          ? 'bg-zinc-200/90 text-zinc-950 font-semibold shadow-sm'
+                          : 'text-white/95 font-medium hover:bg-white/12'
                       }`}
                     >
                       <span>{label}</span>
-                      {selected && <Check className="h-3.5 w-3.5 text-teal-400" />}
+                      {selected && <Check className="h-3.5 w-3.5 text-zinc-900" />}
                     </button>
                   );
                 })}
@@ -853,29 +867,40 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
           )}
 
           {settingsMenu === 'speed' && (
-            <div className="py-1.5">
+            <div className="flex min-h-0 flex-col">
               <button
                 type="button"
                 onClick={() => setSettingsMenu('main')}
-                className="flex w-full items-center gap-1.5 border-b border-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/10"
+                className="flex w-full shrink-0 items-center gap-1.5 border-b border-white/12 px-3 py-2 text-xs font-semibold text-white/95 hover:bg-white/10 transition"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
                 Playback speed
               </button>
-              <div className="max-h-52 overflow-y-auto py-1">
+              <div className="min-h-0 flex-1 overflow-y-auto no-scrollbar p-1.5 space-y-1">
                 {SPEED_OPTIONS.map((rate) => {
                   const selected = Math.abs(playbackRate - rate) < 0.01;
                   return (
                     <button
                       key={rate}
+                      ref={selected ? activeOptionRef : null}
                       type="button"
                       onClick={() => handleSpeedChange(rate)}
-                      className={`flex w-full items-center justify-between px-3.5 py-2 text-left text-xs hover:bg-white/10 transition ${
-                        selected ? 'text-teal-300 font-semibold' : 'text-slate-200'
+                      className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2 text-left text-[13.5px] transition ${
+                        selected
+                          ? 'bg-zinc-200/90 text-zinc-950 font-semibold shadow-sm'
+                          : 'text-white/95 font-medium hover:bg-white/12'
                       }`}
                     >
-                      <span>{rate === 1 ? 'Normal' : `${rate}x`}</span>
-                      {selected && <Check className="h-3.5 w-3.5 text-teal-400" />}
+                      <span>{`${rate}×`}</span>
+                      {rate === 1 && (
+                        <span
+                          className={`text-[11px] font-medium ${
+                            selected ? 'text-zinc-700' : 'text-white/50'
+                          }`}
+                        >
+                          Normal
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -885,10 +910,10 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
         </div>
       )}
 
-      {/* Minimal Bottom Frosted Control Bar (matches reference screenshot) */}
+      {/* Minimal Bottom Frosted Pill Control Bar (matches reference screenshot) */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`absolute inset-x-2.5 bottom-2.5 z-20 flex items-center gap-2 sm:gap-3 rounded-xl bg-black/55 px-3 py-2 text-white backdrop-blur-md transition-opacity duration-200 ${
+        className={`absolute inset-x-2.5 bottom-2.5 z-20 flex items-center gap-2 sm:gap-3 rounded-full border border-white/15 bg-zinc-900/58 px-3 py-1.5 text-white shadow-[0_8px_28px_rgba(0,0,0,0.45)] backdrop-blur-xl transition-opacity duration-200 ${
           showControls || !playing || settingsMenu !== 'none'
             ? 'opacity-100'
             : 'opacity-0 pointer-events-none'
@@ -985,10 +1010,20 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
         {/* Settings Gear (Quality & Speed) */}
         <button
           type="button"
-          onClick={() => setSettingsMenu((m) => (m === 'none' ? 'main' : 'none'))}
+          onClick={() => {
+            setSettingsMenu((m) => {
+              const next = m === 'none' ? 'main' : 'none';
+              if (next !== 'none' && hideTimerRef.current) {
+                window.clearTimeout(hideTimerRef.current);
+              }
+              return next;
+            });
+          }}
           aria-label="Playback settings"
-          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition ${
-            settingsMenu !== 'none' ? 'bg-white/20 text-teal-300' : 'text-white hover:bg-white/15'
+          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-all duration-200 ${
+            settingsMenu !== 'none'
+              ? 'bg-zinc-200/95 text-zinc-950 shadow-sm rotate-45'
+              : 'text-white hover:bg-white/15'
           }`}
         >
           <Settings className="h-4 w-4" />

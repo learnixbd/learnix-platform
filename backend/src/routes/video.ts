@@ -753,7 +753,7 @@ router.post('/lessons/:lessonId/progress', requireAuth, async (req: AuthRequest,
       .object({
         positionSec: z.number().min(0),
         durationSec: z.number().min(0),
-        playbackRate: z.number().min(0.1).max(2.0).optional(),
+        playbackRate: z.number().min(0.1).max(5.0).optional(),
         completed: z.boolean().optional(),
       })
       .parse(req.body);

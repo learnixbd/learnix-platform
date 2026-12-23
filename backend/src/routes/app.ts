@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 26;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.25';
+const LATEST_DEFAULT_VERSION_CODE = 27;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.26';
 const LATEST_DEFAULT_SIZE_MB = 5.32;
+
+const DEFAULT_V1_0_26_NOTES = [
+  '- Glassmorphism video settings menu anchored above the player control bar',
+  '- Expanded playback speed selector with highlighted active pill design',
+  '- Smooth player controls and interface refinements across web and mobile',
+].join('\n');
 
 const DEFAULT_V1_0_25_NOTES = [
   '- Updated brand wordmark header with rounded logo icon and blue navigation bar',
@@ -203,7 +209,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: 1,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_25_NOTES,
+        releaseNotes: DEFAULT_V1_0_26_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -230,11 +236,11 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
             ? {
                 latestVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
-                releaseNotes: DEFAULT_V1_0_25_NOTES,
+                releaseNotes: DEFAULT_V1_0_26_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
-          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_25_NOTES } : {}),
+          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_26_NOTES } : {}),
           ...(needsUrlFix
             ? {
                 websiteDownloadUrl: defaultWebsiteUrl,
