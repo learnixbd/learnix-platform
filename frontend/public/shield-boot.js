@@ -149,6 +149,22 @@
             }
           }
         }
+        // Unpatched about:blank iframe reflects true top-level browser outerWidth/outerHeight.
+        // Any discrepancy > 4px proves window.outerWidth / window.outerHeight is being spoofed.
+        if (
+          !verdict &&
+          cleanWin &&
+          typeof cleanWin.outerWidth === 'number' &&
+          typeof cleanWin.outerHeight === 'number' &&
+          cleanWin.outerWidth > 0 &&
+          cleanWin.outerHeight > 0 &&
+          window.outerWidth > 0 &&
+          window.outerHeight > 0 &&
+          (Math.abs(cleanWin.outerWidth - window.outerWidth) > 4 ||
+            Math.abs(cleanWin.outerHeight - window.outerHeight) > 4)
+        ) {
+          verdict = 'Cross-realm viewport-spoofing inspect extension detected';
+        }
       } finally {
         if (ifr.parentNode) ifr.parentNode.removeChild(ifr);
       }
@@ -156,6 +172,47 @@
     } catch (_) {
       return null;
     }
+  }
+
+  // Detects ES6 Proxy `apply` traps on native Window getters (such as anonymous executeScript MAIN-world patches)
+  // even when Error.stack contains no chrome-extension:// URL.
+  function isNativeGetterProxied(getterFn) {
+    if (typeof getterFn !== 'function' || typeof Error !== 'function') return false;
+    var prevPrepare = Error.prepareStackTrace;
+    var capturedFrames = null;
+    try {
+      Error.prepareStackTrace = function (_err, structuredStack) {
+        capturedFrames = structuredStack;
+        return '';
+      };
+      function _lxNativeGetterProbe() {
+        getterFn.call({});
+      }
+      try {
+        _lxNativeGetterProbe();
+      } catch (e) {
+        void e.stack;
+      }
+      if (Array.isArray(capturedFrames) && capturedFrames.length > 0) {
+        var topName = '';
+        try {
+          topName = String(capturedFrames[0].getFunctionName() || '');
+        } catch (_) {}
+        if (topName !== '_lxNativeGetterProbe') {
+          return true;
+        }
+      }
+    } catch (_) {
+    } finally {
+      try {
+        if (prevPrepare === undefined) {
+          delete Error.prepareStackTrace;
+        } else {
+          Error.prepareStackTrace = prevPrepare;
+        }
+      } catch (_) {}
+    }
+    return false;
   }
 
   function ensureSentinel() {
@@ -394,6 +451,9 @@
       }
       // Genuine native Window getters MUST throw TypeError (Illegal invocation) on a foreign receiver `{}`
       if (ow && typeof ow.get === 'function') {
+        if (isNativeGetterProxied(ow.get)) {
+          return 'Proxy viewport-spoofing inspect extension detected';
+        }
         var owThrew = false;
         try {
           ow.get.call({});
@@ -408,6 +468,9 @@
         }
       }
       if (oh && typeof oh.get === 'function') {
+        if (isNativeGetterProxied(oh.get)) {
+          return 'Proxy viewport-spoofing inspect extension detected';
+        }
         var ohThrew = false;
         try {
           oh.get.call({});
@@ -917,7 +980,7 @@
     }
 
     if (typeof MutationObserver !== 'undefined' && document.documentElement) {
-      var mo = new MutationObserver(function () {
+      var mo = new MutationObserver(function (mutations) {
         if (lockedReason) {
           if (!lockOverlay || !lockOverlay.isConnected) {
             renderLockdownOverlay();
@@ -932,6 +995,30 @@
         if (guardSentinel && guardSentinel.isConnected) {
           if (!guardSentinel.hasAttribute('oncontextmenu') || !guardSentinel.hasAttribute('oncopy')) {
             triggerGlobalLockdown('DOM security-stripping extension detected');
+            return;
+          }
+        }
+        if (Array.isArray(mutations)) {
+          for (var m = 0; m < mutations.length; m++) {
+            var mut = mutations[m];
+            if (mut.type === 'attributes' && mut.attributeName === 'style') {
+              var tgt = mut.target;
+              if (
+                tgt &&
+                tgt.nodeType === 1 &&
+                tgt.style &&
+                !tgt.hasAttribute('data-lx-lockdown') &&
+                !tgt.hasAttribute('data-lx-allow-select') &&
+                !isEditableTarget(tgt) &&
+                ((tgt.style.getPropertyValue('user-select') === 'text' &&
+                  tgt.style.getPropertyPriority('user-select') === 'important') ||
+                  (tgt.style.getPropertyValue('-webkit-user-select') === 'text' &&
+                    tgt.style.getPropertyPriority('-webkit-user-select') === 'important'))
+              ) {
+                triggerGlobalLockdown('Inline user-select unlocker extension detected');
+                return;
+              }
+            }
           }
         }
       });
@@ -939,8 +1026,16 @@
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ['oncontextmenu', 'oncopy', 'onselectstart'],
+        attributeFilter: ['oncontextmenu', 'oncopy', 'onselectstart', 'style'],
       });
+    }
+  });
+
+  window.addEventListener('resize', function () {
+    if (lockedReason) return;
+    var hit = detectBypassExtension() || checkCrossRealmIntegrity();
+    if (hit) {
+      triggerGlobalLockdown(hit);
     }
   });
 
@@ -954,5 +1049,5 @@
     if (hit) {
       triggerGlobalLockdown(hit);
     }
-  }, 1400);
+  }, 800);
 })();

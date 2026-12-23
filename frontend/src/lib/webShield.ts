@@ -128,6 +128,54 @@ function hasExtensionFrame(err: unknown): boolean {
   }
 }
 
+function isNativeGetterProxied(getterFn: unknown): boolean {
+  if (typeof getterFn !== 'function' || typeof Error !== 'function') return false;
+  const errCtor = Error as ErrorConstructor & {
+    prepareStackTrace?: (err: Error, stackTraces: Array<{ getFunctionName?: () => string | null }>) => unknown;
+  };
+  const prevPrepare = errCtor.prepareStackTrace;
+  let capturedFrames: Array<{ getFunctionName?: () => string | null }> | null = null;
+  try {
+    errCtor.prepareStackTrace = (_err, structuredStack) => {
+      capturedFrames = structuredStack;
+      return '';
+    };
+    function _lxNativeGetterProbe() {
+      (getterFn as (this: unknown) => unknown).call({});
+    }
+    try {
+      _lxNativeGetterProbe();
+    } catch (e) {
+      void (e as Error).stack;
+    }
+    const frames = capturedFrames as Array<{ getFunctionName?: () => string | null }> | null;
+    if (Array.isArray(frames) && frames.length > 0) {
+      let topName = '';
+      try {
+        topName = String(frames[0]?.getFunctionName?.() || '');
+      } catch {
+        // ignore
+      }
+      if (topName !== '_lxNativeGetterProbe') {
+        return true;
+      }
+    }
+  } catch {
+    // ignore
+  } finally {
+    try {
+      if (prevPrepare === undefined) {
+        Reflect.deleteProperty(errCtor, 'prepareStackTrace');
+      } else {
+        errCtor.prepareStackTrace = prevPrepare;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return false;
+}
+
 function isNativeMethod(fn: unknown, expectedName?: string | string[]): boolean {
   if (typeof fn !== 'function') return false;
   try {
@@ -331,6 +379,9 @@ function detectExtensionOrPrototypeTamper(): string | null {
       return 'Viewport-spoofing inspect extension detected';
     }
     if (ow?.get) {
+      if (isNativeGetterProxied(ow.get)) {
+        return 'Proxy viewport-spoofing inspect extension detected';
+      }
       let owThrew = false;
       try {
         ow.get.call({});
@@ -345,6 +396,9 @@ function detectExtensionOrPrototypeTamper(): string | null {
       }
     }
     if (oh?.get) {
+      if (isNativeGetterProxied(oh.get)) {
+        return 'Proxy viewport-spoofing inspect extension detected';
+      }
       let ohThrew = false;
       try {
         oh.get.call({});
