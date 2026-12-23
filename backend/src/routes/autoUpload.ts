@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import Busboy from 'busboy';
 import multer from 'multer';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
@@ -12,13 +13,16 @@ import {
   completeMultipartUpload,
   createMultipartPartUrl,
   createPresignedUploadUrl,
+  deleteStorageObject,
   encodePoolObjectKey,
   getStorageUsage,
   initiateMultipartUpload,
   invalidateStorageUsageCache,
   selectUploadPool,
   StorageQuotaExceededError,
+  uploadBufferToStoragePool,
   uploadFileToStoragePool,
+  uploadReadableStreamToStoragePool,
   verifyObjectExists,
 } from '../lib/r2';
 import {
@@ -658,231 +662,387 @@ router.get('/structure', async (_req: Request, res: Response, next: NextFunction
 /**
  * POST /api/auto-upload/video
  * Single-call automated video upload & publish endpoint.
- * Accepts multipart/form-data (video file + optional thumbnail file + metadata)
+ * Zero-disk streaming for multipart/form-data (pipes video chunks straight to Cloudflare R2
+ * in 16 MB parts so Render /tmp never exceeds its 2 GB limit),
  * OR application/json (pre-uploaded objectKey / hlsManifestKey / externalHlsUrl + metadata).
  */
-router.post(
-  '/video',
-  withMulterFields(
-    diskUpload.fields([
-      { name: 'video', maxCount: 1 },
-      { name: 'thumbnail', maxCount: 1 },
-    ])
-  ),
-  async (req: Request, res: Response, next: NextFunction) => {
-    const filesMap = (req.files || {}) as { [fieldname: string]: Express.Multer.File[] };
-    const videoFile = filesMap.video?.[0];
-    const thumbFile = filesMap.thumbnail?.[0];
+interface StreamedVideoUploadResult {
+  provider: 'R2' | 'LOCAL';
+  poolId: string;
+  bucketName: string;
+  objectKey: string;
+  fileSizeBytes: number;
+  contentType: string;
+  originalName: string;
+}
 
-    try {
-      const body = req.body || {};
-      const title = String(body.title || videoFile?.originalname?.replace(/\.[^.]+$/, '') || '').trim();
-      if (!title || title.length < 2) {
-        return res.status(400).json({ error: 'Field "title" (min 2 characters) is required.' });
-      }
+interface ThumbBufferResult {
+  buffer: Buffer;
+  originalName: string;
+  contentType: string;
+}
 
-      // Check combined storage fit across all configured R2 accounts (9.5 GB each) before uploading anything
-      const totalIncomingBytes = (videoFile?.size || 0) + (thumbFile?.size || 0);
-      if (totalIncomingBytes > 0) {
-        await selectUploadPool(totalIncomingBytes);
-      }
+router.post('/video', async (req: Request, res: Response, next: NextFunction) => {
+  req.setTimeout(0);
+  res.setTimeout(0);
 
-      const folderHint = slugify(
-        String(body.courseId || body.courseSlug || body.courseTitle || 'auto-course')
-      );
+  const contentTypeHeader = String(req.headers['content-type'] || '').toLowerCase();
+  const isMultipart = contentTypeHeader.includes('multipart/form-data');
 
-      // 1. Upload optional thumbnail image if attached
-      let uploadedThumbnailUrl: string | null | undefined =
-        typeof body.thumbnailUrl === 'string' && body.thumbnailUrl.trim()
-          ? body.thumbnailUrl.trim()
-          : undefined;
+  let streamedVideoResult: StreamedVideoUploadResult | null = null;
+  let thumbBufferResult: ThumbBufferResult | null = null;
 
-      if (thumbFile) {
-        const safeThumbName = (thumbFile.originalname || 'thumb.jpg').replace(/[^a-zA-Z0-9._-]/g, '_');
-        const thumbRawKey = `courses/${folderHint}/thumbnails/${Date.now()}-${safeThumbName}`;
-        const thumbStored = await uploadFileToStoragePool({
-          rawKey: thumbRawKey,
-          localFilePath: thumbFile.path,
-          fileSizeBytes: thumbFile.size,
-          contentType: thumbFile.mimetype || 'image/jpeg',
-        });
-        uploadedThumbnailUrl = `/api/courses/media?key=${encodeURIComponent(thumbStored.objectKey)}`;
-      }
+  try {
+    let body: Record<string, any> = {};
 
-      // 2. Upload video file if sent as multipart binary, or resolve JSON objectKey / hlsManifestKey / externalHlsUrl
-      let storageProvider: 'R2' | 'LOCAL' | 'EXTERNAL_HLS' = isR2Configured ? 'R2' : 'LOCAL';
-      let objectKey = typeof body.objectKey === 'string' ? body.objectKey.trim() : '';
-      let hlsManifestKey =
-        typeof body.hlsManifestKey === 'string' && body.hlsManifestKey.trim()
-          ? body.hlsManifestKey.trim()
-          : null;
-      let fileSizeBytes = parseIntOr(body.fileSizeBytes, 0);
-      let mimeType = typeof body.mimeType === 'string' && body.mimeType.trim() ? body.mimeType.trim() : 'video/mp4';
-      let activePoolId: string = 'primary';
+    if (isMultipart) {
+      const contentLengthHeader = Number(req.headers['content-length'] || 0);
+      const estimatedTotalBytes =
+        Number.isFinite(contentLengthHeader) && contentLengthHeader > 0 ? contentLengthHeader : 0;
 
-      if (videoFile) {
-        const safeVideoName = (videoFile.originalname || 'lecture.mp4').replace(/[^a-zA-Z0-9._-]/g, '_');
-        const videoRawKey = `courses/${folderHint}/videos/${Date.now()}-${safeVideoName}`;
-        const videoStored = await uploadFileToStoragePool({
-          rawKey: videoRawKey,
-          localFilePath: videoFile.path,
-          fileSizeBytes: videoFile.size,
-          contentType: videoFile.mimetype || 'video/mp4',
-        });
-        storageProvider = videoStored.provider;
-        objectKey = videoStored.objectKey;
-        fileSizeBytes = videoStored.fileSizeBytes;
-        mimeType = videoStored.contentType;
-        activePoolId = videoStored.poolId;
-        if (objectKey.toLowerCase().endsWith('.m3u8')) {
-          hlsManifestKey = objectKey;
-        }
-      } else if (typeof body.externalHlsUrl === 'string' && /^https?:\/\//i.test(body.externalHlsUrl.trim())) {
-        storageProvider = 'EXTERNAL_HLS';
-        hlsManifestKey = body.externalHlsUrl.trim();
-        objectKey = `external/${Date.now()}.m3u8`;
-        mimeType = 'application/vnd.apple.mpegurl';
-      } else if (objectKey || hlsManifestKey) {
-        const keyToVerify = objectKey || hlsManifestKey!;
-        objectKey = keyToVerify;
-        const check = await verifyObjectExists(keyToVerify);
-        if (check.exists && check.size > 0) {
-          fileSizeBytes = check.size;
-        }
-        if (keyToVerify.toLowerCase().endsWith('.m3u8')) {
-          hlsManifestKey = keyToVerify;
-          mimeType = 'application/vnd.apple.mpegurl';
-        }
-      } else {
-        return res.status(400).json({
+      if (estimatedTotalBytes > MAX_SINGLE_POOL_FILE_BYTES) {
+        return res.status(413).json({
           error:
-            'No video source provided. Attach a "video" file via multipart/form-data, or pass "objectKey" / "hlsManifestKey" / "externalHlsUrl" in JSON.',
+            'Upload exceeds the 9.5 GB single-account Cloudflare R2 free-tier cap. Use /api/auto-upload/multipart/init or split the file.',
+          maxSingleFileBytes: MAX_SINGLE_POOL_FILE_BYTES,
         });
       }
 
-      // 3. Resolve or auto-create Platform -> Course -> Subject -> Chapter -> Lesson
-      const hierarchy = await resolveOrCreateHierarchy({
-        categoryId: body.categoryId,
-        categorySlug: body.categorySlug,
-        platform: body.platform,
-        categoryName: body.categoryName,
-        courseId: body.courseId,
-        courseSlug: body.courseSlug,
-        courseTitle: body.courseTitle,
-        courseSubtitle: body.courseSubtitle,
-        courseDescription: body.courseDescription,
-        className: body.className,
-        batchName: body.batchName,
-        instructorName: body.instructorName,
-        priceCents: body.priceTk !== undefined ? parseIntOr(body.priceTk, 0) * 100 : parseIntOr(body.priceCents, 0),
-        isPremium: parseBool(body.isPremium, true),
-        courseThumbnailUrl: body.courseThumbnailUrl,
-        subjectId: body.subjectId,
-        subjectName: body.subjectName,
-        chapterId: body.chapterId,
-        chapterTitle: body.chapterTitle,
-        lessonId: body.lessonId,
-        title,
-        description: body.description,
-        topic: body.topic,
-        lectureNumber: body.lectureNumber ? parseIntOr(body.lectureNumber, 0) : undefined,
-        durationSec: parseIntOr(body.durationSec, 0),
-        isDemo: parseBool(body.isDemo, false),
-        isPublished: parseBool(body.isPublished, true),
-        allowDownload: parseBool(body.allowDownload, true),
-        thumbnailUrl: uploadedThumbnailUrl,
-        lectureSheetUrl: body.lectureSheetUrl,
-        sessionNoteUrl: body.sessionNoteUrl,
-        practiceSetUrl: body.practiceSetUrl,
-        solutionUrl: body.solutionUrl,
-      });
+      if (estimatedTotalBytes > 0) {
+        await selectUploadPool(estimatedTotalBytes);
+      }
 
-      const qualities: string[] = (() => {
-        if (Array.isArray(body.qualities)) return body.qualities.map(String);
-        if (typeof body.qualities === 'string' && body.qualities.trim()) {
-          try {
-            const parsed = JSON.parse(body.qualities);
-            if (Array.isArray(parsed)) return parsed.map(String);
-          } catch {
-            return body.qualities.split(',').map((s: string) => s.trim()).filter(Boolean);
+      const parsed = await new Promise<{
+        fields: Record<string, any>;
+        videoResult: StreamedVideoUploadResult | null;
+        thumbResult: ThumbBufferResult | null;
+      }>((resolve, reject) => {
+        const fields: Record<string, any> = {};
+        let videoPromise: Promise<void> | null = null;
+        let thumbPromise: Promise<void> | null = null;
+        let videoResult: StreamedVideoUploadResult | null = null;
+        let thumbResult: ThumbBufferResult | null = null;
+        let settled = false;
+
+        const fail = (err: unknown) => {
+          if (settled) return;
+          settled = true;
+          reject(err);
+        };
+
+        const bb = Busboy({
+          headers: req.headers,
+          limits: {
+            fileSize: MAX_SINGLE_POOL_FILE_BYTES,
+            files: 4,
+            fields: 100,
+          },
+        });
+
+        bb.on('field', (name, val) => {
+          fields[name] = val;
+        });
+
+        bb.on('file', (fieldname, fileStream, info) => {
+          const filename = info?.filename || 'upload.bin';
+          const mime = info?.mimeType || 'application/octet-stream';
+
+          if (fieldname === 'video' && !videoPromise) {
+            const safeVideoName = filename.replace(/[^a-zA-Z0-9._-]/g, '_');
+            const hint = slugify(
+              String(fields.courseId || fields.courseSlug || fields.courseTitle || 'auto-course')
+            );
+            const rawKey = `courses/${hint}/videos/${Date.now()}-${safeVideoName}`;
+
+            videoPromise = uploadReadableStreamToStoragePool({
+              rawKey,
+              stream: fileStream,
+              contentType: mime === 'application/octet-stream' ? 'video/mp4' : mime,
+              estimatedSizeBytes: estimatedTotalBytes,
+            })
+              .then((stored) => {
+                videoResult = { ...stored, originalName: filename };
+              })
+              .catch((err) => {
+                fileStream.resume();
+                fail(err);
+              });
+            return;
           }
-        }
-        return ['Auto', '1080p', '720p', '480p', '360p'];
-      })();
 
-      const asset = await prisma.videoAsset.upsert({
-        where: { lessonId: hierarchy.lesson.id },
-        update: {
-          storageProvider,
-          r2ObjectKey: objectKey,
-          hlsManifestKey,
-          mimeType,
-          fileSizeBytes,
-          qualitiesJson: JSON.stringify(qualities),
-          processingStatus: 'READY',
-          processingError: null,
-        },
-        create: {
-          lessonId: hierarchy.lesson.id,
-          storageProvider,
-          r2ObjectKey: objectKey,
-          hlsManifestKey,
-          encryptionKeyHex: crypto.randomBytes(16).toString('hex'),
-          mimeType,
-          fileSizeBytes,
-          qualitiesJson: JSON.stringify(qualities),
-          processingStatus: 'READY',
-        },
-      });
+          if (fieldname === 'thumbnail' && !thumbPromise) {
+            const MAX_THUMB_BYTES = 15 * 1024 * 1024;
+            const chunks: Buffer[] = [];
+            let size = 0;
 
-      invalidateStorageUsageCache();
+            thumbPromise = new Promise<void>((resThumb, rejThumb) => {
+              fileStream.on('data', (chunk: Buffer) => {
+                size += chunk.length;
+                if (size > MAX_THUMB_BYTES) {
+                  fileStream.resume();
+                  rejThumb(new Error('Thumbnail exceeds 15 MB limit.'));
+                  return;
+                }
+                chunks.push(chunk);
+              });
+              fileStream.on('error', rejThumb);
+              fileStream.on('end', () => {
+                thumbResult = {
+                  buffer: Buffer.concat(chunks, size),
+                  originalName: filename,
+                  contentType: mime === 'application/octet-stream' ? 'image/jpeg' : mime,
+                };
+                resThumb();
+              });
+            }).catch((err) => fail(err));
+            return;
+          }
 
-      return res.status(201).json({
-        ok: true,
-        message: 'Video uploaded and published to Learnix Web & Android App.',
-        storage: {
-          provider: storageProvider,
-          poolId: activePoolId,
-          objectKey,
-          hlsManifestKey,
-          fileSizeBytes,
-          mimeType,
-        },
-        hierarchy: {
-          courseId: hierarchy.course.id,
-          courseSlug: hierarchy.course.slug,
-          courseTitle: hierarchy.course.title,
-          className: hierarchy.course.className,
-          batchName: hierarchy.course.batchName,
-          subjectId: hierarchy.subjectId,
-          subjectName: hierarchy.subjectName,
-          chapterId: hierarchy.chapter.id,
-          chapterTitle: hierarchy.chapter.title,
-          lessonId: hierarchy.lesson.id,
-          lectureNumber: hierarchy.lesson.lectureNumber,
-          title: hierarchy.lesson.title,
-          topic: hierarchy.lesson.topic,
-          thumbnailUrl: hierarchy.lesson.thumbnailUrl,
-          attachedNotesCount: hierarchy.attachedNotes.length,
-        },
-        assetId: asset.id,
-        watchPath: `/watch/${hierarchy.lesson.id}`,
-      });
-    } catch (err: unknown) {
-      if (err instanceof StorageQuotaExceededError) {
-        return res.status(413).json({ error: err.message, usage: err.usage });
-      }
-      if (err && typeof err === 'object' && 'status' in err && typeof (err as { status: number }).status === 'number') {
-        return res.status((err as { status: number }).status).json({
-          error: err instanceof Error ? err.message : 'Bad request',
+          // Drain unexpected file fields so busboy can finish cleanly
+          fileStream.resume();
         });
-      }
-      return next(err);
-    } finally {
-      cleanupTempFiles(filesMap);
+
+        bb.on('error', (err) => fail(err));
+        req.on('aborted', () => fail(new Error('Client aborted video upload request.')));
+
+        bb.on('finish', async () => {
+          try {
+            if (videoPromise) await videoPromise;
+            if (thumbPromise) await thumbPromise;
+            if (!settled) {
+              settled = true;
+              resolve({ fields, videoResult, thumbResult });
+            }
+          } catch (err) {
+            fail(err);
+          }
+        });
+
+        req.pipe(bb);
+      });
+
+      body = parsed.fields;
+      streamedVideoResult = parsed.videoResult;
+      thumbBufferResult = parsed.thumbResult;
+    } else {
+      body = req.body || {};
     }
+
+    const title = String(
+      body.title || streamedVideoResult?.originalName?.replace(/\.[^.]+$/, '') || ''
+    ).trim();
+    if (!title || title.length < 2) {
+      if (streamedVideoResult?.objectKey) {
+        await deleteStorageObject(streamedVideoResult.objectKey).catch(() => {});
+      }
+      return res.status(400).json({ error: 'Field "title" (min 2 characters) is required.' });
+    }
+
+    const folderHint = slugify(
+      String(body.courseId || body.courseSlug || body.courseTitle || 'auto-course')
+    );
+
+    // 1. Upload optional thumbnail image if attached
+    let uploadedThumbnailUrl: string | null | undefined =
+      typeof body.thumbnailUrl === 'string' && body.thumbnailUrl.trim()
+        ? body.thumbnailUrl.trim()
+        : undefined;
+
+    if (thumbBufferResult && thumbBufferResult.buffer.length > 0) {
+      const safeThumbName = (thumbBufferResult.originalName || 'thumb.jpg').replace(
+        /[^a-zA-Z0-9._-]/g,
+        '_'
+      );
+      const thumbRawKey = `courses/${folderHint}/thumbnails/${Date.now()}-${safeThumbName}`;
+      const thumbStored = await uploadBufferToStoragePool({
+        rawKey: thumbRawKey,
+        buffer: thumbBufferResult.buffer,
+        contentType: thumbBufferResult.contentType || 'image/jpeg',
+      });
+      uploadedThumbnailUrl = `/api/courses/media?key=${encodeURIComponent(thumbStored.objectKey)}`;
+    }
+
+    // 2. Resolve video source (zero-disk streamed binary OR JSON objectKey / hlsManifestKey / externalHlsUrl)
+    let storageProvider: 'R2' | 'LOCAL' | 'EXTERNAL_HLS' = isR2Configured ? 'R2' : 'LOCAL';
+    let objectKey = typeof body.objectKey === 'string' ? body.objectKey.trim() : '';
+    let hlsManifestKey =
+      typeof body.hlsManifestKey === 'string' && body.hlsManifestKey.trim()
+        ? body.hlsManifestKey.trim()
+        : null;
+    let fileSizeBytes = parseIntOr(body.fileSizeBytes, 0);
+    let mimeType =
+      typeof body.mimeType === 'string' && body.mimeType.trim() ? body.mimeType.trim() : 'video/mp4';
+    let activePoolId: string = 'primary';
+
+    if (streamedVideoResult) {
+      storageProvider = streamedVideoResult.provider;
+      objectKey = streamedVideoResult.objectKey;
+      fileSizeBytes = streamedVideoResult.fileSizeBytes;
+      mimeType = streamedVideoResult.contentType;
+      activePoolId = streamedVideoResult.poolId;
+      if (objectKey.toLowerCase().endsWith('.m3u8')) {
+        hlsManifestKey = objectKey;
+      }
+    } else if (
+      typeof body.externalHlsUrl === 'string' &&
+      /^https?:\/\//i.test(body.externalHlsUrl.trim())
+    ) {
+      storageProvider = 'EXTERNAL_HLS';
+      hlsManifestKey = body.externalHlsUrl.trim();
+      objectKey = `external/${Date.now()}.m3u8`;
+      mimeType = 'application/vnd.apple.mpegurl';
+    } else if (objectKey || hlsManifestKey) {
+      const keyToVerify = objectKey || hlsManifestKey!;
+      objectKey = keyToVerify;
+      const check = await verifyObjectExists(keyToVerify);
+      if (check.exists && check.size > 0) {
+        fileSizeBytes = check.size;
+      }
+      if (keyToVerify.toLowerCase().endsWith('.m3u8')) {
+        hlsManifestKey = keyToVerify;
+        mimeType = 'application/vnd.apple.mpegurl';
+      }
+    } else {
+      return res.status(400).json({
+        error:
+          'No video source provided. Attach a "video" file via multipart/form-data, or pass "objectKey" / "hlsManifestKey" / "externalHlsUrl" in JSON.',
+      });
+    }
+
+    // 3. Resolve or auto-create Platform -> Course -> Subject -> Chapter -> Lesson
+    const hierarchy = await resolveOrCreateHierarchy({
+      categoryId: body.categoryId,
+      categorySlug: body.categorySlug,
+      platform: body.platform,
+      categoryName: body.categoryName,
+      courseId: body.courseId,
+      courseSlug: body.courseSlug,
+      courseTitle: body.courseTitle,
+      courseSubtitle: body.courseSubtitle,
+      courseDescription: body.courseDescription,
+      className: body.className,
+      batchName: body.batchName,
+      instructorName: body.instructorName,
+      priceCents:
+        body.priceTk !== undefined
+          ? parseIntOr(body.priceTk, 0) * 100
+          : parseIntOr(body.priceCents, 0),
+      isPremium: parseBool(body.isPremium, true),
+      courseThumbnailUrl: body.courseThumbnailUrl,
+      subjectId: body.subjectId,
+      subjectName: body.subjectName,
+      chapterId: body.chapterId,
+      chapterTitle: body.chapterTitle,
+      lessonId: body.lessonId,
+      title,
+      description: body.description,
+      topic: body.topic,
+      lectureNumber: body.lectureNumber ? parseIntOr(body.lectureNumber, 0) : undefined,
+      durationSec: parseIntOr(body.durationSec, 0),
+      isDemo: parseBool(body.isDemo, false),
+      isPublished: parseBool(body.isPublished, true),
+      allowDownload: parseBool(body.allowDownload, true),
+      thumbnailUrl: uploadedThumbnailUrl,
+      lectureSheetUrl: body.lectureSheetUrl,
+      sessionNoteUrl: body.sessionNoteUrl,
+      practiceSetUrl: body.practiceSetUrl,
+      solutionUrl: body.solutionUrl,
+    });
+
+    const qualities: string[] = (() => {
+      if (Array.isArray(body.qualities)) return body.qualities.map(String);
+      if (typeof body.qualities === 'string' && body.qualities.trim()) {
+        try {
+          const parsedQ = JSON.parse(body.qualities);
+          if (Array.isArray(parsedQ)) return parsedQ.map(String);
+        } catch {
+          return body.qualities
+            .split(',')
+            .map((s: string) => s.trim())
+            .filter(Boolean);
+        }
+      }
+      return ['Auto', '1080p', '720p', '480p', '360p'];
+    })();
+
+    const asset = await prisma.videoAsset.upsert({
+      where: { lessonId: hierarchy.lesson.id },
+      update: {
+        storageProvider,
+        r2ObjectKey: objectKey,
+        hlsManifestKey,
+        mimeType,
+        fileSizeBytes,
+        qualitiesJson: JSON.stringify(qualities),
+        processingStatus: 'READY',
+        processingError: null,
+      },
+      create: {
+        lessonId: hierarchy.lesson.id,
+        storageProvider,
+        r2ObjectKey: objectKey,
+        hlsManifestKey,
+        encryptionKeyHex: crypto.randomBytes(16).toString('hex'),
+        mimeType,
+        fileSizeBytes,
+        qualitiesJson: JSON.stringify(qualities),
+        processingStatus: 'READY',
+      },
+    });
+
+    invalidateStorageUsageCache();
+
+    return res.status(201).json({
+      ok: true,
+      message: 'Video uploaded and published to Learnix Web & Android App.',
+      storage: {
+        provider: storageProvider,
+        poolId: activePoolId,
+        objectKey,
+        hlsManifestKey,
+        fileSizeBytes,
+        mimeType,
+      },
+      hierarchy: {
+        courseId: hierarchy.course.id,
+        courseSlug: hierarchy.course.slug,
+        courseTitle: hierarchy.course.title,
+        className: hierarchy.course.className,
+        batchName: hierarchy.course.batchName,
+        subjectId: hierarchy.subjectId,
+        subjectName: hierarchy.subjectName,
+        chapterId: hierarchy.chapter.id,
+        chapterTitle: hierarchy.chapter.title,
+        lessonId: hierarchy.lesson.id,
+        lectureNumber: hierarchy.lesson.lectureNumber,
+        title: hierarchy.lesson.title,
+        topic: hierarchy.lesson.topic,
+        thumbnailUrl: hierarchy.lesson.thumbnailUrl,
+        attachedNotesCount: hierarchy.attachedNotes.length,
+      },
+      assetId: asset.id,
+      watchPath: `/watch/${hierarchy.lesson.id}`,
+    });
+  } catch (err: unknown) {
+    if (streamedVideoResult?.objectKey) {
+      await deleteStorageObject(streamedVideoResult.objectKey).catch(() => {});
+    }
+    if (err instanceof StorageQuotaExceededError) {
+      return res.status(413).json({ error: err.message, usage: err.usage });
+    }
+    if (
+      err &&
+      typeof err === 'object' &&
+      'status' in err &&
+      typeof (err as { status: number }).status === 'number'
+    ) {
+      return res.status((err as { status: number }).status).json({
+        error: err instanceof Error ? err.message : 'Bad request',
+      });
+    }
+    return next(err);
   }
-);
+});
 
 /**
  * Direct-to-R2 Presigned PUT URL for automated scripts (supports video, HLS segment/manifest, thumbnail, PDF).

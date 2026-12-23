@@ -727,6 +727,251 @@ export async function uploadFileToStoragePool(params: {
 }
 
 /**
+ * Uploads an in-memory Buffer directly to the selected Cloudflare R2 pool (zero temp disk usage).
+ */
+export async function uploadBufferToStoragePool(params: {
+  rawKey: string;
+  buffer: Buffer;
+  contentType: string;
+  cacheControl?: string;
+}): Promise<{
+  provider: 'R2' | 'LOCAL';
+  poolId: R2PoolId;
+  bucketName: string;
+  objectKey: string;
+  fileSizeBytes: number;
+  contentType: string;
+}> {
+  const { poolId } = await selectUploadPool(params.buffer.length);
+  const objectKey = encodePoolObjectKey(poolId, params.rawKey);
+  const target = resolveR2Target(objectKey);
+  const resolvedContentType = resolveMediaContentType(target.rawKey, params.contentType);
+  const resolvedCacheControl = params.cacheControl || resolveMediaCacheControl(target.rawKey);
+
+  if (target.client) {
+    await target.client.send(
+      new PutObjectCommand({
+        Bucket: target.bucketName,
+        Key: target.rawKey,
+        Body: params.buffer,
+        ContentLength: params.buffer.length,
+        ContentType: resolvedContentType,
+        CacheControl: resolvedCacheControl,
+      })
+    );
+    invalidateStorageUsageCache();
+    return {
+      provider: 'R2',
+      poolId: target.poolId,
+      bucketName: target.bucketName,
+      objectKey,
+      fileSizeBytes: params.buffer.length,
+      contentType: resolvedContentType,
+    };
+  }
+
+  const destPath = path.join(env.localStorageDir, target.rawKey);
+  ensureLocalStorageDir(path.dirname(target.rawKey));
+  fs.writeFileSync(destPath, params.buffer);
+  invalidateStorageUsageCache();
+  return {
+    provider: 'LOCAL',
+    poolId: 'primary',
+    bucketName: env.r2.bucketName,
+    objectKey: target.rawKey,
+    fileSizeBytes: params.buffer.length,
+    contentType: resolvedContentType,
+  };
+}
+
+/**
+ * True zero-disk streaming upload from an incoming HTTP ReadableStream directly to Cloudflare R2
+ * using 16 MB multipart chunks (keeps Render /tmp at 0 bytes and RAM under ~32 MB even for 9.5 GB videos).
+ */
+export async function uploadReadableStreamToStoragePool(params: {
+  rawKey: string;
+  stream: NodeJS.ReadableStream;
+  contentType: string;
+  estimatedSizeBytes?: number;
+  cacheControl?: string;
+}): Promise<{
+  provider: 'R2' | 'LOCAL';
+  poolId: R2PoolId;
+  bucketName: string;
+  objectKey: string;
+  fileSizeBytes: number;
+  contentType: string;
+}> {
+  const { poolId, usage } = await selectUploadPool(Math.max(0, params.estimatedSizeBytes || 0));
+  const selectedBucket = usage.buckets.find((b) => b.poolId === poolId);
+  const poolRemainingBytes = selectedBucket ? selectedBucket.remainingBytes : usage.remainingBytes;
+
+  const objectKey = encodePoolObjectKey(poolId, params.rawKey);
+  const target = resolveR2Target(objectKey);
+  const resolvedContentType = resolveMediaContentType(target.rawKey, params.contentType);
+  const resolvedCacheControl = params.cacheControl || resolveMediaCacheControl(target.rawKey);
+
+  if (!target.client) {
+    const destPath = path.join(env.localStorageDir, target.rawKey);
+    ensureLocalStorageDir(path.dirname(target.rawKey));
+    const ws = fs.createWriteStream(destPath);
+    let totalBytes = 0;
+    await new Promise<void>((resolve, reject) => {
+      params.stream.on('data', (chunk: Buffer) => {
+        totalBytes += chunk.length;
+      });
+      params.stream.on('error', reject);
+      ws.on('error', reject);
+      ws.on('finish', resolve);
+      params.stream.pipe(ws);
+    });
+    invalidateStorageUsageCache();
+    return {
+      provider: 'LOCAL',
+      poolId: 'primary',
+      bucketName: env.r2.bucketName,
+      objectKey: target.rawKey,
+      fileSizeBytes: totalBytes,
+      contentType: resolvedContentType,
+    };
+  }
+
+  const PART_SIZE = 16 * 1024 * 1024; // 16 MB per part (up to ~600 parts for 9.5 GB, well within R2 10,000-part limit)
+  let bufferedChunks: Buffer[] = [];
+  let bufferedBytes = 0;
+  let totalBytes = 0;
+  let uploadId: string | undefined;
+  let partNumber = 1;
+  const completedParts: Array<{ ETag: string; PartNumber: number }> = [];
+
+  const uploadPartWithRetry = async (body: Buffer, num: number) => {
+    if (!uploadId) {
+      const createRes = await target.client!.send(
+        new CreateMultipartUploadCommand({
+          Bucket: target.bucketName,
+          Key: target.rawKey,
+          ContentType: resolvedContentType,
+          CacheControl: resolvedCacheControl,
+        })
+      );
+      if (!createRes.UploadId) {
+        throw new Error('Failed to initiate R2 streaming multipart upload');
+      }
+      uploadId = createRes.UploadId;
+    }
+
+    let lastErr: unknown;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const partRes = await target.client!.send(
+          new UploadPartCommand({
+            Bucket: target.bucketName,
+            Key: target.rawKey,
+            UploadId: uploadId,
+            PartNumber: num,
+            Body: body,
+            ContentLength: body.length,
+          })
+        );
+        return partRes.ETag || '';
+      } catch (err) {
+        lastErr = err;
+        if (attempt < 3) {
+          await new Promise((r) => setTimeout(r, 700 * attempt));
+        }
+      }
+    }
+    throw lastErr;
+  };
+
+  try {
+    for await (const rawChunk of params.stream) {
+      const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+      if (chunk.length === 0) continue;
+
+      totalBytes += chunk.length;
+      if (totalBytes > poolRemainingBytes) {
+        throw new StorageQuotaExceededError(
+          `Incoming stream (${totalBytes} bytes) exceeds remaining 9.5 GB capacity of pool "${poolId}".`,
+          usage
+        );
+      }
+
+      bufferedChunks.push(chunk);
+      bufferedBytes += chunk.length;
+
+      while (bufferedBytes >= PART_SIZE) {
+        const combined = Buffer.concat(bufferedChunks, bufferedBytes);
+        const partBody = combined.subarray(0, PART_SIZE);
+        const remainder = combined.subarray(PART_SIZE);
+        bufferedChunks = remainder.length > 0 ? [Buffer.from(remainder)] : [];
+        bufferedBytes = remainder.length;
+
+        const etag = await uploadPartWithRetry(partBody, partNumber);
+        completedParts.push({ ETag: etag, PartNumber: partNumber });
+        partNumber += 1;
+      }
+    }
+
+    if (!uploadId) {
+      // Entire stream fit inside a single <16 MB buffer: do a single PutObject
+      const finalBody = bufferedBytes > 0 ? Buffer.concat(bufferedChunks, bufferedBytes) : Buffer.alloc(0);
+      bufferedChunks = [];
+      await target.client.send(
+        new PutObjectCommand({
+          Bucket: target.bucketName,
+          Key: target.rawKey,
+          Body: finalBody,
+          ContentLength: finalBody.length,
+          ContentType: resolvedContentType,
+          CacheControl: resolvedCacheControl,
+        })
+      );
+    } else {
+      if (bufferedBytes > 0) {
+        const tailBody = Buffer.concat(bufferedChunks, bufferedBytes);
+        bufferedChunks = [];
+        const etag = await uploadPartWithRetry(tailBody, partNumber);
+        completedParts.push({ ETag: etag, PartNumber: partNumber });
+      }
+      await target.client.send(
+        new CompleteMultipartUploadCommand({
+          Bucket: target.bucketName,
+          Key: target.rawKey,
+          UploadId: uploadId,
+          MultipartUpload: { Parts: completedParts },
+        })
+      );
+    }
+
+    invalidateStorageUsageCache();
+    return {
+      provider: 'R2',
+      poolId: target.poolId,
+      bucketName: target.bucketName,
+      objectKey,
+      fileSizeBytes: totalBytes,
+      contentType: resolvedContentType,
+    };
+  } catch (err) {
+    if (uploadId) {
+      try {
+        await target.client.send(
+          new AbortMultipartUploadCommand({
+            Bucket: target.bucketName,
+            Key: target.rawKey,
+            UploadId: uploadId,
+          })
+        );
+      } catch {
+        // ignore abort cleanup failure
+      }
+    }
+    throw err;
+  }
+}
+
+/**
  * Deletes a single media object from its R2 pool (primary or overflow) or local fallback storage.
  */
 export async function deleteStorageObject(objectKey: string): Promise<boolean> {
