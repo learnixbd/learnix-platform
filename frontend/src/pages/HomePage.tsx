@@ -7,10 +7,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  FileCheck2,
   SlidersHorizontal,
   Search,
-  Award,
 } from 'lucide-react';
 import { apiFetch, formatDuration, formatPrice } from '../lib/api';
 import { CourseCard, CourseCardData } from '../components/CourseCard';
@@ -522,72 +520,6 @@ export const HomePage: React.FC = () => {
             subtitle="Top-rated tracks engineered by industry leaders"
             courses={home.popular}
           />
-
-          {/* Upcoming Exams Strip */}
-          {home.upcomingExams.length > 0 && (
-            <section className="space-y-4">
-              <div className="flex items-end justify-between">
-                <div>
-                  <h2 className="font-display text-xl sm:text-2xl font-bold text-white">
-                    Upcoming Timed Exams & Model Tests
-                  </h2>
-                  <p className="text-sm text-slate-400 mt-0.5">
-                    Distraction-free MCQ assessments with instant analytics & explanations
-                  </p>
-                </div>
-                <Link
-                  to="/exams"
-                  className="text-sm font-semibold text-violet-300 hover:text-violet-200"
-                >
-                  All Exams →
-                </Link>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                {home.upcomingExams.slice(0, 3).map((ex) => (
-                  <div
-                    key={ex.id}
-                    className="glass-card rounded-2xl p-5 flex flex-col justify-between hover:border-violet-400/40 transition-colors"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-2 mb-3">
-                        <span className="rounded-full bg-indigo-500/20 border border-indigo-400/25 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-200">
-                          {ex.examType.replace('_', ' ')}
-                        </span>
-                        <span className="text-xs text-slate-400 flex items-center gap-1">
-                          <Clock className="h-3.5 w-3.5 text-violet-400" />
-                          {ex.durationMinutes} min
-                        </span>
-                      </div>
-                      <h3 className="font-display text-base font-bold text-white line-clamp-2">
-                        {ex.title}
-                      </h3>
-                      <p className="mt-1.5 text-xs text-slate-400 line-clamp-2">{ex.description}</p>
-                    </div>
-
-                    <div className="mt-4 pt-3.5 border-t border-white/5 flex items-center justify-between">
-                      <div className="text-xs text-slate-300 flex items-center gap-3">
-                        <span className="flex items-center gap-1">
-                          <FileCheck2 className="h-3.5 w-3.5 text-violet-400" />
-                          {ex.questionCount} Qs
-                        </span>
-                        <span className="flex items-center gap-1">
-                          <Award className="h-3.5 w-3.5 text-amber-400" />
-                          {ex.totalMarks} Marks
-                        </span>
-                      </div>
-                      <Link
-                        to={`/exams/${ex.id}/take`}
-                        className="rounded-lg bg-violet-600/90 hover:bg-violet-500 px-3 py-1.5 text-xs font-semibold text-white transition-colors"
-                      >
-                        Start Test
-                      </Link>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
 
           <CourseRow
             title="Recommended For You"

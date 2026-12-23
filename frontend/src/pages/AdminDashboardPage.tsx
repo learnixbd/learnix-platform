@@ -126,11 +126,17 @@ interface AdminCourse {
   className?: string | null;
   batchName?: string | null;
   thumbnailUrl?: string;
+  coverUrl?: string;
   instructorName?: string;
+  instructorTitle?: string;
+  categoryId?: string;
+  level?: 'Beginner' | 'Intermediate' | 'Advanced' | string;
   priceCents: number;
   isPremium: boolean;
+  isFeatured?: boolean;
+  isPopular?: boolean;
   isPublished: boolean;
-  category: { name: string };
+  category: { id?: string; name: string };
   subjects?: AdminSubject[];
   chapters: AdminChapter[];
   notes?: AdminNote[];
@@ -261,13 +267,24 @@ export const AdminDashboardPage: React.FC = () => {
 
   // Course / Subject / Chapter / Lesson Edit & Serial Management State
   const [editingCourseId, setEditingCourseId] = useState<string | null>(null);
+  const [editCourseThumbUploading, setEditCourseThumbUploading] = useState(false);
+  const [editCourseCoverUploading, setEditCourseCoverUploading] = useState(false);
   const [editCourseForm, setEditCourseForm] = useState({
     title: '',
+    subtitle: '',
     className: '',
     batchName: '',
     priceDollars: '0',
+    categoryId: '',
+    instructorName: '',
+    instructorTitle: '',
+    level: 'Intermediate' as 'Beginner' | 'Intermediate' | 'Advanced',
     description: '',
     thumbnailUrl: '',
+    coverUrl: '',
+    isPremium: false,
+    isFeatured: false,
+    isPublished: true,
   });
   const [editingSubjectId, setEditingSubjectId] = useState<string | null>(null);
   const [editSubjectName, setEditSubjectName] = useState('');
@@ -722,31 +739,88 @@ export const AdminDashboardPage: React.FC = () => {
   };
 
   // --- Full Course / Subject / Chapter / Lesson CRUD & Serial Handlers ---
+  const handleEditCourseThumbnailFile = async (file: File | null, courseId: string) => {
+    if (!file) return;
+    setEditCourseThumbUploading(true);
+    setFeedback('');
+    try {
+      const url = await uploadAssetToR2(file, 'thumbnail', courseId);
+      setEditCourseForm((p) => {
+        const shouldSyncCover = !p.coverUrl.trim() || p.coverUrl.trim() === p.thumbnailUrl.trim();
+        return {
+          ...p,
+          thumbnailUrl: url,
+          coverUrl: shouldSyncCover ? url : p.coverUrl,
+        };
+      });
+      setFeedback('Course thumbnail uploaded. Click "Save Changes" to apply.');
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Thumbnail upload failed');
+    } finally {
+      setEditCourseThumbUploading(false);
+    }
+  };
+
+  const handleEditCourseCoverFile = async (file: File | null, courseId: string) => {
+    if (!file) return;
+    setEditCourseCoverUploading(true);
+    setFeedback('');
+    try {
+      const url = await uploadAssetToR2(file, 'thumbnail', courseId);
+      setEditCourseForm((p) => ({ ...p, coverUrl: url }));
+      setFeedback('Course cover uploaded. Click "Save Changes" to apply.');
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Cover upload failed');
+    } finally {
+      setEditCourseCoverUploading(false);
+    }
+  };
+
   const startEditCourse = (c: AdminCourse) => {
     setEditingCourseId(c.id);
+    const lvl = c.level === 'Beginner' || c.level === 'Advanced' ? c.level : 'Intermediate';
     setEditCourseForm({
       title: c.title,
+      subtitle: c.subtitle || '',
       className: c.className || '',
       batchName: c.batchName || '',
       priceDollars: String(Math.round((c.priceCents || 0) / 100)),
+      categoryId: c.categoryId || c.category?.id || '',
+      instructorName: c.instructorName || 'Learnix Academic Team',
+      instructorTitle: c.instructorTitle || 'Senior Instructor',
+      level: lvl,
       description: c.description || '',
       thumbnailUrl: c.thumbnailUrl || '',
+      coverUrl: c.coverUrl || c.thumbnailUrl || '',
+      isPremium: Boolean(c.isPremium),
+      isFeatured: Boolean(c.isFeatured),
+      isPublished: Boolean(c.isPublished),
     });
   };
 
   const handleSaveCourseEdit = async (courseId: string) => {
     try {
       const priceCents = Math.max(0, Math.round(Number(editCourseForm.priceDollars || 0) * 100));
+      const thumb = editCourseForm.thumbnailUrl.trim();
+      const cover = editCourseForm.coverUrl.trim() || thumb;
       await apiFetch(`/admin/courses/${courseId}`, {
         method: 'PATCH',
         body: JSON.stringify({
           title: editCourseForm.title.trim(),
+          subtitle: editCourseForm.subtitle.trim() || undefined,
           className: editCourseForm.className.trim() || null,
           batchName: editCourseForm.batchName.trim() || null,
           priceCents,
-          isPremium: priceCents > 0,
+          categoryId: editCourseForm.categoryId || undefined,
+          instructorName: editCourseForm.instructorName.trim() || undefined,
+          instructorTitle: editCourseForm.instructorTitle.trim() || undefined,
+          level: editCourseForm.level,
+          isPremium: priceCents > 0 ? true : editCourseForm.isPremium,
+          isFeatured: editCourseForm.isFeatured,
+          isPublished: editCourseForm.isPublished,
           description: editCourseForm.description.trim() || undefined,
-          thumbnailUrl: editCourseForm.thumbnailUrl.trim() || undefined,
+          thumbnailUrl: thumb || undefined,
+          coverUrl: cover || undefined,
         }),
       });
       setEditingCourseId(null);
@@ -1794,7 +1868,7 @@ export const AdminDashboardPage: React.FC = () => {
                         e.preventDefault();
                         handleSaveCourseEdit(c.id);
                       }}
-                      className="rounded-xl border border-violet-500/30 bg-[#080d22] p-3.5 space-y-2.5"
+                      className="rounded-xl border border-violet-500/30 bg-[#080d22] p-4 space-y-3"
                     >
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-bold text-violet-200">Edit Course Details</span>
@@ -1806,62 +1880,235 @@ export const AdminDashboardPage: React.FC = () => {
                           <X className="h-4 w-4" />
                         </button>
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <input
-                          required
-                          placeholder="Course Title"
-                          value={editCourseForm.title}
-                          onChange={(e) => setEditCourseForm((p) => ({ ...p, title: e.target.value }))}
-                          className="rounded-lg border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
-                        />
-                        <input
-                          type="number"
-                          min={0}
-                          placeholder="Price (৳)"
-                          value={editCourseForm.priceDollars}
-                          onChange={(e) => setEditCourseForm((p) => ({ ...p, priceDollars: e.target.value }))}
-                          className="rounded-lg border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
-                        />
-                        <input
-                          placeholder="Class (e.g. Class 10)"
-                          value={editCourseForm.className}
-                          onChange={(e) => setEditCourseForm((p) => ({ ...p, className: e.target.value }))}
-                          className="rounded-lg border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
-                        />
-                        <input
-                          placeholder="Batch (e.g. SSC 27)"
-                          value={editCourseForm.batchName}
-                          onChange={(e) => setEditCourseForm((p) => ({ ...p, batchName: e.target.value }))}
-                          className="rounded-lg border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-slate-400">Course Title</label>
+                          <input
+                            required
+                            placeholder="Course Title"
+                            value={editCourseForm.title}
+                            onChange={(e) => setEditCourseForm((p) => ({ ...p, title: e.target.value }))}
+                            className="w-full rounded-lg border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-slate-400">Subtitle</label>
+                          <input
+                            placeholder="Short subtitle"
+                            value={editCourseForm.subtitle}
+                            onChange={(e) => setEditCourseForm((p) => ({ ...p, subtitle: e.target.value }))}
+                            className="w-full rounded-lg border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-slate-400">Price (৳ BDT)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            placeholder="Price (৳)"
+                            value={editCourseForm.priceDollars}
+                            onChange={(e) => setEditCourseForm((p) => ({ ...p, priceDollars: e.target.value }))}
+                            className="w-full rounded-lg border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-slate-400">Platform / Category</label>
+                          <select
+                            value={editCourseForm.categoryId}
+                            onChange={(e) => setEditCourseForm((p) => ({ ...p, categoryId: e.target.value }))}
+                            className="w-full rounded-lg border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
+                          >
+                            {categories.map((cat) => (
+                              <option key={cat.id} value={cat.id}>
+                                {cat.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-slate-400">Class</label>
+                          <input
+                            placeholder="Class (e.g. Class 10)"
+                            value={editCourseForm.className}
+                            onChange={(e) => setEditCourseForm((p) => ({ ...p, className: e.target.value }))}
+                            className="w-full rounded-lg border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-slate-400">Batch</label>
+                          <input
+                            placeholder="Batch (e.g. SSC 27)"
+                            value={editCourseForm.batchName}
+                            onChange={(e) => setEditCourseForm((p) => ({ ...p, batchName: e.target.value }))}
+                            className="w-full rounded-lg border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-slate-400">Instructor Name</label>
+                          <input
+                            placeholder="Instructor Name"
+                            value={editCourseForm.instructorName}
+                            onChange={(e) => setEditCourseForm((p) => ({ ...p, instructorName: e.target.value }))}
+                            className="w-full rounded-lg border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-medium text-slate-400">Instructor Title</label>
+                            <input
+                              placeholder="Title"
+                              value={editCourseForm.instructorTitle}
+                              onChange={(e) => setEditCourseForm((p) => ({ ...p, instructorTitle: e.target.value }))}
+                              className="w-full rounded-lg border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-medium text-slate-400">Level</label>
+                            <select
+                              value={editCourseForm.level}
+                              onChange={(e) =>
+                                setEditCourseForm((p) => ({
+                                  ...p,
+                                  level: e.target.value as 'Beginner' | 'Intermediate' | 'Advanced',
+                                }))
+                              }
+                              className="w-full rounded-lg border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
+                            >
+                              <option value="Beginner">Beginner</option>
+                              <option value="Intermediate">Intermediate</option>
+                              <option value="Advanced">Advanced</option>
+                            </select>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="space-y-1.5">
+                          <label className="text-[11px] font-medium text-slate-400 flex items-center gap-1.5">
+                            <ImageIcon className="h-3.5 w-3.5 text-violet-400" />
+                            Course Thumbnail
+                          </label>
+                          <div className="flex items-center gap-2">
+                            <label className="cursor-pointer shrink-0 rounded-lg border border-violet-500/40 bg-violet-600/20 px-3 py-2 text-[11px] font-semibold text-violet-200 hover:bg-violet-600/30">
+                              {editCourseThumbUploading ? 'Uploading...' : 'Upload Image'}
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={(e) => handleEditCourseThumbnailFile(e.target.files?.[0] || null, c.id)}
+                              />
+                            </label>
+                            <input
+                              placeholder="or paste Thumbnail URL"
+                              value={editCourseForm.thumbnailUrl}
+                              onChange={(e) => setEditCourseForm((p) => ({ ...p, thumbnailUrl: e.target.value }))}
+                              className="flex-1 min-w-0 rounded-lg border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
+                            />
+                          </div>
+                          {editCourseForm.thumbnailUrl && (
+                            <div className="overflow-hidden rounded-lg border border-indigo-500/20 bg-[#0c1330] h-24">
+                              <img
+                                src={resolveApiUrl(editCourseForm.thumbnailUrl)}
+                                alt="Course Thumbnail Preview"
+                                className="h-full w-full object-cover"
+                              />
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="text-[11px] font-medium text-slate-400 flex items-center gap-1.5">
+                            <ImageIcon className="h-3.5 w-3.5 text-indigo-400" />
+                            Course Cover Banner
+                          </label>
+                          <div className="flex items-center gap-2">
+                            <label className="cursor-pointer shrink-0 rounded-lg border border-indigo-500/40 bg-indigo-600/20 px-3 py-2 text-[11px] font-semibold text-indigo-200 hover:bg-indigo-600/30">
+                              {editCourseCoverUploading ? 'Uploading...' : 'Upload Cover'}
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={(e) => handleEditCourseCoverFile(e.target.files?.[0] || null, c.id)}
+                              />
+                            </label>
+                            <input
+                              placeholder="or paste Cover URL"
+                              value={editCourseForm.coverUrl}
+                              onChange={(e) => setEditCourseForm((p) => ({ ...p, coverUrl: e.target.value }))}
+                              className="flex-1 min-w-0 rounded-lg border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
+                            />
+                          </div>
+                          {editCourseForm.coverUrl && (
+                            <div className="overflow-hidden rounded-lg border border-indigo-500/20 bg-[#0c1330] h-24">
+                              <img
+                                src={resolveApiUrl(editCourseForm.coverUrl)}
+                                alt="Course Cover Preview"
+                                className="h-full w-full object-cover"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-medium text-slate-400">Description</label>
+                        <textarea
+                          rows={2}
+                          placeholder="Description"
+                          value={editCourseForm.description}
+                          onChange={(e) => setEditCourseForm((p) => ({ ...p, description: e.target.value }))}
+                          className="w-full rounded-lg border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
                         />
                       </div>
-                      <input
-                        placeholder="Thumbnail URL"
-                        value={editCourseForm.thumbnailUrl}
-                        onChange={(e) => setEditCourseForm((p) => ({ ...p, thumbnailUrl: e.target.value }))}
-                        className="w-full rounded-lg border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
-                      />
-                      <textarea
-                        rows={2}
-                        placeholder="Description"
-                        value={editCourseForm.description}
-                        onChange={(e) => setEditCourseForm((p) => ({ ...p, description: e.target.value }))}
-                        className="w-full rounded-lg border border-indigo-500/25 bg-[#0c1330] px-3 py-2 text-xs text-white"
-                      />
-                      <div className="flex justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setEditingCourseId(null)}
-                          className="rounded-lg border border-white/15 px-3 py-1.5 text-xs text-slate-300"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="submit"
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
-                        >
-                          <Check className="h-3.5 w-3.5" /> Save Changes
-                        </button>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                        <div className="flex flex-wrap items-center gap-4 text-xs text-slate-300">
+                          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={editCourseForm.isPublished}
+                              onChange={(e) => setEditCourseForm((p) => ({ ...p, isPublished: e.target.checked }))}
+                              className="rounded border-indigo-500/40 bg-[#0c1330]"
+                            />
+                            Published
+                          </label>
+                          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={editCourseForm.isFeatured}
+                              onChange={(e) => setEditCourseForm((p) => ({ ...p, isFeatured: e.target.checked }))}
+                              className="rounded border-indigo-500/40 bg-[#0c1330]"
+                            />
+                            Featured Hero
+                          </label>
+                          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={editCourseForm.isPremium}
+                              onChange={(e) => setEditCourseForm((p) => ({ ...p, isPremium: e.target.checked }))}
+                              className="rounded border-indigo-500/40 bg-[#0c1330]"
+                            />
+                            Premium Badge
+                          </label>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingCourseId(null)}
+                            className="rounded-lg border border-white/15 px-3 py-1.5 text-xs text-slate-300"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={editCourseThumbUploading || editCourseCoverUploading}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                          >
+                            <Check className="h-3.5 w-3.5" /> Save Changes
+                          </button>
+                        </div>
                       </div>
                     </form>
                   )}
