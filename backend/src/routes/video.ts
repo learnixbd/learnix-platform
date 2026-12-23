@@ -309,7 +309,7 @@ router.post(
         effectiveViewCount = Math.max(1, effectiveViewCount);
       }
 
-      const [likesCount, myLikeRow, commentsCount, latestCommentRow] = await Promise.all([
+      const [likesCount, myLikeRow, commentsCount, latestCommentRow, rawCourseNotes] = await Promise.all([
         prisma.lessonLike.count({ where: { lessonId: lesson.id } }),
         req.user
           ? prisma.lessonLike.findUnique({
@@ -327,7 +327,94 @@ router.post(
             },
           },
         }),
+        prisma.courseNote.findMany({
+          where: {
+            courseId: lesson.chapter.course.id,
+            OR: [
+              { chapterId: lesson.chapter.id },
+              ...(lesson.chapter.subjectId
+                ? [{ subjectId: lesson.chapter.subjectId, chapterId: null }]
+                : []),
+              { subjectId: null, chapterId: null },
+            ],
+          },
+          orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
+        }),
       ]);
+
+      const canAccessMaterials = hasFullCourseAccess || lesson.isDemo;
+      const classifyMaterialKind = (
+        topic?: string | null,
+        title?: string | null
+      ): 'lecture_sheet' | 'session_note' | 'practice_set' | 'solution' | 'notice' | 'note' => {
+        const hay = `${topic || ''} ${title || ''}`.toLowerCase();
+        if (hay.includes('notice') || hay.includes('নোটিশ') || hay.includes('announcement')) {
+          return 'notice';
+        }
+        if (hay.includes('lecture sheet') || hay.includes('handout') || hay.includes('লেকচার শিট')) {
+          return 'lecture_sheet';
+        }
+        if (hay.includes('session note') || hay.includes('summary') || hay.includes('সেশন নোট')) {
+          return 'session_note';
+        }
+        if (hay.includes('practice') || hay.includes('problem') || hay.includes('প্র্যাকটিস')) {
+          return 'practice_set';
+        }
+        if (hay.includes('solution') || hay.includes('answer') || hay.includes('সমাধান')) {
+          return 'solution';
+        }
+        return 'note';
+      };
+
+      const lessonResources: Array<{
+        id: string;
+        title: string;
+        subtitle: string;
+        kind: string;
+        fileUrl: string | null;
+        content: string | null;
+      }> = [];
+
+      if (canAccessMaterials && lesson.resourcesJson) {
+        try {
+          const parsedRes = JSON.parse(lesson.resourcesJson);
+          if (Array.isArray(parsedRes)) {
+            parsedRes.forEach((r: Record<string, unknown>, idx: number) => {
+              const rTitle = String(r?.title || r?.name || `Resource ${idx + 1}`);
+              const rTopic = typeof r?.topic === 'string' ? r.topic : typeof r?.type === 'string' ? r.type : '';
+              const rUrl = typeof r?.fileUrl === 'string' ? r.fileUrl : typeof r?.url === 'string' ? r.url : null;
+              const kind = classifyMaterialKind(rTopic, rTitle);
+              if (kind !== 'notice') {
+                lessonResources.push({
+                  id: `res_${lesson.id}_${idx}`,
+                  title: rTitle,
+                  subtitle: typeof r?.description === 'string' && r.description ? r.description : 'Class material',
+                  kind,
+                  fileUrl: rUrl,
+                  content: typeof r?.content === 'string' ? r.content : null,
+                });
+              }
+            });
+          }
+        } catch {
+          // ignore malformed resourcesJson
+        }
+      }
+
+      for (const note of rawCourseNotes) {
+        const kind = classifyMaterialKind(note.topic, note.title);
+        if (kind === 'notice') continue;
+        lessonResources.push({
+          id: note.id,
+          title: note.title,
+          subtitle:
+            note.description ||
+            (note.chapterId === lesson.chapter.id ? lesson.chapter.title : note.topic || 'Course handout'),
+          kind,
+          fileUrl: canAccessMaterials ? note.fileUrl || null : null,
+          content: canAccessMaterials ? note.content || null : null,
+        });
+      }
 
       const parsedQualities: string[] = (() => {
         try {
@@ -415,6 +502,7 @@ router.post(
           lessons: playlistLessons,
           allLessons: flatLessons,
         },
+        materials: lessonResources,
       });
     } catch (err) {
       next(err);

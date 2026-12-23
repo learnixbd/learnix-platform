@@ -318,7 +318,7 @@
                     <androidx.cardview.widget.CardView
                         android:layout_width="34dp"
                         android:layout_height="34dp"
-                        app:cardCornerRadius="17dp"
+                        app:cardCornerRadius="11dp"
                         app:cardElevation="0dp">
 
                         <ImageView
@@ -327,20 +327,19 @@
                             android:layout_height="match_parent"
                             android:contentDescription="@string/app_name"
                             android:scaleType="centerCrop"
-                            android:src="@mipmap/ic_launcher_round" />
+                            android:src="@drawable/ic_learnix_logo" />
                     </androidx.cardview.widget.CardView>
 
-                    <TextView
-                        android:id="@+id/tvBrandName"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="10dp"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="@string/app_name"
-                        android:textColor="@color/text_primary"
-                        android:textSize="15.5sp"
-                        android:textStyle="bold" />
+                    <ImageView
+                        android:id="@+id/ivBrandWordmark"
+                        android:layout_width="86dp"
+                        android:layout_height="20dp"
+                        android:layout_marginStart="9dp"
+                        android:adjustViewBounds="true"
+                        android:contentDescription="@string/app_name"
+                        android:scaleType="fitStart"
+                        android:src="@drawable/ic_learnix_wordmark"
+                        app:tint="@color/text_primary" />
                 </LinearLayout>
 
                 <!-- Right: Like Pill + Download Icon (nothing else) -->
@@ -401,151 +400,106 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- 4. YouTube-Style Collapsible Lesson Playlist (Minimize & Full Open) -->
+            <!-- 4. Horizontal Side-by-Side ("Pataila") CLASS PLAYLIST (Screenshot 4) -->
             <LinearLayout
                 android:id="@+id/playlistWrapper"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
+                android:layout_marginTop="18dp"
                 android:orientation="vertical"
                 android:visibility="gone">
 
-                <!-- Minimized Compact Playlist Bar -->
                 <LinearLayout
-                    android:id="@+id/playlistMinimizedBar"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:background="@drawable/bg_card_surface"
-                    android:clickable="true"
-                    android:focusable="true"
                     android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="13dp"
-                    android:paddingVertical="11dp">
+                    android:orientation="horizontal">
 
-                    <ImageView
-                        android:id="@+id/ivPlaylistMiniIcon"
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
-                        android:contentDescription="Playlist"
-                        android:src="@drawable/ic_playlist_play" />
-
-                    <LinearLayout
+                    <TextView
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="11dp"
-                        android:layout_marginEnd="8dp"
                         android:layout_weight="1"
-                        android:orientation="vertical">
+                        android:letterSpacing="0.06"
+                        android:text="CLASS PLAYLIST"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold" />
 
-                        <TextView
-                            android:id="@+id/tvPlaylistMiniPrimary"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:ellipsize="end"
-                            android:maxLines="1"
-                            android:text="Course Lectures"
-                            android:textColor="@color/text_primary"
-                            android:textSize="13.5sp"
-                            android:textStyle="bold" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="4dp"
+                        android:text="Autoplay"
+                        android:textColor="@color/text_muted"
+                        android:textSize="11.5sp" />
 
-                        <TextView
-                            android:id="@+id/tvPlaylistMiniSecondary"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:ellipsize="end"
-                            android:maxLines="1"
-                            android:text="Lesson 1/1"
-                            android:textColor="@color/text_muted"
-                            android:textSize="11.5sp" />
-                    </LinearLayout>
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchAutoplay"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checked="true" />
 
-                    <ImageView
-                        android:id="@+id/ivPlaylistExpandArrow"
-                        android:layout_width="20dp"
-                        android:layout_height="20dp"
-                        android:contentDescription="Expand playlist"
-                        android:src="@drawable/ic_chevron_down" />
+                    <TextView
+                        android:id="@+id/tvPlaylistCount"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:text="1 Module"
+                        android:textColor="@color/text_muted"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
 
-                <!-- Full Open Playlist Card -->
-                <LinearLayout
-                    android:id="@+id/playlistCard"
+                <TextView
+                    android:id="@+id/tvPlaylistTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:padding="13dp"
-                    android:visibility="gone">
+                    android:layout_marginTop="3dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="14.5sp"
+                    android:textStyle="bold" />
 
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal"
-                        android:paddingBottom="10dp">
-
-                        <LinearLayout
-                            android:id="@+id/playlistHeaderTitleClick"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:orientation="vertical"
-                            android:paddingEnd="8dp">
-
-                            <TextView
-                                android:id="@+id/tvPlaylistTitle"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:ellipsize="end"
-                                android:maxLines="1"
-                                android:text="Course Lectures"
-                                android:textColor="@color/white"
-                                android:textSize="14.5sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/tvPlaylistCount"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="2dp"
-                                android:text="Lesson 1 of 1"
-                                android:textColor="#94A3B8"
-                                android:textSize="11.5sp" />
-                        </LinearLayout>
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginEnd="4dp"
-                            android:text="Autoplay"
-                            android:textColor="#CBD5E1"
-                            android:textSize="11.5sp" />
-
-                        <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/switchAutoplay"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:checked="true" />
-
-                        <ImageButton
-                            android:id="@+id/btnMinimizePlaylist"
-                            android:layout_width="32dp"
-                            android:layout_height="32dp"
-                            android:layout_marginStart="4dp"
-                            android:background="?attr/selectableItemBackgroundBorderless"
-                            android:contentDescription="Minimize playlist"
-                            android:padding="5dp"
-                            android:src="@drawable/ic_chevron_up"
-                            app:tint="@color/white" />
-                    </LinearLayout>
+                <HorizontalScrollView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="11dp"
+                    android:clipToPadding="false"
+                    android:scrollbars="none">
 
                     <LinearLayout
                         android:id="@+id/playlistContainer"
-                        android:layout_width="match_parent"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:orientation="vertical" />
-                </LinearLayout>
+                        android:orientation="horizontal" />
+                </HorizontalScrollView>
+            </LinearLayout>
+
+            <!-- 5. NOTES & MATERIALS Section (Screenshot 4) -->
+            <LinearLayout
+                android:id="@+id/materialsSectionWrapper"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="18dp"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:letterSpacing="0.08"
+                    android:text="NOTES &amp; MATERIALS"
+                    android:textColor="@color/text_muted"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:id="@+id/materialsContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:orientation="vertical" />
             </LinearLayout>
 
             <!-- 5. YouTube-Style Comments Card Button (nothing else below this) -->

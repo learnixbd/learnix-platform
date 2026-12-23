@@ -6,21 +6,24 @@ import {
   CheckCircle2,
   Lock,
   Play,
-  ChevronDown,
-  ChevronUp,
   X,
   Send,
   Trash2,
   MessageSquare,
-  ListVideo,
+  FileText,
+  BookOpen,
+  ClipboardEdit,
+  CheckCheck,
+  ExternalLink,
 } from 'lucide-react';
 import { apiFetch, getDeviceId, resolveApiUrl } from '../lib/api';
 import { syncServerClock } from '../lib/deviceCrypto';
 import { PremiumVideoPlayer, PlayerSubtitle } from '../components/PremiumVideoPlayer';
-import { LearnixLogo } from '../components/LearnixLogo';
+import { LearnixLogo, LearnixWordmark } from '../components/LearnixLogo';
 import { downloadEncryptedLesson, DownloadProgressState } from '../lib/offlineVault';
 import { isNativeMobile } from '../lib/nativeSecurity';
 import { useAuth } from '../context/AuthContext';
+import { useLearnixTheme } from '../lib/theme';
 
 interface PlaylistLesson {
   id: string;
@@ -44,6 +47,15 @@ interface LessonCommentItem {
   authorAvatar?: string | null;
   authorRole?: string;
   canDelete?: boolean;
+}
+
+interface LessonMaterialItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  kind: 'lecture_sheet' | 'session_note' | 'practice_set' | 'solution' | 'note' | string;
+  fileUrl: string | null;
+  content: string | null;
 }
 
 interface AuthPlaybackResponse {
@@ -96,18 +108,7 @@ interface AuthPlaybackResponse {
     lessons: PlaylistLesson[];
     allLessons?: PlaylistLesson[];
   };
-}
-
-function formatDurationBadge(sec: number): string {
-  if (!Number.isFinite(sec) || sec <= 0) return 'HD';
-  const total = Math.floor(sec);
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  if (h > 0) {
-    return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  }
-  return `${m}:${String(s).padStart(2, '0')}`;
+  materials?: LessonMaterialItem[];
 }
 
 function formatCompactCount(num: number): string {
@@ -149,6 +150,8 @@ export const WatchPage: React.FC = () => {
   const { lessonId } = useParams<{ lessonId: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const [theme] = useLearnixTheme();
+  const isDark = theme === 'dark';
 
   const [data, setData] = useState<AuthPlaybackResponse | null>(null);
   const [error, setError] = useState('');
@@ -161,15 +164,6 @@ export const WatchPage: React.FC = () => {
   const [likesCount, setLikesCount] = useState(0);
   const [likeBusy, setLikeBusy] = useState(false);
   const [viewCount, setViewCount] = useState(0);
-
-  // Collapsible playlist state (YouTube-style minimize & full open)
-  const [playlistExpanded, setPlaylistExpanded] = useState<boolean>(() => {
-    if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
-      return true;
-    }
-    return false;
-  });
-  const [showAllCourse, setShowAllCourse] = useState(false);
   const [autoplay, setAutoplay] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('learnix_autoplay');
@@ -178,6 +172,10 @@ export const WatchPage: React.FC = () => {
       return true;
     }
   });
+
+  // Materials notice / text modal
+  const [materialNotice, setMaterialNotice] = useState('');
+  const [activeMaterialModal, setActiveMaterialModal] = useState<LessonMaterialItem | null>(null);
 
   // Comments sheet state
   const [commentsOpen, setCommentsOpen] = useState(false);
@@ -209,6 +207,7 @@ export const WatchPage: React.FC = () => {
     setDescExpanded(false);
     setCommentsOpen(false);
     setCommentsList([]);
+    setMaterialNotice('');
 
     apiFetch<AuthPlaybackResponse>(`/video/lessons/${lessonId}/authorize`, {
       method: 'POST',
@@ -351,39 +350,72 @@ export const WatchPage: React.FC = () => {
 
   const displayedLessons = useMemo<PlaylistLesson[]>(() => {
     if (!data?.playlist) return [];
-    if (showAllCourse && data.playlist.allLessons && data.playlist.allLessons.length > 0) {
-      return data.playlist.allLessons;
-    }
     return data.playlist.lessons || [];
-  }, [data, showAllCourse]);
+  }, [data]);
 
-  const activePlaylistIdx = useMemo(() => {
-    if (!data) return 0;
-    const idx = displayedLessons.findIndex((item) => item.id === data.lesson.id);
-    return idx >= 0 ? idx : 0;
-  }, [displayedLessons, data]);
+  const materialCards = useMemo(() => {
+    const uploaded = data?.materials || [];
+    const byKind = (k: string) => uploaded.find((m) => m.kind === k) || null;
 
-  const nextPlaylistItem = useMemo(() => {
-    if (displayedLessons.length === 0) return null;
-    if (activePlaylistIdx + 1 < displayedLessons.length) {
-      return displayedLessons[activePlaylistIdx + 1];
-    }
-    return null;
-  }, [displayedLessons, activePlaylistIdx]);
+    const standardSlots = [
+      {
+        key: 'lecture_sheet',
+        title: 'Lecture sheet',
+        subtitle: 'Download class handout',
+        icon: FileText,
+        matched: byKind('lecture_sheet'),
+      },
+      {
+        key: 'session_note',
+        title: 'Session note',
+        subtitle: 'Summary & key points',
+        icon: BookOpen,
+        matched: byKind('session_note'),
+      },
+      {
+        key: 'practice_set',
+        title: 'Practice set',
+        subtitle: 'Try these problems',
+        icon: ClipboardEdit,
+        matched: byKind('practice_set'),
+      },
+      {
+        key: 'solution',
+        title: 'Solution',
+        subtitle: 'Worked answers',
+        icon: CheckCheck,
+        matched: byKind('solution'),
+      },
+    ];
+
+    const usedIds = new Set(
+      standardSlots.map((s) => s.matched?.id).filter((v): v is string => Boolean(v))
+    );
+    const extraNotes = uploaded
+      .filter((m) => !usedIds.has(m.id))
+      .map((m) => ({
+        key: m.id,
+        title: m.title,
+        subtitle: m.subtitle || 'Course handout',
+        icon: FileText,
+        matched: m,
+      }));
+
+    return [...standardSlots, ...extraNotes];
+  }, [data?.materials]);
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-[1440px] px-0 sm:px-6 lg:px-8 py-0 sm:py-5">
-        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_370px] xl:grid-cols-[minmax(0,1fr)_400px] gap-4">
-          <div className="space-y-3">
-            <div className="aspect-video w-full sm:rounded-2xl skeleton-shimmer" />
-            <div className="px-3.5 sm:px-0 space-y-2.5">
-              <div className="h-6 w-3/4 rounded-lg skeleton-shimmer" />
-              <div className="h-4 w-48 rounded-lg skeleton-shimmer" />
-              <div className="h-10 w-full rounded-xl skeleton-shimmer" />
-            </div>
+      <div className="mx-auto max-w-5xl px-0 sm:px-6 py-0 sm:py-5 space-y-4">
+        <div className="aspect-video w-full sm:rounded-2xl skeleton-shimmer" />
+        <div className="px-4 sm:px-0 space-y-3">
+          <div className="h-6 w-3/4 rounded-lg skeleton-shimmer" />
+          <div className="h-4 w-48 rounded-lg skeleton-shimmer" />
+          <div className="flex gap-3.5 overflow-hidden pt-2">
+            <div className="h-36 w-48 rounded-2xl skeleton-shimmer shrink-0" />
+            <div className="h-36 w-48 rounded-2xl skeleton-shimmer shrink-0" />
+            <div className="h-36 w-48 rounded-2xl skeleton-shimmer shrink-0" />
           </div>
-          <div className="hidden lg:block h-[420px] w-full rounded-2xl skeleton-shimmer" />
         </div>
       </div>
     );
@@ -400,13 +432,13 @@ export const WatchPage: React.FC = () => {
         <div className="flex justify-center gap-3">
           <button
             onClick={() => navigate(-1)}
-            className="rounded-xl border border-white/15 px-5 py-2.5 text-sm text-slate-200 hover:bg-white/5"
+            className="rounded-xl border border-slate-300/30 px-5 py-2.5 text-sm text-slate-300 hover:bg-white/5"
           >
             Go Back
           </button>
           <Link
             to="/auth"
-            className="learnix-gradient-btn rounded-xl px-5 py-2.5 text-sm font-semibold text-white"
+            className="rounded-xl bg-[#1570EF] px-5 py-2.5 text-sm font-semibold text-white"
           >
             Sign In / Enroll
           </Link>
@@ -415,390 +447,441 @@ export const WatchPage: React.FC = () => {
     );
   }
 
-  const playlistTitle = showAllCourse
-    ? data.lesson.courseTitle
-    : data.playlist?.title || data.lesson.chapterTitle;
-
   const cleanDescription = (data.lesson.description || '').trim();
   const hasDescription = cleanDescription.length > 0;
-
-  const renderCollapsiblePlaylist = () => {
-    if (displayedLessons.length === 0) return null;
-
-    // Minimized YouTube-style compact playlist bar
-    if (!playlistExpanded) {
-      return (
-        <button
-          type="button"
-          onClick={() => setPlaylistExpanded(true)}
-          className="w-full text-left rounded-2xl border border-white/10 bg-[#141519] px-3.5 py-3 transition hover:bg-white/[0.06] flex items-center justify-between gap-3"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-300">
-              <ListVideo className="h-4 w-4" />
-            </span>
-            <div className="min-w-0">
-              <p className="text-[13.5px] font-bold text-white truncate">
-                {nextPlaylistItem ? `Next: ${nextPlaylistItem.title}` : playlistTitle}
-              </p>
-              <p className="text-xs text-slate-400 truncate mt-0.5">
-                {playlistTitle} · {activePlaylistIdx + 1}/{displayedLessons.length}
-              </p>
-            </div>
-          </div>
-          <ChevronDown className="h-5 w-5 shrink-0 text-slate-400" />
-        </button>
-      );
-    }
-
-    // Full Open YouTube-style playlist panel
-    return (
-      <div className="rounded-2xl border border-white/10 bg-[#141519] overflow-hidden shadow-lg flex flex-col lg:max-h-[calc(100vh-110px)]">
-        {/* Playlist Header */}
-        <div className="px-3.5 pt-3.5 pb-3 border-b border-white/10 space-y-2.5">
-          <div className="flex items-start justify-between gap-2.5">
-            <button
-              type="button"
-              onClick={() => setPlaylistExpanded(false)}
-              className="min-w-0 flex-1 text-left group"
-            >
-              <h2 className="text-[14.5px] font-bold text-white leading-snug line-clamp-1 group-hover:opacity-85">
-                {playlistTitle}
-              </h2>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Lesson {activePlaylistIdx + 1} of {Math.max(1, displayedLessons.length)}
-              </p>
-            </button>
-
-            <div className="flex items-center gap-2.5 shrink-0">
-              {/* Autoplay Toggle */}
-              <button
-                type="button"
-                role="switch"
-                aria-checked={autoplay}
-                onClick={toggleAutoplay}
-                className="flex items-center gap-1.5 group"
-              >
-                <span className="text-[11.5px] font-medium text-slate-300">Autoplay</span>
-                <span
-                  className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors duration-200 ${
-                    autoplay ? 'bg-indigo-600' : 'bg-slate-500/60'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform duration-200 ${
-                      autoplay ? 'translate-x-[19px]' : 'translate-x-[3px]'
-                    }`}
-                  />
-                </span>
-              </button>
-
-              {/* Minimize Playlist Button */}
-              <button
-                type="button"
-                onClick={() => setPlaylistExpanded(false)}
-                aria-label="Minimize playlist"
-                className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-white/10 text-slate-300 transition"
-              >
-                <ChevronUp className="h-5 w-5" />
-              </button>
-            </div>
-          </div>
-
-          {data.playlist?.hasMultipleChapters &&
-            data.playlist.allLessons &&
-            data.playlist.allLessons.length > (data.playlist.lessons?.length || 0) && (
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setShowAllCourse(false)}
-                  className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
-                    !showAllCourse
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-slate-400 hover:text-white hover:bg-white/5'
-                  }`}
-                >
-                  This Chapter ({data.playlist.lessons.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowAllCourse(true)}
-                  className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
-                    showAllCourse
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-slate-400 hover:text-white hover:bg-white/5'
-                  }`}
-                >
-                  All Lectures ({data.playlist.allLessons.length})
-                </button>
-              </div>
-            )}
-        </div>
-
-        {/* Scrollable Lecture List */}
-        <div className="p-2 space-y-1.5 overflow-y-auto flex-1 max-h-[54vh] lg:max-h-[540px]">
-          {displayedLessons.map((item, idx) => {
-            const isActive = item.id === data.lesson.id;
-            const thumbSrc = item.thumbnailUrl
-              ? resolveApiUrl(item.thumbnailUrl)
-              : data.playlist?.courseThumbnailUrl
-                ? resolveApiUrl(data.playlist.courseThumbnailUrl)
-                : null;
-
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  if (isActive) return;
-                  if (item.isLocked) {
-                    navigate(`/courses/${data.lesson.courseSlug}`);
-                    return;
-                  }
-                  navigate(`/watch/${item.id}`);
-                }}
-                className={`w-full text-left flex items-center gap-3 p-2 rounded-xl transition-all duration-150 ${
-                  isActive
-                    ? 'dark-hero bg-[#124552] ring-1 ring-teal-400/50 shadow-md'
-                    : 'hover:bg-white/[0.06]'
-                }`}
-              >
-                <div className="dark-hero relative w-[116px] sm:w-[126px] aspect-video rounded-lg overflow-hidden bg-slate-900 shrink-0 border border-white/10">
-                  {thumbSrc ? (
-                    <img
-                      src={thumbSrc}
-                      alt={item.title}
-                      loading="lazy"
-                      className={`h-full w-full object-cover ${
-                        isActive ? 'brightness-90' : item.isLocked ? 'brightness-50' : ''
-                      }`}
-                    />
-                  ) : (
-                    <div className="h-full w-full bg-gradient-to-br from-indigo-950 via-slate-900 to-teal-950 flex items-center justify-center">
-                      <Play className="h-5 w-5 text-white/50" />
-                    </div>
-                  )}
-
-                  {isActive && (
-                    <div className="absolute inset-0 flex items-center justify-center bg-black/25">
-                      <span className="flex h-7 w-7 items-center justify-center rounded-full bg-black/60 backdrop-blur-sm">
-                        <Play className="h-3.5 w-3.5 text-white fill-white ml-0.5" />
-                      </span>
-                    </div>
-                  )}
-
-                  {!isActive && item.isLocked && (
-                    <div className="absolute inset-0 flex items-center justify-center bg-black/45">
-                      <Lock className="h-4 w-4 text-amber-300" />
-                    </div>
-                  )}
-
-                  <span className="absolute bottom-1 right-1 rounded bg-black/80 px-1.5 py-0.5 text-[10px] font-semibold tracking-tight text-white tabular-nums">
-                    {formatDurationBadge(item.durationSec)}
-                  </span>
-                </div>
-
-                <div className="min-w-0 flex-1 py-0.5">
-                  <p
-                    className={`text-[13px] font-bold leading-snug line-clamp-2 ${
-                      isActive ? 'text-white' : 'text-slate-100'
-                    }`}
-                  >
-                    {item.title}
-                  </p>
-                  <p
-                    className={`text-xs mt-1 font-medium truncate ${
-                      isActive
-                        ? 'text-teal-200'
-                        : item.isLocked
-                          ? 'text-amber-400'
-                          : 'text-slate-400'
-                    }`}
-                  >
-                    {isActive
-                      ? 'Now playing'
-                      : item.isLocked
-                        ? `Lesson ${idx + 1} · Locked`
-                        : `Lesson ${idx + 1}`}
-                  </p>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-    );
-  };
+  const surfaceCard = isDark
+    ? 'bg-[#0d1430] border-sky-500/20'
+    : 'bg-white border-slate-200/85 shadow-[0_4px_18px_rgba(15,23,42,0.04)]';
 
   return (
-    <div className="mx-auto max-w-[1440px] px-0 sm:px-6 lg:px-8 pt-0 sm:pt-4 pb-16">
-      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_370px] xl:grid-cols-[minmax(0,1fr)_400px] gap-3.5 lg:gap-5 items-start">
-        {/* Main Column: Player + YouTube-style Title, Stats, Brand/Like Row, Mobile Collapsible Playlist, Comments Button */}
-        <div className="min-w-0">
-          <div className="sm:rounded-2xl overflow-hidden">
-            <PremiumVideoPlayer
-              bsaHash={data.playback.bsaHash}
-              proofSeed={data.playback.proofSeed}
-              serverTimeMs={data.playback.serverTimeMs}
-              streamType={data.playback.streamType}
-              title={data.lesson.title}
-              subtitleTrack={data.playback.subtitles}
-              resumePositionSec={data.resumePositionSec}
-              initialPlaybackRate={data.savedPlaybackRate}
-              watermarkText={data.playback.protectionPolicy.watermarkText}
-              hasPrev={Boolean(data.navigation.prevLesson)}
-              hasNext={Boolean(data.navigation.nextLesson)}
-              autoPlayNext={autoplay}
-              onPrev={() =>
-                data.navigation.prevLesson && navigate(`/watch/${data.navigation.prevLesson.id}`)
-              }
-              onNext={() =>
-                data.navigation.nextLesson && navigate(`/watch/${data.navigation.nextLesson.id}`)
-              }
-              onProgressSync={handleProgressSync}
-            />
+    <div className="mx-auto max-w-5xl px-0 sm:px-6 pt-0 sm:pt-4 pb-24">
+      {/* 1. Video Player */}
+      <div className="sm:rounded-2xl overflow-hidden shadow-lg">
+        <PremiumVideoPlayer
+          bsaHash={data.playback.bsaHash}
+          proofSeed={data.playback.proofSeed}
+          serverTimeMs={data.playback.serverTimeMs}
+          streamType={data.playback.streamType}
+          title={data.lesson.title}
+          subtitleTrack={data.playback.subtitles}
+          resumePositionSec={data.resumePositionSec}
+          initialPlaybackRate={data.savedPlaybackRate}
+          watermarkText={data.playback.protectionPolicy.watermarkText}
+          hasPrev={Boolean(data.navigation.prevLesson)}
+          hasNext={Boolean(data.navigation.nextLesson)}
+          autoPlayNext={autoplay}
+          onPrev={() =>
+            data.navigation.prevLesson && navigate(`/watch/${data.navigation.prevLesson.id}`)
+          }
+          onNext={() =>
+            data.navigation.nextLesson && navigate(`/watch/${data.navigation.nextLesson.id}`)
+          }
+          onProgressSync={handleProgressSync}
+        />
+      </div>
+
+      {/* Info, Brand Row, Horizontal Side-by-Side CLASS PLAYLIST, NOTES & MATERIALS, Comments */}
+      <div className="px-4 sm:px-1 pt-3.5 space-y-6">
+        {/* YouTube-Style Title, Views/Likes/Time & Rounded Learnix Brand Row */}
+        <div className="space-y-3">
+          <h1
+            className={`font-display text-[18px] sm:text-[21px] font-bold leading-snug ${
+              isDark ? 'text-white' : 'text-slate-900'
+            }`}
+          >
+            {data.lesson.title}
+          </h1>
+
+          <div className="text-[12.5px] text-slate-400 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <span>{formatCompactCount(viewCount)} views</span>
+            <span>{formatCompactCount(likesCount)} likes</span>
+            <span>{formatRelativeTime(data.lesson.createdAt)}</span>
+            {hasDescription && !descExpanded && (
+              <button
+                type="button"
+                onClick={() => setDescExpanded(true)}
+                className={`font-semibold hover:underline ${
+                  isDark ? 'text-white' : 'text-slate-800'
+                }`}
+              >
+                ...more
+              </button>
+            )}
           </div>
 
-          {/* YouTube-Style Info Stack directly under player */}
-          <div className="px-3.5 sm:px-1 pt-3 space-y-3">
-            {/* 1. Video Title */}
-            <h1 className="font-display text-[18px] sm:text-[20px] font-bold text-white leading-snug">
-              {data.lesson.title}
-            </h1>
-
-            {/* 2. Views · Likes · Relative Post Time · ...more */}
-            <div className="text-[12.5px] text-slate-400 flex flex-wrap items-center gap-x-2.5 gap-y-1">
-              <span>{formatCompactCount(viewCount)} views</span>
-              <span>{formatCompactCount(likesCount)} likes</span>
-              <span>{formatRelativeTime(data.lesson.createdAt)}</span>
-              {hasDescription && !descExpanded && (
-                <button
-                  type="button"
-                  onClick={() => setDescExpanded(true)}
-                  className="font-semibold text-white hover:underline"
-                >
-                  ...more
-                </button>
-              )}
-            </div>
-
-            {/* Expandable Description Box (only rendered when description exists and user taps ...more) */}
-            {hasDescription && descExpanded && (
-              <div className="rounded-2xl border border-white/10 bg-[#141519] p-3.5 text-[13.5px] text-slate-200 space-y-2 animate-learnix-pop">
-                <p className="whitespace-pre-line leading-relaxed">{cleanDescription}</p>
-                <button
-                  type="button"
-                  onClick={() => setDescExpanded(false)}
-                  className="text-xs font-bold text-white hover:underline pt-0.5"
-                >
-                  Show less
-                </button>
-              </div>
-            )}
-
-            {/* 3. App Logo & Name on left + Like Button (& Download Icon only on Native App) on the exact same line */}
-            <div className="flex items-center justify-between gap-3 py-1">
-              <Link
-                to={`/courses/${data.lesson.courseSlug}`}
-                className="inline-flex items-center gap-2.5 min-w-0 group"
+          {hasDescription && descExpanded && (
+            <div className={`rounded-2xl border p-3.5 text-[13.5px] space-y-2 ${surfaceCard}`}>
+              <p
+                className={`whitespace-pre-line leading-relaxed ${
+                  isDark ? 'text-slate-200' : 'text-slate-700'
+                }`}
               >
-                <LearnixLogo size={36} />
-                <span className="font-display text-[15.5px] font-bold text-white truncate group-hover:opacity-85 transition">
-                  Learnix
-                </span>
-              </Link>
+                {cleanDescription}
+              </p>
+              <button
+                type="button"
+                onClick={() => setDescExpanded(false)}
+                className="text-xs font-bold text-[#1570EF] hover:underline pt-0.5"
+              >
+                Show less
+              </button>
+            </div>
+          )}
 
-              <div className="flex items-center gap-2 shrink-0">
+          {/* Brand Row: Rounded Learnix Logo + Official Wordmark + Like (+ Native Download) */}
+          <div className="flex items-center justify-between gap-3 pt-0.5">
+            <Link
+              to={`/courses/${data.lesson.courseSlug}`}
+              className="inline-flex items-center gap-2.5 min-w-0 group"
+            >
+              <LearnixLogo size={36} />
+              <LearnixWordmark height={18} isDark={isDark} />
+            </Link>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleToggleLike}
+                disabled={likeBusy}
+                aria-label="Like lesson"
+                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold transition ${
+                  liked
+                    ? 'bg-[#1570EF] text-white shadow-sm'
+                    : isDark
+                      ? 'border border-white/10 bg-white/5 text-slate-200 hover:bg-white/10'
+                      : 'border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200/70'
+                }`}
+              >
+                <ThumbsUp className={`h-4 w-4 ${liked ? 'fill-current' : ''}`} />
+                <span>{likesCount > 0 ? formatCompactCount(likesCount) : 'Like'}</span>
+              </button>
+
+              {nativeApp && user && data.lesson.allowDownload && (
                 <button
                   type="button"
-                  onClick={handleToggleLike}
-                  disabled={likeBusy}
-                  aria-label="Like lesson"
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold transition ${
-                    liked
-                      ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'border border-white/10 bg-white/5 text-slate-200 hover:bg-white/10'
+                  onClick={() =>
+                    downloadEncryptedLesson(
+                      data.lesson.id,
+                      data.lesson.courseSlug,
+                      setDlState
+                    ).catch(() => {})
+                  }
+                  aria-label="Download lesson"
+                  className={`inline-flex h-9 w-9 items-center justify-center rounded-full border transition ${
+                    isDark
+                      ? 'border-white/10 bg-white/5 text-slate-200 hover:bg-white/10'
+                      : 'border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200/70'
                   }`}
                 >
-                  <ThumbsUp className={`h-4 w-4 ${liked ? 'fill-current' : ''}`} />
-                  <span>{likesCount > 0 ? formatCompactCount(likesCount) : 'Like'}</span>
+                  {dlState?.status === 'completed' ? (
+                    <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )}
                 </button>
-
-                {/* Website never exposes video downloads; only Capacitor/Android native container shows the icon */}
-                {nativeApp && user && data.lesson.allowDownload && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      downloadEncryptedLesson(
-                        data.lesson.id,
-                        data.lesson.courseSlug,
-                        setDlState
-                      ).catch(() => {})
-                    }
-                    aria-label="Download lesson"
-                    className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-white/5 text-slate-200 hover:bg-white/10 transition"
-                  >
-                    {dlState?.status === 'completed' ? (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                    ) : (
-                      <Download className="h-4 w-4" />
-                    )}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {dlState?.status === 'error' && dlState.error && (
-              <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-400">
-                {dlState.error}
-              </div>
-            )}
-
-            {/* 4. Mobile/Tablet Collapsible YouTube-Style Lesson Playlist */}
-            <div className="lg:hidden">{renderCollapsiblePlaylist()}</div>
-
-            {/* 5. YouTube-Style Comments Card Button (nothing else below this) */}
-            <button
-              type="button"
-              onClick={handleOpenComments}
-              className="w-full text-left rounded-2xl border border-white/10 bg-[#141519] px-3.5 py-3 transition hover:bg-white/[0.06] space-y-2"
-            >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="text-[14px] font-bold text-white">Comments</span>
-                  <span className="text-xs font-medium text-slate-400">
-                    {formatCompactCount(commentsCount)}
-                  </span>
-                </div>
-                <MessageSquare className="h-4 w-4 text-slate-400" />
-              </div>
-
-              {latestComment ? (
-                <div className="flex items-center gap-2.5">
-                  <span className="dark-hero flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-[11px] font-bold text-white">
-                    {getInitial(latestComment.authorName)}
-                  </span>
-                  <p className="text-xs text-slate-300 line-clamp-2 leading-snug">
-                    {latestComment.content}
-                  </p>
-                </div>
-              ) : (
-                <div className="flex items-center gap-2.5">
-                  <span className="dark-hero flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-600/85 text-[11px] font-bold text-white">
-                    {getInitial(user?.fullName)}
-                  </span>
-                  <span className="text-xs text-slate-400">Add a comment...</span>
-                </div>
               )}
-            </button>
+            </div>
           </div>
+
+          {dlState?.status === 'error' && dlState.error && (
+            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-400">
+              {dlState.error}
+            </div>
+          )}
         </div>
 
-        {/* Desktop Right Sidebar: Collapsible YouTube-Style Lesson Playlist */}
-        <aside className="hidden lg:block lg:sticky lg:top-20">
-          {renderCollapsiblePlaylist()}
-        </aside>
+        {/* 2. HORIZONTAL SIDE-BY-SIDE ("PATAILA") CLASS PLAYLIST (Screenshot 4) */}
+        {displayedLessons.length > 0 && (
+          <section className="space-y-3 pt-1">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-3">
+                <h2
+                  className={`font-display text-[13px] font-extrabold uppercase tracking-[0.08em] ${
+                    isDark ? 'text-white' : 'text-slate-900'
+                  }`}
+                >
+                  CLASS PLAYLIST
+                </h2>
+
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={autoplay}
+                    onClick={toggleAutoplay}
+                    className="inline-flex items-center gap-1.5"
+                  >
+                    <span className="text-[11.5px] font-semibold text-slate-400">Autoplay</span>
+                    <span
+                      className={`relative inline-flex h-4.5 w-8 items-center rounded-full transition-colors ${
+                        autoplay ? 'bg-[#1570EF]' : 'bg-slate-400/50'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                          autoplay ? 'translate-x-[15px]' : 'translate-x-[2px]'
+                        }`}
+                      />
+                    </span>
+                  </button>
+
+                  <span className="text-xs font-semibold text-slate-400">
+                    {displayedLessons.length}{' '}
+                    {displayedLessons.length === 1 ? 'Module' : 'Modules'}
+                  </span>
+                </div>
+              </div>
+
+              <p
+                className={`text-[15px] font-semibold ${
+                  isDark ? 'text-slate-300' : 'text-slate-600'
+                }`}
+              >
+                {data.playlist?.chapterTitle || data.lesson.chapterTitle}
+              </p>
+            </div>
+
+            {/* Horizontal Side-by-Side Cards */}
+            <div className="no-scrollbar flex items-start gap-3.5 overflow-x-auto pb-2 pt-0.5">
+              {displayedLessons.map((item, idx) => {
+                const isActive = item.id === data.lesson.id;
+                const indexLabel = String(idx + 1).padStart(2, '0');
+                const thumbSrc = item.thumbnailUrl
+                  ? resolveApiUrl(item.thumbnailUrl)
+                  : data.playlist?.courseThumbnailUrl
+                    ? resolveApiUrl(data.playlist.courseThumbnailUrl)
+                    : null;
+
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      if (isActive) return;
+                      if (item.isLocked) {
+                        navigate(`/courses/${data.lesson.courseSlug}`);
+                        return;
+                      }
+                      navigate(`/watch/${item.id}`);
+                    }}
+                    className="w-[178px] sm:w-[214px] shrink-0 text-left group space-y-2"
+                  >
+                    <div
+                      className={`dark-hero relative aspect-video w-full rounded-2xl overflow-hidden bg-[#07152e] transition-all ${
+                        isActive
+                          ? 'ring-[2.5px] ring-[#1570EF] shadow-[0_6px_18px_rgba(21,112,239,0.25)]'
+                          : 'border border-slate-900/10 group-hover:opacity-95'
+                      }`}
+                    >
+                      {thumbSrc ? (
+                        <img
+                          src={thumbSrc}
+                          alt={item.title}
+                          loading="lazy"
+                          className={`h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03] ${
+                            item.isLocked ? 'brightness-50' : ''
+                          }`}
+                        />
+                      ) : (
+                        <div className="h-full w-full bg-gradient-to-br from-[#04142e] via-[#092b5a] to-[#0c4a6e] flex flex-col items-center justify-center p-2.5 text-center">
+                          <span className="font-display text-xs font-extrabold text-amber-300 line-clamp-2 leading-tight">
+                            {item.title}
+                          </span>
+                        </div>
+                      )}
+
+                      {item.isLocked && !isActive && (
+                        <div className="absolute inset-0 flex items-center justify-center bg-black/45">
+                          <Lock className="h-4 w-4 text-amber-300" />
+                        </div>
+                      )}
+
+                      {isActive && (
+                        <span className="absolute top-2 right-2 flex h-6 w-6 items-center justify-center rounded-full bg-[#1570EF] text-white shadow">
+                          <Play className="h-3 w-3 fill-current ml-0.5" />
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="space-y-0.5 px-0.5">
+                      <h3
+                        className={`font-display text-[13.5px] sm:text-[14px] font-bold leading-snug line-clamp-2 ${
+                          isActive
+                            ? 'text-[#1570EF]'
+                            : isDark
+                              ? 'text-slate-100 group-hover:text-white'
+                              : 'text-slate-800 group-hover:text-slate-950'
+                        }`}
+                      >
+                        {item.title}
+                      </h3>
+                      <p className="text-xs font-bold text-slate-400 tabular-nums">{indexLabel}</p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* 3. NOTES & MATERIALS SECTION (Screenshot 4) */}
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-[12.5px] font-extrabold uppercase tracking-[0.1em] text-slate-400">
+              NOTES &amp; MATERIALS
+            </h2>
+            {materialNotice && (
+              <span className="text-xs font-semibold text-[#1570EF]">{materialNotice}</span>
+            )}
+          </div>
+
+          <div className="space-y-3">
+            {materialCards.map((card) => {
+              const Icon = card.icon;
+              const item = card.matched;
+              const hasAttachment = Boolean(item?.fileUrl || item?.content);
+
+              return (
+                <button
+                  key={card.key}
+                  type="button"
+                  onClick={() => {
+                    if (item?.fileUrl) {
+                      setMaterialNotice('');
+                      window.open(resolveApiUrl(item.fileUrl), '_blank', 'noopener,noreferrer');
+                    } else if (item?.content) {
+                      setMaterialNotice('');
+                      setActiveMaterialModal(item);
+                    } else {
+                      setMaterialNotice(`${card.title} has not been uploaded for this lecture yet.`);
+                    }
+                  }}
+                  className={`w-full text-left rounded-[22px] border p-4 flex items-center justify-between gap-3.5 transition-all hover:-translate-y-0.5 ${surfaceCard}`}
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <span
+                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
+                        isDark
+                          ? 'bg-[#1570EF]/15 text-[#60A5FA]'
+                          : 'bg-[#EFF6FF] text-[#1570EF]'
+                      }`}
+                    >
+                      <Icon className="h-5 w-5" />
+                    </span>
+                    <div className="min-w-0">
+                      <h3
+                        className={`font-display text-[15px] font-bold truncate ${
+                          isDark ? 'text-white' : 'text-slate-900'
+                        }`}
+                      >
+                        {item?.title && card.key === item.id ? item.title : card.title}
+                      </h3>
+                      <p className="text-xs text-slate-400 truncate mt-0.5">
+                        {hasAttachment && item?.title && card.key !== item.id
+                          ? item.title
+                          : card.subtitle}
+                      </p>
+                    </div>
+                  </div>
+
+                  <ExternalLink
+                    className={`h-4 w-4 shrink-0 ${
+                      hasAttachment ? 'text-[#1570EF]' : 'text-slate-400'
+                    }`}
+                  />
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* 4. Comments Preview Card */}
+        <button
+          type="button"
+          onClick={handleOpenComments}
+          className={`w-full text-left rounded-[22px] border px-4 py-3.5 transition space-y-2 ${surfaceCard}`}
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <span
+                className={`text-[14px] font-bold ${
+                  isDark ? 'text-white' : 'text-slate-900'
+                }`}
+              >
+                Comments
+              </span>
+              <span className="text-xs font-medium text-slate-400">
+                {formatCompactCount(commentsCount)}
+              </span>
+            </div>
+            <MessageSquare className="h-4 w-4 text-slate-400" />
+          </div>
+
+          {latestComment ? (
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#1570EF] text-[11px] font-bold text-white">
+                {getInitial(latestComment.authorName)}
+              </span>
+              <p
+                className={`text-xs line-clamp-2 leading-snug ${
+                  isDark ? 'text-slate-300' : 'text-slate-600'
+                }`}
+              >
+                {latestComment.content}
+              </p>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#1570EF] text-[11px] font-bold text-white">
+                {getInitial(user?.fullName)}
+              </span>
+              <span className="text-xs text-slate-400">Add a comment...</span>
+            </div>
+          )}
+        </button>
       </div>
+
+      {/* Text Material Modal */}
+      {activeMaterialModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
+          onClick={() => setActiveMaterialModal(null)}
+        >
+          <div
+            className={`w-full max-w-lg rounded-3xl border p-6 space-y-4 shadow-2xl ${surfaceCard}`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#1570EF]">
+                  {activeMaterialModal.subtitle}
+                </span>
+                <h3
+                  className={`font-display text-lg font-bold ${
+                    isDark ? 'text-white' : 'text-slate-900'
+                  }`}
+                >
+                  {activeMaterialModal.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveMaterialModal(null)}
+                className="rounded-full p-1.5 text-slate-400 hover:bg-slate-500/10"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div
+              className={`max-h-[60vh] overflow-y-auto text-sm whitespace-pre-line leading-relaxed ${
+                isDark ? 'text-slate-300' : 'text-slate-700'
+              }`}
+            >
+              {activeMaterialModal.content}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* YouTube-Style Comments Bottom Sheet / Drawer */}
       {commentsOpen && (
@@ -810,7 +893,6 @@ export const WatchPage: React.FC = () => {
             className="w-full sm:max-w-lg max-h-[80vh] rounded-t-3xl sm:rounded-2xl border border-white/10 bg-[#0f1734] flex flex-col overflow-hidden shadow-2xl animate-learnix-pop"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Header */}
             <div className="flex items-center justify-between px-4 py-3.5 border-b border-white/10">
               <div className="flex items-center gap-2">
                 <h3 className="font-display text-base font-bold text-white">Comments</h3>
@@ -828,7 +910,6 @@ export const WatchPage: React.FC = () => {
               </button>
             </div>
 
-            {/* Comments List */}
             <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3.5 min-h-[220px]">
               {commentsLoading ? (
                 <div className="space-y-3 py-2">
@@ -843,7 +924,7 @@ export const WatchPage: React.FC = () => {
               ) : (
                 commentsList.map((c) => (
                   <div key={c.id} className="flex items-start gap-3">
-                    <span className="dark-hero flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white mt-0.5">
+                    <span className="dark-hero flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#1570EF] text-xs font-bold text-white mt-0.5">
                       {getInitial(c.authorName)}
                     </span>
                     <div className="min-w-0 flex-1">
@@ -874,12 +955,11 @@ export const WatchPage: React.FC = () => {
               )}
             </div>
 
-            {/* Add Comment Composer */}
             <form
               onSubmit={handleSubmitComment}
               className="px-4 py-3 border-t border-white/10 flex items-center gap-2.5"
             >
-              <span className="dark-hero flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white">
+              <span className="dark-hero flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#1570EF] text-xs font-bold text-white">
                 {getInitial(user?.fullName)}
               </span>
               <input
@@ -888,13 +968,13 @@ export const WatchPage: React.FC = () => {
                 onChange={(e) => setCommentInput(e.target.value)}
                 placeholder={user ? 'Add a comment...' : 'Sign in to add a comment...'}
                 maxLength={1000}
-                className="flex-1 rounded-full border border-white/15 bg-white/5 px-3.5 py-2 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-indigo-500"
+                className="flex-1 rounded-full border border-white/15 bg-white/5 px-3.5 py-2 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-[#1570EF]"
               />
               <button
                 type="submit"
                 disabled={commentSubmitting || (!commentInput.trim() && Boolean(user))}
                 aria-label="Send comment"
-                className="dark-hero flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-white disabled:opacity-45 transition hover:bg-indigo-500"
+                className="dark-hero flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#1570EF] text-white disabled:opacity-45 transition hover:bg-[#1D4ED8]"
               >
                 <Send className="h-4 w-4" />
               </button>

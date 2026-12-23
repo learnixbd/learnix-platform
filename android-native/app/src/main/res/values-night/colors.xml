@@ -10,7 +10,12 @@
     <color name="brand_indigo">#818CF8</color>
     <color name="brand_purple">#A78BFA</color>
     <color name="brand_violet">#818CF8</color>
-    <color name="brand_blue">#38BDF8</color>
+    <color name="brand_blue">#1570EF</color>
+    <color name="nav_active_blue">#1570EF</color>
+    <color name="nav_pill_surface">#0F172A</color>
+    <color name="nav_pill_stroke">#1E3A5F</color>
+    <color name="hub_card_surface">#111C35</color>
+    <color name="hub_icon_tint_bg">#261570EF</color>
 
     <color name="text_primary">#F8FAFC</color>
     <color name="text_secondary">#CBD5E1</color>

@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 25;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.24';
-const LATEST_DEFAULT_SIZE_MB = 5.28;
+const LATEST_DEFAULT_VERSION_CODE = 26;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.25';
+const LATEST_DEFAULT_SIZE_MB = 5.32;
+
+const DEFAULT_V1_0_25_NOTES = [
+  '- Updated brand wordmark header with rounded logo icon and blue navigation bar',
+  '- Redesigned enrolled course hub with Subjects, Notices, Exams, and Chapter cards',
+  '- Horizontal Class Playlist cards and Notes & Materials section below the video player',
+].join('\n');
 
 const DEFAULT_V1_0_24_NOTES = [
   '- Redesigned video watch experience with views, likes, collapsible playlist, and lesson comments',
@@ -197,7 +203,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: 1,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_24_NOTES,
+        releaseNotes: DEFAULT_V1_0_25_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -224,11 +230,11 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
             ? {
                 latestVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
-                releaseNotes: DEFAULT_V1_0_24_NOTES,
+                releaseNotes: DEFAULT_V1_0_25_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
-          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_24_NOTES } : {}),
+          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_25_NOTES } : {}),
           ...(needsUrlFix
             ? {
                 websiteDownloadUrl: defaultWebsiteUrl,

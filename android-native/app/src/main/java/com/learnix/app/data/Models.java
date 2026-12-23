@@ -227,6 +227,15 @@ public final class Models {
         public boolean enrolled;
     }
 
+    public static class LessonMaterialItem {
+        public String id;
+        public String title;
+        public String subtitle;
+        public String kind;
+        public String fileUrl;
+        public String content;
+    }
+
     public static class VideoAuthorizeResponse {
         public AuthorizedLesson lesson;
         public PlaybackInfo playback;
@@ -234,6 +243,7 @@ public final class Models {
         public float savedPlaybackRate;
         public NavigationInfo navigation;
         public PlaylistInfo playlist;
+        public List<LessonMaterialItem> materials;
     }
 
     public static class PlaylistInfo {

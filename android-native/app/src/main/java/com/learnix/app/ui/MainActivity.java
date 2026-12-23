@@ -207,7 +207,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void updateNavPillVisuals(int activeTab) {
-        int activeColor = ContextCompat.getColor(this, R.color.brand_indigo);
+        int activeColor = Color.WHITE;
         int inactiveColor = ContextCompat.getColor(this, R.color.text_muted);
 
         LinearLayout[] containers = {tabHome, tabCourses, tabExams, tabDownloads, tabProfile};
@@ -242,8 +242,20 @@ public class MainActivity extends AppCompatActivity {
             ivTabProfile.setColorFilter(activeTab == TAB_PROFILE ? activeColor : inactiveColor);
         }
 
-        // Profile avatar ring subtle lift when active
-        tvProfileAvatarBadge.setAlpha(activeTab == TAB_PROFILE ? 1.0f : 0.88f);
+        // Profile avatar circle contrasts crisply against the #1570EF blue active pill
+        if (tvProfileAvatarBadge != null) {
+            android.graphics.drawable.GradientDrawable avCircle = new android.graphics.drawable.GradientDrawable();
+            avCircle.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            if (activeTab == TAB_PROFILE) {
+                avCircle.setColor(Color.WHITE);
+                tvProfileAvatarBadge.setTextColor(Color.parseColor("#1570EF"));
+            } else {
+                avCircle.setColor(Color.parseColor("#1570EF"));
+                tvProfileAvatarBadge.setTextColor(Color.WHITE);
+            }
+            tvProfileAvatarBadge.setBackground(avCircle);
+            tvProfileAvatarBadge.setAlpha(1.0f);
+        }
     }
 
     private void redirectToLoginGate() {

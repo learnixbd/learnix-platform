@@ -19,7 +19,13 @@ export const MobileBottomNav: React.FC = () => {
 
   const items = [
     { to: '/', label: 'Home', icon: AppHomeIcon, exact: true },
-    { to: '/courses', label: 'Courses', icon: AppCoursesIcon, exact: false },
+    {
+      to: '/courses',
+      label: 'Courses',
+      icon: AppCoursesIcon,
+      exact: false,
+      extraMatch: (p: string) => p.startsWith('/enroll/') || p.startsWith('/watch/'),
+    },
     { to: '/exams', label: 'Exams', icon: AppExamsIcon, exact: false },
     { to: '/download-app', label: 'Get App', icon: AppDownloadIcon, exact: false },
   ];
@@ -33,29 +39,27 @@ export const MobileBottomNav: React.FC = () => {
   return (
     <nav className="fixed bottom-3 inset-x-3 z-40 md:hidden">
       <div
-        className={`grid grid-cols-5 h-[66px] items-center rounded-full border p-1 shadow-xl backdrop-blur-xl transition-colors ${
+        className={`grid grid-cols-5 h-[68px] items-center rounded-[34px] border p-1.5 backdrop-blur-xl transition-colors ${
           isDark
-            ? 'border-white/10 bg-[#111524]/95'
-            : 'border-slate-200 bg-white/95'
+            ? 'border-sky-500/20 bg-[#0d152c]/96 shadow-[0_14px_34px_rgba(2,6,23,0.65)]'
+            : 'border-sky-100 bg-white/98 shadow-[0_12px_32px_rgba(21,112,239,0.14)]'
         }`}
       >
         {items.map((item) => {
           const active = item.exact
             ? location.pathname === item.to
-            : location.pathname.startsWith(item.to);
+            : location.pathname.startsWith(item.to) || Boolean(item.extraMatch?.(location.pathname));
           const Icon = item.icon;
           return (
             <Link
               key={item.to}
               to={item.to}
-              className={`flex h-full flex-col items-center justify-center gap-0.5 rounded-full text-[11px] transition-all ${
+              className={`flex h-full flex-col items-center justify-center gap-0.5 rounded-[26px] text-[11px] transition-all ${
                 active
-                  ? isDark
-                    ? 'bg-white/15 font-bold text-white'
-                    : 'bg-indigo-50 font-bold text-indigo-600'
+                  ? 'bg-[#1570EF] font-bold text-white shadow-[0_6px_16px_rgba(21,112,239,0.38)]'
                   : isDark
-                    ? 'font-medium text-[#8E929B] hover:text-slate-200'
-                    : 'font-medium text-slate-500 hover:text-slate-900'
+                    ? 'font-medium text-slate-400 hover:text-slate-100'
+                    : 'font-medium text-slate-600 hover:text-slate-900'
               }`}
             >
               <Icon className="h-[20px] w-[20px]" />
@@ -66,14 +70,12 @@ export const MobileBottomNav: React.FC = () => {
 
         <Link
           to={profileTarget}
-          className={`flex h-full flex-col items-center justify-center gap-0.5 rounded-full text-[11px] transition-all ${
+          className={`flex h-full flex-col items-center justify-center gap-0.5 rounded-[26px] text-[11px] transition-all ${
             profileActive
-              ? isDark
-                ? 'bg-white/15 font-bold text-white'
-                : 'bg-indigo-50 font-bold text-indigo-600'
+              ? 'bg-[#1570EF] font-bold text-white shadow-[0_6px_16px_rgba(21,112,239,0.38)]'
               : isDark
-                ? 'font-medium text-[#8E929B] hover:text-slate-200'
-                : 'font-medium text-slate-500 hover:text-slate-900'
+                ? 'font-medium text-slate-400 hover:text-slate-100'
+                : 'font-medium text-slate-600 hover:text-slate-900'
           }`}
         >
           {user ? (
@@ -85,7 +87,13 @@ export const MobileBottomNav: React.FC = () => {
                 className="h-[22px] w-[22px] rounded-full object-cover"
               />
             ) : (
-              <span className="flex h-[22px] w-[22px] items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-500 text-[11px] font-bold text-white">
+              <span
+                className={`flex h-[22px] w-[22px] items-center justify-center rounded-full text-[11px] font-bold ${
+                  profileActive
+                    ? 'bg-white text-[#1570EF]'
+                    : 'bg-[#1570EF] text-white'
+                }`}
+              >
                 {userInitial}
               </span>
             )

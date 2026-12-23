@@ -2383,11 +2383,19 @@ export const AdminDashboardPage: React.FC = () => {
                                   ))}
                                 </select>
                                 <input
-                                  placeholder="Topic (optional)"
+                                  list="learnix-note-types"
+                                  placeholder="Type: Lecture sheet / Session note / Practice set / Solution / Notice"
                                   value={newNoteForm.topic}
                                   onChange={(e) => setNewNoteForm((p) => ({ ...p, topic: e.target.value }))}
                                   className="rounded-lg border border-indigo-500/25 bg-[#080d22] px-3 py-2 text-xs text-white"
                                 />
+                                <datalist id="learnix-note-types">
+                                  <option value="Lecture sheet" />
+                                  <option value="Session note" />
+                                  <option value="Practice set" />
+                                  <option value="Solution" />
+                                  <option value="Notice" />
+                                </datalist>
                                 <div className="flex items-center gap-1.5">
                                   <label className="cursor-pointer shrink-0 rounded-lg bg-violet-600/25 border border-violet-400/30 px-2.5 py-2 text-[11px] font-semibold text-violet-200">
                                     {noteFileUploading ? 'Uploading...' : 'Upload PDF'}
