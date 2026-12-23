@@ -161,6 +161,7 @@ public final class Models {
         public int totalLessons;
         public double ratingAvg;
         public int ratingCount;
+        public Category category;
         public boolean isEnrolled;
         public int progressPercent;
         public List<String> features;

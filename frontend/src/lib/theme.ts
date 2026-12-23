@@ -15,12 +15,45 @@ export function getStoredTheme(): LearnixTheme {
   }
 }
 
-export function applyTheme(theme: LearnixTheme): void {
-  if (typeof document === 'undefined') return;
+function commitThemeDom(theme: LearnixTheme): void {
   const root = document.documentElement;
   root.dataset.theme = theme;
   root.classList.toggle('dark', theme === 'dark');
   root.style.colorScheme = theme;
+}
+
+export function applyTheme(theme: LearnixTheme, animate = false): void {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+
+  const update = () => {
+    root.classList.add('theme-switching');
+    commitThemeDom(theme);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        root.classList.remove('theme-switching');
+      });
+    });
+  };
+
+  const docWithVT = document as Document & {
+    startViewTransition?: (cb: () => void) => { finished: Promise<void> };
+  };
+
+  if (animate && typeof docWithVT.startViewTransition === 'function') {
+    try {
+      docWithVT.startViewTransition(() => {
+        commitThemeDom(theme);
+      });
+    } catch {
+      update();
+    }
+  } else if (animate) {
+    update();
+  } else {
+    commitThemeDom(theme);
+  }
+
   try {
     window.localStorage.setItem(THEME_STORAGE_KEY, theme);
   } catch {
@@ -33,7 +66,7 @@ export function applyTheme(theme: LearnixTheme): void {
 
 export function toggleStoredTheme(): LearnixTheme {
   const next: LearnixTheme = getStoredTheme() === 'dark' ? 'light' : 'dark';
-  applyTheme(next);
+  applyTheme(next, true);
   return next;
 }
 

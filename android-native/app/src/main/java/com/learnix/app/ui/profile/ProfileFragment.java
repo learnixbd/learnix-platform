@@ -98,13 +98,10 @@ public class ProfileFragment extends Fragment {
         boolean isDark = ThemeManager.isDarkMode(requireContext());
         btnTheme.setImageResource(isDark ? R.drawable.ic_sun : R.drawable.ic_moon);
         btnTheme.setOnClickListener(v -> {
-            boolean nextDark = ThemeManager.toggleTheme(requireContext());
-            btnTheme.setImageResource(nextDark ? R.drawable.ic_sun : R.drawable.ic_moon);
-            Toast.makeText(
-                    requireContext(),
-                    nextDark ? "ডার্ক মোড চালু হয়েছে" : "লাইট মোড চালু হয়েছে",
-                    Toast.LENGTH_SHORT
-            ).show();
+            if (getActivity() != null) {
+                boolean nextDark = ThemeManager.toggleTheme(getActivity());
+                btnTheme.setImageResource(nextDark ? R.drawable.ic_sun : R.drawable.ic_moon);
+            }
         });
         btnLogin.setOnClickListener(v -> startActivity(new Intent(requireContext(), AuthActivity.class)));
 
@@ -259,7 +256,11 @@ public class ProfileFragment extends Fragment {
                 null, () -> showInfoDialog("গোপনীয়তা নীতি", "তোমার অ্যাকাউন্ট তথ্য, ইমেইল এবং শেখার অগ্রগতি নিরাপদভাবে সংরক্ষিত থাকে।"));
 
         addMenuRow(inflater, "অ্যাপ সেটিংস", "#14B8A6", R.drawable.ic_settings,
-                null, () -> showInfoDialog("অ্যাপ সেটিংস", "থিম: লাইট (হোয়াইট)\nঅ্যাপ ভার্সন: v" + BuildConfig.VERSION_NAME));
+                null, () -> showInfoDialog(
+                        "অ্যাপ সেটিংস",
+                        "থিম: " + (ThemeManager.isDarkMode(requireContext()) ? "ডার্ক" : "লাইট (হোয়াইট)")
+                                + "\nঅ্যাপ ভার্সন: v" + BuildConfig.VERSION_NAME
+                ));
 
         addMenuRow(inflater, "অ্যাকাউন্ট ইনফো", "#3B82F6", R.drawable.ic_profile,
                 null, () -> showInfoDialog(

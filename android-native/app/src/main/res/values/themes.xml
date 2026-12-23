@@ -5,19 +5,25 @@
         <item name="colorOnPrimary">@color/white</item>
         <item name="colorSecondary">@color/brand_purple</item>
         <item name="colorOnSecondary">@color/white</item>
-        <item name="android:colorBackground">@color/white</item>
+        <item name="android:colorBackground">@color/bg_navy</item>
         <item name="colorSurface">@color/bg_surface</item>
         <item name="colorOnSurface">@color/text_primary</item>
-        <item name="android:windowBackground">@color/white</item>
+        <item name="android:windowBackground">@color/bg_navy</item>
         <item name="android:statusBarColor">@color/transparent</item>
-        <item name="android:navigationBarColor">@color/white</item>
+        <item name="android:navigationBarColor">@color/bg_navy</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
         <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:windowAnimationStyle">@style/LearnixWindowFadeAnimation</item>
     </style>
 
     <style name="Theme.Learnix.Splash" parent="Theme.Learnix">
-        <item name="android:windowBackground">@color/white</item>
+        <item name="android:windowBackground">@color/bg_navy</item>
+    </style>
+
+    <style name="LearnixWindowFadeAnimation" parent="@android:style/Animation.Activity">
+        <item name="android:windowEnterAnimation">@anim/theme_fade_in</item>
+        <item name="android:windowExitAnimation">@anim/theme_fade_out</item>
     </style>
 
     <style name="LearnixBottomNavIndicator" parent="Widget.Material3.BottomNavigationView.ActiveIndicator">

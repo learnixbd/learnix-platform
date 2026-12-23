@@ -21,7 +21,6 @@
     background-color: #ffffff;
     color: #0f172a;
     overflow-x: hidden;
-    transition: background-color 0.2s ease, color 0.2s ease;
   }
 
   html[data-theme="dark"] body {
@@ -34,7 +33,20 @@
   }
 }
 
-/* Custom sleek scrollbars for Netflix-style horizontal rows */
+/* Zero-jank View Transition & instant atomic theme swap */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 150ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
+}
+
+/* Custom sleek scrollbars for horizontal rows */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
@@ -43,38 +55,36 @@
   scrollbar-width: none;
 }
 
-/* Light Mode default surfaces */
+/* Light Mode default surfaces (GPU-friendly, lightweight shadows) */
 .glass-panel {
-  background: rgba(255, 255, 255, 0.92);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: rgba(255, 255, 255, 0.96);
   border: 1px solid #e2e8f0;
-  box-shadow: 0 4px 16px -6px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 4px 14px -6px rgba(15, 23, 42, 0.07);
 }
 
 .glass-card {
   background: #ffffff;
   border: 1px solid #e2e8f0;
-  box-shadow: 0 6px 20px -8px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 6px 18px -8px rgba(15, 23, 42, 0.08);
 }
 
 .skeleton-shimmer {
   background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
   background-size: 200% 100%;
-  animation: shimmer 1.6s infinite linear;
+  animation: shimmer 1.5s infinite linear;
 }
 
-/* Dark Mode glass & skeleton surfaces */
+/* Dark Mode surfaces */
 html[data-theme="dark"] .glass-panel {
-  background: rgba(15, 23, 52, 0.78);
-  border: 1px solid rgba(139, 92, 246, 0.16);
+  background: rgba(15, 23, 52, 0.88);
+  border: 1px solid rgba(139, 92, 246, 0.18);
   box-shadow: none;
 }
 
 html[data-theme="dark"] .glass-card {
-  background: linear-gradient(145deg, rgba(17, 25, 58, 0.9), rgba(10, 15, 36, 0.95));
+  background: #0e1530;
   border: 1px solid rgba(99, 102, 241, 0.18);
-  box-shadow: 0 8px 24px -10px rgba(2, 6, 23, 0.6);
+  box-shadow: 0 8px 22px -10px rgba(2, 6, 23, 0.65);
 }
 
 html[data-theme="dark"] .skeleton-shimmer {
@@ -84,17 +94,17 @@ html[data-theme="dark"] .skeleton-shimmer {
 
 .learnix-gradient-btn {
   background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 55%, #3b82f6 100%);
-  box-shadow: 0 8px 28px -6px rgba(124, 58, 237, 0.45);
-  transition: transform 0.18s ease, box-shadow 0.2s ease, filter 0.2s ease;
+  box-shadow: 0 8px 24px -6px rgba(124, 58, 237, 0.42);
+  transform: translateZ(0);
+  transition: transform 0.15s ease, filter 0.15s ease;
 }
 
 .learnix-gradient-btn:hover {
-  filter: brightness(1.08);
-  box-shadow: 0 12px 32px -4px rgba(124, 58, 237, 0.65);
+  filter: brightness(1.07);
 }
 
 .learnix-gradient-btn:active {
-  transform: scale(0.98);
+  transform: scale(0.975);
 }
 
 @keyframes shimmer {
@@ -102,15 +112,24 @@ html[data-theme="dark"] .skeleton-shimmer {
   100% { background-position: -200% 0; }
 }
 
+@keyframes learnixPopIn {
+  0% { opacity: 0; transform: scale(0.86) translateY(8px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.animate-learnix-pop {
+  animation: learnixPopIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 /*
- * Light Mode Adaptation Layer (default when data-theme is light or unset)
- * Adapts dark-authored page utility classes cleanly while keeping buttons,
- * video players, thumbnails, and colorful gradient subject cards crisp.
+ * Fast O(1) Light Mode Adaptation Layer
+ * Skip any container marked `.dark-hero` so hero banners & video players keep crisp white text on dark imagery.
  */
 html:not([data-theme="dark"]) main .bg-\[\#060918\],
 html:not([data-theme="dark"]) main .bg-\[\#080c1f\],
-html:not([data-theme="dark"]) main .bg-\[\#090e24\] {
-  background-color: #ffffff !important;
+html:not([data-theme="dark"]) main .bg-\[\#090e24\],
+html:not([data-theme="dark"]) main .bg-\[\#0b1026\] {
+  background-color: #ffffff;
 }
 
 html:not([data-theme="dark"]) main .bg-\[\#0d132b\],
@@ -118,9 +137,12 @@ html:not([data-theme="dark"]) main .bg-\[\#0d1430\],
 html:not([data-theme="dark"]) main .bg-\[\#0e1530\],
 html:not([data-theme="dark"]) main .bg-\[\#0f1734\],
 html:not([data-theme="dark"]) main .bg-\[\#111524\],
+html:not([data-theme="dark"]) main .bg-\[\#11192E\],
+html:not([data-theme="dark"]) main .bg-\[\#131D33\],
 html:not([data-theme="dark"]) main .bg-\[\#141519\],
-html:not([data-theme="dark"]) main .bg-\[\#0c1229\] {
-  background-color: #f8fafc !important;
+html:not([data-theme="dark"]) main .bg-\[\#0c1229\],
+html:not([data-theme="dark"]) main .bg-\[\#080d22\] {
+  background-color: #f8fafc;
 }
 
 html:not([data-theme="dark"]) main .bg-slate-900\/80,
@@ -129,29 +151,29 @@ html:not([data-theme="dark"]) main .bg-slate-900\/60,
 html:not([data-theme="dark"]) main .bg-slate-900,
 html:not([data-theme="dark"]) main .bg-slate-800\/80,
 html:not([data-theme="dark"]) main .bg-slate-800\/70,
-html:not([data-theme="dark"]) main .bg-slate-800 {
-  background-color: #f1f5f9 !important;
-}
-
+html:not([data-theme="dark"]) main .bg-slate-800,
 html:not([data-theme="dark"]) main .bg-white\/5,
 html:not([data-theme="dark"]) main .bg-white\/10 {
-  background-color: #f1f5f9 !important;
+  background-color: #f1f5f9;
 }
 
 html:not([data-theme="dark"]) main .border-white\/5,
 html:not([data-theme="dark"]) main .border-white\/10,
 html:not([data-theme="dark"]) main .border-white\/15,
+html:not([data-theme="dark"]) main .border-indigo-500\/10,
 html:not([data-theme="dark"]) main .border-indigo-500\/15,
 html:not([data-theme="dark"]) main .border-indigo-500\/20,
 html:not([data-theme="dark"]) main .border-indigo-500\/25,
 html:not([data-theme="dark"]) main .border-indigo-500\/30,
 html:not([data-theme="dark"]) main .border-slate-800,
-html:not([data-theme="dark"]) main .border-slate-700 {
-  border-color: #e2e8f0 !important;
+html:not([data-theme="dark"]) main .border-slate-700,
+html:not([data-theme="dark"]) main .border-slate-700\/75,
+html:not([data-theme="dark"]) main .border-slate-700\/70,
+html:not([data-theme="dark"]) main .border-slate-700\/60 {
+  border-color: #e2e8f0;
 }
 
-/* Text contrast in Light Mode (skip explicit colored/gradient buttons & dark player surfaces) */
-html:not([data-theme="dark"]) main .text-white:not(.learnix-gradient-btn):not([class*="bg-indigo-"]):not([class*="bg-violet-"]):not([class*="bg-emerald-"]):not([class*="bg-purple-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-amber-"]):not([class*="bg-orange-"]):not([class*="bg-blue-"]):not([class*="bg-teal-"]):not([class*="bg-black"]):not([class*="bg-gradient-"]) {
+html:not([data-theme="dark"]) main .text-white {
   color: #0f172a;
 }
 
@@ -175,15 +197,24 @@ html:not([data-theme="dark"]) main .text-indigo-200 {
   color: #4f46e5;
 }
 
-/* Preserve white text inside gradient cards, colored buttons, thumbnails, and video player */
+/* Explicit colored buttons, gradient pills, dark heroes & media overlays keep crisp white text */
 html:not([data-theme="dark"]) main .learnix-gradient-btn,
 html:not([data-theme="dark"]) main .learnix-gradient-btn *,
-html:not([data-theme="dark"]) main [class*="bg-gradient-to-"] .text-white,
-html:not([data-theme="dark"]) main [class*="bg-indigo-6"] .text-white,
-html:not([data-theme="dark"]) main [class*="bg-violet-6"] .text-white,
-html:not([data-theme="dark"]) main [class*="bg-emerald-6"] .text-white,
-html:not([data-theme="dark"]) main [class*="bg-black"] .text-white,
-html:not([data-theme="dark"]) main [class*="bg-black"] .text-slate-200,
+html:not([data-theme="dark"]) main .dark-hero .text-white,
+html:not([data-theme="dark"]) main .dark-hero .text-slate-100,
+html:not([data-theme="dark"]) main .dark-hero .text-slate-200,
+html:not([data-theme="dark"]) main .dark-hero .text-slate-300,
+html:not([data-theme="dark"]) main .dark-hero .text-violet-200,
+html:not([data-theme="dark"]) main .dark-hero .text-indigo-200,
+html:not([data-theme="dark"]) main .bg-indigo-600,
+html:not([data-theme="dark"]) main .bg-violet-600,
+html:not([data-theme="dark"]) main .bg-violet-600\/90,
+html:not([data-theme="dark"]) main .bg-emerald-600,
+html:not([data-theme="dark"]) main .bg-emerald-600\/90,
+html:not([data-theme="dark"]) main .bg-rose-600,
+html:not([data-theme="dark"]) main [class*="from-indigo-600"],
+html:not([data-theme="dark"]) main [class*="from-violet-600"],
+html:not([data-theme="dark"]) main [class*="from-emerald-600"],
 html:not([data-theme="dark"]) main [style*="linear-gradient"] .text-white,
 html:not([data-theme="dark"]) main [style*="linear-gradient"] {
   color: #ffffff;

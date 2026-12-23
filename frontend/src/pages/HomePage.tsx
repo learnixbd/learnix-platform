@@ -238,7 +238,7 @@ export const HomePage: React.FC = () => {
 
       {/* Netflix-style Featured Hero Carousel */}
       {heroCourse && !isFiltering && (
-        <section className="relative overflow-hidden rounded-3xl border border-indigo-500/20 bg-[#0a1026] shadow-2xl">
+        <section className="dark-hero relative overflow-hidden rounded-3xl border border-indigo-500/20 bg-[#0a1026] shadow-2xl">
           <AnimatePresence mode="wait">
             <motion.div
               key={heroCourse.id}
@@ -344,10 +344,10 @@ export const HomePage: React.FC = () => {
                   key={pill.label}
                   type="button"
                   onClick={() => updateFilter('batch', pill.key)}
-                  className={`shrink-0 rounded-full px-5 py-2.5 text-sm font-bold transition-all duration-150 ${
+                  className={`shrink-0 rounded-full px-5 py-2.5 text-sm font-bold transition-colors duration-150 ${
                     active
-                      ? 'bg-[#5CB4FF] text-[#061021] border border-[#5CB4FF] shadow-[0_0_20px_rgba(92,180,255,0.28)]'
-                      : 'bg-[#131D33] text-slate-100 border border-slate-700/75 hover:border-[#5CB4FF]/85 hover:text-white'
+                      ? 'bg-indigo-600 text-white border border-indigo-600 shadow-md shadow-indigo-600/25'
+                      : 'bg-[#131D33] text-slate-100 border border-slate-700/75 hover:border-indigo-500/70'
                   }`}
                 >
                   {pill.label}

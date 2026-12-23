@@ -7,26 +7,16 @@ import {
   Clock,
   BookOpen,
   Star,
-  Download,
-  Tag,
   ChevronDown,
   ChevronUp,
   ShieldCheck,
   Award,
-  Pause,
   FileCheck2,
   FileText,
   ExternalLink,
 } from 'lucide-react';
 import { apiFetch, formatDuration, formatPrice, resolveApiUrl } from '../lib/api';
-import { isNativeMobile } from '../lib/nativeSecurity';
 import { useAuth } from '../context/AuthContext';
-import {
-  downloadEncryptedLesson,
-  pauseDownload,
-  resumeDownload,
-  DownloadProgressState,
-} from '../lib/offlineVault';
 
 interface CourseLessonItem {
   id: string;
@@ -124,32 +114,17 @@ export const CourseDetailsPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const nativeApp = isNativeMobile();
 
   const [course, setCourse] = useState<CourseDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [expandedChapters, setExpandedChapters] = useState<Record<string, boolean>>({});
   const [activeSubjectId, setActiveSubjectId] = useState<string>('');
   const [activeSubjectTab, setActiveSubjectTab] = useState<'class' | 'note' | 'exam'>('class');
-  const [couponInput, setCouponInput] = useState('');
-  const [couponResult, setCouponResult] = useState<{
-    code: string;
-    discountCents: number;
-    finalCents: number;
-    description?: string;
-  } | null>(null);
-  const [couponError, setCouponError] = useState('');
-  const [checkoutLoading, setCheckoutLoading] = useState(false);
-  const [showCheckoutModal, setShowCheckoutModal] = useState(false);
-  const [statusMessage, setStatusMessage] = useState('');
 
   // Review state
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewComment, setReviewComment] = useState('');
   const [reviewSubmitting, setReviewSubmitting] = useState(false);
-
-  // Offline download progress per lesson
-  const [dlState, setDlState] = useState<Record<string, DownloadProgressState>>({});
 
   const loadCourse = async () => {
     if (!slug) return;
@@ -179,56 +154,6 @@ export const CourseDetailsPage: React.FC = () => {
     loadCourse();
   }, [slug]);
 
-  const applyCoupon = async () => {
-    if (!course || !couponInput.trim()) return;
-    if (!user) {
-      navigate('/auth');
-      return;
-    }
-    setCouponError('');
-    try {
-      const res = await apiFetch<{
-        code: string;
-        discountCents: number;
-        finalCents: number;
-        description?: string;
-      }>('/coupons/validate', {
-        method: 'POST',
-        body: JSON.stringify({ courseId: course.id, code: couponInput.trim() }),
-      });
-      setCouponResult(res);
-    } catch (err) {
-      setCouponResult(null);
-      setCouponError(err instanceof Error ? err.message : 'Invalid coupon');
-    }
-  };
-
-  const handleEnroll = async () => {
-    if (!course) return;
-    if (!user) {
-      navigate('/auth');
-      return;
-    }
-    setCheckoutLoading(true);
-    setStatusMessage('');
-    try {
-      await apiFetch('/coupons/checkout', {
-        method: 'POST',
-        body: JSON.stringify({
-          courseId: course.id,
-          couponCode: couponResult?.code || undefined,
-        }),
-      });
-      setShowCheckoutModal(false);
-      setStatusMessage('Purchase complete! All HD lessons, notes & exams are now unlocked.');
-      await loadCourse();
-    } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Enrollment failed');
-    } finally {
-      setCheckoutLoading(false);
-    }
-  };
-
   const handleReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!course || !user) return;
@@ -247,29 +172,6 @@ export const CourseDetailsPage: React.FC = () => {
     }
   };
 
-  const handleDownloadLesson = async (lessonId: string) => {
-    if (!course || !user) {
-      navigate('/auth');
-      return;
-    }
-    const existing = dlState[lessonId];
-    if (existing?.status === 'downloading') {
-      pauseDownload(lessonId);
-      return;
-    }
-    if (existing?.status === 'paused') {
-      resumeDownload(lessonId);
-      return;
-    }
-    try {
-      await downloadEncryptedLesson(lessonId, course.slug, (state) => {
-        setDlState((prev) => ({ ...prev, [lessonId]: state }));
-      });
-    } catch {
-      // Handled inside dlState
-    }
-  };
-
   if (loading || !course) {
     return (
       <div className="mx-auto max-w-7xl px-4 py-10 space-y-6">
@@ -283,12 +185,10 @@ export const CourseDetailsPage: React.FC = () => {
     .flatMap((c) => c.lessons)
     .find((l) => l.canWatch);
 
-  const effectivePrice = couponResult ? couponResult.finalCents : course.priceCents;
-
   return (
     <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-6 pb-20 space-y-10">
       {/* Hero Banner */}
-      <section className="relative overflow-hidden rounded-3xl border border-indigo-500/20 bg-[#0b1129]">
+      <section className="dark-hero relative overflow-hidden rounded-3xl border border-indigo-500/20 bg-[#0b1129]">
         <img
           src={resolveApiUrl(course.coverUrl || course.thumbnailUrl)}
           alt={course.title}
@@ -353,27 +253,26 @@ export const CourseDetailsPage: React.FC = () => {
           </div>
 
           {/* Purchase / Enrollment Card */}
-          <div className="glass-card rounded-2xl p-6 flex flex-col justify-between space-y-5">
+          <div className="rounded-2xl border border-white/15 bg-slate-950/80 backdrop-blur-md p-6 flex flex-col justify-between space-y-5">
             <div>
               <div className="flex items-baseline gap-3">
                 <span className="font-display text-3xl font-extrabold text-white">
-                  {course.isEnrolled ? 'Enrolled' : formatPrice(effectivePrice)}
+                  {course.isEnrolled
+                    ? 'Enrolled'
+                    : course.priceCents <= 0
+                    ? '৳0'
+                    : formatPrice(course.priceCents)}
                 </span>
-                {!course.isEnrolled && course.originalCents && course.originalCents > effectivePrice && (
+                {!course.isEnrolled && course.originalCents && course.originalCents > course.priceCents && (
                   <span className="text-sm text-slate-400 line-through">
                     {formatPrice(course.originalCents)}
                   </span>
                 )}
               </div>
-              {couponResult && (
-                <p className="mt-1 text-xs font-medium text-emerald-400">
-                  Coupon {couponResult.code} applied (−{formatPrice(couponResult.discountCents)})
-                </p>
-              )}
 
               <ul className="mt-5 space-y-2.5">
                 {course.features.map((feat, idx) => (
-                  <li key={idx} className="flex items-start gap-2.5 text-xs text-slate-300">
+                  <li key={idx} className="flex items-start gap-2.5 text-xs text-slate-200">
                     <CheckCircle2 className="h-4 w-4 text-violet-400 shrink-0 mt-0.5" />
                     <span>{feat}</span>
                   </li>
@@ -382,30 +281,6 @@ export const CourseDetailsPage: React.FC = () => {
             </div>
 
             <div className="space-y-3">
-              {!course.isEnrolled && (
-                <div className="space-y-1.5">
-                  <div className="flex gap-2">
-                    <div className="relative flex-1">
-                      <Tag className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
-                      <input
-                        value={couponInput}
-                        onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                        placeholder="Have a coupon code?"
-                        className="w-full rounded-xl border border-indigo-500/25 bg-[#080d22] py-2 pl-8 pr-3 text-xs text-white placeholder-slate-500 outline-none focus:border-violet-400"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={applyCoupon}
-                      className="rounded-xl border border-violet-500/40 bg-violet-500/15 px-3.5 py-2 text-xs font-semibold text-violet-200 hover:bg-violet-500/25"
-                    >
-                      Apply
-                    </button>
-                  </div>
-                  {couponError && <p className="text-xs text-rose-400">{couponError}</p>}
-                </div>
-              )}
-
               {course.isEnrolled ? (
                 firstWatchable && (
                   <Link
@@ -425,29 +300,24 @@ export const CourseDetailsPage: React.FC = () => {
                         navigate('/auth');
                         return;
                       }
-                      setShowCheckoutModal(true);
+                      navigate(`/enroll/${course.slug}`);
                     }}
-                    disabled={checkoutLoading}
-                    className="learnix-gradient-btn w-full rounded-xl py-3 text-sm font-semibold text-white disabled:opacity-60"
+                    className="learnix-gradient-btn w-full rounded-xl py-3.5 text-sm font-bold text-white"
                   >
-                    {checkoutLoading
-                      ? 'Processing...'
-                      : `Buy Now · ${effectivePrice === 0 ? '৳0' : formatPrice(effectivePrice)}`}
+                    {course.priceCents <= 0
+                      ? 'Enroll Now · ৳0'
+                      : `Enroll Now · ${formatPrice(course.priceCents)}`}
                   </button>
                   {firstWatchable && (
                     <Link
                       to={`/watch/${firstWatchable.id}`}
-                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 py-2.5 text-xs font-semibold text-slate-200 hover:bg-white/5"
+                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/20 py-2.5 text-xs font-semibold text-slate-100 hover:bg-white/10"
                     >
                       <Play className="h-3.5 w-3.5" />
                       Watch Free Demo Lesson
                     </Link>
                   )}
                 </>
-              )}
-
-              {statusMessage && (
-                <p className="text-center text-xs font-medium text-emerald-400">{statusMessage}</p>
               )}
             </div>
           </div>
@@ -871,111 +741,6 @@ export const CourseDetailsPage: React.FC = () => {
           </div>
         </div>
       </div>
-      {/* Checkout & Payment Modal with Coupon & ৳0 Auto-Purchase */}
-      {showCheckoutModal && !course.isEnrolled && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-3xl border border-indigo-500/30 bg-[#0b1129] p-6 shadow-2xl space-y-5">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-xs font-bold uppercase tracking-wider text-violet-400">
-                  Learnix Checkout
-                </p>
-                <h3 className="font-display text-xl font-extrabold text-white mt-0.5">
-                  Complete Your Purchase
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowCheckoutModal(false)}
-                className="rounded-lg border border-white/10 px-2.5 py-1 text-xs font-semibold text-slate-400 hover:text-white"
-              >
-                Close
-              </button>
-            </div>
-
-            <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-[#080d22] p-3">
-              <img
-                src={resolveApiUrl(course.thumbnailUrl || course.coverUrl)}
-                alt={course.title}
-                className="h-14 w-20 rounded-xl object-cover shrink-0"
-              />
-              <div className="min-w-0">
-                <div className="text-sm font-bold text-white line-clamp-2">{course.title}</div>
-                <div className="text-xs text-slate-400 mt-0.5">
-                  {course.category.name}
-                  {course.batchName ? ` · ${course.batchName}` : ''}
-                </div>
-              </div>
-            </div>
-
-            {/* Coupon Input */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-300">Apply Coupon Code</label>
-              <div className="flex gap-2">
-                <div className="relative flex-1">
-                  <Tag className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
-                  <input
-                    value={couponInput}
-                    onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                    placeholder="Enter coupon code"
-                    className="w-full rounded-xl border border-indigo-500/30 bg-[#080d22] py-2 pl-8 pr-3 text-xs text-white placeholder-slate-500 outline-none focus:border-violet-400"
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={applyCoupon}
-                  className="rounded-xl border border-violet-500/40 bg-violet-500/20 px-4 py-2 text-xs font-semibold text-violet-200 hover:bg-violet-500/30"
-                >
-                  Apply
-                </button>
-              </div>
-              {couponError && <p className="text-xs text-rose-400">{couponError}</p>}
-              {couponResult && (
-                <p className="text-xs text-emerald-400">
-                  Coupon {couponResult.code} applied (−{formatPrice(couponResult.discountCents)})
-                </p>
-              )}
-            </div>
-
-            {/* Price Breakdown */}
-            <div className="rounded-2xl border border-white/10 bg-[#080d22] p-4 space-y-2 text-xs">
-              <div className="flex items-center justify-between text-slate-300">
-                <span>Course Price</span>
-                <span>{course.priceCents === 0 ? '৳0' : formatPrice(course.priceCents)}</span>
-              </div>
-              {couponResult && couponResult.discountCents > 0 && (
-                <div className="flex items-center justify-between text-emerald-400">
-                  <span>Coupon Discount ({couponResult.code})</span>
-                  <span>−{formatPrice(couponResult.discountCents)}</span>
-                </div>
-              )}
-              <div className="border-t border-white/10 pt-2 flex items-center justify-between text-sm font-extrabold text-white">
-                <span>Total Payable</span>
-                <span className="text-emerald-400">
-                  {effectivePrice === 0 ? '৳0' : formatPrice(effectivePrice)}
-                </span>
-              </div>
-            </div>
-
-            {effectivePrice === 0 && (
-              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200">
-                Special ৳0 price active — clicking Confirm Purchase unlocks all classes, notes & exams immediately.
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={handleEnroll}
-              disabled={checkoutLoading}
-              className="learnix-gradient-btn w-full rounded-xl py-3.5 text-sm font-bold text-white disabled:opacity-60"
-            >
-              {checkoutLoading
-                ? 'Completing Purchase...'
-                : `Confirm Purchase · ${effectivePrice === 0 ? '৳0' : formatPrice(effectivePrice)}`}
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

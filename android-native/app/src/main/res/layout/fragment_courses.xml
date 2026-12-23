@@ -11,85 +11,47 @@
         android:layout_height="wrap_content"
         android:background="@color/bg_surface"
         android:orientation="vertical"
+        android:paddingHorizontal="16dp"
         android:paddingTop="14dp"
         android:paddingBottom="12dp">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:paddingHorizontal="16dp">
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
             <TextView
                 android:id="@+id/tvCoursesPageTitle"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:text="My Class Courses"
+                android:layout_weight="1"
+                android:text="My Courses"
                 android:textColor="@color/text_primary"
-                android:textSize="22sp"
+                android:textSize="21sp"
                 android:textStyle="bold" />
 
             <TextView
-                android:id="@+id/tvCoursesSubtitle"
-                android:layout_width="match_parent"
+                android:id="@+id/tvCoursesBatchBadge"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="All platform courses for your academic class"
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
-
-            <!-- Segmented Pill Switch: My Class | Purchased | All -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="42dp"
-                android:layout_marginTop="10dp"
-                android:background="@drawable/bg_floating_nav_pill"
-                android:orientation="horizontal"
-                android:padding="4dp">
-
-                <TextView
-                    android:id="@+id/btnModeMyClass"
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_nav_active_pill"
-                    android:gravity="center"
-                    android:text="My Class"
-                    android:textColor="@color/brand_indigo"
-                    android:textSize="12.5sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/btnModePurchased"
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_weight="1"
-                    android:gravity="center"
-                    android:text="Purchased"
-                    android:textColor="@color/text_muted"
-                    android:textSize="12.5sp" />
-
-                <TextView
-                    android:id="@+id/btnModeAll"
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_weight="1"
-                    android:gravity="center"
-                    android:text="All Courses"
-                    android:textColor="@color/text_muted"
-                    android:textSize="12.5sp" />
-            </LinearLayout>
+                android:background="@drawable/bg_gradient_primary"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="4dp"
+                android:text="SSC 27"
+                android:textColor="@color/white"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Horizontal Batch / Class Filter Pills -->
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/rvBatchPills"
+        <TextView
+            android:id="@+id/tvCoursesSubtitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:clipToPadding="false"
-            android:overScrollMode="never"
-            android:paddingHorizontal="16dp" />
+            android:layout_marginTop="3dp"
+            android:text="Enrolled &amp; Premium courses tailored for your academic profile"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp" />
     </LinearLayout>
 
     <View
@@ -112,24 +74,14 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:clipToPadding="false"
-                android:paddingHorizontal="16dp"
-                android:paddingTop="14dp"
+                android:paddingHorizontal="10dp"
+                android:paddingTop="8dp"
                 android:paddingBottom="116dp" />
-
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/rvCoursesExamsList"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:clipToPadding="false"
-                android:paddingHorizontal="16dp"
-                android:paddingTop="14dp"
-                android:paddingBottom="116dp"
-                android:visibility="gone" />
 
             <ProgressBar
                 android:id="@+id/coursesProgress"
-                android:layout_width="36dp"
-                android:layout_height="36dp"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
                 android:layout_gravity="center"
                 android:visibility="gone" />
 
@@ -140,7 +92,7 @@
                 android:layout_gravity="center"
                 android:gravity="center"
                 android:padding="24dp"
-                android:text="No items found right now."
+                android:text="No courses published for your batch yet."
                 android:textColor="@color/text_secondary"
                 android:visibility="gone" />
         </FrameLayout>

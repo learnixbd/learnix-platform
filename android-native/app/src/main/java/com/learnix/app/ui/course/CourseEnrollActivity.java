@@ -1,0 +1,369 @@
+package com.learnix.app.ui.course;
+
+import android.content.Intent;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.ImageButton;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
+
+import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.engine.DiskCacheStrategy;
+import com.learnix.app.BuildConfig;
+import com.learnix.app.LearnixNativeCore;
+import com.learnix.app.R;
+import com.learnix.app.core.ApiClient;
+import com.learnix.app.core.ForceUpdateManager;
+import com.learnix.app.core.ThemeManager;
+import com.learnix.app.core.UiInsets;
+import com.learnix.app.data.Models;
+import com.learnix.app.ui.auth.AuthActivity;
+
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * Dedicated premium, animated Course Enrollment screen.
+ * - When price is ৳0: hides coupon clutter and enables instant one-tap Direct Buy.
+ * - When price > 0: offers a clean optional collapsible coupon field (no coupon required).
+ */
+public class CourseEnrollActivity extends AppCompatActivity {
+    private String slug;
+    private Models.CourseDetail course;
+    private String appliedCouponCode = null;
+    private int finalPriceCents = 0;
+    private int discountCents = 0;
+
+    private ProgressBar enrollLoadingBar;
+    private ScrollView enrollScrollContent;
+    private LinearLayout enrollCardsContainer, enrollBottomBar;
+    private ImageView ivEnrollCover;
+    private TextView tvEnrollPlatformBadge, tvEnrollCourseTitle, tvEnrollInstructor, tvEnrollStats;
+    private LinearLayout layoutCouponSection, layoutCouponInputBox, rowSummaryDiscount;
+    private TextView tvToggleCoupon, tvEnrollCouponFeedback;
+    private EditText etEnrollCoupon;
+    private Button btnEnrollApplyCoupon, btnConfirmEnroll;
+    private TextView tvSummaryOrigPrice, tvSummaryDiscountLabel, tvSummaryDiscountVal, tvSummaryFinalPrice, tvZeroPriceBanner;
+    private LinearLayout enrollSuccessOverlay;
+    private TextView tvSuccessCheckCircle, tvSuccessTitle, tvSuccessSubtitle;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        ThemeManager.applySavedTheme(this);
+        super.onCreate(savedInstanceState);
+        UiInsets.setupEdgeToEdge(this);
+        UiInsets.enableScreenProtection(this);
+        LearnixNativeCore.verifyOrDie(this, BuildConfig.DEBUG);
+        ForceUpdateManager.setCurrentActivity(this);
+
+        if (!ApiClient.isLoggedIn()) {
+            startActivity(new Intent(this, AuthActivity.class));
+            finish();
+            return;
+        }
+
+        setContentView(R.layout.activity_course_enroll);
+        UiInsets.applyTopInset(findViewById(R.id.enrollTopBar));
+        UiInsets.applyBottomInset(findViewById(R.id.enrollBottomBar));
+
+        slug = getIntent().getStringExtra("slug");
+        if (slug == null || slug.isEmpty()) {
+            finish();
+            return;
+        }
+
+        ImageButton btnBack = findViewById(R.id.btnEnrollBack);
+        btnBack.setOnClickListener(v -> finishWithFade());
+
+        enrollLoadingBar = findViewById(R.id.enrollLoadingBar);
+        enrollScrollContent = findViewById(R.id.enrollScrollContent);
+        enrollCardsContainer = findViewById(R.id.enrollCardsContainer);
+        enrollBottomBar = findViewById(R.id.enrollBottomBar);
+        ivEnrollCover = findViewById(R.id.ivEnrollCover);
+        tvEnrollPlatformBadge = findViewById(R.id.tvEnrollPlatformBadge);
+        tvEnrollCourseTitle = findViewById(R.id.tvEnrollCourseTitle);
+        tvEnrollInstructor = findViewById(R.id.tvEnrollInstructor);
+        tvEnrollStats = findViewById(R.id.tvEnrollStats);
+
+        layoutCouponSection = findViewById(R.id.layoutCouponSection);
+        layoutCouponInputBox = findViewById(R.id.layoutCouponInputBox);
+        tvToggleCoupon = findViewById(R.id.tvToggleCoupon);
+        etEnrollCoupon = findViewById(R.id.etEnrollCoupon);
+        btnEnrollApplyCoupon = findViewById(R.id.btnEnrollApplyCoupon);
+        tvEnrollCouponFeedback = findViewById(R.id.tvEnrollCouponFeedback);
+
+        tvSummaryOrigPrice = findViewById(R.id.tvSummaryOrigPrice);
+        rowSummaryDiscount = findViewById(R.id.rowSummaryDiscount);
+        tvSummaryDiscountLabel = findViewById(R.id.tvSummaryDiscountLabel);
+        tvSummaryDiscountVal = findViewById(R.id.tvSummaryDiscountVal);
+        tvSummaryFinalPrice = findViewById(R.id.tvSummaryFinalPrice);
+        tvZeroPriceBanner = findViewById(R.id.tvZeroPriceBanner);
+        btnConfirmEnroll = findViewById(R.id.btnConfirmEnroll);
+
+        enrollSuccessOverlay = findViewById(R.id.enrollSuccessOverlay);
+        tvSuccessCheckCircle = findViewById(R.id.tvSuccessCheckCircle);
+        tvSuccessTitle = findViewById(R.id.tvSuccessTitle);
+        tvSuccessSubtitle = findViewById(R.id.tvSuccessSubtitle);
+
+        tvToggleCoupon.setOnClickListener(v -> {
+            boolean showing = layoutCouponInputBox.getVisibility() == View.VISIBLE;
+            layoutCouponInputBox.setVisibility(showing ? View.GONE : View.VISIBLE);
+        });
+
+        btnEnrollApplyCoupon.setOnClickListener(v -> applyOptionalCoupon());
+        btnConfirmEnroll.setOnClickListener(v -> {
+            v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(80).withEndAction(() -> {
+                v.animate().scaleX(1f).scaleY(1f).setDuration(100).start();
+                executeEnrollment();
+            }).start();
+        });
+
+        loadCourseForEnrollment();
+    }
+
+    private void loadCourseForEnrollment() {
+        enrollLoadingBar.setVisibility(View.VISIBLE);
+        ApiClient.get("/courses/" + slug, Models.CourseDetailResponse.class, new ApiClient.Callback<Models.CourseDetailResponse>() {
+            @Override
+            public void onSuccess(Models.CourseDetailResponse data) {
+                enrollLoadingBar.setVisibility(View.GONE);
+                if (data == null || data.course == null) {
+                    Toast.makeText(CourseEnrollActivity.this, "Course unavailable", Toast.LENGTH_SHORT).show();
+                    finishWithFade();
+                    return;
+                }
+                course = data.course;
+                if (course.isEnrolled) {
+                    openCourseDetailsAndFinish();
+                    return;
+                }
+                bindCourseData();
+            }
+
+            @Override
+            public void onError(String message, int statusCode) {
+                enrollLoadingBar.setVisibility(View.GONE);
+                Toast.makeText(CourseEnrollActivity.this, message, Toast.LENGTH_LONG).show();
+                finishWithFade();
+            }
+        });
+    }
+
+    private void bindCourseData() {
+        finalPriceCents = Math.max(0, course.priceCents);
+        discountCents = 0;
+
+        enrollScrollContent.setVisibility(View.VISIBLE);
+        enrollBottomBar.setVisibility(View.VISIBLE);
+
+        // Smooth entrance animation
+        enrollCardsContainer.setAlpha(0f);
+        enrollCardsContainer.setTranslationY(24f);
+        enrollCardsContainer.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(240)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
+
+        enrollBottomBar.setAlpha(0f);
+        enrollBottomBar.setTranslationY(28f);
+        enrollBottomBar.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(240)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
+
+        String badge = (course.category != null && course.category.name != null)
+                ? course.category.name
+                : "PREMIUM";
+        if (course.batchName != null && !course.batchName.isEmpty()) {
+            badge = badge + " · " + course.batchName;
+        }
+        tvEnrollPlatformBadge.setText(badge.toUpperCase());
+        tvEnrollCourseTitle.setText(course.title);
+        tvEnrollInstructor.setText("By " + course.instructorName
+                + (course.instructorTitle != null ? " · " + course.instructorTitle : ""));
+        tvEnrollStats.setText(course.totalLessons + " HD Lectures  ·  " + Models.formatDuration(course.totalDurationSec));
+
+        Glide.with(this)
+                .load(ApiClient.resolveUrl(course.coverUrl != null ? course.coverUrl : course.thumbnailUrl))
+                .diskCacheStrategy(DiskCacheStrategy.ALL)
+                .centerCrop()
+                .placeholder(R.color.bg_surface_elevated)
+                .into(ivEnrollCover);
+
+        // Only show optional coupon section when price > 0; for ৳0 show clean direct buy
+        layoutCouponSection.setVisibility(course.priceCents > 0 ? View.VISIBLE : View.GONE);
+        refreshPriceUi();
+    }
+
+    private void refreshPriceUi() {
+        String orig = course.priceCents <= 0 ? "৳0" : Models.formatPrice(course.priceCents);
+        String fin = finalPriceCents <= 0 ? "৳0" : Models.formatPrice(finalPriceCents);
+
+        tvSummaryOrigPrice.setText(orig);
+        tvSummaryFinalPrice.setText(fin);
+
+        if (discountCents > 0 && appliedCouponCode != null) {
+            rowSummaryDiscount.setVisibility(View.VISIBLE);
+            tvSummaryDiscountLabel.setText("Discount (" + appliedCouponCode + ")");
+            tvSummaryDiscountVal.setText("-" + Models.formatPrice(discountCents));
+        } else {
+            rowSummaryDiscount.setVisibility(View.GONE);
+        }
+
+        if (finalPriceCents <= 0) {
+            tvZeroPriceBanner.setVisibility(View.VISIBLE);
+            btnConfirmEnroll.setText("Direct Buy · Enroll Free (৳0)");
+        } else {
+            tvZeroPriceBanner.setVisibility(View.GONE);
+            btnConfirmEnroll.setText("Confirm Enrollment · " + fin);
+        }
+    }
+
+    private void applyOptionalCoupon() {
+        if (course == null) return;
+        String code = etEnrollCoupon.getText().toString().trim();
+        if (code.isEmpty()) return;
+
+        btnEnrollApplyCoupon.setEnabled(false);
+        Map<String, Object> body = new HashMap<>();
+        body.put("courseId", course.id);
+        body.put("code", code);
+
+        ApiClient.post("/coupons/validate", body, Models.CouponValidateResponse.class, new ApiClient.Callback<Models.CouponValidateResponse>() {
+            @Override
+            public void onSuccess(Models.CouponValidateResponse data) {
+                btnEnrollApplyCoupon.setEnabled(true);
+                if (data != null && data.valid) {
+                    appliedCouponCode = data.code;
+                    finalPriceCents = Math.max(0, data.finalCents);
+                    discountCents = Math.max(0, data.discountCents);
+                    tvEnrollCouponFeedback.setText("Coupon " + data.code + " applied!");
+                    tvEnrollCouponFeedback.setTextColor(ContextCompat.getColor(CourseEnrollActivity.this, R.color.accent_emerald));
+                    tvEnrollCouponFeedback.setVisibility(View.VISIBLE);
+                    refreshPriceUi();
+                } else {
+                    appliedCouponCode = null;
+                    finalPriceCents = Math.max(0, course.priceCents);
+                    discountCents = 0;
+                    tvEnrollCouponFeedback.setText(data != null && data.message != null ? data.message : "Invalid coupon");
+                    tvEnrollCouponFeedback.setTextColor(ContextCompat.getColor(CourseEnrollActivity.this, R.color.accent_rose));
+                    tvEnrollCouponFeedback.setVisibility(View.VISIBLE);
+                    refreshPriceUi();
+                }
+            }
+
+            @Override
+            public void onError(String message, int statusCode) {
+                btnEnrollApplyCoupon.setEnabled(true);
+                appliedCouponCode = null;
+                finalPriceCents = Math.max(0, course.priceCents);
+                discountCents = 0;
+                tvEnrollCouponFeedback.setText(message);
+                tvEnrollCouponFeedback.setTextColor(ContextCompat.getColor(CourseEnrollActivity.this, R.color.accent_rose));
+                tvEnrollCouponFeedback.setVisibility(View.VISIBLE);
+                refreshPriceUi();
+            }
+        });
+    }
+
+    private void executeEnrollment() {
+        if (course == null) return;
+        btnConfirmEnroll.setEnabled(false);
+        btnConfirmEnroll.setText("Unlocking Course...");
+
+        Map<String, Object> body = new HashMap<>();
+        body.put("courseId", course.id);
+        if (appliedCouponCode != null && !appliedCouponCode.isEmpty()) {
+            body.put("couponCode", appliedCouponCode);
+        }
+
+        ApiClient.post("/coupons/checkout", body, Models.CheckoutResponse.class, new ApiClient.Callback<Models.CheckoutResponse>() {
+            @Override
+            public void onSuccess(Models.CheckoutResponse data) {
+                playSuccessAnimationAndProceed();
+            }
+
+            @Override
+            public void onError(String message, int statusCode) {
+                btnConfirmEnroll.setEnabled(true);
+                refreshPriceUi();
+                Toast.makeText(CourseEnrollActivity.this, message, Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private void playSuccessAnimationAndProceed() {
+        enrollSuccessOverlay.setAlpha(0f);
+        enrollSuccessOverlay.setVisibility(View.VISIBLE);
+        enrollSuccessOverlay.animate().alpha(1f).setDuration(180).start();
+
+        tvSuccessCheckCircle.setScaleX(0.35f);
+        tvSuccessCheckCircle.setScaleY(0.35f);
+        tvSuccessCheckCircle.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(380)
+                .setInterpolator(new OvershootInterpolator(1.6f))
+                .start();
+
+        tvSuccessTitle.setAlpha(0f);
+        tvSuccessTitle.setTranslationY(14f);
+        tvSuccessTitle.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setStartDelay(100)
+                .setDuration(220)
+                .start();
+
+        tvSuccessSubtitle.setText(course.title + " is now unlocked!");
+        tvSuccessSubtitle.setAlpha(0f);
+        tvSuccessSubtitle.animate()
+                .alpha(1f)
+                .setStartDelay(150)
+                .setDuration(220)
+                .start();
+
+        setResult(RESULT_OK);
+        new Handler(Looper.getMainLooper()).postDelayed(this::openCourseDetailsAndFinish, 980);
+    }
+
+    private void openCourseDetailsAndFinish() {
+        if (isFinishing()) return;
+        boolean launchedFromDetail = getIntent().getBooleanExtra("fromDetail", false);
+        if (!launchedFromDetail && course != null) {
+            Intent i = new Intent(this, CourseDetailActivity.class);
+            i.putExtra("slug", course.slug);
+            i.putExtra("title", course.title);
+            startActivity(i);
+        }
+        finishWithFade();
+    }
+
+    private void finishWithFade() {
+        finish();
+        overridePendingTransition(R.anim.theme_fade_in, R.anim.theme_fade_out);
+    }
+
+    @Override
+    public void onBackPressed() {
+        super.onBackPressed();
+        overridePendingTransition(R.anim.theme_fade_in, R.anim.theme_fade_out);
+    }
+}

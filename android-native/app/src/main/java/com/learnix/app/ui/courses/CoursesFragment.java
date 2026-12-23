@@ -1,69 +1,54 @@
 package com.learnix.app.ui.courses;
 
 import android.content.Intent;
-import android.graphics.Color;
-import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
-import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
+import android.view.animation.DecelerateInterpolator;
+import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
-import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
+import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.engine.DiskCacheStrategy;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
-import com.learnix.app.ui.auth.AuthActivity;
 import com.learnix.app.ui.course.CourseDetailActivity;
-import com.learnix.app.ui.exams.TakeExamActivity;
-import com.learnix.app.ui.home.CourseCardAdapter;
+import com.learnix.app.ui.course.CourseEnrollActivity;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
+/**
+ * Displays ONLY the logged-in student's Enrolled Courses and Premium Courses for their
+ * exact academic profile (Class & Batch) in a sleek 2-column compact card grid.
+ * No "All Courses" tab or cross-batch clutter.
+ */
 public class CoursesFragment extends Fragment {
-    private static final List<String> BATCH_PILLS = Arrays.asList(
-            "All",
-            "Admission",
-            "HSC 28",
-            "HSC 27",
-            "SSC 27",
-            "SSC 28",
-            "Class 9",
-            "Class 8",
-            "Class 7",
-            "Class 6"
-    );
-
-    private static final int MODE_MY_CLASS = 0;
-    private static final int MODE_PURCHASED = 1;
-    private static final int MODE_ALL = 2;
-
     private SwipeRefreshLayout swipeRefresh;
     private ProgressBar progressBar;
     private TextView tvEmpty;
-    private TextView tvPageTitle, tvSubtitle;
-    private TextView btnModeMyClass, btnModePurchased, btnModeAll;
-    private RecyclerView rvBatchPills, rvCourses;
-    private BatchPillAdapter batchPillAdapter;
-    private CourseCardAdapter coursesAdapter;
-    private int currentMode = MODE_MY_CLASS;
-    private String selectedBatch = "All";
-    private String studentAcademicBatch = "";
+    private TextView tvPageTitle, tvSubtitle, tvBatchBadge;
+    private RecyclerView rvCourses;
+    private MiniCourseSectionAdapter sectionAdapter;
+
+    private String studentBatch = "SSC 27";
+    private List<Models.CourseCard> enrolledList = new ArrayList<>();
+    private List<Models.CourseCard> batchList = new ArrayList<>();
+    private int pendingRequests = 0;
 
     @Nullable
     @Override
@@ -81,248 +66,346 @@ public class CoursesFragment extends Fragment {
         tvEmpty = view.findViewById(R.id.tvCoursesEmpty);
         tvPageTitle = view.findViewById(R.id.tvCoursesPageTitle);
         tvSubtitle = view.findViewById(R.id.tvCoursesSubtitle);
-        btnModeMyClass = view.findViewById(R.id.btnModeMyClass);
-        btnModePurchased = view.findViewById(R.id.btnModePurchased);
-        btnModeAll = view.findViewById(R.id.btnModeAll);
-        rvBatchPills = view.findViewById(R.id.rvBatchPills);
+        tvBatchBadge = view.findViewById(R.id.tvCoursesBatchBadge);
         rvCourses = view.findViewById(R.id.rvCoursesList);
 
-        studentAcademicBatch = resolveStudentBatch();
+        sectionAdapter = new MiniCourseSectionAdapter(
+                course -> {
+                    Intent i = new Intent(requireContext(), CourseDetailActivity.class);
+                    i.putExtra("slug", course.slug);
+                    i.putExtra("title", course.title);
+                    startActivity(i);
+                    requireActivity().overridePendingTransition(R.anim.theme_fade_in, R.anim.theme_fade_out);
+                },
+                course -> {
+                    if (course.isEnrolled) {
+                        Intent i = new Intent(requireContext(), CourseDetailActivity.class);
+                        i.putExtra("slug", course.slug);
+                        i.putExtra("title", course.title);
+                        startActivity(i);
+                    } else {
+                        Intent i = new Intent(requireContext(), CourseEnrollActivity.class);
+                        i.putExtra("slug", course.slug);
+                        i.putExtra("title", course.title);
+                        startActivity(i);
+                    }
+                    requireActivity().overridePendingTransition(R.anim.theme_fade_in, R.anim.theme_fade_out);
+                }
+        );
 
-        rvBatchPills.setLayoutManager(new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false));
-        batchPillAdapter = new BatchPillAdapter(BATCH_PILLS, batch -> {
-            selectedBatch = batch;
-            if (currentMode == MODE_ALL) {
-                loadCourses();
+        GridLayoutManager glm = new GridLayoutManager(requireContext(), 2);
+        glm.setSpanSizeLookup(new GridLayoutManager.SpanSizeLookup() {
+            @Override
+            public int getSpanSize(int position) {
+                return sectionAdapter.isHeader(position) ? 2 : 1;
             }
         });
-        rvBatchPills.setAdapter(batchPillAdapter);
+        rvCourses.setLayoutManager(glm);
+        rvCourses.setItemViewCacheSize(16);
+        rvCourses.setAdapter(sectionAdapter);
 
-        rvCourses.setLayoutManager(new LinearLayoutManager(requireContext()));
-        coursesAdapter = new CourseCardAdapter(true, course -> {
-            Intent i = new Intent(requireContext(), CourseDetailActivity.class);
-            i.putExtra("slug", course.slug);
-            i.putExtra("title", course.title);
-            startActivity(i);
-        });
-        rvCourses.setAdapter(coursesAdapter);
-
-        btnModeMyClass.setOnClickListener(v -> setMode(MODE_MY_CLASS));
-        btnModePurchased.setOnClickListener(v -> setMode(MODE_PURCHASED));
-        btnModeAll.setOnClickListener(v -> setMode(MODE_ALL));
-        swipeRefresh.setOnRefreshListener(this::loadCourses);
-
-        setMode(studentAcademicBatch.isEmpty() ? MODE_ALL : MODE_MY_CLASS);
+        swipeRefresh.setOnRefreshListener(this::loadStudentCourses);
+        refreshHeaderAndLoad();
     }
 
     @Override
     public void onResume() {
         super.onResume();
-        studentAcademicBatch = resolveStudentBatch();
-        loadCourses();
+        refreshHeaderAndLoad();
+    }
+
+    private void refreshHeaderAndLoad() {
+        String resolved = resolveStudentBatch();
+        studentBatch = (resolved == null || resolved.isEmpty()) ? "SSC 27" : resolved;
+        tvBatchBadge.setText(studentBatch);
+        tvPageTitle.setText(studentBatch + " Courses");
+        tvSubtitle.setText("Enrolled & Premium courses for your " + studentBatch + " profile");
+        loadStudentCourses();
+    }
+
+    private String normalizeAcademicString(String raw) {
+        if (raw == null) return "";
+        String bnDigits = "০১২৩৪৫৬৭৮৯";
+        String s = raw;
+        for (int i = 0; i < bnDigits.length(); i++) {
+            s = s.replace(bnDigits.charAt(i), (char) ('0' + i));
+        }
+        s = s.replace("এসএসসি", " ssc ")
+                .replace("দাখিল", " ssc ")
+                .replace("এইচএসসি", " hsc ")
+                .replace("আলিম", " hsc ")
+                .replace("অ্যাডমিশন", " admission ")
+                .replace("ভর্তি", " admission ")
+                .replace("নবম", " class 9 ")
+                .replace("অষ্টম", " class 8 ")
+                .replace("সপ্তম", " class 7 ")
+                .replace("ষষ্ঠ", " class 6 ")
+                .replace("পঞ্চম", " class 5 ")
+                .replace("ক্লাস", " class ");
+        return s.toLowerCase().replaceAll("[^a-z0-9]+", " ").trim();
     }
 
     private String resolveStudentBatch() {
         Models.User user = ApiClient.getCachedUser();
-        if (user == null || user.academicProfile == null) return "";
+        if (user == null) return "SSC 27";
+
+        String bioBatch = "";
+        if (user.bio != null && !user.bio.trim().isEmpty()) {
+            try {
+                JsonObject obj = JsonParser.parseString(user.bio).getAsJsonObject();
+                if (obj.has("batch") && !obj.get("batch").isJsonNull()) {
+                    bioBatch = obj.get("batch").getAsString();
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
         Models.AcademicProfile p = user.academicProfile;
-        String combined = ((p.batch != null ? p.batch : "") + " "
+        String raw = (p != null ? ((p.batch != null ? p.batch : "") + " "
                 + (p.level != null ? p.level : "") + " "
-                + (p.stream != null ? p.stream : "")).toLowerCase();
-        if (combined.contains("admission")) return "Admission";
-        if (combined.contains("hsc") && (combined.contains("28") || combined.contains("2028"))) return "HSC 28";
-        if (combined.contains("hsc") && (combined.contains("27") || combined.contains("2027"))) return "HSC 27";
-        if (combined.contains("ssc") && (combined.contains("27") || combined.contains("2027"))) return "SSC 27";
-        if (combined.contains("ssc") && (combined.contains("28") || combined.contains("2028"))) return "SSC 28";
-        if (combined.contains("class 9") || combined.contains("class9")) return "Class 9";
-        if (combined.contains("class 8") || combined.contains("class8")) return "Class 8";
-        if (combined.contains("class 7") || combined.contains("class7")) return "Class 7";
-        if (combined.contains("class 6") || combined.contains("class6")) return "Class 6";
-        if (p.batch != null && !p.batch.isEmpty()) return p.batch;
-        if (p.level != null && !p.level.isEmpty()) return p.level;
-        return p.stream != null ? p.stream : "";
+                + (p.stream != null ? p.stream : "")) : "") + " " + bioBatch;
+
+        String c = normalizeAcademicString(raw);
+        if (c.isEmpty()) return "SSC 27";
+        if (c.contains("admission")) return "Admission";
+        if ((c.contains("hsc") || c.contains("alim")) && (c.contains("28") || c.contains("2028"))) return "HSC 28";
+        if ((c.contains("hsc") || c.contains("alim")) && (c.contains("27") || c.contains("2027"))) return "HSC 27";
+        if ((c.contains("hsc") || c.contains("alim")) && (c.contains("26") || c.contains("2026"))) return "HSC 26";
+        if ((c.contains("ssc") || c.contains("dakhil")) && (c.contains("28") || c.contains("2028"))) return "SSC 28";
+        if ((c.contains("ssc") || c.contains("dakhil")) && (c.contains("27") || c.contains("2027"))) return "SSC 27";
+        if ((c.contains("ssc") || c.contains("dakhil")) && (c.contains("26") || c.contains("2026"))) return "SSC 26";
+        if (c.contains("class 9")) return "Class 9";
+        if (c.contains("class 8")) return "Class 8";
+        if (c.contains("class 7")) return "Class 7";
+        if (c.contains("class 6")) return "Class 6";
+        if (c.contains("class 5")) return "Class 5";
+        if (c.contains("hsc")) return "HSC 27";
+        if (c.contains("ssc")) return "SSC 27";
+        return "SSC 27";
     }
 
-    private void styleModeBtn(TextView btn, boolean active) {
-        btn.setBackgroundResource(active ? R.drawable.bg_nav_active_pill : 0);
-        btn.setTextColor(active ? Color.parseColor("#4F46E5") : Color.parseColor("#64748B"));
-        btn.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
-    }
-
-    private void setMode(int mode) {
-        currentMode = mode;
-        styleModeBtn(btnModeMyClass, mode == MODE_MY_CLASS);
-        styleModeBtn(btnModePurchased, mode == MODE_PURCHASED);
-        styleModeBtn(btnModeAll, mode == MODE_ALL);
-
-        if (mode == MODE_MY_CLASS) {
-            tvPageTitle.setText(studentAcademicBatch.isEmpty() ? "My Academic Courses" : studentAcademicBatch + " Courses");
-            tvSubtitle.setText(studentAcademicBatch.isEmpty()
-                    ? "All platform courses for your academic profile"
-                    : "All platforms (Acs, Fahad's Tutorial, Redwan's Method, Hulkenistain, 10MS & Udvas) for " + studentAcademicBatch);
-            rvBatchPills.setVisibility(View.GONE);
-        } else if (mode == MODE_PURCHASED) {
-            tvPageTitle.setText("My Purchased Courses");
-            tvSubtitle.setText("Courses you have bought & unlocked");
-            rvBatchPills.setVisibility(View.GONE);
-        } else {
-            tvPageTitle.setText("All Courses");
-            tvSubtitle.setText("Browse all batches and platforms");
-            rvBatchPills.setVisibility(View.VISIBLE);
+    private void loadStudentCourses() {
+        if (!swipeRefresh.isRefreshing() && sectionAdapter.getItemCount() == 0) {
+            progressBar.setVisibility(View.VISIBLE);
         }
-        loadCourses();
-    }
-
-    private void loadCourses() {
-        if (!swipeRefresh.isRefreshing()) progressBar.setVisibility(View.VISIBLE);
         tvEmpty.setVisibility(View.GONE);
+        pendingRequests = 2;
 
-        String path = "/courses";
-        if (currentMode == MODE_PURCHASED) {
-            path = "/courses?enrolled=true";
-        } else if (currentMode == MODE_MY_CLASS && !studentAcademicBatch.isEmpty()) {
-            path = "/courses?batch=" + Uri.encode(studentAcademicBatch);
-        } else if (currentMode == MODE_ALL && selectedBatch != null && !"All".equalsIgnoreCase(selectedBatch)) {
-            path = "/courses?batch=" + Uri.encode(selectedBatch);
-        }
-
-        ApiClient.get(path, Models.CoursesSearchResponse.class, new ApiClient.Callback<Models.CoursesSearchResponse>() {
+        ApiClient.get("/courses?enrolled=true", Models.CoursesSearchResponse.class, new ApiClient.Callback<Models.CoursesSearchResponse>() {
             @Override
             public void onSuccess(Models.CoursesSearchResponse data) {
-                if (!isAdded()) return;
-                progressBar.setVisibility(View.GONE);
-                swipeRefresh.setRefreshing(false);
-                List<Models.CourseCard> list = data != null ? data.courses : null;
-                coursesAdapter.setItems(list);
-                if (currentMode == MODE_PURCHASED) {
-                    tvEmpty.setText("No purchased courses yet. Tap any course and click Buy Now (৳0) to unlock instantly.");
-                } else if (currentMode == MODE_MY_CLASS && !studentAcademicBatch.isEmpty()) {
-                    tvEmpty.setText("No courses published for " + studentAcademicBatch + " yet.");
-                } else if (selectedBatch != null && !"All".equalsIgnoreCase(selectedBatch)) {
-                    tvEmpty.setText("No courses available for " + selectedBatch + " right now.");
-                } else {
-                    tvEmpty.setText("No courses published yet.");
-                }
-                tvEmpty.setVisibility(list == null || list.isEmpty() ? View.VISIBLE : View.GONE);
+                enrolledList = (data != null && data.courses != null) ? data.courses : new ArrayList<>();
+                onPartLoaded();
             }
 
             @Override
             public void onError(String message, int statusCode) {
-                if (!isAdded()) return;
-                progressBar.setVisibility(View.GONE);
-                swipeRefresh.setRefreshing(false);
-                tvEmpty.setText(message);
-                tvEmpty.setVisibility(View.VISIBLE);
+                enrolledList = new ArrayList<>();
+                onPartLoaded();
+            }
+        });
+
+        String batchPath = "/courses?batch=" + Uri.encode(studentBatch);
+        ApiClient.get(batchPath, Models.CoursesSearchResponse.class, new ApiClient.Callback<Models.CoursesSearchResponse>() {
+            @Override
+            public void onSuccess(Models.CoursesSearchResponse data) {
+                batchList = (data != null && data.courses != null) ? data.courses : new ArrayList<>();
+                onPartLoaded();
+            }
+
+            @Override
+            public void onError(String message, int statusCode) {
+                batchList = new ArrayList<>();
+                onPartLoaded();
             }
         });
     }
 
-    private static class BatchPillAdapter extends RecyclerView.Adapter<BatchPillAdapter.PillVH> {
-        interface OnBatchSelected { void onSelect(String batch); }
-        private final List<String> items;
-        private final OnBatchSelected listener;
-        private String selected = "All";
+    private void onPartLoaded() {
+        pendingRequests--;
+        if (pendingRequests > 0 || !isAdded()) return;
+        progressBar.setVisibility(View.GONE);
+        swipeRefresh.setRefreshing(false);
 
-        BatchPillAdapter(List<String> items, OnBatchSelected listener) {
-            this.items = items;
-            this.listener = listener;
+        sectionAdapter.submitSections(enrolledList, batchList, studentBatch);
+        if (enrolledList.isEmpty() && batchList.isEmpty()) {
+            tvEmpty.setText("No courses published for " + studentBatch + " yet.");
+            tvEmpty.setVisibility(View.VISIBLE);
+        } else {
+            tvEmpty.setVisibility(View.GONE);
+        }
+    }
+
+    private static class MiniCourseSectionAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+        private static final int TYPE_HEADER = 0;
+        private static final int TYPE_COURSE = 1;
+
+        interface OnCardClick { void onClick(Models.CourseCard course); }
+
+        static class RowItem {
+            final boolean header;
+            final String headerTitle;
+            final int headerCount;
+            final Models.CourseCard course;
+
+            RowItem(String headerTitle, int headerCount) {
+                this.header = true;
+                this.headerTitle = headerTitle;
+                this.headerCount = headerCount;
+                this.course = null;
+            }
+
+            RowItem(Models.CourseCard course) {
+                this.header = false;
+                this.headerTitle = null;
+                this.headerCount = 0;
+                this.course = course;
+            }
+        }
+
+        private final List<RowItem> rows = new ArrayList<>();
+        private final OnCardClick onCardClick;
+        private final OnCardClick onActionClick;
+        private int lastAnimatedPos = -1;
+
+        MiniCourseSectionAdapter(OnCardClick onCardClick, OnCardClick onActionClick) {
+            this.onCardClick = onCardClick;
+            this.onActionClick = onActionClick;
+        }
+
+        boolean isHeader(int position) {
+            return position >= 0 && position < rows.size() && rows.get(position).header;
+        }
+
+        void submitSections(List<Models.CourseCard> enrolled, List<Models.CourseCard> premium, String batchLabel) {
+            rows.clear();
+            lastAnimatedPos = -1;
+            if (enrolled != null && !enrolled.isEmpty()) {
+                rows.add(new RowItem("My Enrolled Courses", enrolled.size()));
+                for (Models.CourseCard c : enrolled) {
+                    rows.add(new RowItem(c));
+                }
+            }
+            if (premium != null && !premium.isEmpty()) {
+                rows.add(new RowItem("Premium Courses · " + batchLabel, premium.size()));
+                for (Models.CourseCard c : premium) {
+                    rows.add(new RowItem(c));
+                }
+            }
+            notifyDataSetChanged();
+        }
+
+        @Override
+        public int getItemViewType(int position) {
+            return rows.get(position).header ? TYPE_HEADER : TYPE_COURSE;
         }
 
         @NonNull
         @Override
-        public PillVH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            float d = parent.getResources().getDisplayMetrics().density;
-            TextView tv = new TextView(parent.getContext());
-            RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    (int) (38 * d));
-            lp.setMarginEnd((int) (8 * d));
-            tv.setLayoutParams(lp);
-            tv.setGravity(Gravity.CENTER);
-            tv.setMinWidth((int) (58 * d));
-            tv.setPadding((int) (18 * d), 0, (int) (18 * d), 0);
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-            tv.setTypeface(null, Typeface.BOLD);
-            return new PillVH(tv);
+        public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            LayoutInflater inf = LayoutInflater.from(parent.getContext());
+            if (viewType == TYPE_HEADER) {
+                return new HeaderVH(inf.inflate(R.layout.item_courses_section_header, parent, false));
+            }
+            return new MiniCardVH(inf.inflate(R.layout.item_course_card_mini, parent, false));
         }
 
         @Override
-        public void onBindViewHolder(@NonNull PillVH holder, int position) {
-            String label = items.get(position);
-            boolean active = label.equalsIgnoreCase(selected);
-            holder.tv.setText(label);
-            holder.tv.setBackgroundResource(active
-                    ? R.drawable.bg_batch_pill_selected
-                    : R.drawable.bg_batch_pill_default);
-            holder.tv.setTextColor(active
-                    ? Color.parseColor("#061021")
-                    : ContextCompat.getColor(holder.tv.getContext(), R.color.text_primary));
-            holder.tv.setOnClickListener(v -> {
-                if (!label.equalsIgnoreCase(selected)) {
-                    selected = label;
-                    notifyDataSetChanged();
-                    listener.onSelect(label);
+        public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
+            RowItem item = rows.get(position);
+            if (holder instanceof HeaderVH) {
+                HeaderVH h = (HeaderVH) holder;
+                h.tvTitle.setText(item.headerTitle);
+                h.tvCount.setText(String.valueOf(item.headerCount));
+                return;
+            }
+
+            MiniCardVH h = (MiniCardVH) holder;
+            Models.CourseCard c = item.course;
+            h.tvTitle.setText(c.title);
+            h.tvInstructor.setText(c.instructorName != null ? c.instructorName : "Learnix Faculty");
+            h.tvMeta.setText(c.totalLessons + " lessons · " + Models.formatDuration(c.totalDurationSec));
+
+            String catName = (c.category != null && c.category.name != null && !c.category.name.isEmpty())
+                    ? c.category.name
+                    : "PREMIUM";
+            h.tvBadge.setText(catName.toUpperCase());
+
+            if (c.isEnrolled) {
+                h.tvPrice.setText("Enrolled");
+                h.btnAction.setText("Watch");
+                h.btnAction.setBackgroundResource(R.drawable.bg_badge_free);
+                h.btnAction.setTextColor(androidx.core.content.ContextCompat.getColor(h.itemView.getContext(), R.color.accent_emerald));
+                if (c.progressPercent > 0) {
+                    h.pbProgress.setVisibility(View.VISIBLE);
+                    h.pbProgress.setProgress(c.progressPercent);
+                } else {
+                    h.pbProgress.setVisibility(View.GONE);
                 }
-            });
+            } else {
+                h.tvPrice.setText(c.priceCents <= 0 ? "৳0" : Models.formatPrice(c.priceCents));
+                h.btnAction.setText("Enroll");
+                h.btnAction.setBackgroundResource(R.drawable.bg_gradient_primary);
+                h.btnAction.setTextColor(androidx.core.content.ContextCompat.getColor(h.itemView.getContext(), R.color.white));
+                h.pbProgress.setVisibility(View.GONE);
+            }
+
+            String imgUrl = ApiClient.resolveUrl(c.thumbnailUrl != null ? c.thumbnailUrl : c.coverUrl);
+            Glide.with(h.itemView.getContext())
+                    .load(imgUrl)
+                    .diskCacheStrategy(DiskCacheStrategy.ALL)
+                    .dontAnimate()
+                    .centerCrop()
+                    .placeholder(R.color.bg_surface_elevated)
+                    .into(h.ivThumb);
+
+            h.itemView.setOnClickListener(v -> onCardClick.onClick(c));
+            h.btnAction.setOnClickListener(v -> onActionClick.onClick(c));
+
+            if (position > lastAnimatedPos && position < 14) {
+                lastAnimatedPos = position;
+                h.itemView.setAlpha(0f);
+                h.itemView.setTranslationY(18f);
+                h.itemView.animate()
+                        .alpha(1f)
+                        .translationY(0f)
+                        .setDuration(180)
+                        .setInterpolator(new DecelerateInterpolator())
+                        .start();
+            }
         }
 
         @Override
         public int getItemCount() {
-            return items.size();
+            return rows.size();
         }
 
-        static class PillVH extends RecyclerView.ViewHolder {
-            final TextView tv;
-            PillVH(@NonNull TextView tv) {
-                super(tv);
-                this.tv = tv;
+        static class HeaderVH extends RecyclerView.ViewHolder {
+            final TextView tvTitle, tvCount;
+            HeaderVH(@NonNull View v) {
+                super(v);
+                tvTitle = v.findViewById(R.id.tvSectionTitle);
+                tvCount = v.findViewById(R.id.tvSectionCount);
             }
         }
-    }
 
-    private static class ExamsAdapter extends RecyclerView.Adapter<ExamsAdapter.VH> {
-        interface OnStartListener { void onStart(Models.ExamSummary exam); }
-        private final List<Models.ExamSummary> items = new ArrayList<>();
-        private final OnStartListener listener;
+        static class MiniCardVH extends RecyclerView.ViewHolder {
+            final ImageView ivThumb;
+            final TextView tvBadge, tvTitle, tvInstructor, tvMeta, tvPrice, btnMini;
+            final TextView btnAction;
+            final ProgressBar pbProgress;
 
-        ExamsAdapter(OnStartListener listener) { this.listener = listener; }
-
-        void setItems(List<Models.ExamSummary> list) {
-            items.clear();
-            if (list != null) items.addAll(list);
-            notifyDataSetChanged();
-        }
-
-        @NonNull
-        @Override
-        public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            View v = LayoutInflater.from(parent.getContext()).inflate(R.layout.item_exam_card, parent, false);
-            return new VH(v);
-        }
-
-        @Override
-        public void onBindViewHolder(@NonNull VH h, int position) {
-            Models.ExamSummary e = items.get(position);
-            h.tvType.setText(e.examType != null ? e.examType : "EXAM");
-            h.tvSubject.setText(e.subject != null ? e.subject : "General");
-            h.tvTitle.setText(e.title);
-            h.tvMeta.setText(e.durationMinutes + " min · " + e.questionCount + " questions · Negative: -" + e.negativeMarking);
-            h.btnStart.setOnClickListener(v -> listener.onStart(e));
-        }
-
-        @Override
-        public int getItemCount() { return items.size(); }
-
-        static class VH extends RecyclerView.ViewHolder {
-            TextView tvType, tvSubject, tvTitle, tvMeta;
-            Button btnStart;
-            VH(@NonNull View v) {
+            MiniCardVH(@NonNull View v) {
                 super(v);
-                tvType = v.findViewById(R.id.tvExamType);
-                tvSubject = v.findViewById(R.id.tvExamSubject);
-                tvTitle = v.findViewById(R.id.tvExamTitle);
-                tvMeta = v.findViewById(R.id.tvExamMeta);
-                btnStart = v.findViewById(R.id.btnStartExam);
+                ivThumb = v.findViewById(R.id.ivMiniThumb);
+                tvBadge = v.findViewById(R.id.tvMiniBadge);
+                tvTitle = v.findViewById(R.id.tvMiniTitle);
+                tvInstructor = v.findViewById(R.id.tvMiniInstructor);
+                tvMeta = v.findViewById(R.id.tvMiniMeta);
+                tvPrice = v.findViewById(R.id.tvMiniPrice);
+                btnMini = v.findViewById(R.id.btnMiniAction);
+                btnAction = btnMini;
+                pbProgress = v.findViewById(R.id.pbMiniProgress);
             }
         }
     }

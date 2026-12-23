@@ -12,6 +12,7 @@ import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
 import com.learnix.app.data.Models;
@@ -82,6 +83,8 @@ public class CourseCardAdapter extends RecyclerView.Adapter<CourseCardAdapter.VH
         String imgUrl = ApiClient.resolveUrl(c.thumbnailUrl != null ? c.thumbnailUrl : c.coverUrl);
         Glide.with(h.itemView.getContext())
                 .load(imgUrl)
+                .diskCacheStrategy(DiskCacheStrategy.ALL)
+                .dontAnimate()
                 .centerCrop()
                 .placeholder(R.color.bg_surface_elevated)
                 .into(h.ivThumb);

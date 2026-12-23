@@ -18,6 +18,7 @@ import com.learnix.app.LearnixNativeCore;
 import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
 import com.learnix.app.core.ForceUpdateManager;
+import com.learnix.app.core.ThemeManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
 import com.learnix.app.ui.auth.AuthActivity;
@@ -44,6 +45,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        ThemeManager.applySavedTheme(this);
         super.onCreate(savedInstanceState);
         UiInsets.setupEdgeToEdge(this);
         UiInsets.enableScreenProtection(this);
@@ -179,6 +181,7 @@ public class MainActivity extends AppCompatActivity {
 
         getSupportFragmentManager()
                 .beginTransaction()
+                .setCustomAnimations(R.anim.theme_fade_in, R.anim.theme_fade_out)
                 .replace(R.id.fragmentContainer, fragment)
                 .commit();
     }

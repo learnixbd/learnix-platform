@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 22;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.21';
-const LATEST_DEFAULT_SIZE_MB = 5.2;
+const LATEST_DEFAULT_VERSION_CODE = 23;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.22';
+const LATEST_DEFAULT_SIZE_MB = 5.21;
+
+const DEFAULT_V1_0_22_NOTES = [
+  '- Instant, ultra-smooth Light & Dark theme switching across web and mobile',
+  '- Compact course cards tailored exclusively to your academic profile & enrolled courses',
+  '- New animated Course Enrollment screen with one-tap ৳0 Direct Buy',
+].join('\n');
 
 const DEFAULT_V1_0_21_NOTES = [
   '- Clean Light (white) default theme across web and Android with instant Light/Dark switching',
@@ -179,7 +185,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: 1,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_21_NOTES,
+        releaseNotes: DEFAULT_V1_0_22_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -206,11 +212,11 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
             ? {
                 latestVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
-                releaseNotes: DEFAULT_V1_0_21_NOTES,
+                releaseNotes: DEFAULT_V1_0_22_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
-          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_21_NOTES } : {}),
+          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_22_NOTES } : {}),
           ...(needsUrlFix
             ? {
                 websiteDownloadUrl: defaultWebsiteUrl,

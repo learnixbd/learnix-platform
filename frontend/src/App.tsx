@@ -15,6 +15,9 @@ const CoursesPage = lazy(() => import('./pages/CoursesPage').then((m) => ({ defa
 const CourseDetailsPage = lazy(() =>
   import('./pages/CourseDetailsPage').then((m) => ({ default: m.CourseDetailsPage }))
 );
+const CourseEnrollPage = lazy(() =>
+  import('./pages/CourseEnrollPage').then((m) => ({ default: m.CourseEnrollPage }))
+);
 const WatchPage = lazy(() => import('./pages/WatchPage').then((m) => ({ default: m.WatchPage })));
 const DownloadAppPage = lazy(() =>
   import('./pages/DownloadAppPage').then((m) => ({ default: m.DownloadAppPage }))
@@ -107,6 +110,7 @@ const AppShell: React.FC = () => {
             <Route path="/onboarding" element={<OnboardingPage />} />
             <Route path="/notifications" element={<NotificationsPage />} />
             <Route path="/courses/:slug" element={<CourseDetailsPage />} />
+            <Route path="/enroll/:slug" element={<CourseEnrollPage />} />
             <Route path="/watch/:lessonId" element={<WatchPage />} />
             <Route path="/download-app" element={<DownloadAppPage />} />
             <Route path="/downloads" element={<Navigate to="/" replace />} />

@@ -1,8 +1,7 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import { Clock, BookOpen, Star, Play, Sparkles } from 'lucide-react';
-import { formatDuration, formatPrice } from '../lib/api';
+import { Link, useNavigate } from 'react-router-dom';
+import { Clock, BookOpen, Star, Play, Sparkles, ArrowRight } from 'lucide-react';
+import { formatDuration, formatPrice, resolveApiUrl } from '../lib/api';
 
 export interface CourseCardData {
   id: string;
@@ -12,6 +11,8 @@ export interface CourseCardData {
   thumbnailUrl: string;
   coverUrl?: string;
   instructorName: string;
+  className?: string | null;
+  batchName?: string | null;
   totalDurationSec: number;
   totalLessons: number;
   priceCents: number;
@@ -25,48 +26,141 @@ export interface CourseCardData {
   progressPercent?: number;
 }
 
-export const CourseCard: React.FC<{ course: CourseCardData; compact?: boolean }> = ({
-  course,
-  compact = false,
-}) => {
+export const CourseCard: React.FC<{
+  course: CourseCardData;
+  compact?: boolean;
+  mini?: boolean;
+}> = ({ course, compact = false, mini = false }) => {
+  const navigate = useNavigate();
+  const thumbSrc = resolveApiUrl(course.thumbnailUrl || course.coverUrl || '');
+
+  if (mini) {
+    return (
+      <div className="group glass-card relative flex flex-col overflow-hidden rounded-2xl transform-gpu transition-transform duration-200 hover:-translate-y-1">
+        <Link to={`/courses/${course.slug}`} className="flex flex-col flex-1">
+          <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-900">
+            <img
+              src={thumbSrc}
+              alt={course.title}
+              loading="lazy"
+              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/15" />
+            <div className="absolute left-2 top-2 flex items-center gap-1">
+              <span className="inline-flex items-center gap-0.5 rounded-full bg-gradient-to-r from-indigo-600 to-violet-600 px-2 py-0.5 text-[10px] font-bold text-white shadow">
+                <Sparkles className="h-2.5 w-2.5" />
+                {course.category?.name || 'Premium'}
+              </span>
+            </div>
+            {course.batchName && (
+              <span className="absolute right-2 top-2 rounded-full bg-black/65 px-2 py-0.5 text-[9.5px] font-semibold text-white">
+                {course.batchName}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-1 flex-col p-2.5 sm:p-3">
+            <h3 className="font-display text-xs sm:text-[13.5px] font-bold leading-snug text-white line-clamp-2">
+              {course.title}
+            </h3>
+            <p className="mt-0.5 text-[11px] text-slate-400 truncate">
+              {course.instructorName}
+            </p>
+            <div className="mt-1.5 flex items-center gap-2 text-[10.5px] text-slate-400">
+              <span className="flex items-center gap-1">
+                <BookOpen className="h-3 w-3 text-violet-400" />
+                {course.totalLessons} lessons
+              </span>
+              {course.totalDurationSec > 0 && (
+                <span className="flex items-center gap-1 truncate">
+                  <Clock className="h-3 w-3 text-indigo-400" />
+                  {formatDuration(course.totalDurationSec)}
+                </span>
+              )}
+            </div>
+
+            {course.isEnrolled && (
+              <div className="mt-2">
+                <div className="h-1 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500"
+                    style={{ width: `${Math.max(6, Math.min(100, course.progressPercent || 0))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="mt-auto pt-2.5 flex items-center justify-between gap-1.5 border-t border-white/5">
+              <span className="font-display text-xs sm:text-sm font-extrabold text-white">
+                {course.isEnrolled
+                  ? 'Enrolled'
+                  : course.priceCents <= 0
+                  ? '৳0'
+                  : formatPrice(course.priceCents)}
+              </span>
+
+              {course.isEnrolled ? (
+                <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[10.5px] font-bold text-white">
+                  <Play className="h-2.5 w-2.5 fill-current" />
+                  Watch
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    navigate(`/enroll/${course.slug}`);
+                  }}
+                  className="learnix-gradient-btn inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[10.5px] font-bold text-white"
+                >
+                  Enroll
+                  <ArrowRight className="h-2.5 w-2.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        </Link>
+      </div>
+    );
+  }
+
   return (
-    <motion.div
-      whileHover={{ y: -5 }}
-      transition={{ duration: 0.22, ease: 'easeOut' }}
-      className={`group glass-card relative flex flex-col overflow-hidden rounded-2xl ${
-        compact ? 'w-[295px] shrink-0' : 'w-full'
+    <div
+      className={`group glass-card relative flex flex-col overflow-hidden rounded-2xl transform-gpu transition-transform duration-200 hover:-translate-y-1 ${
+        compact ? 'w-[280px] shrink-0' : 'w-full'
       }`}
     >
       <Link to={`/courses/${course.slug}`} className="flex flex-col flex-1">
         {/* Thumbnail */}
-        <div className="relative aspect-video w-full overflow-hidden bg-[#0c1229]">
+        <div className="relative aspect-video w-full overflow-hidden bg-slate-900">
           <img
-            src={course.thumbnailUrl}
+            src={thumbSrc}
             alt={course.title}
             loading="lazy"
-            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#090e24] via-transparent to-black/25" />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-black/20" />
 
           {/* Badges */}
           <div className="absolute left-3 top-3 flex items-center gap-2">
             {course.isPremium ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-indigo-600/95 to-violet-600/95 px-2.5 py-0.5 text-[11px] font-semibold text-white shadow-lg">
+              <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-indigo-600/95 to-violet-600/95 px-2.5 py-0.5 text-[11px] font-semibold text-white shadow">
                 <Sparkles className="h-3 w-3" />
                 Premium
               </span>
             ) : (
-              <span className="inline-flex items-center rounded-full bg-emerald-500/90 px-2.5 py-0.5 text-[11px] font-semibold text-slate-950">
+              <span className="inline-flex items-center rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-semibold text-white">
                 Free
               </span>
             )}
-            <span className="rounded-full bg-black/55 backdrop-blur-md px-2 py-0.5 text-[11px] font-medium text-slate-200">
-              {course.level}
+            <span className="rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white">
+              {course.batchName || course.level}
             </span>
           </div>
 
           {/* Hover play pill */}
-          <div className="absolute right-3 bottom-3 flex h-9 w-9 items-center justify-center rounded-full bg-violet-600/90 text-white opacity-0 shadow-lg transition-all duration-200 group-hover:opacity-100 group-hover:scale-105">
+          <div className="absolute right-3 bottom-3 flex h-9 w-9 items-center justify-center rounded-full bg-violet-600 text-white opacity-0 shadow-lg transition-all duration-200 group-hover:opacity-100">
             <Play className="h-4 w-4 fill-current ml-0.5" />
           </div>
         </div>
@@ -75,13 +169,13 @@ export const CourseCard: React.FC<{ course: CourseCardData; compact?: boolean }>
         <div className="flex flex-1 flex-col p-4">
           <div className="flex items-center justify-between text-xs text-violet-300 mb-1.5">
             <span className="truncate font-medium">{course.category?.name || 'Learnix Track'}</span>
-            <span className="flex items-center gap-1 text-amber-300 font-semibold shrink-0">
+            <span className="flex items-center gap-1 text-amber-400 font-semibold shrink-0">
               <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
               {course.ratingAvg.toFixed(1)}
             </span>
           </div>
 
-          <h3 className="font-display text-[15px] font-bold leading-snug text-white line-clamp-2 group-hover:text-violet-200 transition-colors">
+          <h3 className="font-display text-[15px] font-bold leading-snug text-white line-clamp-2">
             {course.title}
           </h3>
 
@@ -98,7 +192,6 @@ export const CourseCard: React.FC<{ course: CourseCardData; compact?: boolean }>
             </span>
           </div>
 
-          {/* Progress indicator if enrolled */}
           {course.isEnrolled && (
             <div className="mt-3.5">
               <div className="flex justify-between text-[11px] mb-1">
@@ -107,7 +200,7 @@ export const CourseCard: React.FC<{ course: CourseCardData; compact?: boolean }>
               </div>
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-indigo-500 via-violet-500 to-blue-400 transition-all duration-500"
+                  className="h-full rounded-full bg-gradient-to-r from-indigo-500 via-violet-500 to-blue-400"
                   style={{ width: `${Math.min(100, course.progressPercent || 0)}%` }}
                 />
               </div>
@@ -117,7 +210,11 @@ export const CourseCard: React.FC<{ course: CourseCardData; compact?: boolean }>
           <div className="mt-auto pt-3.5 flex items-center justify-between border-t border-white/5">
             <div className="flex items-baseline gap-2">
               <span className="font-display text-base font-bold text-white">
-                {course.isEnrolled ? 'Enrolled' : formatPrice(course.priceCents)}
+                {course.isEnrolled
+                  ? 'Enrolled'
+                  : course.priceCents <= 0
+                  ? '৳0'
+                  : formatPrice(course.priceCents)}
               </span>
               {!course.isEnrolled && course.originalCents && course.originalCents > course.priceCents && (
                 <span className="text-xs text-slate-500 line-through">
@@ -125,12 +222,12 @@ export const CourseCard: React.FC<{ course: CourseCardData; compact?: boolean }>
                 </span>
               )}
             </div>
-            <span className="text-xs font-semibold text-violet-300 group-hover:text-violet-200">
-              {course.isEnrolled ? 'Resume →' : 'View →'}
+            <span className="text-xs font-semibold text-violet-300">
+              {course.isEnrolled ? 'Resume →' : 'Enroll →'}
             </span>
           </div>
         </div>
       </Link>
-    </motion.div>
+    </div>
   );
 };

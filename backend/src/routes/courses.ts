@@ -151,6 +151,27 @@ async function ensurePlatformCategories(): Promise<void> {
   }
 }
 
+function normalizeAcademicText(raw: string): string {
+  const bnDigits = '০১২৩৪৫৬৭৮৯';
+  let out = raw;
+  for (let i = 0; i < bnDigits.length; i++) {
+    out = out.split(bnDigits[i]).join(String(i));
+  }
+  return out
+    .replace(/এসএসসি|দাখিল/g, ' ssc ')
+    .replace(/এইচএসসি|আলিম/g, ' hsc ')
+    .replace(/অ্যাডমিশন|ভর্তি/g, ' admission ')
+    .replace(/নবম/g, ' class 9 ')
+    .replace(/অষ্টম/g, ' class 8 ')
+    .replace(/সপ্তম/g, ' class 7 ')
+    .replace(/ষষ্ঠ/g, ' class 6 ')
+    .replace(/পঞ্চম/g, ' class 5 ')
+    .replace(/ক্লাস/g, ' class ')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
 function matchesBatchFilter(
   c: {
     batchName?: string | null;
@@ -163,21 +184,33 @@ function matchesBatchFilter(
   batch: string
 ): boolean {
   if (!batch || batch.toLowerCase() === 'all') return true;
-  const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-  const target = norm(batch);
+  const target = normalizeAcademicText(batch);
+  if (!target) return true;
   const tokens = new Set<string>([target, target.replace(/\s+/g, '')]);
-  const yrMatch = target.match(/^(hsc|ssc)\s*(\d{2})$/);
+  const yrMatch = target.match(/^(hsc|ssc|dakhil|alim)\s*(?:20)?(\d{2})$/);
   if (yrMatch) {
-    tokens.add(`${yrMatch[1]} 20${yrMatch[2]}`);
-    tokens.add(`${yrMatch[1]}20${yrMatch[2]}`);
-    tokens.add(`${yrMatch[1]} batch 20${yrMatch[2]}`);
+    const examGroup = yrMatch[1] === 'dakhil' ? 'ssc' : yrMatch[1] === 'alim' ? 'hsc' : yrMatch[1];
+    const yy = yrMatch[2];
+    tokens.add(`${examGroup} ${yy}`);
+    tokens.add(`${examGroup}${yy}`);
+    tokens.add(`${examGroup} 20${yy}`);
+    tokens.add(`${examGroup}20${yy}`);
+    tokens.add(`${examGroup} batch 20${yy}`);
+    if (examGroup === 'ssc') {
+      tokens.add('class 10');
+      tokens.add('class10');
+    }
+    if (examGroup === 'hsc') {
+      tokens.add('class 11');
+      tokens.add('class 12');
+    }
   }
   const classMatch = target.match(/^class\s*(\d+)$/);
   if (classMatch) {
     tokens.add(`class ${classMatch[1]}`);
     tokens.add(`class${classMatch[1]}`);
   }
-  const haystack = norm(
+  const haystack = normalizeAcademicText(
     [
       c.batchName || '',
       c.className || '',
