@@ -1,34 +1,73 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/vaultRowRoot"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginBottom="10dp"
+    android:layout_marginBottom="12dp"
     android:background="@drawable/bg_card_surface"
+    android:clickable="true"
+    android:focusable="true"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:padding="13dp">
+    android:padding="10dp">
 
-    <com.learnix.app.ui.widget.AnimatedDownloadRingView
-        android:id="@+id/vaultDoneBadge"
-        android:layout_width="34dp"
-        android:layout_height="34dp"
-        android:layout_marginEnd="12dp" />
+    <!-- YouTube-Style 16:9 Offline Video Thumbnail Container -->
+    <FrameLayout
+        android:id="@+id/vaultThumbFrame"
+        android:layout_width="126dp"
+        android:layout_height="72dp"
+        android:layout_marginEnd="12dp"
+        android:clipToOutline="true">
 
+        <ImageView
+            android:id="@+id/ivVaultThumb"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="Lesson thumbnail"
+            android:scaleType="centerCrop" />
+
+        <!-- Subtle center play pill -->
+        <ImageView
+            android:id="@+id/ivVaultPlayOverlay"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_gravity="center"
+            android:contentDescription="Play"
+            android:padding="6dp"
+            android:src="@drawable/ic_play" />
+
+        <!-- Bottom-right YouTube-style duration badge -->
+        <TextView
+            android:id="@+id/tvVaultDurationBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|end"
+            android:layout_margin="5dp"
+            android:paddingHorizontal="5dp"
+            android:paddingVertical="1.5dp"
+            android:text="HD"
+            android:textColor="#FFFFFF"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+    </FrameLayout>
+
+    <!-- Title, Course & Offline Quality/Size Metadata -->
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
         android:orientation="vertical"
-        android:paddingEnd="8dp">
+        android:paddingEnd="6dp">
 
         <TextView
             android:id="@+id/tvVaultTitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:ellipsize="end"
+            android:lineSpacingExtra="1dp"
             android:maxLines="2"
             android:textColor="@color/text_primary"
-            android:textSize="14sp"
+            android:textSize="13.8sp"
             android:textStyle="bold" />
 
         <TextView
@@ -39,21 +78,32 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:textColor="@color/text_secondary"
-            android:textSize="12sp" />
-    </LinearLayout>
+            android:textSize="11.8sp" />
 
-    <TextView
-        android:id="@+id/btnVaultPlay"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginEnd="8dp"
-        android:background="@drawable/bg_gradient_primary"
-        android:paddingHorizontal="13dp"
-        android:paddingVertical="7dp"
-        android:text="দেখো"
-        android:textColor="@color/white"
-        android:textSize="12sp"
-        android:textStyle="bold" />
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <com.learnix.app.ui.widget.AnimatedDownloadRingView
+                android:id="@+id/vaultDoneBadge"
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:layout_marginEnd="5dp" />
+
+            <TextView
+                android:id="@+id/tvVaultMeta"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/text_muted"
+                android:textSize="11.2sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
 
     <ImageButton
         android:id="@+id/btnVaultDelete"

@@ -27,7 +27,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ visible, onComplete 
           style={{ background: 'linear-gradient(155deg, #7600ff, #7a18ea, #7e37cf, #825ab1)' }}
         >
           <iframe
-            src="/intro/learnix-intro.html"
+            src="/intro/learnix-intro.html?v=1.0.27"
             title="Learnix Intro"
             className="h-full w-full border-0 pointer-events-none"
             tabIndex={-1}

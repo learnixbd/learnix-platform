@@ -31,6 +31,7 @@ import com.learnix.app.BuildConfig;
 import com.learnix.app.LearnixNativeCore;
 import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
+import com.learnix.app.core.BrowserLauncher;
 import com.learnix.app.core.ForceUpdateManager;
 import com.learnix.app.core.ThemeManager;
 import com.learnix.app.core.UiInsets;
@@ -971,7 +972,7 @@ public class CourseDetailActivity extends AppCompatActivity {
         if (note.fileUrl != null && !note.fileUrl.trim().isEmpty()) {
             try {
                 String resolved = ApiClient.resolveUrl(note.fileUrl.trim());
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(resolved)));
+                BrowserLauncher.openInDefaultBrowser(this, resolved);
                 return;
             } catch (Exception e) {
                 Toast.makeText(this, "Unable to open attachment link.", Toast.LENGTH_SHORT).show();

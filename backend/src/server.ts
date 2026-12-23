@@ -18,7 +18,8 @@ import examRoutes from './routes/exams';
 import videoRoutes from './routes/video';
 import studentRoutes from './routes/student';
 import adminRoutes from './routes/admin';
-import appRoutes, { enforceAndroidMinVersion } from './routes/app';
+import autoUploadRoutes from './routes/autoUpload';
+import appRoutes, { enforceAndroidMinVersion, getAndroidReleaseConfig } from './routes/app';
 
 const app = express();
 
@@ -86,6 +87,7 @@ app.use(
       'X-Learnix-DPoP',
       'X-Learnix-App-Version',
       'X-Learnix-Native-Sig',
+      'X-Learnix-Upload-Secret',
     ],
     exposedHeaders: ['Content-Range', 'X-Server-Time', 'Date'],
   })
@@ -128,6 +130,14 @@ const authLimiter = rateLimit({
   message: { error: 'Too many authentication attempts. Please try again later.' },
 });
 
+const autoUploadLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 1500,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+app.use('/api/auto-upload', autoUploadLimiter, autoUploadRoutes);
 app.use('/api', globalLimiter);
 app.use('/api', enforceAndroidMinVersion);
 app.use('/api/app', appRoutes);
@@ -136,12 +146,24 @@ app.use('/api/auth/register', authLimiter);
 app.use('/api/auth/google', authLimiter);
 app.use('/api/auth/forgot-password', authLimiter);
 
-app.get('/api/health', (_req, res) => {
+app.get('/api/health', async (_req, res) => {
+  let version = '1.0.27';
+  let versionCode = 28;
+  try {
+    const rel = await getAndroidReleaseConfig();
+    version = rel.latestVersionName;
+    versionCode = rel.latestVersionCode;
+  } catch {
+    // fallback defaults
+  }
   res.json({
     status: 'ok',
     service: 'learnix-api',
+    version,
+    versionCode,
     storage: isR2Configured ? 'cloudflare-r2' : 'local-fallback',
     googleSignInEnabled: env.googleClientIds.length > 0,
+    autoUploadStructureApi: '/api/auto-upload/structure',
     timestamp: new Date().toISOString(),
   });
 });
@@ -180,7 +202,18 @@ if (fs.existsSync(frontendDist)) {
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     res.sendFile(path.join(frontendDist, 'shield-boot.js'));
   });
-  app.use(express.static(frontendDist, { maxAge: '1h', index: false }));
+  app.use(
+    express.static(frontendDist, {
+      maxAge: '1h',
+      index: false,
+      setHeaders: (res, filePath) => {
+        const lower = filePath.toLowerCase();
+        if (lower.endsWith('.png') || lower.endsWith('.ico') || lower.endsWith('.html')) {
+          res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+        }
+      },
+    })
+  );
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api') || req.path.toLowerCase().endsWith('.apk')) return next();
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');

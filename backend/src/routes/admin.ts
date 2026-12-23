@@ -8,6 +8,7 @@ import { requireAuth, requireRole } from '../middleware/auth';
 import { invalidateSessionCacheByUserId } from '../lib/deviceGuard';
 import { revokeAllBsaTicketsForUser } from '../lib/bsaSecurity';
 import { getAndroidReleaseConfig, getAndroidReleaseHistory, invalidateAppReleaseCache } from './app';
+import { getAutoUploadSecret } from './autoUpload';
 import { getQbankSyncState, startSsc2027QbankSync } from '../services/qbankImporter';
 import {
   abortMultipartUpload,
@@ -854,6 +855,17 @@ router.get('/storage-usage', async (_req, res, next) => {
   } catch (err) {
     next(err);
   }
+});
+
+router.get('/auto-upload-info', (_req, res) => {
+  const baseUrl = env.clientUrl.replace(/\/$/, '');
+  return res.json({
+    headerName: 'X-Learnix-Upload-Secret',
+    secretKey: getAutoUploadSecret(),
+    structureUrl: `${baseUrl}/api/auto-upload/structure`,
+    videoUploadUrl: `${baseUrl}/api/auto-upload/video`,
+    serverUpdateUrl: `${baseUrl}/api/auto-upload/server-update`,
+  });
 });
 
 router.post('/uploads/presign', async (req, res, next) => {

@@ -70,6 +70,9 @@ export const env = {
   adminEmail: process.env.ADMIN_EMAIL || '',
   adminPassword: process.env.ADMIN_PASSWORD || '',
   adminName: process.env.ADMIN_NAME || 'Learnix Administrator',
+
+  // Secret API key exclusively for automated video upload & server release sync
+  videoUploadApiSecret: process.env.VIDEO_UPLOAD_API_SECRET || '',
 };
 
 export const isR2Configured = Boolean(

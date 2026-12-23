@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Eye, EyeOff } from 'lucide-react';
-import { LearnixLogo } from '../components/LearnixLogo';
+import { LearnixLogo, LearnixWordmark } from '../components/LearnixLogo';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../lib/api';
 import { signInWithDeviceGoogle } from '../lib/googleAuth';
@@ -103,10 +103,11 @@ export const AuthPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Center Brand Logo + Title */}
+        {/* Center Brand Logo + Official Wordmark + Title */}
         <div className="mt-7 flex flex-col items-center text-center">
           <LearnixLogo size={72} />
-          <h1 className="mt-4 text-2xl font-extrabold tracking-tight text-[#111827]">
+          <LearnixWordmark height={22} isDark={false} className="mt-3" />
+          <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-[#111827]">
             {mode === 'forgot'
               ? isBn
                 ? 'পাসওয়ার্ড রিসেট'

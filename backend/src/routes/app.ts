@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 27;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.26';
-const LATEST_DEFAULT_SIZE_MB = 5.32;
+const LATEST_DEFAULT_VERSION_CODE = 28;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.27';
+const LATEST_DEFAULT_SIZE_MB = 5.36;
+
+const DEFAULT_V1_0_27_NOTES = [
+  '- Opens app updates directly in your main default browser',
+  '- Offline video downloads now save lesson thumbnails and play smoothly offline',
+  '- Updated Learnix brand logo across web and mobile with server sync',
+].join('\n');
 
 const DEFAULT_V1_0_26_NOTES = [
   '- Glassmorphism video settings menu anchored above the player control bar',
@@ -209,7 +215,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: 1,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_26_NOTES,
+        releaseNotes: DEFAULT_V1_0_27_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -236,11 +242,11 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
             ? {
                 latestVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
-                releaseNotes: DEFAULT_V1_0_26_NOTES,
+                releaseNotes: DEFAULT_V1_0_27_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
-          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_26_NOTES } : {}),
+          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_27_NOTES } : {}),
           ...(needsUrlFix
             ? {
                 websiteDownloadUrl: defaultWebsiteUrl,
@@ -404,7 +410,14 @@ router.get('/version', async (_req: Request, res: Response, next: NextFunction) 
       getAndroidReleaseHistory(),
     ]);
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ release, history });
+    res.json({
+      release,
+      history,
+      serverVersion: release.latestVersionName,
+      webVersion: release.latestVersionName,
+      latestVersionCode: release.latestVersionCode,
+      syncedAt: release.updatedAt,
+    });
   } catch (err) {
     next(err);
   }
@@ -468,11 +481,12 @@ export async function enforceAndroidMinVersion(
   next: NextFunction
 ): Promise<void> {
   try {
-    // Allow version check, APK download, and health check unconditionally
+    // Allow version check, APK download, auto-upload API, and health check unconditionally
     if (
       req.path === '/health' ||
       req.path.startsWith('/app/version') ||
-      req.path.startsWith('/app/download')
+      req.path.startsWith('/app/download') ||
+      req.path.startsWith('/auto-upload')
     ) {
       return next();
     }

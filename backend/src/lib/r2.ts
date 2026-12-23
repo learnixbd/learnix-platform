@@ -583,6 +583,67 @@ export async function findLatestApkObjectKey(preferredKey?: string): Promise<str
 }
 
 /**
+ * Streams a local file (e.g. from Multer temp disk upload) or Buffer directly into the
+ * selected Cloudflare R2 pool (with 9.5 GB free-tier auto-failover and local storage fallback).
+ */
+export async function uploadFileToStoragePool(params: {
+  rawKey: string;
+  localFilePath: string;
+  fileSizeBytes: number;
+  contentType: string;
+  cacheControl?: string;
+}): Promise<{
+  provider: 'R2' | 'LOCAL';
+  poolId: R2PoolId;
+  bucketName: string;
+  objectKey: string;
+  fileSizeBytes: number;
+  contentType: string;
+}> {
+  const { poolId } = await selectUploadPool(params.fileSizeBytes);
+  const objectKey = encodePoolObjectKey(poolId, params.rawKey);
+  const target = resolveR2Target(objectKey);
+  const resolvedContentType = resolveMediaContentType(target.rawKey, params.contentType);
+  const resolvedCacheControl = params.cacheControl || resolveMediaCacheControl(target.rawKey);
+
+  if (target.client) {
+    const stream = fs.createReadStream(params.localFilePath);
+    await target.client.send(
+      new PutObjectCommand({
+        Bucket: target.bucketName,
+        Key: target.rawKey,
+        Body: stream,
+        ContentLength: params.fileSizeBytes,
+        ContentType: resolvedContentType,
+        CacheControl: resolvedCacheControl,
+      })
+    );
+    invalidateStorageUsageCache();
+    return {
+      provider: 'R2',
+      poolId: target.poolId,
+      bucketName: target.bucketName,
+      objectKey,
+      fileSizeBytes: params.fileSizeBytes,
+      contentType: resolvedContentType,
+    };
+  }
+
+  const destPath = path.join(env.localStorageDir, target.rawKey);
+  ensureLocalStorageDir(path.dirname(target.rawKey));
+  fs.copyFileSync(params.localFilePath, destPath);
+  invalidateStorageUsageCache();
+  return {
+    provider: 'LOCAL',
+    poolId: 'primary',
+    bucketName: env.r2.bucketName,
+    objectKey: target.rawKey,
+    fileSizeBytes: params.fileSizeBytes,
+    contentType: resolvedContentType,
+  };
+}
+
+/**
  * Deletes a single media object from its R2 pool (primary or overflow) or local fallback storage.
  */
 export async function deleteStorageObject(objectKey: string): Promise<boolean> {

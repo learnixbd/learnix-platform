@@ -50,6 +50,7 @@ import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
@@ -61,6 +62,8 @@ import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
+import androidx.media3.extractor.DefaultExtractorsFactory;
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
 import androidx.media3.ui.PlayerView;
 
 import com.bumptech.glide.Glide;
@@ -70,6 +73,7 @@ import com.learnix.app.BuildConfig;
 import com.learnix.app.LearnixNativeCore;
 import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
+import com.learnix.app.core.BrowserLauncher;
 import com.learnix.app.core.DeviceCrypto;
 import com.learnix.app.core.ForceUpdateManager;
 import com.learnix.app.core.OfflineDownloadService;
@@ -153,6 +157,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
     private String lessonId;
     private String offlineFileName;
     private String currentCourseTitle = "Learnix";
+    private String currentThumbnailUrl = null;
     private String currentLessonDesc = "";
     private String currentPostedAtIso = null;
     private int currentDurationSec = 0;
@@ -898,6 +903,8 @@ public class VideoPlayerActivity extends AppCompatActivity {
                     lessonId,
                     lTitle,
                     currentCourseTitle,
+                    currentThumbnailUrl,
+                    currentDurationSec,
                     picked.quality,
                     picked.estimatedBytes
             );
@@ -1753,21 +1760,75 @@ public class VideoPlayerActivity extends AppCompatActivity {
 
     private void playOfflineVaultLesson() {
         loader.setVisibility(View.VISIBLE);
+        tvError.setVisibility(View.GONE);
         btnCenterPlayPause.setVisibility(View.GONE);
+        if (playlistWrapper != null) playlistWrapper.setVisibility(View.GONE);
+        if (materialsSectionWrapper != null) materialsSectionWrapper.setVisibility(View.GONE);
+
+        final OfflineVaultManager.VaultEntry storedEntry = OfflineVaultManager.getEntry(this, lessonId);
+        if (storedEntry != null) {
+            if (storedEntry.lessonTitle != null && !storedEntry.lessonTitle.isEmpty()) {
+                tvFullTitle.setText(storedEntry.lessonTitle);
+            }
+            String coursePart = (storedEntry.courseTitle != null && !storedEntry.courseTitle.isEmpty())
+                    ? storedEntry.courseTitle
+                    : "Learnix";
+            String qPart = (storedEntry.qualityLabel != null && !storedEntry.qualityLabel.isEmpty())
+                    ? storedEntry.qualityLabel
+                    : "HD";
+            String sizePart = OfflineDownloadService.formatBytes(storedEntry.fileSizeBytes);
+            tvLessonStats.setText(coursePart + "  ·  " + qPart + "  ·  " + sizePart + "  ·  Saved Offline");
+        }
 
         ApiClient.runBackground(() -> {
             try {
-                OfflineVaultManager.VaultEntry entry = new OfflineVaultManager.VaultEntry();
-                entry.lessonId = lessonId;
-                entry.fileName = offlineFileName;
-                tempDecryptedFile = OfflineVaultManager.decryptToTempCache(this, entry);
+                OfflineVaultManager.VaultEntry entry = storedEntry != null ? storedEntry : new OfflineVaultManager.VaultEntry();
+                if (entry.lessonId == null || entry.lessonId.isEmpty()) {
+                    entry.lessonId = lessonId;
+                }
+                if (entry.fileName == null || entry.fileName.isEmpty()) {
+                    entry.fileName = offlineFileName;
+                }
+                final File decrypted = OfflineVaultManager.decryptToTempCache(this, entry);
+                tempDecryptedFile = decrypted;
+                final String lowerName = decrypted.getName().toLowerCase(Locale.US);
+                final String mimeType;
+                if (lowerName.endsWith(".ts")) {
+                    mimeType = MimeTypes.VIDEO_MP2T;
+                } else if (lowerName.endsWith(".mkv") || lowerName.endsWith(".webm")) {
+                    mimeType = MimeTypes.VIDEO_MATROSKA;
+                } else {
+                    mimeType = MimeTypes.VIDEO_MP4;
+                }
+
                 ApiClient.runMain(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     releasePlayer();
+
+                    DefaultExtractorsFactory extractorsFactory = new DefaultExtractorsFactory()
+                            .setConstantBitrateSeekingEnabled(true)
+                            .setTsExtractorFlags(
+                                    DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
+                                            | DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+                            );
+                    DefaultMediaSourceFactory mediaSourceFactory =
+                            new DefaultMediaSourceFactory(this, extractorsFactory);
+
                     trackSelector = new DefaultTrackSelector(this);
-                    player = new ExoPlayer.Builder(this).setTrackSelector(trackSelector).build();
+                    player = new ExoPlayer.Builder(this)
+                            .setMediaSourceFactory(mediaSourceFactory)
+                            .setTrackSelector(trackSelector)
+                            .build();
                     playerView.setPlayer(player);
                     attachCommonPlayerListener(player, new int[]{0});
-                    player.setMediaItem(MediaItem.fromUri(Uri.fromFile(tempDecryptedFile)));
+
+                    MediaItem item = new MediaItem.Builder()
+                            .setUri(Uri.fromFile(decrypted))
+                            .setMimeType(mimeType)
+                            .build();
+                    player.setMediaItem(item);
+                    player.setPlaybackParameters(new PlaybackParameters(currentSpeed));
+                    player.setVolume(isMuted ? 0f : 1f);
                     player.prepare();
                     player.setPlayWhenReady(true);
                     uiHandler.removeCallbacks(uiTickTask);
@@ -1817,6 +1878,9 @@ public class VideoPlayerActivity extends AppCompatActivity {
                         if (auth.lesson != null) {
                             tvFullTitle.setText(auth.lesson.title);
                             currentCourseTitle = auth.lesson.courseTitle != null ? auth.lesson.courseTitle : "Learnix";
+                            currentThumbnailUrl = auth.lesson.thumbnailUrl != null && !auth.lesson.thumbnailUrl.isEmpty()
+                                    ? auth.lesson.thumbnailUrl
+                                    : (auth.playlist != null ? auth.playlist.courseThumbnailUrl : null);
                             currentLessonDesc = auth.lesson.description != null ? auth.lesson.description : "";
                             currentPostedAtIso = auth.lesson.createdAt;
                             currentDurationSec = auth.lesson.durationSec;
@@ -2441,7 +2505,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
             if (item != null && item.fileUrl != null && !item.fileUrl.trim().isEmpty()) {
                 try {
                     String url = ApiClient.resolveUrl(item.fileUrl.trim());
-                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                    BrowserLauncher.openInDefaultBrowser(this, url);
                 } catch (Exception e) {
                     Toast.makeText(this, "Unable to open material link.", Toast.LENGTH_SHORT).show();
                 }

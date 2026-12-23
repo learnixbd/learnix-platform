@@ -9,6 +9,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.IBinder;
@@ -61,6 +63,8 @@ public class OfflineDownloadService extends Service {
     public static final String EXTRA_LESSON_ID = "lesson_id";
     public static final String EXTRA_LESSON_TITLE = "lesson_title";
     public static final String EXTRA_COURSE_TITLE = "course_title";
+    public static final String EXTRA_THUMBNAIL_URL = "thumbnail_url";
+    public static final String EXTRA_DURATION_SEC = "duration_sec";
     public static final String EXTRA_QUALITY_LABEL = "quality_label";
     public static final String EXTRA_ESTIMATED_BYTES = "estimated_bytes";
 
@@ -85,6 +89,8 @@ public class OfflineDownloadService extends Service {
         public String lessonTitle;
         public String courseTitle;
         public String thumbnailUrl;
+        public String thumbFileName;
+        public int durationSec;
         public String qualityLabel;
         public int progressPercent;
         public long downloadedBytes;
@@ -100,6 +106,8 @@ public class OfflineDownloadService extends Service {
             c.lessonTitle = lessonTitle;
             c.courseTitle = courseTitle;
             c.thumbnailUrl = thumbnailUrl;
+            c.thumbFileName = thumbFileName;
+            c.durationSec = durationSec;
             c.qualityLabel = qualityLabel;
             c.progressPercent = progressPercent;
             c.downloadedBytes = downloadedBytes;
@@ -178,6 +186,19 @@ public class OfflineDownloadService extends Service {
             String qualityLabel,
             long estimatedBytes
     ) {
+        enqueueDownload(context, lessonId, lessonTitle, courseTitle, null, 0, qualityLabel, estimatedBytes);
+    }
+
+    public static void enqueueDownload(
+            Context context,
+            String lessonId,
+            String lessonTitle,
+            String courseTitle,
+            String thumbnailUrl,
+            int durationSec,
+            String qualityLabel,
+            long estimatedBytes
+    ) {
         if (context == null || lessonId == null || lessonId.isEmpty()) return;
         Context appCtx = context.getApplicationContext();
 
@@ -189,6 +210,8 @@ public class OfflineDownloadService extends Service {
         state.lessonId = lessonId;
         state.lessonTitle = (lessonTitle != null && !lessonTitle.trim().isEmpty()) ? lessonTitle.trim() : "Lesson";
         state.courseTitle = (courseTitle != null && !courseTitle.trim().isEmpty()) ? courseTitle.trim() : "Learnix";
+        state.thumbnailUrl = (thumbnailUrl != null && !thumbnailUrl.trim().isEmpty()) ? thumbnailUrl.trim() : null;
+        state.durationSec = Math.max(0, durationSec);
         state.qualityLabel = (qualityLabel != null && !qualityLabel.trim().isEmpty()) ? qualityLabel.trim() : "720p";
         state.totalBytes = Math.max(0L, estimatedBytes);
         state.progressPercent = 0;
@@ -205,6 +228,10 @@ public class OfflineDownloadService extends Service {
         intent.putExtra(EXTRA_LESSON_ID, lessonId);
         intent.putExtra(EXTRA_LESSON_TITLE, state.lessonTitle);
         intent.putExtra(EXTRA_COURSE_TITLE, state.courseTitle);
+        if (state.thumbnailUrl != null) {
+            intent.putExtra(EXTRA_THUMBNAIL_URL, state.thumbnailUrl);
+        }
+        intent.putExtra(EXTRA_DURATION_SEC, state.durationSec);
         intent.putExtra(EXTRA_QUALITY_LABEL, state.qualityLabel);
         intent.putExtra(EXTRA_ESTIMATED_BYTES, state.totalBytes);
 
@@ -313,6 +340,8 @@ public class OfflineDownloadService extends Service {
                 s.lessonId = lid;
                 s.lessonTitle = intent.getStringExtra(EXTRA_LESSON_TITLE);
                 s.courseTitle = intent.getStringExtra(EXTRA_COURSE_TITLE);
+                s.thumbnailUrl = intent.getStringExtra(EXTRA_THUMBNAIL_URL);
+                s.durationSec = intent.getIntExtra(EXTRA_DURATION_SEC, 0);
                 s.qualityLabel = intent.getStringExtra(EXTRA_QUALITY_LABEL);
                 s.totalBytes = intent.getLongExtra(EXTRA_ESTIMATED_BYTES, 0L);
                 s.status = Status.QUEUED;
@@ -417,8 +446,19 @@ public class OfflineDownloadService extends Service {
                 if (meta.thumbnailUrl != null && !meta.thumbnailUrl.isEmpty()) {
                     task.thumbnailUrl = meta.thumbnailUrl;
                 }
+                if (meta.durationSec > 0) {
+                    task.durationSec = meta.durationSec;
+                }
                 if (task.totalBytes <= 0 && meta.fileSizeBytes > 0) {
                     task.totalBytes = meta.fileSizeBytes;
+                }
+                // Download & persist thumbnail locally right away so YouTube-style thumbnail renders live & offline
+                if (task.thumbFileName == null && task.thumbnailUrl != null && !task.thumbnailUrl.isEmpty()) {
+                    task.thumbFileName = OfflineVaultManager.downloadThumbnailToVault(
+                            getApplicationContext(),
+                            lessonId,
+                            task.thumbnailUrl
+                    );
                 }
                 task.status = Status.DOWNLOADING;
                 notifyObserversOnMain();
@@ -427,8 +467,12 @@ public class OfflineDownloadService extends Service {
                 String resolvedUrl = ApiClient.resolveUrl(meta.downloadUrl);
                 boolean isLocalApiGateway = resolvedUrl.startsWith(ApiClient.getOriginUrl());
 
+                OkHttpClient baseTransferClient = (isLocalApiGateway && meta.proofSeed != null && !meta.proofSeed.isEmpty())
+                        ? ApiClient.createBsaStreamClient(meta.proofSeed)
+                        : ApiClient.getOkHttpClient();
+
                 OkHttpClient transferClient = isLocalApiGateway
-                        ? ApiClient.getOkHttpClient().newBuilder()
+                        ? baseTransferClient.newBuilder()
                             .connectTimeout(30, TimeUnit.SECONDS)
                             .readTimeout(180, TimeUnit.SECONDS)
                             .retryOnConnectionFailure(true)
@@ -504,6 +548,14 @@ public class OfflineDownloadService extends Service {
                     }
                 }
 
+                if (task.thumbFileName == null && task.thumbnailUrl != null && !task.thumbnailUrl.isEmpty()) {
+                    task.thumbFileName = OfflineVaultManager.downloadThumbnailToVault(
+                            getApplicationContext(),
+                            lessonId,
+                            task.thumbnailUrl
+                    );
+                }
+
                 // Save metadata into encrypted Offline Vault index
                 OfflineVaultManager.VaultEntry entry = new OfflineVaultManager.VaultEntry();
                 entry.lessonId = lessonId;
@@ -511,8 +563,9 @@ public class OfflineDownloadService extends Service {
                 entry.courseTitle = task.courseTitle;
                 entry.courseSlug = meta.courseSlug != null ? meta.courseSlug : "";
                 entry.thumbnailUrl = task.thumbnailUrl;
+                entry.thumbFileName = task.thumbFileName;
                 entry.qualityLabel = task.qualityLabel;
-                entry.durationSec = meta.durationSec;
+                entry.durationSec = task.durationSec > 0 ? task.durationSec : meta.durationSec;
                 entry.fileName = encFile.getName();
                 entry.fileSizeBytes = encFile.length();
                 entry.savedAtMs = System.currentTimeMillis();
@@ -676,6 +729,18 @@ public class OfflineDownloadService extends Service {
                 .setContentIntent(buildOpenDownloadsPendingIntent(9100))
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE);
 
+        if (active != null && active.thumbFileName != null) {
+            try {
+                File tf = new File(OfflineVaultManager.getVaultDir(this), active.thumbFileName);
+                if (tf.exists()) {
+                    Bitmap bmp = BitmapFactory.decodeFile(tf.getAbsolutePath());
+                    if (bmp != null) {
+                        builder.setLargeIcon(bmp);
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+
         if (active != null && active.lessonId != null) {
             Intent cancelIntent = new Intent(this, OfflineDownloadService.class);
             cancelIntent.setAction(ACTION_CANCEL);
@@ -722,14 +787,21 @@ public class OfflineDownloadService extends Service {
         try {
             String q = entry.qualityLabel != null ? entry.qualityLabel : "HD";
             String desc = entry.lessonTitle + " (" + q + " · " + formatBytes(entry.fileSizeBytes) + ") saved for offline viewing.";
-            Notification n = new NotificationCompat.Builder(this, CHANNEL_COMPLETE)
+            NotificationCompat.Builder doneBuilder = new NotificationCompat.Builder(this, CHANNEL_COMPLETE)
                     .setSmallIcon(R.drawable.ic_check_green)
                     .setContentTitle("Download complete")
                     .setContentText(desc)
                     .setStyle(new NotificationCompat.BigTextStyle().bigText(desc))
                     .setAutoCancel(true)
-                    .setContentIntent(buildOpenDownloadsPendingIntent(Math.abs(entry.lessonId.hashCode())))
-                    .build();
+                    .setContentIntent(buildOpenDownloadsPendingIntent(Math.abs(entry.lessonId.hashCode())));
+            File tf = OfflineVaultManager.getThumbnailFile(this, entry);
+            if (tf != null && tf.exists()) {
+                Bitmap bmp = BitmapFactory.decodeFile(tf.getAbsolutePath());
+                if (bmp != null) {
+                    doneBuilder.setLargeIcon(bmp);
+                }
+            }
+            Notification n = doneBuilder.build();
             notificationManager.notify(4500 + (Math.abs(entry.lessonId.hashCode()) % 4000), n);
         } catch (Exception ignored) {}
     }

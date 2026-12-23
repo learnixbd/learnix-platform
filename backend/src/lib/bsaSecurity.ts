@@ -39,6 +39,7 @@ export interface BsaTicket {
   sourceMode: 'R2' | 'LOCAL' | 'EXTERNAL_HLS';
   sourceTarget: string; // Real R2 key, local file key, or upstream HLS manifest URL (NEVER leaves server)
   mimeType: string;
+  allowOfflineBulk?: boolean;
   expiresAt: number;
   revoked: boolean;
   chunkRequests: number;
@@ -46,9 +47,10 @@ export interface BsaTicket {
   windowCount: number;
 }
 
-interface OpaqueResourceEntry {
+export interface OpaqueResourceEntry {
   ticketId: string;
   targetUrl: string;
+  r2ObjectKey?: string;
   kind: 'MANIFEST' | 'CHUNK' | 'KEY';
   expiresAt: number;
 }
@@ -223,6 +225,7 @@ export function issueBsaTicket(params: {
   sourceTarget: string;
   mimeType: string;
   ttlSeconds?: number;
+  allowOfflineBulk?: boolean;
 }): BsaTicket {
   const key = `${params.userId}:${params.deviceId}`;
   const existingId = activeTicketByUserDevice.get(key);
@@ -257,6 +260,7 @@ export function issueBsaTicket(params: {
     sourceMode: params.sourceMode,
     sourceTarget: params.sourceTarget,
     mimeType: params.mimeType,
+    allowOfflineBulk: Boolean(params.allowOfflineBulk),
     expiresAt: now + ttlMs,
     revoked: false,
     chunkRequests: 0,
@@ -409,6 +413,7 @@ export function validateBsaTicketForRequest(
   }
 
   // Anti-scraper velocity guard: block bots trying to bulk-fetch all segments rapidly
+  // (Hardware-authenticated Android offline vault tickets get a higher ceiling so HLS offline downloads never trip 429)
   const now = Date.now();
   if (now - ticket.windowStart > 10_000) {
     ticket.windowStart = now;
@@ -416,7 +421,8 @@ export function validateBsaTicketForRequest(
   }
   ticket.windowCount += 1;
   ticket.chunkRequests += 1;
-  if (ticket.windowCount > 45) {
+  const maxWindowRequests = ticket.allowOfflineBulk ? 2500 : 80;
+  if (ticket.windowCount > maxWindowRequests) {
     ticket.revoked = true;
     return { ok: false, status: 429, reason: 'Abnormal segment download velocity detected. Session revoked.' };
   }
@@ -434,18 +440,20 @@ export function registerOpaqueResource(
   ticketId: string,
   targetUrl: string,
   kind: 'MANIFEST' | 'CHUNK' | 'KEY',
-  ttlMs = 300_000
+  ttlMs = 300_000,
+  r2ObjectKey?: string
 ): string {
   const rand = crypto.randomBytes(12).toString('hex');
   const hash = crypto
     .createHmac('sha256', env.videoSigningSecret)
-    .update(`${ticketId}:${kind}:${targetUrl}:${rand}`)
+    .update(`${ticketId}:${kind}:${targetUrl}:${r2ObjectKey || ''}:${rand}`)
     .digest('base64url')
     .slice(0, 36);
 
   opaqueResources.set(hash, {
     ticketId,
     targetUrl,
+    r2ObjectKey,
     kind,
     expiresAt: Date.now() + ttlMs,
   });

@@ -347,6 +347,8 @@ public final class Models {
         public String streamType;
         public String selectedQuality;
         public String downloadUrl;
+        public String bsaHash;
+        public String proofSeed;
         public long expiresAtMs;
         public long fileSizeBytes;
     }

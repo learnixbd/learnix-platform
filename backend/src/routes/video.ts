@@ -553,7 +553,13 @@ router.post('/bsa/unlock', playbackRateLimiter, antiBotStreamGuard, async (req, 
     }
 
     if (ticket.streamType === 'HLS') {
-      const manifestHash = registerOpaqueResource(ticket.ticketId, resolvedUpstream, 'MANIFEST', 3600_000);
+      const manifestHash = registerOpaqueResource(
+        ticket.ticketId,
+        resolvedUpstream,
+        'MANIFEST',
+        3600_000,
+        ticket.sourceMode === 'R2' ? ticket.sourceTarget : undefined
+      );
       return res.json({
         deliveryMode: 'BSA_PROXY',
         gatewayPath: `/api/video/bsa/m/${manifestHash}`,
@@ -610,6 +616,81 @@ router.get('/bsa/m/:hash', bsaChunkRateLimiter, antiBotStreamGuard, async (req, 
       manifestText = await upstream.text();
     }
 
+    if (ticket.sourceMode === 'R2' && isR2Configured && entry.r2ObjectKey) {
+      const hasOverflowPrefix = entry.r2ObjectKey.startsWith(OVERFLOW_KEY_PREFIX);
+      const rawParentKey = hasOverflowPrefix
+        ? entry.r2ObjectKey.slice(OVERFLOW_KEY_PREFIX.length)
+        : entry.r2ObjectKey;
+      const parentDir = path.posix.dirname(rawParentKey);
+
+      const resolveR2ChildKey = (relUri: string): string => {
+        const cleanRel = relUri.split('?')[0].trim();
+        const joined = cleanRel.startsWith('/')
+          ? cleanRel.replace(/^\/+/, '')
+          : parentDir === '.'
+          ? cleanRel
+          : path.posix.normalize(`${parentDir}/${cleanRel}`);
+        return hasOverflowPrefix ? `${OVERFLOW_KEY_PREFIX}${joined}` : joined;
+      };
+
+      const registerR2Uri = async (
+        uri: string,
+        forceKind?: 'MANIFEST' | 'CHUNK' | 'KEY'
+      ): Promise<string> => {
+        if (/^https?:\/\//i.test(uri)) {
+          const isSub = uri.split('?')[0].toLowerCase().endsWith('.m3u8');
+          const kind = forceKind || (isSub ? 'MANIFEST' : 'CHUNK');
+          const h = registerOpaqueResource(ticket.ticketId, uri, kind, 7200_000);
+          return kind === 'MANIFEST' ? `/api/video/bsa/m/${h}` : `/api/video/bsa/c/${h}`;
+        }
+        const childKey = resolveR2ChildKey(uri);
+        const isSub = childKey.toLowerCase().endsWith('.m3u8');
+        const kind = forceKind || (isSub ? 'MANIFEST' : 'CHUNK');
+        const signedChild = await createPresignedPlaybackUrl(childKey, 7200);
+        if (!signedChild) return uri;
+        const h = registerOpaqueResource(
+          ticket.ticketId,
+          signedChild,
+          kind,
+          7200_000,
+          isSub ? childKey : undefined
+        );
+        return kind === 'MANIFEST' ? `/api/video/bsa/m/${h}` : `/api/video/bsa/c/${h}`;
+      };
+
+      const lines = manifestText.split(/\r?\n/);
+      const outLines: string[] = [];
+      for (const rawLine of lines) {
+        const trimmed = rawLine.trim();
+        if (!trimmed) {
+          outLines.push(rawLine);
+          continue;
+        }
+        if (trimmed.startsWith('#')) {
+          if (trimmed.includes('URI="')) {
+            const matches = Array.from(rawLine.matchAll(/URI="([^"]+)"/g));
+            let updatedLine = rawLine;
+            for (const m of matches) {
+              const origUri = m[1];
+              const isKey = trimmed.startsWith('#EXT-X-KEY');
+              const isSub = origUri.split('?')[0].toLowerCase().endsWith('.m3u8');
+              const kind = isKey ? 'KEY' : isSub ? 'MANIFEST' : 'CHUNK';
+              const route = await registerR2Uri(origUri, kind);
+              updatedLine = updatedLine.replace(`URI="${origUri}"`, `URI="${route}"`);
+            }
+            outLines.push(updatedLine);
+          } else {
+            outLines.push(rawLine);
+          }
+          continue;
+        }
+        outLines.push(await registerR2Uri(trimmed));
+      }
+
+      res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
+      return res.send(outLines.join('\n'));
+    }
+
     const rewritten = rewriteHlsManifest(manifestText, baseUrl, ticket.ticketId);
     res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
     return res.send(rewritten);
@@ -645,14 +726,24 @@ router.get('/bsa/c/:hash', bsaChunkRateLimiter, antiBotStreamGuard, async (req, 
 
     const { ticket } = check;
 
-    // Local file fallback (range-capped to 2 MB max per request so full MP4 download is blocked)
+    // Local file fallback (range-capped to 2 MB max per request on web so full MP4 scraping is blocked,
+    // while hardware-authenticated Android offline vault tickets stream the full file cleanly)
     if (ticket.sourceMode === 'LOCAL' && !entry.targetUrl.startsWith('http')) {
       const localFile = path.join(env.localStorageDir, entry.targetUrl);
       if (!fs.existsSync(localFile)) {
         return res.status(404).json({ error: 'Media chunk not found' });
       }
       const stat = fs.statSync(localFile);
-      const maxChunk = 2 * 1024 * 1024;
+      if (ticket.allowOfflineBulk && !req.headers.range) {
+        res.writeHead(200, {
+          'Accept-Ranges': 'bytes',
+          'Content-Length': stat.size,
+          'Content-Type': ticket.mimeType || 'video/mp4',
+          'Cache-Control': 'no-store, no-cache, private',
+        });
+        return fs.createReadStream(localFile).pipe(res);
+      }
+      const maxChunk = ticket.allowOfflineBulk ? 32 * 1024 * 1024 : 2 * 1024 * 1024;
       const range = req.headers.range || `bytes=0-${Math.min(maxChunk - 1, stat.size - 1)}`;
       const parts = range.replace(/bytes=/, '').split('-');
       const start = Math.max(0, parseInt(parts[0], 10) || 0);
@@ -1190,36 +1281,41 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
     }
 
     const asset = access.lesson.videoAsset;
-    if (!asset) {
+    const isDemoOrFree = access.lesson.isDemo || !access.lesson.chapter.course.isPremium;
+    if (!asset && !isDemoOrFree) {
       return res.status(404).json({ error: 'Video file not available for download yet' });
     }
 
     // Prefer direct MP4 object key when present; otherwise use HLS manifest (supports variant quality download)
-    const hasMp4Object = Boolean(asset.r2ObjectKey && !asset.r2ObjectKey.toLowerCase().endsWith('.m3u8'));
+    const hasMp4Object = Boolean(asset?.r2ObjectKey && !asset.r2ObjectKey.toLowerCase().endsWith('.m3u8'));
     const hasHlsManifest = Boolean(
-      (asset.hlsManifestKey && asset.hlsManifestKey.toLowerCase().endsWith('.m3u8')) ||
-        (asset.r2ObjectKey && asset.r2ObjectKey.toLowerCase().endsWith('.m3u8'))
+      (asset?.hlsManifestKey && asset.hlsManifestKey.toLowerCase().endsWith('.m3u8')) ||
+        (asset?.r2ObjectKey && asset.r2ObjectKey.toLowerCase().endsWith('.m3u8'))
     );
     // If HLS is available and user picked a specific resolution, prefer HLS via Edge CDN when configured so exact rendition is fetched; else use MP4
     const useHlsForQuality =
       hasHlsManifest &&
       (!hasMp4Object ||
-        (asset.storageProvider === 'R2' &&
+        (asset?.storageProvider === 'R2' &&
           isR2Configured &&
           isCdnEdgeConfigured &&
           !(asset.hlsManifestKey || asset.r2ObjectKey).startsWith(OVERFLOW_KEY_PREFIX)));
 
-    const preferredKey = useHlsForQuality
-      ? asset.hlsManifestKey || asset.r2ObjectKey
-      : hasMp4Object
-      ? asset.r2ObjectKey
-      : asset.hlsManifestKey || asset.r2ObjectKey;
+    const preferredKey = asset
+      ? useHlsForQuality
+        ? asset.hlsManifestKey || asset.r2ObjectKey
+        : hasMp4Object
+        ? asset.r2ObjectKey
+        : asset.hlsManifestKey || asset.r2ObjectKey
+      : 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';
 
     const isHlsKey = Boolean(preferredKey && preferredKey.toLowerCase().endsWith('.m3u8'));
     let downloadUrl = '';
     let resolvedStreamType: 'HLS' | 'MP4' = isHlsKey ? 'HLS' : 'MP4';
+    let bsaHash: string | undefined;
+    let proofSeed: string | undefined;
 
-    if (asset.storageProvider === 'R2' && isR2Configured && preferredKey) {
+    if (asset?.storageProvider === 'R2' && isR2Configured && preferredKey) {
       if (isHlsKey && isCdnEdgeConfigured && !preferredKey.startsWith(OVERFLOW_KEY_PREFIX)) {
         const signedEdge = buildSignedCdnStreamUrl(preferredKey, 7200);
         if (signedEdge) {
@@ -1235,19 +1331,50 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
             resolvedStreamType = 'MP4';
           }
         }
-        if (!downloadUrl) {
+        if (!downloadUrl && !isHlsKey) {
           const signed = await createPresignedPlaybackUrl(preferredKey, 7200);
           if (!signed) {
             return res.status(503).json({ error: 'Storage temporarily unavailable. Please try again.' });
           }
           downloadUrl = signed;
-          resolvedStreamType = isHlsKey ? 'HLS' : 'MP4';
+          resolvedStreamType = 'MP4';
+        }
+        // R2 HLS without custom Edge CDN (or in overflow pool): proxy manifest via BSA Gateway so each child segment gets its own S3 signature
+        if (!downloadUrl && isHlsKey) {
+          const signedManifest = await createPresignedPlaybackUrl(preferredKey, 7200);
+          if (!signedManifest) {
+            return res.status(503).json({ error: 'Storage temporarily unavailable. Please try again.' });
+          }
+          const dlTicket = issueBsaTicket({
+            userId: req.user!.sub,
+            sessionId: req.user!.sessionId,
+            lessonId: access.lesson.id,
+            deviceId: resolvedDeviceId,
+            req,
+            streamType: 'HLS',
+            sourceMode: 'R2',
+            sourceTarget: preferredKey,
+            mimeType: 'application/vnd.apple.mpegurl',
+            ttlSeconds: 7200,
+            allowOfflineBulk: true,
+          });
+          const mHash = registerOpaqueResource(
+            dlTicket.ticketId,
+            signedManifest,
+            'MANIFEST',
+            7200_000,
+            preferredKey
+          );
+          downloadUrl = `/api/video/bsa/m/${mHash}`;
+          resolvedStreamType = 'HLS';
+          bsaHash = dlTicket.bsaHash;
+          proofSeed = dlTicket.proofSeed;
         }
       }
     } else if (preferredKey && /^https?:\/\//i.test(preferredKey)) {
       downloadUrl = preferredKey;
       resolvedStreamType = isHlsKey ? 'HLS' : 'MP4';
-    } else if (asset.storageProvider === 'LOCAL' && preferredKey) {
+    } else if (asset?.storageProvider === 'LOCAL' && preferredKey) {
       const dlTicket = issueBsaTicket({
         userId: req.user!.sub,
         sessionId: req.user!.sessionId,
@@ -1259,7 +1386,10 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
         sourceTarget: preferredKey,
         mimeType: asset.mimeType || 'video/mp4',
         ttlSeconds: 7200,
+        allowOfflineBulk: true,
       });
+      bsaHash = dlTicket.bsaHash;
+      proofSeed = dlTicket.proofSeed;
       if (isHlsKey) {
         const mHash = registerOpaqueResource(dlTicket.ticketId, preferredKey, 'MANIFEST', 7200_000);
         downloadUrl = `/api/video/bsa/m/${mHash}`;
@@ -1297,7 +1427,7 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
         deviceId: resolvedDeviceId,
         licenseTokenHash: sha256(rawLicenseToken),
         wrappedKeyB64: encryptSecretField(contentKeyB64),
-        fileSizeBytes: asset.fileSizeBytes || 0,
+        fileSizeBytes: asset?.fileSizeBytes || 0,
         status: 'ACTIVE',
         expiresAt,
       },
@@ -1329,8 +1459,10 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
       streamType: resolvedStreamType,
       selectedQuality,
       downloadUrl,
+      ...(bsaHash ? { bsaHash } : {}),
+      ...(proofSeed ? { proofSeed } : {}),
       expiresAtMs: expiresAt.getTime(),
-      fileSizeBytes: asset.fileSizeBytes || 0,
+      fileSizeBytes: asset?.fileSizeBytes || 0,
     });
   } catch (err) {
     next(err);
@@ -1354,6 +1486,7 @@ router.get('/offline-downloads', requireAuth, async (req: AuthRequest, res, next
             id: true,
             title: true,
             durationSec: true,
+            thumbnailUrl: true,
             chapter: { select: { title: true, course: { select: { title: true, slug: true, thumbnailUrl: true } } } },
           },
         },
@@ -1369,7 +1502,7 @@ router.get('/offline-downloads', requireAuth, async (req: AuthRequest, res, next
         chapterTitle: d.lesson.chapter.title,
         courseTitle: d.lesson.chapter.course.title,
         courseSlug: d.lesson.chapter.course.slug,
-        thumbnailUrl: d.lesson.chapter.course.thumbnailUrl,
+        thumbnailUrl: d.lesson.thumbnailUrl || d.lesson.chapter.course.thumbnailUrl,
         durationSec: d.lesson.durationSec,
         deviceId: d.deviceId,
         fileSizeBytes: d.fileSizeBytes,

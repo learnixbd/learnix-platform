@@ -80,14 +80,7 @@ public final class ForceUpdateManager {
             tvTitle.setText("New Version " + versionTag + " Available");
             tvSubtitle.setText("অনুগ্রহ করে সর্বশেষ ভার্সনটি আপডেট করুন।");
 
-            btnUpdateNow.setOnClickListener(v -> {
-                try {
-                    Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(websiteUrl));
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    activity.startActivity(intent);
-                } catch (Exception ignored) {
-                }
-            });
+            btnUpdateNow.setOnClickListener(v -> BrowserLauncher.openInDefaultBrowser(activity, websiteUrl));
 
             Dialog dialog = new Dialog(activity);
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);

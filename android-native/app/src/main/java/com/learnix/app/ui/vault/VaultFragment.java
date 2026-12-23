@@ -18,7 +18,9 @@ import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -30,7 +32,9 @@ import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.bumptech.glide.Glide;
 import com.learnix.app.R;
+import com.learnix.app.core.ApiClient;
 import com.learnix.app.core.OfflineDownloadService;
 import com.learnix.app.core.OfflineVaultManager;
 import com.learnix.app.core.UiInsets;
@@ -38,6 +42,7 @@ import com.learnix.app.ui.MainActivity;
 import com.learnix.app.ui.player.VideoPlayerActivity;
 import com.learnix.app.ui.widget.AnimatedDownloadRingView;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -55,6 +60,8 @@ public class VaultFragment extends Fragment {
 
     private static final class ActiveCardRefs {
         View root;
+        ImageView ivThumb;
+        String loadedThumbKey;
         AnimatedDownloadRingView ringView;
         TextView tvTitle;
         TextView tvQualityPill;
@@ -160,6 +167,19 @@ public class VaultFragment extends Fragment {
         return Math.round(val * getResources().getDisplayMetrics().density);
     }
 
+    private static String formatDurationBadge(int sec, String fallbackQuality) {
+        if (sec <= 0) {
+            return (fallbackQuality != null && !fallbackQuality.isEmpty()) ? fallbackQuality : "HD";
+        }
+        int h = sec / 3600;
+        int m = (sec % 3600) / 60;
+        int s = sec % 60;
+        if (h > 0) {
+            return String.format(Locale.US, "%d:%02d:%02d", h, m, s);
+        }
+        return String.format(Locale.US, "%d:%02d", m, s);
+    }
+
     private Drawable buildAnimatedGradientProgressDrawable() {
         GradientDrawable track = new GradientDrawable();
         track.setCornerRadius(dp(6));
@@ -188,7 +208,7 @@ public class VaultFragment extends Fragment {
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setPadding(dp(14), dp(14), dp(12), dp(14));
+        card.setPadding(dp(10), dp(10), dp(10), dp(10));
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -202,12 +222,40 @@ public class VaultFragment extends Fragment {
         cardBg.setStroke(dp(1), Color.parseColor("#406366F1"));
         card.setBackground(cardBg);
 
-        // 60fps Animated Glowing Ring + Bouncing Arrow
+        // YouTube-style 16:9 Thumbnail Box with Dark Overlay & Centered Animated Ring
+        FrameLayout thumbBox = new FrameLayout(ctx);
+        LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(dp(116), dp(66));
+        tbLp.setMarginEnd(dp(12));
+        thumbBox.setLayoutParams(tbLp);
+        GradientDrawable tbBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.parseColor("#1E1B4B"), Color.parseColor("#312E81")}
+        );
+        tbBg.setCornerRadius(dp(10));
+        thumbBox.setBackground(tbBg);
+        thumbBox.setClipToOutline(true);
+
+        ImageView ivThumb = new ImageView(ctx);
+        ivThumb.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+        ivThumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        thumbBox.addView(ivThumb);
+
+        View dimOverlay = new View(ctx);
+        dimOverlay.setBackgroundColor(Color.parseColor("#7A000000"));
+        thumbBox.addView(dimOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
         AnimatedDownloadRingView ring = new AnimatedDownloadRingView(ctx);
-        LinearLayout.LayoutParams ringLp = new LinearLayout.LayoutParams(dp(44), dp(44));
-        ringLp.setMarginEnd(dp(12));
+        FrameLayout.LayoutParams ringLp = new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER);
         ring.setLayoutParams(ringLp);
-        card.addView(ring);
+        thumbBox.addView(ring);
+
+        card.addView(thumbBox);
 
         // Middle Column
         LinearLayout mid = new LinearLayout(ctx);
@@ -222,7 +270,7 @@ public class VaultFragment extends Fragment {
         TextView tvTitle = new TextView(ctx);
         tvTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         tvTitle.setTextColor(ContextCompat.getColor(ctx, R.color.text_primary));
-        tvTitle.setTextSize(14f);
+        tvTitle.setTextSize(13.5f);
         tvTitle.setTypeface(null, Typeface.BOLD);
         tvTitle.setMaxLines(1);
         tvTitle.setEllipsize(TextUtils.TruncateAt.END);
@@ -250,7 +298,7 @@ public class VaultFragment extends Fragment {
         // Live meta line (e.g. "52% · 14.2 MB / 27.3 MB · 2.4 MB/s")
         TextView tvMeta = new TextView(ctx);
         tvMeta.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary));
-        tvMeta.setTextSize(11.5f);
+        tvMeta.setTextSize(11.3f);
         LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -265,9 +313,9 @@ public class VaultFragment extends Fragment {
         pb.setProgressDrawable(buildAnimatedGradientProgressDrawable());
         LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(6)
+                dp(5)
         );
-        pbLp.topMargin = dp(8);
+        pbLp.topMargin = dp(7);
         pb.setLayoutParams(pbLp);
         mid.addView(pb);
 
@@ -275,22 +323,22 @@ public class VaultFragment extends Fragment {
 
         // Cancel button
         ImageButton btnCancel = new ImageButton(ctx);
-        LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(dp(34), dp(34));
-        cancelLp.setMarginStart(dp(10));
+        LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(dp(32), dp(32));
+        cancelLp.setMarginStart(dp(8));
         btnCancel.setLayoutParams(cancelLp);
         btnCancel.setImageResource(R.drawable.ic_close);
         btnCancel.setColorFilter(ContextCompat.getColor(ctx, R.color.text_muted));
         btnCancel.setBackgroundResource(R.drawable.bg_input_field);
-        btnCancel.setPadding(dp(8), dp(8), dp(8), dp(8));
+        btnCancel.setPadding(dp(7), dp(7), dp(7), dp(7));
         btnCancel.setOnClickListener(v -> OfflineDownloadService.cancelDownload(ctx, lessonId));
         card.addView(btnCancel);
 
-        // Smooth pop-in entrance animation
         card.setAlpha(0f);
         card.setTranslationY(dp(8));
         card.animate().alpha(1f).translationY(0f).setDuration(220).start();
 
         refs.root = card;
+        refs.ivThumb = ivThumb;
         refs.ringView = ring;
         refs.tvTitle = tvTitle;
         refs.tvQualityPill = tvQuality;
@@ -313,7 +361,6 @@ public class VaultFragment extends Fragment {
 
         activeDownloadsSection.setVisibility(View.VISIBLE);
 
-        // Remove finished/cancelled cards no longer in active snapshot
         List<String> toRemove = new ArrayList<>();
         for (String existingId : activeCardViews.keySet()) {
             boolean stillPresent = false;
@@ -334,7 +381,6 @@ public class VaultFragment extends Fragment {
             }
         }
 
-        // Add or update cards in-place without flickering
         for (OfflineDownloadService.DownloadTaskState task : tasks) {
             if (task.lessonId == null) continue;
             ActiveCardRefs refs = activeCardViews.get(task.lessonId);
@@ -346,6 +392,21 @@ public class VaultFragment extends Fragment {
 
             refs.tvTitle.setText(task.lessonTitle != null ? task.lessonTitle : "Lesson");
             refs.tvQualityPill.setText(task.qualityLabel != null ? task.qualityLabel : "720p");
+
+            String thumbKey = task.thumbFileName != null ? ("local:" + task.thumbFileName) : task.thumbnailUrl;
+            if (thumbKey != null && !thumbKey.isEmpty() && !thumbKey.equals(refs.loadedThumbKey)) {
+                refs.loadedThumbKey = thumbKey;
+                if (task.thumbFileName != null) {
+                    File localThumb = new File(OfflineVaultManager.getVaultDir(ctx), task.thumbFileName);
+                    if (localThumb.exists()) {
+                        Glide.with(ctx).load(localThumb).centerCrop().into(refs.ivThumb);
+                    } else if (task.thumbnailUrl != null) {
+                        Glide.with(ctx).load(ApiClient.resolveUrl(task.thumbnailUrl)).centerCrop().into(refs.ivThumb);
+                    }
+                } else if (task.thumbnailUrl != null) {
+                    Glide.with(ctx).load(ApiClient.resolveUrl(task.thumbnailUrl)).centerCrop().into(refs.ivThumb);
+                }
+            }
 
             int pct = Math.max(0, Math.min(100, task.progressPercent));
             refs.ringView.setStateAndProgress(AnimatedDownloadRingView.STATE_DOWNLOADING, pct);
@@ -481,12 +542,62 @@ public class VaultFragment extends Fragment {
         @Override
         public void onBindViewHolder(@NonNull VH h, int position) {
             OfflineVaultManager.VaultEntry e = items.get(position);
+            Context ctx = h.itemView.getContext();
+            float density = ctx.getResources().getDisplayMetrics().density;
+
+            // Style rounded 16:9 thumbnail frame
+            GradientDrawable thumbBg = new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    new int[]{Color.parseColor("#0F172A"), Color.parseColor("#1E3A8A")}
+            );
+            thumbBg.setCornerRadius(10f * density);
+            h.thumbFrame.setBackground(thumbBg);
+            h.thumbFrame.setClipToOutline(true);
+
+            // Style subtle center play overlay circle
+            GradientDrawable playBg = new GradientDrawable();
+            playBg.setShape(GradientDrawable.OVAL);
+            playBg.setColor(Color.parseColor("#99000000"));
+            h.ivPlayOverlay.setBackground(playBg);
+            h.ivPlayOverlay.setColorFilter(Color.WHITE);
+
+            // Style bottom-right YouTube-style duration pill
+            GradientDrawable durBg = new GradientDrawable();
+            durBg.setCornerRadius(5f * density);
+            durBg.setColor(Color.parseColor("#CC000000"));
+            h.tvDurationBadge.setBackground(durBg);
+            h.tvDurationBadge.setText(formatDurationBadge(e.durationSec, e.qualityLabel));
+
+            // Load persisted local offline thumbnail file first (works 100% offline in Airplane Mode!)
+            File localThumb = OfflineVaultManager.getThumbnailFile(ctx, e);
+            if (localThumb != null && localThumb.exists()) {
+                Glide.with(ctx)
+                        .load(localThumb)
+                        .centerCrop()
+                        .placeholder(R.drawable.ic_learnix_logo)
+                        .into(h.ivThumb);
+            } else if (e.thumbnailUrl != null && !e.thumbnailUrl.trim().isEmpty()) {
+                Glide.with(ctx)
+                        .load(ApiClient.resolveUrl(e.thumbnailUrl))
+                        .centerCrop()
+                        .placeholder(R.drawable.ic_learnix_logo)
+                        .into(h.ivThumb);
+            } else {
+                h.ivThumb.setImageResource(R.drawable.ic_learnix_logo);
+            }
+
             h.doneBadge.setStateAndProgress(AnimatedDownloadRingView.STATE_COMPLETED, 100);
-            h.tvTitle.setText(e.lessonTitle);
-            double mb = e.fileSizeBytes / (1024.0 * 1024.0);
-            String q = (e.qualityLabel != null && !e.qualityLabel.isEmpty()) ? (" · " + e.qualityLabel) : "";
-            h.tvCourse.setText(e.courseTitle + q + String.format(Locale.US, " · %.1f MB", mb));
-            h.btnPlay.setOnClickListener(v -> listener.onPlay(e));
+            h.tvTitle.setText(e.lessonTitle != null ? e.lessonTitle : "Downloaded Lesson");
+            h.tvCourse.setText(e.courseTitle != null && !e.courseTitle.isEmpty() ? e.courseTitle : "Learnix");
+
+            String q = (e.qualityLabel != null && !e.qualityLabel.isEmpty()) ? e.qualityLabel : "HD";
+            String sizeText = OfflineDownloadService.formatBytes(e.fileSizeBytes);
+            h.tvMeta.setText(q + " · " + sizeText);
+
+            View.OnClickListener playClick = v -> listener.onPlay(e);
+            h.rowRoot.setOnClickListener(playClick);
+            h.thumbFrame.setOnClickListener(playClick);
+            h.btnDelete.setColorFilter(ContextCompat.getColor(ctx, R.color.text_muted));
             h.btnDelete.setOnClickListener(v -> listener.onDelete(e));
         }
 
@@ -494,15 +605,24 @@ public class VaultFragment extends Fragment {
         public int getItemCount() { return items.size(); }
 
         static class VH extends RecyclerView.ViewHolder {
+            View rowRoot;
+            FrameLayout thumbFrame;
+            ImageView ivThumb, ivPlayOverlay;
+            TextView tvDurationBadge, tvTitle, tvCourse, tvMeta;
             AnimatedDownloadRingView doneBadge;
-            TextView tvTitle, tvCourse, btnPlay;
             ImageButton btnDelete;
+
             VH(@NonNull View v) {
                 super(v);
-                doneBadge = v.findViewById(R.id.vaultDoneBadge);
+                rowRoot = v.findViewById(R.id.vaultRowRoot);
+                thumbFrame = v.findViewById(R.id.vaultThumbFrame);
+                ivThumb = v.findViewById(R.id.ivVaultThumb);
+                ivPlayOverlay = v.findViewById(R.id.ivVaultPlayOverlay);
+                tvDurationBadge = v.findViewById(R.id.tvVaultDurationBadge);
                 tvTitle = v.findViewById(R.id.tvVaultTitle);
                 tvCourse = v.findViewById(R.id.tvVaultCourse);
-                btnPlay = v.findViewById(R.id.btnVaultPlay);
+                tvMeta = v.findViewById(R.id.tvVaultMeta);
+                doneBadge = v.findViewById(R.id.vaultDoneBadge);
                 btnDelete = v.findViewById(R.id.btnVaultDelete);
             }
         }
