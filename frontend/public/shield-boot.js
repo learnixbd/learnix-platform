@@ -16,6 +16,17 @@
   var dynamicGuardStyleEl = null;
   var dynamicGuardClass = 'lx_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
   var timerCanaryScheduled = false;
+  var blobCanaryScheduled = false;
+  var nativeStackIsDataProp = false;
+  try {
+    (null).x;
+  } catch (baseErr) {
+    try {
+      void baseErr.stack;
+      var baseStackDesc = Object.getOwnPropertyDescriptor(baseErr, 'stack');
+      nativeStackIsDataProp = Boolean(baseStackDesc && 'value' in baseStackDesc);
+    } catch (_) {}
+  }
   var lastRightDownAt = 0;
   var lastRightDownX = 0;
   var lastRightDownY = 0;
@@ -25,12 +36,24 @@
   function hasExtensionStackFrame(err) {
     try {
       var stack = String((err && err.stack) || '');
-      return (
+      if (
         stack.indexOf('chrome-extension://') !== -1 ||
         stack.indexOf('moz-extension://') !== -1 ||
         stack.indexOf('safari-web-extension://') !== -1 ||
         stack.indexOf('edge-extension://') !== -1
-      );
+      ) {
+        return true;
+      }
+      // On V8 (Chrome/Edge), native Error.stack is an accessor, not an own data property.
+      // Extensions calling Object.defineProperty(err, 'stack', { value: cleaned }) to strip
+      // chrome-extension:// frames convert it into an own data property.
+      if (!nativeStackIsDataProp && err && typeof err === 'object') {
+        var desc = Object.getOwnPropertyDescriptor(err, 'stack');
+        if (desc && 'value' in desc) {
+          return true;
+        }
+      }
+      return false;
     } catch (_) {
       return false;
     }
@@ -150,20 +173,21 @@
       bodyOrRoot.appendChild(el);
     }
 
-    // Randomized-class optical canary without any fixed attribute so `:not([data-lx-guard])` CSS rules cannot dodge it
+    // Randomized-class optical canary with NO aria-hidden, NO data-lx-guard, and NO inline style attribute
+    // so CSS `:not([aria-hidden="true"]):not([style*="..."])` exclusion rules cannot dodge it.
     if (rootNode && (!dynamicGuardStyleEl || !dynamicGuardStyleEl.isConnected)) {
       var dst = document.createElement('style');
-      dst.textContent = '.' + dynamicGuardClass + '{-webkit-user-select:none;user-select:none;}';
+      dst.textContent =
+        '.' +
+        dynamicGuardClass +
+        '{-webkit-user-select:none;user-select:none;position:fixed;left:0;top:0;width:0;height:0;overflow:hidden;opacity:0;clip-path:inset(50%);}';
       dynamicGuardStyleEl = dst;
       rootNode.appendChild(dst);
     }
     if (bodyOrRoot && (!dynamicGuardEl || !dynamicGuardEl.isConnected)) {
       var del = document.createElement('span');
       del.className = dynamicGuardClass;
-      del.setAttribute('aria-hidden', 'true');
       del.textContent = 'x';
-      del.style.cssText =
-        'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none;z-index:-1;';
       dynamicGuardEl = del;
       bodyOrRoot.appendChild(del);
     }
@@ -241,6 +265,12 @@
         if (probeBlobLong.size !== probeLongStr.length) {
           return 'Worker-patching bypass extension detected';
         }
+        // Real-worker signature canary: extensions that prepend WORKER_PATCH only when self./onmessage is present
+        var probeWorkerStr = 'self.onmessage=function(){if(Math.random()<-1){debugger;}};';
+        var probeWorkerBlob = new window.Blob([probeWorkerStr], { type: 'text/javascript' });
+        if (probeWorkerBlob.size !== probeWorkerStr.length) {
+          return 'Worker-patching bypass extension detected';
+        }
         try {
           new window.Blob(123);
         } catch (blobErr) {
@@ -248,6 +278,20 @@
             return 'Proxy Blob-hook bypass extension detected';
           }
         }
+      }
+    } catch (_) {}
+
+    // 4a. Function / eval source-rewrite canary (catches same-length space replacement of `debugger`)
+    try {
+      var fnProbe = new window.Function('if(Math.random()<-1){debugger;}return 1;');
+      if (fnToString.call(fnProbe).indexOf('debugger') === -1) {
+        return 'Function-rewriting bypass extension detected';
+      }
+    } catch (_) {}
+    try {
+      var evalProbe = window.eval('(function(){if(Math.random()<-1){debugger;}}).toString()');
+      if (typeof evalProbe === 'string' && evalProbe.indexOf('debugger') === -1) {
+        return 'Eval-rewriting bypass extension detected';
       }
     } catch (_) {}
 
@@ -384,6 +428,27 @@
         if (innerReads > 0) {
           return 'Viewport-spoofing inspect extension detected';
         }
+      }
+      // On desktop non-fullscreen, non-standalone windows, browser chrome (tabs + address bar)
+      // guarantees outerHeight > innerHeight. Exact equality proves outerHeight is aliased to innerHeight.
+      var isMobileUa = /Android|iPhone|iPad|iPod|Mobile|LearnixAndroid/i.test(ua);
+      var isCoarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+      var isStandalone = typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches;
+      var isF11Fullscreen = Boolean(window.screen && window.innerHeight >= window.screen.height - 2);
+      if (
+        !isMobileUa &&
+        !isCoarse &&
+        !isStandalone &&
+        !document.fullscreenElement &&
+        !isF11Fullscreen &&
+        window.outerWidth > 0 &&
+        window.outerHeight > 0 &&
+        window.innerWidth > 0 &&
+        window.innerHeight > 0 &&
+        window.outerHeight === window.innerHeight &&
+        window.outerWidth === window.innerWidth
+      ) {
+        return 'Viewport-spoofing inspect extension detected';
       }
     } catch (_) {}
 
@@ -635,6 +700,7 @@
   }
 
   // Async canary: catches Proxy timer wrappers that silently replace callbacks containing `debugger` with noop
+  // Uses `Math.random() < -1` (always false, never hits breakpoint) to defeat `if (0)` / `if (false)` allowlists.
   function runAsyncTimerCanary() {
     if (timerCanaryScheduled || lockedReason) return;
     if (document.visibilityState === 'hidden') return;
@@ -643,7 +709,7 @@
       var callbackExecuted = false;
       window.setTimeout(function () {
         callbackExecuted = true;
-        if (0) {
+        if (Math.random() < -1) {
           debugger;
         }
       }, 0);
@@ -652,6 +718,25 @@
           triggerGlobalLockdown('Timer callback-swallowing bypass extension detected');
         }
       }, 240);
+    } catch (_) {}
+  }
+
+  // Async Blob content canary: catches same-length 8-space replacement of `debugger` inside Blob constructor
+  function runAsyncBlobContentCanary() {
+    if (blobCanaryScheduled || lockedReason || typeof window.Blob !== 'function') return;
+    blobCanaryScheduled = true;
+    try {
+      var payload = 'if(Math.random()<-1){debugger;}';
+      var b = new window.Blob([payload], { type: 'text/javascript' });
+      if (typeof b.text === 'function') {
+        b.text()
+          .then(function (txt) {
+            if (!lockedReason && txt !== payload) {
+              triggerGlobalLockdown('Blob content-rewriting bypass extension detected');
+            }
+          })
+          .catch(function () {});
+      }
     } catch (_) {}
   }
 
@@ -667,6 +752,7 @@
     triggerGlobalLockdown(immediateHit);
   } else {
     runAsyncTimerCanary();
+    runAsyncBlobContentCanary();
   }
 
   // Detect capture-phase `isTrusted` event-swallowing extensions via pointer & mouse right-click correlation

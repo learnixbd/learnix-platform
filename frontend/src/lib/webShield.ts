@@ -86,15 +86,39 @@ let baselineDpr: number | null = null;
 let baselineWidthGap: number | null = null;
 let baselineHeightGap: number | null = null;
 
+const nativeStackIsDataProp: boolean = (() => {
+  try {
+    (null as unknown as { x: number }).x;
+  } catch (baseErr) {
+    try {
+      void (baseErr as Error).stack;
+      const baseDesc = Object.getOwnPropertyDescriptor(baseErr, 'stack');
+      return Boolean(baseDesc && 'value' in baseDesc);
+    } catch {
+      // ignore
+    }
+  }
+  return false;
+})();
+
 function hasExtensionFrame(err: unknown): boolean {
   try {
     const stack = String((err as Error)?.stack || '');
-    return (
+    if (
       stack.includes('chrome-extension://') ||
       stack.includes('moz-extension://') ||
       stack.includes('safari-web-extension://') ||
       stack.includes('edge-extension://')
-    );
+    ) {
+      return true;
+    }
+    if (!nativeStackIsDataProp && err && typeof err === 'object') {
+      const desc = Object.getOwnPropertyDescriptor(err, 'stack');
+      if (desc && 'value' in desc) {
+        return true;
+      }
+    }
+    return false;
   } catch {
     return false;
   }
@@ -229,6 +253,11 @@ function detectExtensionOrPrototypeTamper(): string | null {
       if (probeLongBlob.size !== probeLongStr.length) {
         return 'Worker-patching bypass extension detected';
       }
+      const probeWorkerStr = 'self.onmessage=function(){if(Math.random()<-1){debugger;}};';
+      const probeWorkerBlob = new window.Blob([probeWorkerStr], { type: 'text/javascript' });
+      if (probeWorkerBlob.size !== probeWorkerStr.length) {
+        return 'Worker-patching bypass extension detected';
+      }
       try {
         new (window.Blob as unknown as new (x: number) => Blob)(123);
       } catch (blobErr) {
@@ -236,6 +265,14 @@ function detectExtensionOrPrototypeTamper(): string | null {
           return 'Proxy Blob-hook bypass extension detected';
         }
       }
+    }
+    try {
+      const fnProbe = new window.Function('if(Math.random()<-1){debugger;}return 1;');
+      if (!nativeFnToString.call(fnProbe).includes('debugger')) {
+        return 'Function-rewriting bypass extension detected';
+      }
+    } catch {
+      // ignore if CSP blocks Function
     }
     try {
       (window.setTimeout as unknown as (this: unknown) => void).call({});
@@ -327,6 +364,24 @@ function detectExtensionOrPrototypeTamper(): string | null {
       if (innerReads > 0) {
         return 'Viewport-spoofing inspect extension detected';
       }
+    }
+    const isStandalone =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(display-mode: standalone)').matches;
+    const isF11Fullscreen = Boolean(window.screen && window.innerHeight >= window.screen.height - 2);
+    if (
+      isDesktopBrowser() &&
+      !isStandalone &&
+      !document.fullscreenElement &&
+      !isF11Fullscreen &&
+      window.outerWidth > 0 &&
+      window.outerHeight > 0 &&
+      window.innerWidth > 0 &&
+      window.innerHeight > 0 &&
+      window.outerHeight === window.innerHeight &&
+      window.outerWidth === window.innerWidth
+    ) {
+      return 'Viewport-spoofing inspect extension detected';
     }
   } catch {
     // ignore
