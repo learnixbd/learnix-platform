@@ -274,7 +274,7 @@ model VideoAsset {
   drmContentId      String?  // Widevine / CENC content identifier
   subtitlesJson     String   @default("[]") // JSON array of { lang, label, key }
   qualitiesJson     String   @default("[\"Auto\",\"1080p\",\"720p\",\"480p\",\"360p\"]")
-  fileSizeBytes     Int      @default(0)
+  fileSizeBytes     Float    @default(0)
   mimeType          String   @default("application/vnd.apple.mpegurl")
   processingStatus  String   @default("READY") // UPLOADING | PROCESSING | READY | FAILED
   processingError   String?
@@ -403,7 +403,7 @@ model OfflineDownload {
   deviceId         String
   licenseTokenHash String    @unique
   wrappedKeyB64    String    // Device-bound wrapped AES key
-  fileSizeBytes    Int       @default(0)
+  fileSizeBytes    Float     @default(0)
   status           String    @default("ACTIVE") // ACTIVE | EXPIRED | REVOKED
   expiresAt        DateTime
   createdAt        DateTime  @default(now())
