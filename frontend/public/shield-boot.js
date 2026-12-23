@@ -17,6 +17,8 @@
   var dynamicGuardClass = 'lx_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
   var timerCanaryScheduled = false;
   var blobCanaryScheduled = false;
+  var workerCanaryScheduled = false;
+  var nativeHasOwnStack = false;
   var nativeStackIsDataProp = false;
   try {
     (null).x;
@@ -24,6 +26,7 @@
     try {
       void baseErr.stack;
       var baseStackDesc = Object.getOwnPropertyDescriptor(baseErr, 'stack');
+      nativeHasOwnStack = Boolean(baseStackDesc);
       nativeStackIsDataProp = Boolean(baseStackDesc && 'value' in baseStackDesc);
     } catch (_) {}
   }
@@ -44,13 +47,21 @@
       ) {
         return true;
       }
-      // On V8 (Chrome/Edge), native Error.stack is an accessor, not an own data property.
-      // Extensions calling Object.defineProperty(err, 'stack', { value: cleaned }) to strip
-      // chrome-extension:// frames convert it into an own data property.
-      if (!nativeStackIsDataProp && err && typeof err === 'object') {
+      // On V8 (Chrome/Edge), native Error.stack is inherited from Error.prototype, not an own property.
+      // Extensions calling Object.defineProperty(err, 'stack', ...) to strip chrome-extension:// frames
+      // either convert it into an own data property or an own non-native accessor getter.
+      if (err && typeof err === 'object') {
         var desc = Object.getOwnPropertyDescriptor(err, 'stack');
-        if (desc && 'value' in desc) {
-          return true;
+        if (desc) {
+          if (!nativeHasOwnStack) {
+            return true;
+          }
+          if (!nativeStackIsDataProp && 'value' in desc) {
+            return true;
+          }
+          if (typeof desc.get === 'function' && fnToString.call(desc.get).indexOf('[native code]') === -1) {
+            return true;
+          }
         }
       }
       return false;
@@ -281,16 +292,16 @@
       }
     } catch (_) {}
 
-    // 4a. Function / eval source-rewrite canary (catches same-length space replacement of `debugger`)
+    // 4a. Function / eval source-rewrite canary (unconditional inner dead function, never invoked, defeats conditional/toString allowlists)
     try {
-      var fnProbe = new window.Function('if(Math.random()<-1){debugger;}return 1;');
+      var fnProbe = new window.Function('return function(){debugger;};');
       if (fnToString.call(fnProbe).indexOf('debugger') === -1) {
         return 'Function-rewriting bypass extension detected';
       }
     } catch (_) {}
     try {
-      var evalProbe = window.eval('(function(){if(Math.random()<-1){debugger;}}).toString()');
-      if (typeof evalProbe === 'string' && evalProbe.indexOf('debugger') === -1) {
+      var evalProbe = window.eval('(function(){debugger;})');
+      if (typeof evalProbe === 'function' && fnToString.call(evalProbe).indexOf('debugger') === -1) {
         return 'Eval-rewriting bypass extension detected';
       }
     } catch (_) {}
@@ -531,6 +542,19 @@
           return 'Global CSS user-select unlocker extension detected';
         }
       }
+
+      var rootEls = [document.documentElement, document.body];
+      for (var re = 0; re < rootEls.length; re++) {
+        var rel = rootEls[re];
+        if (
+          rel &&
+          rel.style &&
+          rel.style.getPropertyValue('user-select') === 'text' &&
+          rel.style.getPropertyPriority('user-select') === 'important'
+        ) {
+          return 'On-demand user-select unlocker extension detected';
+        }
+      }
     } catch (_) {}
 
     return null;
@@ -740,6 +764,50 @@
     } catch (_) {}
   }
 
+  // Async Worker canary: catches PatchedWorker that leaves Blob untouched and rewrites scripts only at new Worker()
+  function runAsyncWorkerCanary() {
+    if (
+      workerCanaryScheduled ||
+      lockedReason ||
+      typeof window.Worker !== 'function' ||
+      typeof window.Blob !== 'function' ||
+      !window.URL ||
+      typeof window.URL.createObjectURL !== 'function'
+    ) {
+      return;
+    }
+    workerCanaryScheduled = true;
+    try {
+      var wCode =
+        'var _f=function(){debugger;};' +
+        'var _ok=Function.prototype.toString.call(_f).indexOf("debugger")!==-1;' +
+        'var _c=typeof console!=="undefined"&&typeof console.clear==="function"?Function.prototype.toString.call(console.clear).indexOf("[native code]")!==-1:true;' +
+        'self.postMessage(_ok&&_c?"OK":"TAMPERED");';
+      var wb = new window.Blob([wCode], { type: 'application/javascript' });
+      var wurl = window.URL.createObjectURL(wb);
+      var w = new window.Worker(wurl);
+      w.onmessage = function (ev) {
+        try {
+          w.terminate();
+        } catch (_) {}
+        try {
+          window.URL.revokeObjectURL(wurl);
+        } catch (_) {}
+        if (!lockedReason && ev && ev.data === 'TAMPERED') {
+          triggerGlobalLockdown('Worker-rewriting bypass extension detected');
+        }
+      };
+      w.onerror = function () {
+        try {
+          w.terminate();
+        } catch (_) {}
+        try {
+          window.URL.revokeObjectURL(wurl);
+        } catch (_) {}
+      };
+    } catch (_) {}
+  }
+
   // Run immediate pre-React integrity check BEFORE attempting any cleanup so tampered descriptors cannot hide
   ensureSentinel();
   var immediateHit = detectBypassExtension() || checkCrossRealmIntegrity();
@@ -753,6 +821,7 @@
   } else {
     runAsyncTimerCanary();
     runAsyncBlobContentCanary();
+    runAsyncWorkerCanary();
   }
 
   // Detect capture-phase `isTrusted` event-swallowing extensions via pointer & mouse right-click correlation

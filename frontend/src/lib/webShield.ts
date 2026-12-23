@@ -86,19 +86,19 @@ let baselineDpr: number | null = null;
 let baselineWidthGap: number | null = null;
 let baselineHeightGap: number | null = null;
 
-const nativeStackIsDataProp: boolean = (() => {
+const [nativeHasOwnStack, nativeStackIsDataProp]: [boolean, boolean] = (() => {
   try {
     (null as unknown as { x: number }).x;
   } catch (baseErr) {
     try {
       void (baseErr as Error).stack;
       const baseDesc = Object.getOwnPropertyDescriptor(baseErr, 'stack');
-      return Boolean(baseDesc && 'value' in baseDesc);
+      return [Boolean(baseDesc), Boolean(baseDesc && 'value' in baseDesc)];
     } catch {
       // ignore
     }
   }
-  return false;
+  return [false, false];
 })();
 
 function hasExtensionFrame(err: unknown): boolean {
@@ -112,10 +112,14 @@ function hasExtensionFrame(err: unknown): boolean {
     ) {
       return true;
     }
-    if (!nativeStackIsDataProp && err && typeof err === 'object') {
+    if (err && typeof err === 'object') {
       const desc = Object.getOwnPropertyDescriptor(err, 'stack');
-      if (desc && 'value' in desc) {
-        return true;
+      if (desc) {
+        if (!nativeHasOwnStack) return true;
+        if (!nativeStackIsDataProp && 'value' in desc) return true;
+        if (typeof desc.get === 'function' && !nativeFnToString.call(desc.get).includes('[native code]')) {
+          return true;
+        }
       }
     }
     return false;
@@ -267,12 +271,20 @@ function detectExtensionOrPrototypeTamper(): string | null {
       }
     }
     try {
-      const fnProbe = new window.Function('if(Math.random()<-1){debugger;}return 1;');
+      const fnProbe = new window.Function('return function(){debugger;};');
       if (!nativeFnToString.call(fnProbe).includes('debugger')) {
         return 'Function-rewriting bypass extension detected';
       }
     } catch {
       // ignore if CSP blocks Function
+    }
+    try {
+      const evalProbe = window.eval('(function(){debugger;})');
+      if (typeof evalProbe === 'function' && !nativeFnToString.call(evalProbe).includes('debugger')) {
+        return 'Eval-rewriting bypass extension detected';
+      }
+    } catch {
+      // ignore if CSP blocks eval
     }
     try {
       (window.setTimeout as unknown as (this: unknown) => void).call({});
