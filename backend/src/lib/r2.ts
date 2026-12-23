@@ -607,17 +607,100 @@ export async function uploadFileToStoragePool(params: {
   const resolvedCacheControl = params.cacheControl || resolveMediaCacheControl(target.rawKey);
 
   if (target.client) {
-    const stream = fs.createReadStream(params.localFilePath);
-    await target.client.send(
-      new PutObjectCommand({
-        Bucket: target.bucketName,
-        Key: target.rawKey,
-        Body: stream,
-        ContentLength: params.fileSizeBytes,
-        ContentType: resolvedContentType,
-        CacheControl: resolvedCacheControl,
-      })
-    );
+    const MULTIPART_THRESHOLD = 100 * 1024 * 1024; // 100 MB (R2 single PutObject caps at 5 GB; multipart handles up to 9.5 GB+ safely)
+    if (params.fileSizeBytes > MULTIPART_THRESHOLD) {
+      const partSize = 64 * 1024 * 1024; // 64 MB per part (~150 parts max for 9.5 GB)
+      const createRes = await target.client.send(
+        new CreateMultipartUploadCommand({
+          Bucket: target.bucketName,
+          Key: target.rawKey,
+          ContentType: resolvedContentType,
+          CacheControl: resolvedCacheControl,
+        })
+      );
+      const uploadId = createRes.UploadId;
+      if (!uploadId) {
+        throw new Error('Failed to initiate R2 multipart upload');
+      }
+
+      const completedParts: Array<{ ETag: string; PartNumber: number }> = [];
+      try {
+        let offset = 0;
+        let partNumber = 1;
+        while (offset < params.fileSizeBytes) {
+          const end = Math.min(offset + partSize - 1, params.fileSizeBytes - 1);
+          const chunkLen = end - offset + 1;
+
+          let lastErr: unknown;
+          let uploadedETag = '';
+          for (let attempt = 1; attempt <= 3; attempt++) {
+            try {
+              const partStream = fs.createReadStream(params.localFilePath, { start: offset, end });
+              const partRes = await target.client.send(
+                new UploadPartCommand({
+                  Bucket: target.bucketName,
+                  Key: target.rawKey,
+                  UploadId: uploadId,
+                  PartNumber: partNumber,
+                  Body: partStream,
+                  ContentLength: chunkLen,
+                })
+              );
+              uploadedETag = partRes.ETag || '';
+              lastErr = null;
+              break;
+            } catch (err) {
+              lastErr = err;
+              if (attempt < 3) {
+                await new Promise((r) => setTimeout(r, 800 * attempt));
+              }
+            }
+          }
+          if (lastErr) {
+            throw lastErr;
+          }
+
+          completedParts.push({ ETag: uploadedETag, PartNumber: partNumber });
+          offset = end + 1;
+          partNumber += 1;
+        }
+
+        await target.client.send(
+          new CompleteMultipartUploadCommand({
+            Bucket: target.bucketName,
+            Key: target.rawKey,
+            UploadId: uploadId,
+            MultipartUpload: { Parts: completedParts },
+          })
+        );
+      } catch (err) {
+        try {
+          await target.client.send(
+            new AbortMultipartUploadCommand({
+              Bucket: target.bucketName,
+              Key: target.rawKey,
+              UploadId: uploadId,
+            })
+          );
+        } catch {
+          // ignore abort cleanup error
+        }
+        throw err;
+      }
+    } else {
+      const stream = fs.createReadStream(params.localFilePath);
+      await target.client.send(
+        new PutObjectCommand({
+          Bucket: target.bucketName,
+          Key: target.rawKey,
+          Body: stream,
+          ContentLength: params.fileSizeBytes,
+          ContentType: resolvedContentType,
+          CacheControl: resolvedCacheControl,
+        })
+      );
+    }
+
     invalidateStorageUsageCache();
     return {
       provider: 'R2',

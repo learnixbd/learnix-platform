@@ -32,12 +32,46 @@ const router = Router();
 const uploadTempDir = path.join(os.tmpdir(), 'learnix-auto-uploads');
 fs.mkdirSync(uploadTempDir, { recursive: true });
 
+const MAX_SINGLE_POOL_FILE_BYTES = Math.max(
+  env.r2.maxStorageBytes,
+  env.r2Overflow.maxStorageBytes,
+  Math.ceil(9.5 * 1024 * 1024 * 1024)
+);
+
 const diskUpload = multer({
   dest: uploadTempDir,
   limits: {
-    fileSize: 2 * 1024 * 1024 * 1024, // 2 GB per single HTTP request (use multipart endpoints for larger files)
+    fileSize: MAX_SINGLE_POOL_FILE_BYTES, // Allows up to full 9.5 GB per R2 pool; actual fit checked dynamically across all pools
   },
 });
+
+function withMulterFields(
+  middleware: ReturnType<typeof diskUpload.fields> | ReturnType<typeof diskUpload.single>
+) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    req.setTimeout(0);
+    res.setTimeout(0);
+    middleware(req, res, (err: unknown) => {
+      if (!err) return next();
+      const filesObj = req.files as { [k: string]: Express.Multer.File[] } | Express.Multer.File[] | undefined;
+      if (filesObj) cleanupTempFiles(filesObj);
+      if (req.file) cleanupTempFiles([req.file]);
+
+      if (err instanceof multer.MulterError) {
+        if (err.code === 'LIMIT_FILE_SIZE') {
+          return res.status(413).json({
+            error:
+              'File exceeds the 9.5 GB single-account Cloudflare R2 free-tier cap. Split the video or use /api/auto-upload/multipart/init.',
+            code: err.code,
+            maxSingleFileBytes: MAX_SINGLE_POOL_FILE_BYTES,
+          });
+        }
+        return res.status(400).json({ error: err.message, code: err.code });
+      }
+      return next(err);
+    });
+  };
+}
 
 export function getAutoUploadSecret(): string {
   const explicit = env.videoUploadApiSecret.trim();
@@ -629,10 +663,12 @@ router.get('/structure', async (_req: Request, res: Response, next: NextFunction
  */
 router.post(
   '/video',
-  diskUpload.fields([
-    { name: 'video', maxCount: 1 },
-    { name: 'thumbnail', maxCount: 1 },
-  ]),
+  withMulterFields(
+    diskUpload.fields([
+      { name: 'video', maxCount: 1 },
+      { name: 'thumbnail', maxCount: 1 },
+    ])
+  ),
   async (req: Request, res: Response, next: NextFunction) => {
     const filesMap = (req.files || {}) as { [fieldname: string]: Express.Multer.File[] };
     const videoFile = filesMap.video?.[0];
@@ -643,6 +679,12 @@ router.post(
       const title = String(body.title || videoFile?.originalname?.replace(/\.[^.]+$/, '') || '').trim();
       if (!title || title.length < 2) {
         return res.status(400).json({ error: 'Field "title" (min 2 characters) is required.' });
+      }
+
+      // Check combined storage fit across all configured R2 accounts (9.5 GB each) before uploading anything
+      const totalIncomingBytes = (videoFile?.size || 0) + (thumbFile?.size || 0);
+      if (totalIncomingBytes > 0) {
+        await selectUploadPool(totalIncomingBytes);
       }
 
       const folderHint = slugify(
@@ -1091,7 +1133,7 @@ router.get('/server-update', async (_req: Request, res: Response, next: NextFunc
 
 router.post(
   '/server-update',
-  diskUpload.single('apk'),
+  withMulterFields(diskUpload.single('apk')),
   async (req: Request, res: Response, next: NextFunction) => {
     const apkFile = req.file;
     try {

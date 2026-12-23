@@ -229,11 +229,14 @@ async function start() {
   } catch (err) {
     console.error('[Learnix API] Bootstrap warning:', err);
   }
-  app.listen(env.port, () => {
+  const httpServer = app.listen(env.port, () => {
     console.log(`[Learnix API] Running on port ${env.port}`);
     console.log(`[Learnix API] Storage Mode: ${isR2Configured ? 'Cloudflare R2 (Private)' : 'Local Fallback'}`);
     void ensureSsc2027QbankSeededOnStartup();
   });
+  httpServer.requestTimeout = 0;
+  httpServer.headersTimeout = 120_000;
+  httpServer.keepAliveTimeout = 65_000;
 }
 
 start();
