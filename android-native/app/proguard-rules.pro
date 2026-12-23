@@ -22,6 +22,9 @@
 
 # Keep Gson models
 -keep class com.learnix.app.data.Models** { *; }
+-keep class com.learnix.app.core.OfflineVaultManager$VaultEntry { *; }
+-keep class com.learnix.app.core.OfflineDownloadService$DownloadTaskState { *; }
+-keep class com.learnix.app.core.OfflineDownloadService$Status { *; }
 
 # Keep OkHttp / Glide / Media3 / CredentialManager
 -dontwarn okhttp3.**

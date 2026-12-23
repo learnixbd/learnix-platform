@@ -261,6 +261,17 @@ public final class Models {
         public boolean isLocked;
     }
 
+    public static class LessonCommentItem {
+        public String id;
+        public String content;
+        public String createdAt;
+        public String userId;
+        public String authorName;
+        public String authorAvatar;
+        public String authorRole;
+        public boolean canDelete;
+    }
+
     public static class AuthorizedLesson {
         public String id;
         public String title;
@@ -272,6 +283,14 @@ public final class Models {
         public String courseSlug;
         public String courseTitle;
         public String chapterTitle;
+        public String thumbnailUrl;
+        public String createdAt;
+        public int viewCount;
+        public int likesCount;
+        public boolean likedByMe;
+        public int commentsCount;
+        public long fileSizeBytes;
+        public LessonCommentItem latestComment;
     }
 
     public static class PlaybackInfo {
@@ -280,6 +299,7 @@ public final class Models {
         public String unlockEndpoint;
         public String streamType;
         public int expiresInSeconds;
+        public List<String> qualities;
         public ProtectionPolicy protectionPolicy;
     }
 
@@ -312,9 +332,33 @@ public final class Models {
         public String lessonTitle;
         public String courseTitle;
         public String courseSlug;
+        public String thumbnailUrl;
+        public int durationSec;
+        public String streamType;
+        public String selectedQuality;
         public String downloadUrl;
         public long expiresAtMs;
         public long fileSizeBytes;
+    }
+
+    public static class LessonLikeResponse {
+        public boolean liked;
+        public int likesCount;
+    }
+
+    public static class LessonCommentsResponse {
+        public List<LessonCommentItem> comments;
+        public int totalCount;
+    }
+
+    public static class PostCommentResponse {
+        public LessonCommentItem comment;
+        public int commentsCount;
+    }
+
+    public static class DeleteCommentResponse {
+        public boolean deleted;
+        public int commentsCount;
     }
 
     public static class ExamsListResponse {

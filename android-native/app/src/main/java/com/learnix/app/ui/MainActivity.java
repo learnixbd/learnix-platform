@@ -30,6 +30,8 @@ import com.learnix.app.ui.profile.ProfileFragment;
 import com.learnix.app.ui.vault.VaultFragment;
 
 public class MainActivity extends AppCompatActivity {
+    public static final String EXTRA_OPEN_TAB = "open_tab";
+
     private static final int TAB_HOME = 0;
     private static final int TAB_COURSES = 1;
     private static final int TAB_EXAMS = 2;
@@ -98,11 +100,25 @@ public class MainActivity extends AppCompatActivity {
         refreshProfileInitialBadge();
 
         if (savedInstanceState == null) {
-            selectTab(TAB_HOME);
+            String requestedTab = getIntent() != null ? getIntent().getStringExtra(EXTRA_OPEN_TAB) : null;
+            if ("downloads".equalsIgnoreCase(requestedTab)) {
+                selectTab(TAB_DOWNLOADS);
+            } else {
+                selectTab(TAB_HOME);
+            }
         } else {
             int restoredTab = savedInstanceState.getInt(STATE_SELECTED_TAB, TAB_HOME);
             currentTab = restoredTab;
             updateNavPillVisuals(restoredTab);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && "downloads".equalsIgnoreCase(intent.getStringExtra(EXTRA_OPEN_TAB))) {
+            selectTab(TAB_DOWNLOADS);
         }
     }
 
@@ -157,6 +173,10 @@ public class MainActivity extends AppCompatActivity {
 
     public void navigateToHome() {
         selectTab(TAB_HOME);
+    }
+
+    public void navigateToDownloads() {
+        selectTab(TAB_DOWNLOADS);
     }
 
     private void selectTab(int tab) {

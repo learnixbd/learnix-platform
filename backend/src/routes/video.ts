@@ -49,6 +49,27 @@ const bsaChunkRateLimiter = rateLimit({
   message: { error: 'Stream rate limit exceeded.' },
 });
 
+const VIEW_DEDUPE_WINDOW_MS = 10 * 60 * 1000;
+const recentViewTracker = new Map<string, number>();
+
+function shouldCountNewLessonView(viewerKey: string, lessonId: string): boolean {
+  const now = Date.now();
+  if (recentViewTracker.size > 5000) {
+    for (const [k, ts] of recentViewTracker.entries()) {
+      if (now - ts > VIEW_DEDUPE_WINDOW_MS) {
+        recentViewTracker.delete(k);
+      }
+    }
+  }
+  const composite = `${viewerKey}:${lessonId}`;
+  const prev = recentViewTracker.get(composite);
+  if (prev && now - prev < VIEW_DEDUPE_WINDOW_MS) {
+    return false;
+  }
+  recentViewTracker.set(composite, now);
+  return true;
+}
+
 async function checkLessonAccess(lessonId: string, user?: { sub: string; role: string }) {
   const lesson = await prisma.lesson.findUnique({
     where: { id: lessonId },
@@ -260,6 +281,63 @@ router.post(
       // Offline download is NEVER advertised as available on Web
       const nativeApp = isNativeAndroidClient(req);
 
+      // Real view count & engagement metrics (no fake stats)
+      const viewerKey = req.user?.sub || `${body.deviceId}:${req.ip || 'anon'}`;
+      let effectiveViewCount = lesson.viewCount || 0;
+      try {
+        if (effectiveViewCount <= 0) {
+          const historicalViews = await prisma.videoAccessLog.count({
+            where: { lessonId: lesson.id, granted: true, action: 'BSA_HASH_ISSUE' },
+          });
+          const seededViews = Math.max(1, historicalViews);
+          recentViewTracker.set(`${viewerKey}:${lesson.id}`, Date.now());
+          const updated = await prisma.lesson.update({
+            where: { id: lesson.id },
+            data: { viewCount: seededViews },
+            select: { viewCount: true },
+          });
+          effectiveViewCount = updated.viewCount;
+        } else if (shouldCountNewLessonView(viewerKey, lesson.id)) {
+          const updated = await prisma.lesson.update({
+            where: { id: lesson.id },
+            data: { viewCount: { increment: 1 } },
+            select: { viewCount: true },
+          });
+          effectiveViewCount = updated.viewCount;
+        }
+      } catch {
+        effectiveViewCount = Math.max(1, effectiveViewCount);
+      }
+
+      const [likesCount, myLikeRow, commentsCount, latestCommentRow] = await Promise.all([
+        prisma.lessonLike.count({ where: { lessonId: lesson.id } }),
+        req.user
+          ? prisma.lessonLike.findUnique({
+              where: { lessonId_userId: { lessonId: lesson.id, userId: req.user.sub } },
+              select: { id: true },
+            })
+          : Promise.resolve(null),
+        prisma.lessonComment.count({ where: { lessonId: lesson.id } }),
+        prisma.lessonComment.findFirst({
+          where: { lessonId: lesson.id },
+          orderBy: { createdAt: 'desc' },
+          include: {
+            user: {
+              select: { id: true, fullName: true, avatarUrl: true },
+            },
+          },
+        }),
+      ]);
+
+      const parsedQualities: string[] = (() => {
+        try {
+          const raw = JSON.parse(asset?.qualitiesJson || '["Auto","1080p","720p","480p","360p"]');
+          return Array.isArray(raw) ? raw.map(String) : ['Auto', '1080p', '720p', '480p', '360p'];
+        } catch {
+          return ['Auto', '1080p', '720p', '480p', '360p'];
+        }
+      })();
+
       return res.json({
         lesson: {
           id: lesson.id,
@@ -274,6 +352,22 @@ router.post(
           chapterId: lesson.chapter.id,
           chapterTitle: lesson.chapter.title,
           thumbnailUrl: lesson.thumbnailUrl || courseThumb,
+          createdAt: lesson.createdAt.toISOString(),
+          viewCount: effectiveViewCount,
+          likesCount,
+          likedByMe: Boolean(myLikeRow),
+          commentsCount,
+          fileSizeBytes: asset?.fileSizeBytes || 0,
+          latestComment: latestCommentRow
+            ? {
+                id: latestCommentRow.id,
+                content: latestCommentRow.content,
+                createdAt: latestCommentRow.createdAt.toISOString(),
+                userId: latestCommentRow.userId,
+                authorName: latestCommentRow.user.fullName,
+                authorAvatar: latestCommentRow.user.avatarUrl,
+              }
+            : null,
         },
         playback: {
           // Opaque BSA unlock hash — real stream ID & R2 object key NEVER leave the backend
@@ -290,7 +384,7 @@ router.post(
               url: `/api/video/subtitles/${lesson.id}/en.vtt`,
             },
           ],
-          qualities: JSON.parse(asset?.qualitiesJson || '["Auto","1080p","720p","480p","360p"]'),
+          qualities: parsedQualities,
           drm: env.drmLicenseServerUrl
             ? {
                 widevineLicenseUrl: env.drmLicenseServerUrl,
@@ -657,6 +751,150 @@ router.post('/lessons/:lessonId/progress', requireAuth, async (req: AuthRequest,
 });
 
 /**
+ * Toggle real Lesson Like / Unlike for authenticated students.
+ */
+router.post('/lessons/:lessonId/like', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const lessonId = String(req.params.lessonId);
+    const access = await checkLessonAccess(lessonId, req.user);
+    if (!access.allowed || !access.lesson) {
+      return res.status(access.status).json({ error: access.reason });
+    }
+
+    const existing = await prisma.lessonLike.findUnique({
+      where: { lessonId_userId: { lessonId, userId: req.user!.sub } },
+    });
+
+    let liked = false;
+    if (existing) {
+      await prisma.lessonLike.delete({ where: { id: existing.id } });
+      liked = false;
+    } else {
+      await prisma.lessonLike.create({
+        data: { lessonId, userId: req.user!.sub },
+      });
+      liked = true;
+    }
+
+    const likesCount = await prisma.lessonLike.count({ where: { lessonId } });
+    return res.json({ liked, likesCount });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * List real Lesson Comments (newest first).
+ */
+router.get('/lessons/:lessonId/comments', optionalAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const lessonId = String(req.params.lessonId);
+    const access = await checkLessonAccess(lessonId, req.user);
+    if (!access.allowed || !access.lesson) {
+      return res.status(access.status).json({ error: access.reason });
+    }
+
+    const rows = await prisma.lessonComment.findMany({
+      where: { lessonId },
+      orderBy: { createdAt: 'desc' },
+      take: 150,
+      include: {
+        user: {
+          select: { id: true, fullName: true, avatarUrl: true, role: { select: { name: true } } },
+        },
+      },
+    });
+
+    const comments = rows.map((row) => ({
+      id: row.id,
+      content: row.content,
+      createdAt: row.createdAt.toISOString(),
+      userId: row.userId,
+      authorName: row.user.fullName,
+      authorAvatar: row.user.avatarUrl,
+      authorRole: row.user.role?.name || 'STUDENT',
+      canDelete: Boolean(req.user && (req.user.sub === row.userId || req.user.role === 'ADMIN')),
+    }));
+
+    return res.json({ comments, totalCount: comments.length });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Post a new Lesson Comment.
+ */
+router.post('/lessons/:lessonId/comments', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const lessonId = String(req.params.lessonId);
+    const access = await checkLessonAccess(lessonId, req.user);
+    if (!access.allowed || !access.lesson) {
+      return res.status(access.status).json({ error: access.reason });
+    }
+
+    const { content } = z
+      .object({
+        content: z.string().trim().min(1, 'Comment cannot be empty').max(1000, 'Comment is too long'),
+      })
+      .parse(req.body || {});
+
+    const created = await prisma.lessonComment.create({
+      data: {
+        lessonId,
+        userId: req.user!.sub,
+        content,
+      },
+      include: {
+        user: {
+          select: { id: true, fullName: true, avatarUrl: true, role: { select: { name: true } } },
+        },
+      },
+    });
+
+    const commentsCount = await prisma.lessonComment.count({ where: { lessonId } });
+
+    return res.status(201).json({
+      comment: {
+        id: created.id,
+        content: created.content,
+        createdAt: created.createdAt.toISOString(),
+        userId: created.userId,
+        authorName: created.user.fullName,
+        authorAvatar: created.user.avatarUrl,
+        authorRole: created.user.role?.name || 'STUDENT',
+        canDelete: true,
+      },
+      commentsCount,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Delete own comment (or any comment if ADMIN).
+ */
+router.delete('/lessons/:lessonId/comments/:commentId', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const lessonId = String(req.params.lessonId);
+    const commentId = String(req.params.commentId);
+    const existing = await prisma.lessonComment.findUnique({ where: { id: commentId } });
+    if (!existing || existing.lessonId !== lessonId) {
+      return res.status(404).json({ error: 'Comment not found' });
+    }
+    if (existing.userId !== req.user!.sub && req.user!.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'You can only delete your own comments' });
+    }
+    await prisma.lessonComment.delete({ where: { id: commentId } });
+    const commentsCount = await prisma.lessonComment.count({ where: { lessonId } });
+    return res.json({ deleted: true, commentsCount });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
  * Hardware Attestation Challenge (Android Native App ONLY).
  * Web browsers are strictly rejected with 403 HARDWARE_VERIFICATION_REQUIRED.
  */
@@ -846,10 +1084,14 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
       });
     }
 
-    const { deviceId } = z
-      .object({ deviceId: z.string().min(4).max(120).optional() })
+    const { deviceId, quality } = z
+      .object({
+        deviceId: z.string().min(4).max(120).optional(),
+        quality: z.string().max(32).optional(),
+      })
       .parse(req.body || {});
     const resolvedDeviceId = deviceId || 'android-native';
+    const selectedQuality = (quality || '720p').trim() || '720p';
 
     const access = await checkLessonAccess(String(req.params.lessonId), req.user);
     if (!access.allowed || !access.lesson) {
@@ -864,21 +1106,59 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
       return res.status(404).json({ error: 'Video file not available for download yet' });
     }
 
-    // Prefer direct MP4 object key for offline single-file encrypted vault playback
-    const preferredKey =
-      asset.r2ObjectKey && !asset.r2ObjectKey.endsWith('.m3u8')
-        ? asset.r2ObjectKey
-        : asset.hlsManifestKey || asset.r2ObjectKey;
+    // Prefer direct MP4 object key when present; otherwise use HLS manifest (supports variant quality download)
+    const hasMp4Object = Boolean(asset.r2ObjectKey && !asset.r2ObjectKey.toLowerCase().endsWith('.m3u8'));
+    const hasHlsManifest = Boolean(
+      (asset.hlsManifestKey && asset.hlsManifestKey.toLowerCase().endsWith('.m3u8')) ||
+        (asset.r2ObjectKey && asset.r2ObjectKey.toLowerCase().endsWith('.m3u8'))
+    );
+    // If HLS is available and user picked a specific resolution, prefer HLS via Edge CDN when configured so exact rendition is fetched; else use MP4
+    const useHlsForQuality =
+      hasHlsManifest &&
+      (!hasMp4Object ||
+        (asset.storageProvider === 'R2' &&
+          isR2Configured &&
+          isCdnEdgeConfigured &&
+          !(asset.hlsManifestKey || asset.r2ObjectKey).startsWith(OVERFLOW_KEY_PREFIX)));
 
+    const preferredKey = useHlsForQuality
+      ? asset.hlsManifestKey || asset.r2ObjectKey
+      : hasMp4Object
+      ? asset.r2ObjectKey
+      : asset.hlsManifestKey || asset.r2ObjectKey;
+
+    const isHlsKey = Boolean(preferredKey && preferredKey.toLowerCase().endsWith('.m3u8'));
     let downloadUrl = '';
+    let resolvedStreamType: 'HLS' | 'MP4' = isHlsKey ? 'HLS' : 'MP4';
+
     if (asset.storageProvider === 'R2' && isR2Configured && preferredKey) {
-      const signed = await createPresignedPlaybackUrl(preferredKey, 900);
-      if (!signed) {
-        return res.status(503).json({ error: 'Storage temporarily unavailable. Please try again.' });
+      if (isHlsKey && isCdnEdgeConfigured && !preferredKey.startsWith(OVERFLOW_KEY_PREFIX)) {
+        const signedEdge = buildSignedCdnStreamUrl(preferredKey, 7200);
+        if (signedEdge) {
+          downloadUrl = signedEdge.url;
+          resolvedStreamType = 'HLS';
+        }
       }
-      downloadUrl = signed;
+      if (!downloadUrl) {
+        if (isHlsKey && hasMp4Object) {
+          const signedMp4 = await createPresignedPlaybackUrl(asset.r2ObjectKey, 7200);
+          if (signedMp4) {
+            downloadUrl = signedMp4;
+            resolvedStreamType = 'MP4';
+          }
+        }
+        if (!downloadUrl) {
+          const signed = await createPresignedPlaybackUrl(preferredKey, 7200);
+          if (!signed) {
+            return res.status(503).json({ error: 'Storage temporarily unavailable. Please try again.' });
+          }
+          downloadUrl = signed;
+          resolvedStreamType = isHlsKey ? 'HLS' : 'MP4';
+        }
+      }
     } else if (preferredKey && /^https?:\/\//i.test(preferredKey)) {
       downloadUrl = preferredKey;
+      resolvedStreamType = isHlsKey ? 'HLS' : 'MP4';
     } else if (asset.storageProvider === 'LOCAL' && preferredKey) {
       const dlTicket = issueBsaTicket({
         userId: req.user!.sub,
@@ -886,14 +1166,21 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
         lessonId: access.lesson.id,
         deviceId: resolvedDeviceId,
         req,
-        streamType: 'MP4',
+        streamType: isHlsKey ? 'HLS' : 'MP4',
         sourceMode: 'LOCAL',
         sourceTarget: preferredKey,
         mimeType: asset.mimeType || 'video/mp4',
-        ttlSeconds: 900,
+        ttlSeconds: 7200,
       });
-      const chunkHash = registerOpaqueResource(dlTicket.ticketId, preferredKey, 'CHUNK', 900_000);
-      downloadUrl = `/api/video/bsa/c/${chunkHash}`;
+      if (isHlsKey) {
+        const mHash = registerOpaqueResource(dlTicket.ticketId, preferredKey, 'MANIFEST', 7200_000);
+        downloadUrl = `/api/video/bsa/m/${mHash}`;
+        resolvedStreamType = 'HLS';
+      } else {
+        const chunkHash = registerOpaqueResource(dlTicket.ticketId, preferredKey, 'CHUNK', 7200_000);
+        downloadUrl = `/api/video/bsa/c/${chunkHash}`;
+        resolvedStreamType = 'MP4';
+      }
     } else {
       return res.status(404).json({ error: 'Downloadable video source not found' });
     }
@@ -940,12 +1227,19 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
       },
     });
 
+    const thumbUrl =
+      access.lesson.thumbnailUrl || access.lesson.chapter.course.thumbnailUrl || null;
+
     return res.status(200).json({
       downloadId: record.id,
       lessonId: access.lesson.id,
       lessonTitle: access.lesson.title,
       courseTitle: access.lesson.chapter.course.title,
       courseSlug: access.lesson.chapter.course.slug,
+      thumbnailUrl: thumbUrl,
+      durationSec: access.lesson.durationSec || 0,
+      streamType: resolvedStreamType,
+      selectedQuality,
       downloadUrl,
       expiresAtMs: expiresAt.getTime(),
       fileSizeBytes: asset.fileSizeBytes || 0,

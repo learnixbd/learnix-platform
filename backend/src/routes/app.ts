@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 24;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.23';
-const LATEST_DEFAULT_SIZE_MB = 5.21;
+const LATEST_DEFAULT_VERSION_CODE = 25;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.24';
+const LATEST_DEFAULT_SIZE_MB = 5.28;
+
+const DEFAULT_V1_0_24_NOTES = [
+  '- Redesigned video watch experience with views, likes, collapsible playlist, and lesson comments',
+  '- Quality selector and background download progress in the Android app',
+  '- Performance polish and smoother playback animations',
+].join('\n');
 
 const DEFAULT_V1_0_23_NOTES = [
   '- Enhanced learning environment stability and browser compatibility',
@@ -191,7 +197,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: 1,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_23_NOTES,
+        releaseNotes: DEFAULT_V1_0_24_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -218,11 +224,11 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
             ? {
                 latestVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
-                releaseNotes: DEFAULT_V1_0_23_NOTES,
+                releaseNotes: DEFAULT_V1_0_24_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
-          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_23_NOTES } : {}),
+          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_24_NOTES } : {}),
           ...(needsUrlFix
             ? {
                 websiteDownloadUrl: defaultWebsiteUrl,

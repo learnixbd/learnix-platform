@@ -2,15 +2,15 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/white"
+    android:background="@color/bg_navy"
     android:orientation="vertical">
 
-    <!-- Clean White Header with Left Back Arrow and Centered Bangla Title -->
+    <!-- Clean Header with Left Back Arrow, Centered Bangla Title, and Storage Pill -->
     <FrameLayout
         android:id="@+id/vaultTopBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/white"
+        android:background="@color/bg_navy"
         android:paddingHorizontal="12dp"
         android:paddingVertical="12dp">
 
@@ -45,7 +45,7 @@
             android:visibility="gone" />
     </FrameLayout>
 
-    <!-- Offline Notice Banner (automatically shown when device has no internet) -->
+    <!-- Offline Notice Banner -->
     <LinearLayout
         android:id="@+id/offlineNoticeBanner"
         android:layout_width="match_parent"
@@ -73,9 +73,19 @@
             android:layout_weight="1"
             android:lineSpacingExtra="2dp"
             android:text="তুমি অফলাইনে আছো। শুধু ডাউনলোড করা ক্লাসগুলো দেখা যাবে।"
-            android:textColor="#475569"
+            android:textColor="@color/text_secondary"
             android:textSize="13.5sp" />
     </LinearLayout>
+
+    <!-- Live Active Background Downloads Container (Animated Ring + Shimmer Bar + Speed) -->
+    <LinearLayout
+        android:id="@+id/activeDownloadsSection"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="16dp"
+        android:paddingTop="8dp"
+        android:visibility="gone" />
 
     <FrameLayout
         android:layout_width="match_parent"
@@ -88,7 +98,7 @@
             android:layout_height="match_parent"
             android:clipToPadding="false"
             android:paddingHorizontal="16dp"
-            android:paddingTop="12dp"
+            android:paddingTop="10dp"
             android:paddingBottom="116dp" />
 
         <!-- Clean Centered Bangla Empty State -->
@@ -131,8 +141,8 @@
                 android:layout_marginTop="8dp"
                 android:gravity="center"
                 android:lineSpacingExtra="3dp"
-                android:text="ক্লাসের টাইটেলের পাশে ডাউনলোড চাপ দিলে সেটা ইন্টারনেট ছাড়াই এখানে দেখতে পারবে"
-                android:textColor="#64748B"
+                android:text="ক্লাসের নিচে ডাউনলোড আইকনে চাপ দিয়ে কোয়ালিটি সিলেক্ট করলে ব্যাকগ্রাউন্ডে ডাউনলোড হবে"
+                android:textColor="@color/text_muted"
                 android:textSize="13.5sp" />
         </LinearLayout>
     </FrameLayout>

@@ -62,6 +62,8 @@ model User {
   notifications     Notification[]
   reviews           CourseReview[]
   videoAccessLogs   VideoAccessLog[]
+  lessonLikes       LessonLike[]
+  lessonComments    LessonComment[]
 
   @@index([email])
   @@index([googleId])
@@ -222,15 +224,43 @@ model Lesson {
   isDemo        Boolean      @default(false)
   isPublished   Boolean      @default(true)
   allowDownload Boolean      @default(true)
+  viewCount     Int          @default(0)
   resourcesJson String       @default("[]") // JSON array of PDFs / notes
   videoAsset    VideoAsset?
   progress      PlaybackProgress[]
   downloads     OfflineDownload[]
   accessLogs    VideoAccessLog[]
+  likes         LessonLike[]
+  comments      LessonComment[]
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
 
   @@index([chapterId, sortOrder])
+}
+
+model LessonLike {
+  id        String   @id @default(cuid())
+  lessonId  String
+  lesson    Lesson   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([lessonId, userId])
+  @@index([lessonId])
+}
+
+model LessonComment {
+  id        String   @id @default(cuid())
+  lessonId  String
+  lesson    Lesson   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  content   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([lessonId, createdAt])
 }
 
 model VideoAsset {
