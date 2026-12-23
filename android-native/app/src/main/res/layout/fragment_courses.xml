@@ -24,12 +24,21 @@
                 android:id="@+id/tvCoursesPageTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="All Courses"
+                android:text="My Class Courses"
                 android:textColor="@color/text_primary"
-                android:textSize="24sp"
+                android:textSize="22sp"
                 android:textStyle="bold" />
 
-            <!-- Segmented Pill Switch: Courses | Exams -->
+            <TextView
+                android:id="@+id/tvCoursesSubtitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="All platform courses for your academic class"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <!-- Segmented Pill Switch: My Class | Purchased | All -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="42dp"
@@ -39,26 +48,36 @@
                 android:padding="4dp">
 
                 <TextView
-                    android:id="@+id/btnModeCourses"
+                    android:id="@+id/btnModeMyClass"
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
                     android:layout_weight="1"
                     android:background="@drawable/bg_nav_active_pill"
                     android:gravity="center"
-                    android:text="All Courses"
+                    android:text="My Class"
                     android:textColor="@color/brand_indigo"
-                    android:textSize="13sp"
+                    android:textSize="12.5sp"
                     android:textStyle="bold" />
 
                 <TextView
-                    android:id="@+id/btnModeExams"
+                    android:id="@+id/btnModePurchased"
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
                     android:layout_weight="1"
                     android:gravity="center"
-                    android:text="Exams"
+                    android:text="Purchased"
                     android:textColor="@color/text_muted"
-                    android:textSize="13sp" />
+                    android:textSize="12.5sp" />
+
+                <TextView
+                    android:id="@+id/btnModeAll"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="All Courses"
+                    android:textColor="@color/text_muted"
+                    android:textSize="12.5sp" />
             </LinearLayout>
         </LinearLayout>
 

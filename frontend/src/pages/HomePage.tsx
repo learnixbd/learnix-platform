@@ -125,11 +125,12 @@ export const HomePage: React.FC = () => {
 
   useEffect(() => {
     setLoading(true);
-    apiFetch<HomePayload>('/courses/home')
+    const qs = activeBatch ? `?batch=${encodeURIComponent(activeBatch)}` : '';
+    apiFetch<HomePayload>(`/courses/home${qs}`)
       .then((data) => setHome(data))
       .catch(console.error)
       .finally(() => setLoading(false));
-  }, []);
+  }, [activeBatch]);
 
   // Auto-rotate featured carousel
   useEffect(() => {
@@ -140,8 +141,8 @@ export const HomePage: React.FC = () => {
     return () => clearInterval(timer);
   }, [home?.featured?.length]);
 
-  // Fetch filtered courses when search/batch/category/tier is active
-  const isFiltering = Boolean(activeBatch || activeCategory || activeTier || activeQuery);
+  // Fetch flat search grid only when search/category/tier filter is active (batch filters the serial platform rows directly!)
+  const isFiltering = Boolean(activeCategory || activeTier || activeQuery);
   useEffect(() => {
     if (!isFiltering) {
       setFilteredCourses(null);
@@ -450,9 +451,14 @@ export const HomePage: React.FC = () => {
       ) : (
         <>
           <CourseRow
-            title="Recently Added"
-            subtitle="Freshly published courses and updated modules"
+            title={activeBatch ? `Recently Added · ${activeBatch}` : 'Recently Added'}
+            subtitle={
+              activeBatch
+                ? `Latest published courses for ${activeBatch}`
+                : 'Freshly published courses and updated modules'
+            }
             courses={home.recentlyAdded}
+            showWhenEmpty={Boolean(activeBatch)}
           />
 
           {(home.platformSections && home.platformSections.length > 0

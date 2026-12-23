@@ -38,6 +38,7 @@ import java.util.List;
 public class CoursesFragment extends Fragment {
     private static final List<String> BATCH_PILLS = Arrays.asList(
             "All",
+            "Admission",
             "HSC 28",
             "HSC 27",
             "SSC 27",
@@ -45,21 +46,24 @@ public class CoursesFragment extends Fragment {
             "Class 9",
             "Class 8",
             "Class 7",
-            "Class 6",
-            "Admission"
+            "Class 6"
     );
+
+    private static final int MODE_MY_CLASS = 0;
+    private static final int MODE_PURCHASED = 1;
+    private static final int MODE_ALL = 2;
 
     private SwipeRefreshLayout swipeRefresh;
     private ProgressBar progressBar;
     private TextView tvEmpty;
-    private TextView tvPageTitle;
-    private TextView btnModeCourses, btnModeExams;
-    private RecyclerView rvBatchPills, rvCourses, rvExams;
+    private TextView tvPageTitle, tvSubtitle;
+    private TextView btnModeMyClass, btnModePurchased, btnModeAll;
+    private RecyclerView rvBatchPills, rvCourses;
     private BatchPillAdapter batchPillAdapter;
     private CourseCardAdapter coursesAdapter;
-    private ExamsAdapter examsAdapter;
-    private boolean showingExams = false;
+    private int currentMode = MODE_MY_CLASS;
     private String selectedBatch = "All";
+    private String studentAcademicBatch = "";
 
     @Nullable
     @Override
@@ -76,16 +80,19 @@ public class CoursesFragment extends Fragment {
         progressBar = view.findViewById(R.id.coursesProgress);
         tvEmpty = view.findViewById(R.id.tvCoursesEmpty);
         tvPageTitle = view.findViewById(R.id.tvCoursesPageTitle);
-        btnModeCourses = view.findViewById(R.id.btnModeCourses);
-        btnModeExams = view.findViewById(R.id.btnModeExams);
+        tvSubtitle = view.findViewById(R.id.tvCoursesSubtitle);
+        btnModeMyClass = view.findViewById(R.id.btnModeMyClass);
+        btnModePurchased = view.findViewById(R.id.btnModePurchased);
+        btnModeAll = view.findViewById(R.id.btnModeAll);
         rvBatchPills = view.findViewById(R.id.rvBatchPills);
         rvCourses = view.findViewById(R.id.rvCoursesList);
-        rvExams = view.findViewById(R.id.rvCoursesExamsList);
+
+        studentAcademicBatch = resolveStudentBatch();
 
         rvBatchPills.setLayoutManager(new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false));
         batchPillAdapter = new BatchPillAdapter(BATCH_PILLS, batch -> {
             selectedBatch = batch;
-            if (!showingExams) {
+            if (currentMode == MODE_ALL) {
                 loadCourses();
             }
         });
@@ -100,50 +107,70 @@ public class CoursesFragment extends Fragment {
         });
         rvCourses.setAdapter(coursesAdapter);
 
-        rvExams.setLayoutManager(new LinearLayoutManager(requireContext()));
-        examsAdapter = new ExamsAdapter(exam -> {
-            if (!ApiClient.isLoggedIn()) {
-                startActivity(new Intent(requireContext(), AuthActivity.class));
-                return;
-            }
-            Intent i = new Intent(requireContext(), TakeExamActivity.class);
-            i.putExtra("examId", exam.id);
-            i.putExtra("examTitle", exam.title);
-            startActivity(i);
-        });
-        rvExams.setAdapter(examsAdapter);
+        btnModeMyClass.setOnClickListener(v -> setMode(MODE_MY_CLASS));
+        btnModePurchased.setOnClickListener(v -> setMode(MODE_PURCHASED));
+        btnModeAll.setOnClickListener(v -> setMode(MODE_ALL));
+        swipeRefresh.setOnRefreshListener(this::loadCourses);
 
-        btnModeCourses.setOnClickListener(v -> setMode(false));
-        btnModeExams.setOnClickListener(v -> setMode(true));
-        swipeRefresh.setOnRefreshListener(this::loadCurrentMode);
-
-        setMode(false);
+        setMode(studentAcademicBatch.isEmpty() ? MODE_ALL : MODE_MY_CLASS);
     }
 
-    private void setMode(boolean exams) {
-        showingExams = exams;
-        tvPageTitle.setText(exams ? "Exams" : "All Courses");
-
-        btnModeCourses.setBackgroundResource(exams ? 0 : R.drawable.bg_nav_active_pill);
-        btnModeCourses.setTextColor(exams ? Color.parseColor("#64748B") : Color.parseColor("#4F46E5"));
-        btnModeCourses.setTypeface(null, exams ? Typeface.NORMAL : Typeface.BOLD);
-
-        btnModeExams.setBackgroundResource(exams ? R.drawable.bg_nav_active_pill : 0);
-        btnModeExams.setTextColor(exams ? Color.parseColor("#4F46E5") : Color.parseColor("#64748B"));
-        btnModeExams.setTypeface(null, exams ? Typeface.BOLD : Typeface.NORMAL);
-
-        rvBatchPills.setVisibility(exams ? View.GONE : View.VISIBLE);
-        rvCourses.setVisibility(exams ? View.GONE : View.VISIBLE);
-        rvExams.setVisibility(exams ? View.VISIBLE : View.GONE);
-        loadCurrentMode();
+    @Override
+    public void onResume() {
+        super.onResume();
+        studentAcademicBatch = resolveStudentBatch();
+        loadCourses();
     }
 
-    private void loadCurrentMode() {
-        if (showingExams) {
-            loadExams();
+    private String resolveStudentBatch() {
+        Models.User user = ApiClient.getCachedUser();
+        if (user == null || user.academicProfile == null) return "";
+        Models.AcademicProfile p = user.academicProfile;
+        String combined = ((p.batch != null ? p.batch : "") + " "
+                + (p.level != null ? p.level : "") + " "
+                + (p.stream != null ? p.stream : "")).toLowerCase();
+        if (combined.contains("admission")) return "Admission";
+        if (combined.contains("hsc") && (combined.contains("28") || combined.contains("2028"))) return "HSC 28";
+        if (combined.contains("hsc") && (combined.contains("27") || combined.contains("2027"))) return "HSC 27";
+        if (combined.contains("ssc") && (combined.contains("27") || combined.contains("2027"))) return "SSC 27";
+        if (combined.contains("ssc") && (combined.contains("28") || combined.contains("2028"))) return "SSC 28";
+        if (combined.contains("class 9") || combined.contains("class9")) return "Class 9";
+        if (combined.contains("class 8") || combined.contains("class8")) return "Class 8";
+        if (combined.contains("class 7") || combined.contains("class7")) return "Class 7";
+        if (combined.contains("class 6") || combined.contains("class6")) return "Class 6";
+        if (p.batch != null && !p.batch.isEmpty()) return p.batch;
+        if (p.level != null && !p.level.isEmpty()) return p.level;
+        return p.stream != null ? p.stream : "";
+    }
+
+    private void styleModeBtn(TextView btn, boolean active) {
+        btn.setBackgroundResource(active ? R.drawable.bg_nav_active_pill : 0);
+        btn.setTextColor(active ? Color.parseColor("#4F46E5") : Color.parseColor("#64748B"));
+        btn.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
+    }
+
+    private void setMode(int mode) {
+        currentMode = mode;
+        styleModeBtn(btnModeMyClass, mode == MODE_MY_CLASS);
+        styleModeBtn(btnModePurchased, mode == MODE_PURCHASED);
+        styleModeBtn(btnModeAll, mode == MODE_ALL);
+
+        if (mode == MODE_MY_CLASS) {
+            tvPageTitle.setText(studentAcademicBatch.isEmpty() ? "My Academic Courses" : studentAcademicBatch + " Courses");
+            tvSubtitle.setText(studentAcademicBatch.isEmpty()
+                    ? "All platform courses for your academic profile"
+                    : "All platforms (Acs, Fahad's Tutorial, Redwan's Method, Hulkenistain, 10MS & Udvas) for " + studentAcademicBatch);
+            rvBatchPills.setVisibility(View.GONE);
+        } else if (mode == MODE_PURCHASED) {
+            tvPageTitle.setText("My Purchased Courses");
+            tvSubtitle.setText("Courses you have bought & unlocked");
+            rvBatchPills.setVisibility(View.GONE);
         } else {
-            loadCourses();
+            tvPageTitle.setText("All Courses");
+            tvSubtitle.setText("Browse all batches and platforms");
+            rvBatchPills.setVisibility(View.VISIBLE);
         }
+        loadCourses();
     }
 
     private void loadCourses() {
@@ -151,7 +178,11 @@ public class CoursesFragment extends Fragment {
         tvEmpty.setVisibility(View.GONE);
 
         String path = "/courses";
-        if (selectedBatch != null && !"All".equalsIgnoreCase(selectedBatch)) {
+        if (currentMode == MODE_PURCHASED) {
+            path = "/courses?enrolled=true";
+        } else if (currentMode == MODE_MY_CLASS && !studentAcademicBatch.isEmpty()) {
+            path = "/courses?batch=" + Uri.encode(studentAcademicBatch);
+        } else if (currentMode == MODE_ALL && selectedBatch != null && !"All".equalsIgnoreCase(selectedBatch)) {
             path = "/courses?batch=" + Uri.encode(selectedBatch);
         }
 
@@ -163,38 +194,15 @@ public class CoursesFragment extends Fragment {
                 swipeRefresh.setRefreshing(false);
                 List<Models.CourseCard> list = data != null ? data.courses : null;
                 coursesAdapter.setItems(list);
-                if (selectedBatch != null && !"All".equalsIgnoreCase(selectedBatch)) {
+                if (currentMode == MODE_PURCHASED) {
+                    tvEmpty.setText("No purchased courses yet. Tap any course and click Buy Now (৳0) to unlock instantly.");
+                } else if (currentMode == MODE_MY_CLASS && !studentAcademicBatch.isEmpty()) {
+                    tvEmpty.setText("No courses published for " + studentAcademicBatch + " yet.");
+                } else if (selectedBatch != null && !"All".equalsIgnoreCase(selectedBatch)) {
                     tvEmpty.setText("No courses available for " + selectedBatch + " right now.");
                 } else {
                     tvEmpty.setText("No courses published yet.");
                 }
-                tvEmpty.setVisibility(list == null || list.isEmpty() ? View.VISIBLE : View.GONE);
-            }
-
-            @Override
-            public void onError(String message, int statusCode) {
-                if (!isAdded()) return;
-                progressBar.setVisibility(View.GONE);
-                swipeRefresh.setRefreshing(false);
-                tvEmpty.setText(message);
-                tvEmpty.setVisibility(View.VISIBLE);
-            }
-        });
-    }
-
-    private void loadExams() {
-        if (!swipeRefresh.isRefreshing()) progressBar.setVisibility(View.VISIBLE);
-        tvEmpty.setVisibility(View.GONE);
-
-        ApiClient.get("/exams", Models.ExamsListResponse.class, new ApiClient.Callback<Models.ExamsListResponse>() {
-            @Override
-            public void onSuccess(Models.ExamsListResponse data) {
-                if (!isAdded()) return;
-                progressBar.setVisibility(View.GONE);
-                swipeRefresh.setRefreshing(false);
-                List<Models.ExamSummary> list = data != null ? data.exams : null;
-                examsAdapter.setItems(list);
-                tvEmpty.setText("No exams available right now.");
                 tvEmpty.setVisibility(list == null || list.isEmpty() ? View.VISIBLE : View.GONE);
             }
 

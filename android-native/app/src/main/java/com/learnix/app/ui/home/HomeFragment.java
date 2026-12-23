@@ -58,8 +58,13 @@ public class HomeFragment extends Fragment {
     private CourseCardAdapter recentlyAddedAdapter, continueAdapter, popularAdapter, searchAdapter;
     private CategoryChipAdapter categoryAdapter;
 
-    private String currentCategorySlug = "";
+    private String currentBatch = "";
     private String currentQuery = "";
+
+    private static final String[] HOME_BATCH_PILLS = new String[]{
+            "Admission", "HSC 28", "HSC 27", "SSC 27", "SSC 28",
+            "Class 9", "Class 8", "Class 7", "Class 6"
+    };
 
     @Nullable
     @Override
@@ -99,16 +104,26 @@ public class HomeFragment extends Fragment {
 
         RecyclerView rvCategories = view.findViewById(R.id.rvCategories);
         rvCategories.setLayoutManager(new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false));
-        categoryAdapter = new CategoryChipAdapter(slug -> {
-            currentCategorySlug = slug;
-            if (slug.isEmpty() && currentQuery.isEmpty()) {
+        categoryAdapter = new CategoryChipAdapter(batch -> {
+            currentBatch = batch != null ? batch : "";
+            if (currentQuery.isEmpty()) {
                 sectionSearch.setVisibility(View.GONE);
                 feedContainer.setVisibility(View.VISIBLE);
+                loadHome();
             } else {
                 runSearch();
             }
         });
         rvCategories.setAdapter(categoryAdapter);
+        List<Models.Category> batchChips = new ArrayList<>();
+        for (String b : HOME_BATCH_PILLS) {
+            Models.Category c = new Models.Category();
+            c.id = b;
+            c.name = b;
+            c.slug = b;
+            batchChips.add(c);
+        }
+        categoryAdapter.setCategories(batchChips);
 
         recentlyAddedAdapter = setupHorizontalList(view.findViewById(R.id.rvRecentlyAdded));
         continueAdapter = setupHorizontalList(view.findViewById(R.id.rvContinue));
@@ -123,9 +138,10 @@ public class HomeFragment extends Fragment {
         etSearch.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
                 currentQuery = etSearch.getText().toString().trim();
-                if (currentQuery.isEmpty() && currentCategorySlug.isEmpty()) {
+                if (currentQuery.isEmpty()) {
                     sectionSearch.setVisibility(View.GONE);
                     feedContainer.setVisibility(View.VISIBLE);
+                    loadHome();
                 } else {
                     runSearch();
                 }
@@ -175,12 +191,9 @@ public class HomeFragment extends Fragment {
         if (imm != null) {
             imm.hideSoftInputFromWindow(etSearch.getWindowToken(), 0);
         }
-        if (currentCategorySlug.isEmpty()) {
-            sectionSearch.setVisibility(View.GONE);
-            feedContainer.setVisibility(View.VISIBLE);
-        } else {
-            runSearch();
-        }
+        sectionSearch.setVisibility(View.GONE);
+        feedContainer.setVisibility(View.VISIBLE);
+        loadHome();
     }
 
     private CourseCardAdapter setupHorizontalList(RecyclerView rv) {
@@ -203,7 +216,11 @@ public class HomeFragment extends Fragment {
         }
         errorBox.setVisibility(View.GONE);
 
-        ApiClient.get("/courses/home", Models.HomeResponse.class, new ApiClient.Callback<Models.HomeResponse>() {
+        String endpoint = currentBatch.isEmpty()
+                ? "/courses/home"
+                : "/courses/home?batch=" + Uri.encode(currentBatch);
+
+        ApiClient.get(endpoint, Models.HomeResponse.class, new ApiClient.Callback<Models.HomeResponse>() {
             @Override
             public void onSuccess(Models.HomeResponse data) {
                 if (!isAdded()) return;
@@ -211,7 +228,6 @@ public class HomeFragment extends Fragment {
                 swipeRefresh.setRefreshing(false);
                 if (data == null) return;
 
-                categoryAdapter.setCategories(data.categories);
                 bindHero(data.featured);
                 bindSection(sectionRecentlyAdded, recentlyAddedAdapter, data.recentlyAdded);
                 bindPlatformSections(data);
@@ -344,8 +360,8 @@ public class HomeFragment extends Fragment {
         if (!currentQuery.isEmpty()) {
             ep.append("q=").append(Uri.encode(currentQuery)).append("&");
         }
-        if (!currentCategorySlug.isEmpty()) {
-            ep.append("category=").append(Uri.encode(currentCategorySlug));
+        if (!currentBatch.isEmpty()) {
+            ep.append("batch=").append(Uri.encode(currentBatch));
         }
 
         progressBar.setVisibility(View.VISIBLE);

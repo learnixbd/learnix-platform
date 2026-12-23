@@ -43,4 +43,15 @@ export async function bootstrapProduction(): Promise<void> {
       console.log(`[Learnix Bootstrap] Initial ADMIN account provisioned for ${email}`);
     }
   }
+
+  // Keep all published courses at ৳0 (instant free purchase) unless paid pricing is explicitly enabled
+  if (process.env.ENABLE_PAID_PRICING !== 'true') {
+    const updated = await prisma.course.updateMany({
+      where: { priceCents: { gt: 0 } },
+      data: { priceCents: 0 },
+    });
+    if (updated.count > 0) {
+      console.log(`[Learnix Bootstrap] Set ${updated.count} course(s) to ৳0 for instant auto-purchase`);
+    }
+  }
 }

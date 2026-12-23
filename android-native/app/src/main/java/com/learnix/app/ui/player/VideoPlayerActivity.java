@@ -133,7 +133,8 @@ public class VideoPlayerActivity extends AppCompatActivity {
     private SeekBar playerSeekBar;
     private TextView tvCurrentTime, tvRemainingTime;
     private TextView tvSub, tvError, tvFullTitle, tvFullDesc;
-    private Button btnPrev, btnNext;
+    private Button btnPrev, btnNext, btnDownloadVideo;
+    private boolean isDownloadingVideo = false;
     private LinearLayout playlistCard, playlistContainer;
     private TextView tvPlaylistTitle, tvPlaylistCount;
     private SwitchCompat switchAutoplay;
@@ -210,6 +211,10 @@ public class VideoPlayerActivity extends AppCompatActivity {
         tvFullDesc = findViewById(R.id.tvLessonFullDesc);
         btnPrev = findViewById(R.id.btnPrevLesson);
         btnNext = findViewById(R.id.btnNextLesson);
+        btnDownloadVideo = findViewById(R.id.btnDownloadVideo);
+        if (btnDownloadVideo != null) {
+            btnDownloadVideo.setOnClickListener(v -> startLessonDownload());
+        }
         playlistCard = findViewById(R.id.playlistCard);
         playlistContainer = findViewById(R.id.playlistContainer);
         tvPlaylistTitle = findViewById(R.id.tvPlaylistTitle);
@@ -326,12 +331,73 @@ public class VideoPlayerActivity extends AppCompatActivity {
         }
 
         if (offlineFileName != null && !offlineFileName.isEmpty()) {
+            if (btnDownloadVideo != null) btnDownloadVideo.setVisibility(View.GONE);
             playOfflineVaultLesson();
         } else if (lessonId != null && !lessonId.isEmpty()) {
+            updateDownloadButtonState();
             loadLesson(lessonId, title);
         } else {
             finish();
         }
+    }
+
+    private void updateDownloadButtonState() {
+        if (btnDownloadVideo == null) return;
+        if (offlineFileName != null && !offlineFileName.isEmpty()) {
+            btnDownloadVideo.setVisibility(View.GONE);
+            return;
+        }
+        btnDownloadVideo.setVisibility(View.VISIBLE);
+        if (isDownloadingVideo) return;
+        if (lessonId != null && OfflineVaultManager.isDownloaded(this, lessonId)) {
+            btnDownloadVideo.setText("Downloaded · Saved Offline");
+            btnDownloadVideo.setEnabled(true);
+        } else {
+            btnDownloadVideo.setText("Download Video (Offline)");
+            btnDownloadVideo.setEnabled(true);
+        }
+    }
+
+    private void startLessonDownload() {
+        if (lessonId == null || lessonId.isEmpty() || isDownloadingVideo) return;
+        if (!ApiClient.isLoggedIn()) {
+            Toast.makeText(this, "Please sign in to download videos for offline viewing.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (OfflineVaultManager.isDownloaded(this, lessonId)) {
+            Toast.makeText(this, "Already saved in Offline Downloads.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        isDownloadingVideo = true;
+        if (btnDownloadVideo != null) {
+            btnDownloadVideo.setEnabled(false);
+            btnDownloadVideo.setText("Starting download...");
+        }
+        String currentTitle = tvFullTitle != null && tvFullTitle.getText() != null
+                ? tvFullTitle.getText().toString()
+                : "Lesson";
+        OfflineVaultManager.downloadLessonEncrypted(this, lessonId, currentTitle, new OfflineVaultManager.ProgressCallback() {
+            @Override
+            public void onProgress(int percent) {
+                if (btnDownloadVideo != null) {
+                    btnDownloadVideo.setText("Downloading " + percent + "%...");
+                }
+            }
+
+            @Override
+            public void onSuccess(OfflineVaultManager.VaultEntry entry) {
+                isDownloadingVideo = false;
+                updateDownloadButtonState();
+                Toast.makeText(VideoPlayerActivity.this, "Video saved for offline playback!", Toast.LENGTH_LONG).show();
+            }
+
+            @Override
+            public void onError(String message) {
+                isDownloadingVideo = false;
+                updateDownloadButtonState();
+                Toast.makeText(VideoPlayerActivity.this, message != null ? message : "Download failed", Toast.LENGTH_LONG).show();
+            }
+        });
     }
 
     private void setControlsVisible(boolean visible) {
@@ -586,6 +652,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
 
     private void loadLesson(String targetLessonId, String fallbackTitle) {
         this.lessonId = targetLessonId;
+        updateDownloadButtonState();
         releasePlayer();
         availableQualities.clear();
         selectedQualityHeight = -1;

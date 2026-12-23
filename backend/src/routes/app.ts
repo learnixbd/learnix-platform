@@ -35,9 +35,16 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 20;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.19';
-const LATEST_DEFAULT_SIZE_MB = 5.19;
+const LATEST_DEFAULT_VERSION_CODE = 21;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.20';
+const LATEST_DEFAULT_SIZE_MB = 5.2;
+
+const DEFAULT_V1_0_20_NOTES = [
+  '- Updated Home batch tabs (All, Admission, HSC 28, HSC 27, SSC 27, SSC 28, Class 9-6) with serial platform rows',
+  '- Personalized Courses page with My Class, Purchased, and All Courses views',
+  '- Instant ৳0 checkout with coupon support and offline video downloads in the app',
+  '- Screenshots enabled in the Android app',
+].join('\n');
 
 const DEFAULT_V1_0_19_NOTES = [
   '- New Learnix brand logo and animated opening screen',
@@ -166,7 +173,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: 1,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_19_NOTES,
+        releaseNotes: DEFAULT_V1_0_20_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -193,11 +200,11 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
             ? {
                 latestVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
-                releaseNotes: DEFAULT_V1_0_19_NOTES,
+                releaseNotes: DEFAULT_V1_0_20_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
-          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_19_NOTES } : {}),
+          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_20_NOTES } : {}),
           ...(needsUrlFix
             ? {
                 websiteDownloadUrl: defaultWebsiteUrl,

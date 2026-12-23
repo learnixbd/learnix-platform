@@ -30,10 +30,8 @@ public final class UiInsets {
     }
 
     public static void enableScreenProtection(Activity activity) {
-        activity.getWindow().setFlags(
-                WindowManager.LayoutParams.FLAG_SECURE,
-                WindowManager.LayoutParams.FLAG_SECURE
-        );
+        // Screenshots enabled across the app per user preference
+        activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
     }
 
     public static void applyTopInset(View view) {

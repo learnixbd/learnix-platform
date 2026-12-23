@@ -832,6 +832,129 @@ router.post('/lessons/:lessonId/offline-license', requireAuth, async (req: AuthR
   }
 });
 
+/**
+ * Native Android App Encrypted Offline Download Endpoint.
+ * Strictly rejects web browsers (403). Returns a short-lived signed download URL
+ * so the Android app can stream-encrypt directly into app-private KeyStore vault.
+ */
+router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    if (!isNativeAndroidClient(req)) {
+      return res.status(403).json({
+        code: 'HARDWARE_VERIFICATION_REQUIRED',
+        error: 'Video downloads are only available in the Learnix Android app.',
+      });
+    }
+
+    const { deviceId } = z
+      .object({ deviceId: z.string().min(4).max(120).optional() })
+      .parse(req.body || {});
+    const resolvedDeviceId = deviceId || 'android-native';
+
+    const access = await checkLessonAccess(String(req.params.lessonId), req.user);
+    if (!access.allowed || !access.lesson) {
+      return res.status(access.status).json({ error: access.reason });
+    }
+    if (!access.lesson.allowDownload) {
+      return res.status(403).json({ error: 'Offline downloads are disabled for this lesson' });
+    }
+
+    const asset = access.lesson.videoAsset;
+    if (!asset) {
+      return res.status(404).json({ error: 'Video file not available for download yet' });
+    }
+
+    // Prefer direct MP4 object key for offline single-file encrypted vault playback
+    const preferredKey =
+      asset.r2ObjectKey && !asset.r2ObjectKey.endsWith('.m3u8')
+        ? asset.r2ObjectKey
+        : asset.hlsManifestKey || asset.r2ObjectKey;
+
+    let downloadUrl = '';
+    if (asset.storageProvider === 'R2' && isR2Configured && preferredKey) {
+      const signed = await createPresignedPlaybackUrl(preferredKey, 900);
+      if (!signed) {
+        return res.status(503).json({ error: 'Storage temporarily unavailable. Please try again.' });
+      }
+      downloadUrl = signed;
+    } else if (preferredKey && /^https?:\/\//i.test(preferredKey)) {
+      downloadUrl = preferredKey;
+    } else if (asset.storageProvider === 'LOCAL' && preferredKey) {
+      const dlTicket = issueBsaTicket({
+        userId: req.user!.sub,
+        sessionId: req.user!.sessionId,
+        lessonId: access.lesson.id,
+        deviceId: resolvedDeviceId,
+        req,
+        streamType: 'MP4',
+        sourceMode: 'LOCAL',
+        sourceTarget: preferredKey,
+        mimeType: asset.mimeType || 'video/mp4',
+        ttlSeconds: 900,
+      });
+      const chunkHash = registerOpaqueResource(dlTicket.ticketId, preferredKey, 'CHUNK', 900_000);
+      downloadUrl = `/api/video/bsa/c/${chunkHash}`;
+    } else {
+      return res.status(404).json({ error: 'Downloadable video source not found' });
+    }
+
+    const rawLicenseToken = generateOpaqueToken(24);
+    const contentKeyB64 = deriveOfflineContentKey(req.user!.sub, access.lesson.id, resolvedDeviceId);
+    const expiresAt = new Date(Date.now() + env.offlineLicenseTtlDays * 24 * 60 * 60 * 1000);
+
+    const record = await prisma.offlineDownload.upsert({
+      where: {
+        userId_lessonId_deviceId: {
+          userId: req.user!.sub,
+          lessonId: access.lesson.id,
+          deviceId: resolvedDeviceId,
+        },
+      },
+      update: {
+        licenseTokenHash: sha256(rawLicenseToken),
+        wrappedKeyB64: encryptSecretField(contentKeyB64),
+        status: 'ACTIVE',
+        expiresAt,
+      },
+      create: {
+        userId: req.user!.sub,
+        lessonId: access.lesson.id,
+        deviceId: resolvedDeviceId,
+        licenseTokenHash: sha256(rawLicenseToken),
+        wrappedKeyB64: encryptSecretField(contentKeyB64),
+        fileSizeBytes: asset.fileSizeBytes || 0,
+        status: 'ACTIVE',
+        expiresAt,
+      },
+    });
+
+    await prisma.videoAccessLog.create({
+      data: {
+        userId: req.user!.sub,
+        lessonId: access.lesson.id,
+        deviceId: resolvedDeviceId,
+        ipAddress: req.ip?.slice(0, 64),
+        action: 'OFFLINE_DOWNLOAD',
+        granted: true,
+        reason: 'ANDROID_NATIVE_VAULT',
+      },
+    });
+
+    return res.status(200).json({
+      downloadId: record.id,
+      lessonId: access.lesson.id,
+      lessonTitle: access.lesson.title,
+      courseTitle: access.lesson.chapter.course.title,
+      courseSlug: access.lesson.chapter.course.slug,
+      downloadUrl,
+      expiresAtMs: expiresAt.getTime(),
+      fileSizeBytes: asset.fileSizeBytes || 0,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/offline-downloads', requireAuth, async (req: AuthRequest, res, next) => {
   try {
     if (!isNativeAndroidClient(req)) {

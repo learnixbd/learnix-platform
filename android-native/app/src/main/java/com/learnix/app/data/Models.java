@@ -305,6 +305,17 @@ public final class Models {
         public String streamType;
     }
 
+    public static class NativeDownloadResponse {
+        public String downloadId;
+        public String lessonId;
+        public String lessonTitle;
+        public String courseTitle;
+        public String courseSlug;
+        public String downloadUrl;
+        public long expiresAtMs;
+        public long fileSizeBytes;
+    }
+
     public static class ExamsListResponse {
         public List<ExamSummary> exams;
     }

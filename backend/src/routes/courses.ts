@@ -151,9 +151,55 @@ async function ensurePlatformCategories(): Promise<void> {
   }
 }
 
+function matchesBatchFilter(
+  c: {
+    batchName?: string | null;
+    className?: string | null;
+    title?: string | null;
+    subtitle?: string | null;
+    category?: { name?: string | null } | null;
+    tags?: unknown;
+  },
+  batch: string
+): boolean {
+  if (!batch || batch.toLowerCase() === 'all') return true;
+  const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const target = norm(batch);
+  const tokens = new Set<string>([target, target.replace(/\s+/g, '')]);
+  const yrMatch = target.match(/^(hsc|ssc)\s*(\d{2})$/);
+  if (yrMatch) {
+    tokens.add(`${yrMatch[1]} 20${yrMatch[2]}`);
+    tokens.add(`${yrMatch[1]}20${yrMatch[2]}`);
+    tokens.add(`${yrMatch[1]} batch 20${yrMatch[2]}`);
+  }
+  const classMatch = target.match(/^class\s*(\d+)$/);
+  if (classMatch) {
+    tokens.add(`class ${classMatch[1]}`);
+    tokens.add(`class${classMatch[1]}`);
+  }
+  const haystack = norm(
+    [
+      c.batchName || '',
+      c.className || '',
+      c.title || '',
+      c.subtitle || '',
+      c.category?.name || '',
+      ...(Array.isArray(c.tags) ? c.tags : []),
+    ].join(' ')
+  );
+  const compact = haystack.replace(/\s+/g, '');
+  for (const t of tokens) {
+    if (haystack.includes(t) || compact.includes(t.replace(/\s+/g, ''))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
   try {
     await ensurePlatformCategories();
+    const batch = (req.query.batch as string)?.trim() || '';
 
     const [categories, courses, upcomingExams] = await Promise.all([
       prisma.category.findMany({ orderBy: { sortOrder: 'asc' } }),
@@ -209,7 +255,11 @@ router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
         }));
     }
 
-    const formatted = courses.map((c) => formatCourseCard(c, enrollmentMap));
+    const allFormatted = courses.map((c) => formatCourseCard(c, enrollmentMap));
+    const formatted =
+      batch && batch.toLowerCase() !== 'all'
+        ? allFormatted.filter((c) => matchesBatchFilter(c, batch))
+        : allFormatted;
     const freeDemoList = formatted.filter((c) => !c.isPremium || c.demoLessons > 0);
     const premiumList = formatted.filter((c) => c.isPremium);
 
@@ -281,6 +331,7 @@ router.get('/', optionalAuth, async (req: AuthRequest, res, next) => {
       rawTier || (rawFree === 'true' ? 'free' : rawFree === 'false' ? 'premium' : '');
     const level = (req.query.level as string)?.trim() || '';
     const batch = (req.query.batch as string)?.trim() || '';
+    const enrolledOnly = String(req.query.enrolled || '').toLowerCase() === 'true';
 
     const courses = await prisma.course.findMany({
       where: {
@@ -312,36 +363,12 @@ router.get('/', optionalAuth, async (req: AuthRequest, res, next) => {
 
     let result = courses.map((c) => formatCourseCard(c, enrollmentMap));
 
+    if (enrolledOnly) {
+      result = result.filter((c) => c.isEnrolled);
+    }
+
     if (batch && batch.toLowerCase() !== 'all') {
-      const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-      const target = norm(batch);
-      // Expand common shorthand aliases (e.g. "ssc 27" -> also match "ssc 2027" / "batch 2027")
-      const tokens = new Set<string>([target, target.replace(/\s+/g, '')]);
-      const yrMatch = target.match(/^(hsc|ssc)\s*(\d{2})$/);
-      if (yrMatch) {
-        tokens.add(`${yrMatch[1]} 20${yrMatch[2]}`);
-        tokens.add(`${yrMatch[1]}20${yrMatch[2]}`);
-        tokens.add(`${yrMatch[1]} batch 20${yrMatch[2]}`);
-      }
-      result = result.filter((c) => {
-        const haystack = norm(
-          [
-            c.batchName || '',
-            c.className || '',
-            c.title || '',
-            c.subtitle || '',
-            c.category?.name || '',
-            ...(Array.isArray(c.tags) ? c.tags : []),
-          ].join(' ')
-        );
-        const compact = haystack.replace(/\s+/g, '');
-        for (const t of tokens) {
-          if (haystack.includes(t) || compact.includes(t.replace(/\s+/g, ''))) {
-            return true;
-          }
-        }
-        return false;
-      });
+      result = result.filter((c) => matchesBatchFilter(c, batch));
     }
 
     if (q) {

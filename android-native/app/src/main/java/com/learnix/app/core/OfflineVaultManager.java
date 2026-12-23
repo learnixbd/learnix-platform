@@ -9,15 +9,25 @@ import com.google.gson.reflect.TypeToken;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import javax.crypto.Cipher;
 import javax.crypto.CipherInputStream;
 import javax.crypto.CipherOutputStream;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
+
+import com.learnix.app.data.Models;
+
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
 
 /**
  * Android-only hardware-verified encrypted Offline Vault.
@@ -100,6 +110,167 @@ public final class OfflineVaultManager {
             total += e.fileSizeBytes;
         }
         return total;
+    }
+
+    public interface ProgressCallback {
+        void onProgress(int percent);
+        void onSuccess(VaultEntry entry);
+        void onError(String message);
+    }
+
+    public static boolean isDownloaded(Context context, String lessonId) {
+        if (lessonId == null || lessonId.isEmpty()) return false;
+        for (VaultEntry e : listEntries(context)) {
+            if (lessonId.equals(e.lessonId)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static File encryptStreamToVault(
+            Context context,
+            String lessonId,
+            InputStream in,
+            long totalBytes,
+            ProgressCallback cb
+    ) throws Exception {
+        File out = new File(getVaultDir(context), "lx_" + lessonId + ".enc");
+        File tmpEnc = new File(getVaultDir(context), "lx_" + lessonId + ".enc.part");
+        SecretKey key = DeviceCrypto.getVaultAesKey();
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, key);
+        byte[] iv = cipher.getIV();
+
+        long written = 0;
+        int lastPercent = -1;
+        try (FileOutputStream fos = new FileOutputStream(tmpEnc)) {
+            fos.write(iv.length);
+            fos.write(iv);
+            try (CipherOutputStream cos = new CipherOutputStream(fos, cipher)) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    cos.write(buf, 0, n);
+                    written += n;
+                    if (cb != null && totalBytes > 0) {
+                        int pct = (int) Math.min(99, (written * 100L) / totalBytes);
+                        if (pct != lastPercent) {
+                            lastPercent = pct;
+                            final int reportPct = pct;
+                            ApiClient.runMain(() -> cb.onProgress(reportPct));
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            //noinspection ResultOfMethodCallIgnored
+            tmpEnc.delete();
+            throw e;
+        }
+
+        if (out.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            out.delete();
+        }
+        if (!tmpEnc.renameTo(out)) {
+            throw new IllegalStateException("Failed to finalize encrypted offline video");
+        }
+        return out;
+    }
+
+    public static void downloadLessonEncrypted(
+            Context context,
+            String lessonId,
+            String fallbackTitle,
+            ProgressCallback cb
+    ) {
+        Context appCtx = context.getApplicationContext();
+        Map<String, Object> body = new HashMap<>();
+        try {
+            body.put("deviceId", "apk-" + DeviceCrypto.getDeviceKeyHash().substring(0, 24));
+        } catch (Exception e) {
+            body.put("deviceId", "android-native");
+        }
+
+        ApiClient.post(
+                "/video/lessons/" + lessonId + "/native-download",
+                body,
+                Models.NativeDownloadResponse.class,
+                new ApiClient.Callback<Models.NativeDownloadResponse>() {
+                    @Override
+                    public void onSuccess(Models.NativeDownloadResponse resp) {
+                        if (resp == null || resp.downloadUrl == null || resp.downloadUrl.isEmpty()) {
+                            if (cb != null) cb.onError("Download link is not available for this lesson.");
+                            return;
+                        }
+                        ApiClient.runBackground(() -> {
+                            try {
+                                String targetUrl = ApiClient.resolveUrl(resp.downloadUrl);
+                                OkHttpClient dlClient = new OkHttpClient.Builder()
+                                        .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                                        .readTimeout(120, java.util.concurrent.TimeUnit.SECONDS)
+                                        .followRedirects(true)
+                                        .build();
+                                Request req = new Request.Builder()
+                                        .url(targetUrl)
+                                        .get()
+                                        .build();
+                                try (Response httpResp = dlClient.newCall(req).execute()) {
+                                    if (!httpResp.isSuccessful() || httpResp.body() == null) {
+                                        ApiClient.runMain(() -> {
+                                            if (cb != null) cb.onError("Download failed (HTTP " + httpResp.code() + ")");
+                                        });
+                                        return;
+                                    }
+                                    ResponseBody rb = httpResp.body();
+                                    long total = rb.contentLength();
+                                    if (total <= 0 && resp.fileSizeBytes > 0) {
+                                        total = resp.fileSizeBytes;
+                                    }
+                                    File encFile = encryptStreamToVault(
+                                            appCtx,
+                                            lessonId,
+                                            rb.byteStream(),
+                                            total,
+                                            cb
+                                    );
+                                    VaultEntry entry = new VaultEntry();
+                                    entry.lessonId = lessonId;
+                                    entry.lessonTitle = resp.lessonTitle != null && !resp.lessonTitle.isEmpty()
+                                            ? resp.lessonTitle
+                                            : (fallbackTitle != null ? fallbackTitle : "Lesson");
+                                    entry.courseTitle = resp.courseTitle != null ? resp.courseTitle : "Learnix";
+                                    entry.courseSlug = resp.courseSlug != null ? resp.courseSlug : "";
+                                    entry.fileName = encFile.getName();
+                                    entry.fileSizeBytes = encFile.length();
+                                    entry.savedAtMs = System.currentTimeMillis();
+                                    entry.expiresAtMs = resp.expiresAtMs > 0
+                                            ? resp.expiresAtMs
+                                            : (System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000);
+                                    saveEntryMeta(appCtx, entry);
+                                    ApiClient.runMain(() -> {
+                                        if (cb != null) {
+                                            cb.onProgress(100);
+                                            cb.onSuccess(entry);
+                                        }
+                                    });
+                                }
+                            } catch (Exception e) {
+                                String msg = e.getMessage() != null ? e.getMessage() : "Download failed";
+                                ApiClient.runMain(() -> {
+                                    if (cb != null) cb.onError(msg);
+                                });
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onError(String message, int statusCode) {
+                        if (cb != null) cb.onError(message != null ? message : "Unable to start download");
+                    }
+                }
+        );
     }
 
     public static File encryptBytesToVault(Context context, String lessonId, byte[] plaintext) throws Exception {

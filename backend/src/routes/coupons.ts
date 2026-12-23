@@ -41,9 +41,9 @@ async function evaluateCouponForCourse(userId: string, courseId: string, rawCode
     throw Object.assign(new Error('This coupon is not valid for the selected course'), { status: 400 });
   }
 
-  if (originalCents < coupon.minPurchaseCents) {
+  if (originalCents > 0 && originalCents < coupon.minPurchaseCents) {
     throw Object.assign(
-      new Error(`Minimum purchase of $${(coupon.minPurchaseCents / 100).toFixed(2)} required`),
+      new Error(`Minimum purchase of ৳${Math.round(coupon.minPurchaseCents / 100)} required`),
       { status: 400 }
     );
   }
@@ -119,7 +119,7 @@ router.post('/checkout', requireAuth, async (req: AuthRequest, res, next) => {
           originalCents: calc.originalCents,
           discountCents: calc.discountCents,
           finalCents: calc.finalCents,
-          currency: 'USD',
+          currency: 'BDT',
           status: 'SUCCEEDED',
           provider: calc.finalCents === 0 ? 'FREE_ENROLLMENT' : 'LEARNIX_PAY',
           providerPaymentRef: `LNX-PAY-${uuidv4().slice(0, 12).toUpperCase()}`,

@@ -161,8 +161,9 @@ public class CourseDetailActivity extends AppCompatActivity {
             btnEnroll.setText("Enrolled — Start Watching");
         } else {
             tvEnrolledBadge.setVisibility(View.GONE);
-            couponRow.setVisibility(course.isPremium && course.priceCents > 0 ? View.VISIBLE : View.GONE);
-            btnEnroll.setText(course.priceCents > 0 ? "Enroll Now · " + Models.formatPrice(course.priceCents) : "Enroll Free");
+            couponRow.setVisibility(View.GONE);
+            String priceLabel = course.priceCents > 0 ? Models.formatPrice(course.priceCents) : "৳0";
+            btnEnroll.setText("Buy Now · " + priceLabel);
         }
 
         renderCurriculum();
@@ -426,26 +427,161 @@ public class CourseDetailActivity extends AppCompatActivity {
             return;
         }
 
-        btnEnroll.setEnabled(false);
-        Map<String, Object> body = new HashMap<>();
-        body.put("courseId", course.id);
-        if (appliedCouponCode != null) {
-            body.put("couponCode", appliedCouponCode);
-        }
+        showCheckoutDialog();
+    }
 
-        ApiClient.post("/coupons/checkout", body, Models.CheckoutResponse.class, new ApiClient.Callback<Models.CheckoutResponse>() {
-            @Override
-            public void onSuccess(Models.CheckoutResponse data) {
-                btnEnroll.setEnabled(true);
-                Toast.makeText(CourseDetailActivity.this, "Enrollment confirmed! All lessons unlocked.", Toast.LENGTH_LONG).show();
-                loadCourse();
-            }
+    private void showCheckoutDialog() {
+        if (course == null) return;
+        float d = getResources().getDisplayMetrics().density;
+        int p = (int) (18 * d);
 
-            @Override
-            public void onError(String message, int statusCode) {
-                btnEnroll.setEnabled(true);
-                Toast.makeText(CourseDetailActivity.this, message, Toast.LENGTH_LONG).show();
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(p, p, p, (int) (8 * d));
+
+        TextView tvCourseName = new TextView(this);
+        tvCourseName.setText(course.title);
+        tvCourseName.setTextSize(16f);
+        tvCourseName.setTypeface(null, android.graphics.Typeface.BOLD);
+        tvCourseName.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+        root.addView(tvCourseName);
+
+        TextView tvCourseMeta = new TextView(this);
+        tvCourseMeta.setText(course.instructorName + " · " + course.totalLessons + " lessons");
+        tvCourseMeta.setTextSize(12f);
+        tvCourseMeta.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
+        tvCourseMeta.setPadding(0, (int) (4 * d), 0, (int) (14 * d));
+        root.addView(tvCourseMeta);
+
+        TextView tvCouponLabel = new TextView(this);
+        tvCouponLabel.setText("Have a Coupon Code?");
+        tvCouponLabel.setTextSize(12f);
+        tvCouponLabel.setTypeface(null, android.graphics.Typeface.BOLD);
+        tvCouponLabel.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+        root.addView(tvCouponLabel);
+
+        LinearLayout cRow = new LinearLayout(this);
+        cRow.setOrientation(LinearLayout.HORIZONTAL);
+        cRow.setPadding(0, (int) (6 * d), 0, (int) (6 * d));
+
+        EditText etModalCoupon = new EditText(this);
+        etModalCoupon.setHint("Enter coupon code");
+        etModalCoupon.setSingleLine(true);
+        etModalCoupon.setTextSize(13f);
+        if (appliedCouponCode != null) etModalCoupon.setText(appliedCouponCode);
+        LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        etLp.setMarginEnd((int) (8 * d));
+        etModalCoupon.setLayoutParams(etLp);
+        cRow.addView(etModalCoupon);
+
+        Button btnModalApply = new Button(this);
+        btnModalApply.setText("Apply");
+        btnModalApply.setAllCaps(false);
+        cRow.addView(btnModalApply);
+        root.addView(cRow);
+
+        TextView tvModalCouponMsg = new TextView(this);
+        tvModalCouponMsg.setTextSize(12f);
+        tvModalCouponMsg.setVisibility(View.GONE);
+        root.addView(tvModalCouponMsg);
+
+        final int[] finalCentsHolder = new int[]{course.priceCents};
+        final int[] discountCentsHolder = new int[]{0};
+
+        TextView tvSummary = new TextView(this);
+        tvSummary.setTextSize(13f);
+        tvSummary.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+        tvSummary.setPadding(0, (int) (12 * d), 0, (int) (8 * d));
+        Runnable refreshSummary = () -> {
+            String orig = course.priceCents > 0 ? Models.formatPrice(course.priceCents) : "৳0";
+            String fin = finalCentsHolder[0] > 0 ? Models.formatPrice(finalCentsHolder[0]) : "৳0";
+            StringBuilder sb = new StringBuilder();
+            sb.append("Course Price: ").append(orig);
+            if (discountCentsHolder[0] > 0) {
+                sb.append("\nCoupon Discount: -").append(Models.formatPrice(discountCentsHolder[0]));
             }
+            sb.append("\nTotal Payable: ").append(fin);
+            if (finalCentsHolder[0] == 0) {
+                sb.append("\n\nInstant Unlock Active — Confirm to auto-purchase at ৳0.");
+            }
+            tvSummary.setText(sb.toString());
+        };
+        refreshSummary.run();
+        root.addView(tvSummary);
+
+        androidx.appcompat.app.AlertDialog dialog = new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Course Checkout & Payment")
+                .setView(root)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Confirm Purchase", null)
+                .create();
+
+        btnModalApply.setOnClickListener(v -> {
+            String code = etModalCoupon.getText().toString().trim();
+            if (code.isEmpty()) return;
+            btnModalApply.setEnabled(false);
+            Map<String, Object> body = new HashMap<>();
+            body.put("courseId", course.id);
+            body.put("code", code);
+            ApiClient.post("/coupons/validate", body, Models.CouponValidateResponse.class, new ApiClient.Callback<Models.CouponValidateResponse>() {
+                @Override
+                public void onSuccess(Models.CouponValidateResponse data) {
+                    btnModalApply.setEnabled(true);
+                    if (data != null && data.valid) {
+                        appliedCouponCode = data.code;
+                        finalCentsHolder[0] = data.finalCents;
+                        discountCentsHolder[0] = data.discountCents;
+                        tvModalCouponMsg.setText("Coupon " + data.code + " applied!");
+                        tvModalCouponMsg.setTextColor(ContextCompat.getColor(CourseDetailActivity.this, R.color.accent_emerald));
+                        tvModalCouponMsg.setVisibility(View.VISIBLE);
+                        refreshSummary.run();
+                    } else {
+                        appliedCouponCode = null;
+                        tvModalCouponMsg.setText(data != null && data.message != null ? data.message : "Invalid coupon");
+                        tvModalCouponMsg.setTextColor(ContextCompat.getColor(CourseDetailActivity.this, R.color.accent_rose));
+                        tvModalCouponMsg.setVisibility(View.VISIBLE);
+                    }
+                }
+
+                @Override
+                public void onError(String message, int statusCode) {
+                    btnModalApply.setEnabled(true);
+                    appliedCouponCode = null;
+                    tvModalCouponMsg.setText(message);
+                    tvModalCouponMsg.setTextColor(ContextCompat.getColor(CourseDetailActivity.this, R.color.accent_rose));
+                    tvModalCouponMsg.setVisibility(View.VISIBLE);
+                }
+            });
         });
+
+        dialog.setOnShowListener(dInterface -> {
+            Button posBtn = dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE);
+            posBtn.setOnClickListener(v -> {
+                posBtn.setEnabled(false);
+                posBtn.setText("Processing...");
+                Map<String, Object> body = new HashMap<>();
+                body.put("courseId", course.id);
+                if (appliedCouponCode != null) {
+                    body.put("couponCode", appliedCouponCode);
+                }
+                ApiClient.post("/coupons/checkout", body, Models.CheckoutResponse.class, new ApiClient.Callback<Models.CheckoutResponse>() {
+                    @Override
+                    public void onSuccess(Models.CheckoutResponse data) {
+                        dialog.dismiss();
+                        Toast.makeText(CourseDetailActivity.this, "Purchase confirmed! All lessons unlocked.", Toast.LENGTH_LONG).show();
+                        loadCourse();
+                    }
+
+                    @Override
+                    public void onError(String message, int statusCode) {
+                        posBtn.setEnabled(true);
+                        posBtn.setText("Confirm Purchase");
+                        Toast.makeText(CourseDetailActivity.this, message, Toast.LENGTH_LONG).show();
+                    }
+                });
+            });
+        });
+
+        dialog.show();
     }
 }
