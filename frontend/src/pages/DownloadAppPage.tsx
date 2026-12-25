@@ -5,7 +5,6 @@ import {
   ClipboardCheck,
   Download,
   FileText,
-  Globe,
   HardDriveDownload,
   Moon,
   Play,
@@ -297,7 +296,7 @@ const COPY = {
 export const DownloadAppPage: React.FC = () => {
   const [theme] = useLearnixTheme();
   const isDark = theme === 'dark';
-  const [lang, setLang] = useLearnixLanguage();
+  const [lang] = useLearnixLanguage();
   const t = COPY[lang];
 
   const [release, setRelease] = useState<AppReleaseData | null>(null);
@@ -356,7 +355,7 @@ export const DownloadAppPage: React.FC = () => {
 
       {/* HERO SECTION */}
       <section className="relative mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 pt-8 sm:pt-12 pb-16">
-        {/* Top utility bar with language switcher */}
+        {/* Top utility bar */}
         <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
           <div
             className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold ${
@@ -372,40 +371,6 @@ export const DownloadAppPage: React.FC = () => {
                 v{release.latestVersionName}
               </span>
             )}
-          </div>
-
-          <div
-            className={`inline-flex items-center gap-1 rounded-full border p-1 text-xs font-semibold ${
-              isDark ? 'border-white/10 bg-white/5' : 'border-slate-200 bg-slate-100'
-            }`}
-          >
-            <Globe className={`ml-2 h-3.5 w-3.5 ${mutedText}`} />
-            <button
-              type="button"
-              onClick={() => setLang('en')}
-              className={`rounded-full px-3 py-1 transition-all ${
-                lang === 'en'
-                  ? 'bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-sm'
-                  : isDark
-                  ? 'text-slate-300 hover:text-white'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              English
-            </button>
-            <button
-              type="button"
-              onClick={() => setLang('bn')}
-              className={`rounded-full px-3 py-1 transition-all ${
-                lang === 'bn'
-                  ? 'bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-sm'
-                  : isDark
-                  ? 'text-slate-300 hover:text-white'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              বাংলা
-            </button>
           </div>
         </div>
 
