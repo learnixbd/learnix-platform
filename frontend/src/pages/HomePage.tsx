@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { apiFetch, formatDuration, formatPrice } from '../lib/api';
 import { CourseCard, CourseCardData } from '../components/CourseCard';
+import { CreatorsSection } from '../components/CreatorsSection';
 import { COURSE_BATCH_PILLS } from './CoursesPage';
 import { useAuth } from '../context/AuthContext';
 
@@ -526,6 +527,8 @@ export const HomePage: React.FC = () => {
             subtitle="Curated based on mastery paths and high completion scores"
             courses={home.recommended}
           />
+
+          <CreatorsSection />
         </>
       )}
     </div>

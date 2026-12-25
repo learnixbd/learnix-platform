@@ -5,6 +5,7 @@ import { SplashScreen } from './components/SplashScreen';
 import { Navbar } from './components/Navbar';
 import { AnnouncementBanner } from './components/AnnouncementBanner';
 import { MobileBottomNav } from './components/MobileBottomNav';
+import { Footer } from './components/Footer';
 import { ForceUpdateModal, MandatoryUpdateInfo } from './components/ForceUpdateModal';
 import { getNativeAppVersion, initNativeSecurity, isNativeMobile } from './lib/nativeSecurity';
 import { initWebShield } from './lib/webShield';
@@ -127,6 +128,7 @@ const AppShell: React.FC = () => {
           </Routes>
         </Suspense>
       </main>
+      {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isLightFullScreen && <Footer />}
       {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && <MobileBottomNav />}
     </div>
   );
