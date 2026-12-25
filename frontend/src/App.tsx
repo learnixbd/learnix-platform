@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-route
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { SplashScreen } from './components/SplashScreen';
 import { Navbar } from './components/Navbar';
+import { AnnouncementBanner } from './components/AnnouncementBanner';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { ForceUpdateModal, MandatoryUpdateInfo } from './components/ForceUpdateModal';
 import { getNativeAppVersion, initNativeSecurity, isNativeMobile } from './lib/nativeSecurity';
@@ -73,8 +74,8 @@ const AppShell: React.FC = () => {
   // Mandatory Login-First Gate: prevent accessing any app screen without signing in
   if (loading && !isPublicDownloadPage) {
     return (
-      <div className="min-h-screen bg-white flex items-center justify-center">
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#0D7A48] border-t-transparent" />
+      <div className={`min-h-screen flex items-center justify-center ${isDark ? 'bg-[#060918]' : 'bg-white'}`}>
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#1570EF] border-t-transparent" />
       </div>
     );
   }
@@ -100,6 +101,7 @@ const AppShell: React.FC = () => {
 
   return (
       <div className={`min-h-screen transition-colors ${isDark && !isLightFullScreen ? 'bg-[#060918] text-slate-100' : isDark && isProfilePage ? 'bg-[#0B1120] text-[#F8FAFC]' : 'bg-white text-[#0F172A]'} ${isAuthPage || isOnboardingPage ? '' : 'pb-24 md:pb-0'}`}>
+      {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && <AnnouncementBanner />}
       {!isDistractionFreeExam && !isLightFullScreen && <Navbar />}
       <main>
         <Suspense fallback={<RouteFallback light={!isDark || isLightFullScreen} />}>

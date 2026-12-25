@@ -188,7 +188,7 @@ export const HomePage: React.FC = () => {
     <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-6 space-y-12 pb-20">
       {/* Clean Production Empty State Hero when no courses have been published yet */}
       {!hasAnyCourses && !isFiltering && (
-        <section className="relative overflow-hidden rounded-3xl border border-indigo-500/25 bg-gradient-to-br from-[#0e1538] via-[#0a1026] to-[#130d2e] p-8 sm:p-14 text-center space-y-5 shadow-2xl">
+        <section className="dark-hero relative overflow-hidden rounded-3xl border border-indigo-500/25 bg-gradient-to-br from-[#0e1538] via-[#0a1026] to-[#130d2e] p-8 sm:p-14 text-center space-y-5 shadow-2xl">
           <div className="inline-flex items-center gap-2 rounded-full border border-violet-400/30 bg-violet-500/15 px-4 py-1.5 text-xs font-semibold text-violet-200">
             <Sparkles className="h-3.5 w-3.5 text-violet-300" />
             Learnix Production Environment Ready

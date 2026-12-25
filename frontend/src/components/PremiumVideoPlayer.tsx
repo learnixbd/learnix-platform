@@ -34,6 +34,7 @@ export interface PremiumVideoPlayerProps {
   serverTimeMs?: number;
   streamType?: 'HLS' | 'MP4';
   title: string;
+  courseTitle?: string;
   subtitleTrack?: PlayerSubtitle[];
   resumePositionSec?: number;
   initialPlaybackRate?: number;
@@ -60,6 +61,8 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
   proofSeed,
   serverTimeMs,
   streamType = 'HLS',
+  title,
+  courseTitle,
   subtitleTrack = [],
   resumePositionSec = 0,
   initialPlaybackRate = 1,
@@ -629,7 +632,7 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
       ref={containerRef}
       onMouseMove={scheduleHideControls}
       onContextMenu={(e) => e.preventDefault()}
-      className={`relative w-full overflow-hidden bg-black select-none shadow-2xl ${
+      className={`dark-player relative w-full overflow-hidden bg-black select-none shadow-2xl ${
         isFullscreen ? 'h-screen w-screen rounded-none' : 'aspect-video rounded-2xl'
       }`}
     >
@@ -695,8 +698,19 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
         ))}
       </video>
 
-      {/* Surface click / double-tap interaction layer (completely clean top) */}
+      {/* Surface click / double-tap interaction layer */}
       <div onClick={handleSurfaceClick} className="absolute inset-0 z-10 cursor-pointer" />
+
+      {/* Top-Right Colorful Course Name Badge */}
+      {(courseTitle || title) && (
+        <div className="pointer-events-none select-none absolute top-2.5 right-2.5 sm:top-3.5 sm:right-3.5 z-20 max-w-[65%]">
+          <div className="rounded-full border border-white/15 bg-black/50 px-3 py-1 backdrop-blur-md shadow-lg">
+            <span className="block truncate bg-gradient-to-r from-cyan-300 via-fuchsia-300 to-amber-300 bg-clip-text text-transparent font-display text-[10.5px] sm:text-xs font-extrabold tracking-wide drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
+              {courseTitle || title}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Center Circular Play/Pause Button (clean, single center button like reference) */}
       {!buffering && !securityLocked && !streamError && nextCountdown === null && (

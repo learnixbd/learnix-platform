@@ -41,6 +41,10 @@ export const Navbar: React.FC = () => {
   const isProfileActive = location.pathname.startsWith('/dashboard');
   const userInitial = user?.fullName?.trim().charAt(0).toUpperCase() || 'L';
 
+  const iconBtnClass = isDark
+    ? 'border-white/10 bg-[#151828] text-slate-200 hover:bg-[#1e2338] hover:text-white'
+    : 'border-slate-200/90 bg-[#F4F7FC] text-[#0F172A] hover:bg-sky-100/75';
+
   return (
     <header
       className={`sticky top-0 z-50 border-b backdrop-blur-xl transition-colors ${
@@ -123,46 +127,30 @@ export const Navbar: React.FC = () => {
                     </Link>
                   );
                 })}
-
-                <Link
-                  to={user ? '/dashboard' : '/auth'}
-                  className={`flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-medium transition-all ${
-                    isProfileActive
-                      ? 'bg-[#1570EF] text-white font-semibold shadow-[0_4px_14px_rgba(21,112,239,0.35)]'
-                      : isDark
-                        ? 'text-slate-300 hover:bg-white/5 hover:text-white'
-                        : 'text-slate-600 hover:bg-sky-50/80 hover:text-slate-900'
-                  }`}
-                >
-                  {user ? (
-                    user.avatarUrl ? (
-                      <img
-                        src={user.avatarUrl}
-                        alt={user.fullName}
-                        referrerPolicy="no-referrer"
-                        className="h-5 w-5 rounded-full object-cover"
-                      />
-                    ) : (
-                      <span
-                        className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ${
-                          isProfileActive
-                            ? 'bg-white text-[#1570EF]'
-                            : 'bg-[#1570EF] text-white'
-                        }`}
-                      >
-                        {userInitial}
-                      </span>
-                    )
-                  ) : (
-                    <AppProfileIcon className="h-4 w-4" />
-                  )}
-                  Profile
-                </Link>
               </nav>
             </div>
 
-            {/* Clean right icons: Theme Toggle + Bell + Search */}
-            <div className="flex items-center gap-1.5">
+            {/* Right icons in exact order: Search -> Notification -> Dark/Light -> Profile (icon only) */}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSearchOpen(true)}
+                aria-label="Search"
+                title="Search courses"
+                className={`flex h-10 w-10 items-center justify-center rounded-2xl border transition-colors ${iconBtnClass}`}
+              >
+                <Search className="h-[19px] w-[19px]" />
+              </button>
+
+              <Link
+                to="/notifications"
+                aria-label="Notifications"
+                title="Notifications"
+                className={`flex h-10 w-10 items-center justify-center rounded-2xl border transition-colors ${iconBtnClass}`}
+              >
+                <Bell className="h-[19px] w-[19px]" />
+              </Link>
+
               <button
                 type="button"
                 onClick={toggleTheme}
@@ -170,8 +158,8 @@ export const Navbar: React.FC = () => {
                 title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
                 className={`flex h-10 w-10 items-center justify-center rounded-2xl border transition-colors ${
                   isDark
-                    ? 'border-white/10 bg-white/5 text-amber-300 hover:bg-white/10'
-                    : 'border-sky-100 bg-[#F4F8FD] text-[#0F172A] hover:bg-sky-100/70'
+                    ? 'border-white/10 bg-[#151828] text-amber-400 hover:bg-[#1e2338]'
+                    : 'border-slate-200/90 bg-[#F4F7FC] text-[#0F172A] hover:bg-sky-100/75'
                 }`}
               >
                 {isDark ? (
@@ -180,29 +168,40 @@ export const Navbar: React.FC = () => {
                   <Moon className="h-[19px] w-[19px]" />
                 )}
               </button>
+
               <Link
-                to="/notifications"
-                aria-label="Notifications"
+                to={user ? '/dashboard' : '/auth'}
+                aria-label="Profile"
+                title={user ? user.fullName || 'Profile' : 'Sign In'}
                 className={`flex h-10 w-10 items-center justify-center rounded-2xl border transition-colors ${
-                  isDark
-                    ? 'border-white/10 bg-white/5 text-slate-200 hover:bg-white/10'
-                    : 'border-sky-100 bg-[#F4F8FD] text-[#0F172A] hover:bg-sky-100/70'
+                  isProfileActive
+                    ? 'border-[#1570EF] bg-[#1570EF] text-white shadow-[0_4px_14px_rgba(21,112,239,0.35)]'
+                    : iconBtnClass
                 }`}
               >
-                <Bell className="h-[19px] w-[19px]" />
+                {user ? (
+                  user.avatarUrl ? (
+                    <img
+                      src={user.avatarUrl}
+                      alt={user.fullName}
+                      referrerPolicy="no-referrer"
+                      className="h-6 w-6 rounded-full object-cover"
+                    />
+                  ) : (
+                    <span
+                      className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
+                        isProfileActive
+                          ? 'bg-white text-[#1570EF]'
+                          : 'bg-[#1570EF] text-white'
+                      }`}
+                    >
+                      {userInitial}
+                    </span>
+                  )
+                ) : (
+                  <AppProfileIcon className="h-[19px] w-[19px]" />
+                )}
               </Link>
-              <button
-                type="button"
-                onClick={() => setSearchOpen(true)}
-                aria-label="Search"
-                className={`flex h-10 w-10 items-center justify-center rounded-2xl border transition-colors ${
-                  isDark
-                    ? 'border-white/10 bg-white/5 text-slate-200 hover:bg-white/10'
-                    : 'border-sky-100 bg-[#F4F8FD] text-[#0F172A] hover:bg-sky-100/70'
-                }`}
-              >
-                <Search className="h-[19px] w-[19px]" />
-              </button>
             </div>
           </>
         )}

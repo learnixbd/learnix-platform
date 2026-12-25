@@ -31,6 +31,26 @@
   h1, h2, h3, h4, .font-display {
     font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
   }
+
+  ::selection {
+    background-color: #2563eb;
+    color: #ffffff;
+  }
+
+  ::-moz-selection {
+    background-color: #2563eb;
+    color: #ffffff;
+  }
+
+  html[data-theme="dark"] ::selection {
+    background-color: #6366f1;
+    color: #ffffff;
+  }
+
+  html[data-theme="dark"] ::-moz-selection {
+    background-color: #6366f1;
+    color: #ffffff;
+  }
 }
 
 /* Zero-jank View Transition & instant atomic theme swap */
@@ -122,29 +142,46 @@ html[data-theme="dark"] .skeleton-shimmer {
 }
 
 /*
- * Fast O(1) Light Mode Adaptation Layer
- * Skip any container marked `.dark-hero` so hero banners & video players keep crisp white text on dark imagery.
+ * Comprehensive Light Mode Adaptation Layer
+ * Preserves `.dark-hero`, `.dark-player`, `.subject-banner`, and explicit colored pills/buttons.
  */
 html:not([data-theme="dark"]) main .bg-\[\#060918\],
+html:not([data-theme="dark"]) main .bg-\[\#070b1d\],
 html:not([data-theme="dark"]) main .bg-\[\#080c1f\],
+html:not([data-theme="dark"]) main .bg-\[\#080e24\],
 html:not([data-theme="dark"]) main .bg-\[\#090e24\],
-html:not([data-theme="dark"]) main .bg-\[\#0b1026\] {
+html:not([data-theme="dark"]) main .bg-\[\#0a1026\],
+html:not([data-theme="dark"]) main .bg-\[\#0a1128\],
+html:not([data-theme="dark"]) main .bg-\[\#0b1026\],
+html:not([data-theme="dark"]) main .bg-\[\#0B1120\],
+html:not([data-theme="dark"]) main .bg-\[\#0b1128\],
+html:not([data-theme="dark"]) main .bg-\[\#0b1129\],
+html:not([data-theme="dark"]) main .bg-\[\#0b132b\],
+html:not([data-theme="dark"]) main .bg-slate-950 {
   background-color: #ffffff;
 }
 
+html:not([data-theme="dark"]) main .bg-\[\#07152e\],
+html:not([data-theme="dark"]) main .bg-\[\#080d22\],
+html:not([data-theme="dark"]) main .bg-\[\#0c1229\],
+html:not([data-theme="dark"]) main .bg-\[\#0c1330\],
 html:not([data-theme="dark"]) main .bg-\[\#0d132b\],
 html:not([data-theme="dark"]) main .bg-\[\#0d1430\],
+html:not([data-theme="dark"]) main .bg-\[\#0d152c\],
 html:not([data-theme="dark"]) main .bg-\[\#0e1530\],
 html:not([data-theme="dark"]) main .bg-\[\#0f1734\],
+html:not([data-theme="dark"]) main .bg-\[\#0F172A\],
 html:not([data-theme="dark"]) main .bg-\[\#111524\],
+html:not([data-theme="dark"]) main .bg-\[\#111827\],
 html:not([data-theme="dark"]) main .bg-\[\#11192E\],
 html:not([data-theme="dark"]) main .bg-\[\#131D33\],
 html:not([data-theme="dark"]) main .bg-\[\#141519\],
-html:not([data-theme="dark"]) main .bg-\[\#0c1229\],
-html:not([data-theme="dark"]) main .bg-\[\#080d22\] {
+html:not([data-theme="dark"]) main .bg-\[\#1E293B\] {
   background-color: #f8fafc;
 }
 
+html:not([data-theme="dark"]) main .bg-slate-900\/95,
+html:not([data-theme="dark"]) main .bg-slate-900\/90,
 html:not([data-theme="dark"]) main .bg-slate-900\/80,
 html:not([data-theme="dark"]) main .bg-slate-900\/70,
 html:not([data-theme="dark"]) main .bg-slate-900\/60,
@@ -177,6 +214,10 @@ html:not([data-theme="dark"]) main .text-white {
   color: #0f172a;
 }
 
+html:not([data-theme="dark"]) main .hover\:text-white:hover {
+  color: #0f172a;
+}
+
 html:not([data-theme="dark"]) main .text-slate-100,
 html:not([data-theme="dark"]) main .text-slate-200 {
   color: #1e293b;
@@ -197,7 +238,7 @@ html:not([data-theme="dark"]) main .text-indigo-200 {
   color: #4f46e5;
 }
 
-/* Explicit colored buttons, gradient pills, dark heroes & media overlays keep crisp white text */
+/* Explicit colored buttons, gradient pills, dark heroes & media players keep crisp white text */
 html:not([data-theme="dark"]) main .learnix-gradient-btn,
 html:not([data-theme="dark"]) main .learnix-gradient-btn *,
 html:not([data-theme="dark"]) main .dark-hero .text-white,
@@ -206,18 +247,39 @@ html:not([data-theme="dark"]) main .dark-hero .text-slate-200,
 html:not([data-theme="dark"]) main .dark-hero .text-slate-300,
 html:not([data-theme="dark"]) main .dark-hero .text-violet-200,
 html:not([data-theme="dark"]) main .dark-hero .text-indigo-200,
+html:not([data-theme="dark"]) main .dark-player .text-white,
+html:not([data-theme="dark"]) main .dark-player .text-slate-200,
+html:not([data-theme="dark"]) main .dark-player .text-slate-300,
 html:not([data-theme="dark"]) main .bg-\[\#1570EF\],
 html:not([data-theme="dark"]) main .bg-\[\#1570EF\] *,
 html:not([data-theme="dark"]) main .bg-indigo-600,
+html:not([data-theme="dark"]) main .bg-indigo-600 *,
 html:not([data-theme="dark"]) main .bg-violet-600,
+html:not([data-theme="dark"]) main .bg-violet-600 *,
 html:not([data-theme="dark"]) main .bg-violet-600\/90,
 html:not([data-theme="dark"]) main .bg-emerald-600,
+html:not([data-theme="dark"]) main .bg-emerald-600 *,
 html:not([data-theme="dark"]) main .bg-emerald-600\/90,
 html:not([data-theme="dark"]) main .bg-rose-600,
+html:not([data-theme="dark"]) main .bg-rose-600 *,
 html:not([data-theme="dark"]) main [class*="from-indigo-600"],
+html:not([data-theme="dark"]) main [class*="from-indigo-600"] *,
 html:not([data-theme="dark"]) main [class*="from-violet-600"],
+html:not([data-theme="dark"]) main [class*="from-violet-600"] *,
 html:not([data-theme="dark"]) main [class*="from-emerald-600"],
-html:not([data-theme="dark"]) main [style*="linear-gradient"] .text-white,
-html:not([data-theme="dark"]) main [style*="linear-gradient"] {
+html:not([data-theme="dark"]) main [class*="from-emerald-600"] *,
+html:not([data-theme="dark"]) main .bg-black\/60,
+html:not([data-theme="dark"]) main .bg-black\/65,
+html:not([data-theme="dark"]) main .bg-black\/75 {
   color: #ffffff;
+}
+
+/* Dark Hero & Dark Player retain their dark surfaces even in Light Mode */
+html:not([data-theme="dark"]) main .dark-hero {
+  background-color: #0a1026;
+}
+html:not([data-theme="dark"]) main .dark-hero .glass-panel {
+  background: rgba(15, 23, 52, 0.85);
+  border-color: rgba(139, 92, 246, 0.25);
+  color: #f1f5f9;
 }

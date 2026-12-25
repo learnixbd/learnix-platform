@@ -1,13 +1,24 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <script src="/shield-boot.js?v=1.0.27"></script>
+    <script>
+      (function () {
+        try {
+          var t = window.localStorage.getItem('learnix_theme') === 'dark' ? 'dark' : 'light';
+          var r = document.documentElement;
+          r.dataset.theme = t;
+          r.classList.toggle('dark', t === 'dark');
+          r.style.colorScheme = t;
+        } catch (e) {}
+      })();
+    </script>
+    <script src="/shield-boot.js?v=1.0.29"></script>
     <meta name="theme-color" content="#FFFFFF" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/favicon-v27.png?v=1.0.27" />
-    <link rel="shortcut icon" type="image/png" href="/favicon-v27.png?v=1.0.27" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon-v27.png?v=1.0.27" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/favicon-v27.png?v=1.0.29" />
+    <link rel="shortcut icon" type="image/png" href="/favicon-v27.png?v=1.0.29" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon-v27.png?v=1.0.29" />
     <title>Learnix — Premium EdTech Learning Platform</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -16,7 +27,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-[#060918] text-slate-100 antialiased selection:bg-violet-500/30 selection:text-white">
+  <body class="antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

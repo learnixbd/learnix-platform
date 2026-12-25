@@ -536,6 +536,7 @@ export const WatchPage: React.FC = () => {
             serverTimeMs={data.playback.serverTimeMs}
             streamType={data.playback.streamType}
             title={data.lesson.title}
+            courseTitle={data.lesson.courseTitle}
             subtitleTrack={data.playback.subtitles}
             resumePositionSec={data.resumePositionSec}
             initialPlaybackRate={data.savedPlaybackRate}
