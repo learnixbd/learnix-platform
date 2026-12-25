@@ -60,6 +60,30 @@ export const env = {
     maxStorageBytes: Number(process.env.R2_4_MAX_STORAGE_BYTES || Math.floor(9.5 * 1024 * 1024 * 1024)),
   },
 
+  r2Overflow5: {
+    accountId: process.env.R2_5_ACCOUNT_ID || '',
+    accessKeyId: process.env.R2_5_ACCESS_KEY_ID || '',
+    secretAccessKey: process.env.R2_5_SECRET_ACCESS_KEY || '',
+    bucketName: process.env.R2_5_BUCKET_NAME || 'learnix-private-media-5',
+    maxStorageBytes: Number(process.env.R2_5_MAX_STORAGE_BYTES || Math.floor(9.5 * 1024 * 1024 * 1024)),
+  },
+
+  r2Overflow6: {
+    accountId: process.env.R2_6_ACCOUNT_ID || '',
+    accessKeyId: process.env.R2_6_ACCESS_KEY_ID || '',
+    secretAccessKey: process.env.R2_6_SECRET_ACCESS_KEY || '',
+    bucketName: process.env.R2_6_BUCKET_NAME || 'learnix-private-media-6',
+    maxStorageBytes: Number(process.env.R2_6_MAX_STORAGE_BYTES || Math.floor(9.5 * 1024 * 1024 * 1024)),
+  },
+
+  r2Overflow7: {
+    accountId: process.env.R2_7_ACCOUNT_ID || '',
+    accessKeyId: process.env.R2_7_ACCESS_KEY_ID || '',
+    secretAccessKey: process.env.R2_7_SECRET_ACCESS_KEY || '',
+    bucketName: process.env.R2_7_BUCKET_NAME || 'learnix-private-media-7',
+    maxStorageBytes: Number(process.env.R2_7_MAX_STORAGE_BYTES || Math.floor(9.5 * 1024 * 1024 * 1024)),
+  },
+
   cdn: {
     // Custom Cloudflare domain bound to learnix-cdn-edge Worker (NEVER r2.dev)
     streamDomain: (process.env.CDN_STREAM_DOMAIN || '').replace(/^https?:\/\//, '').replace(/\/+$/, ''),
@@ -114,6 +138,27 @@ export const isR2Overflow4Configured = Boolean(
     env.r2Overflow4.accessKeyId &&
     env.r2Overflow4.secretAccessKey &&
     env.r2Overflow4.bucketName
+);
+
+export const isR2Overflow5Configured = Boolean(
+  env.r2Overflow5.accountId &&
+    env.r2Overflow5.accessKeyId &&
+    env.r2Overflow5.secretAccessKey &&
+    env.r2Overflow5.bucketName
+);
+
+export const isR2Overflow6Configured = Boolean(
+  env.r2Overflow6.accountId &&
+    env.r2Overflow6.accessKeyId &&
+    env.r2Overflow6.secretAccessKey &&
+    env.r2Overflow6.bucketName
+);
+
+export const isR2Overflow7Configured = Boolean(
+  env.r2Overflow7.accountId &&
+    env.r2Overflow7.accessKeyId &&
+    env.r2Overflow7.secretAccessKey &&
+    env.r2Overflow7.bucketName
 );
 
 export const isCdnEdgeConfigured = Boolean(

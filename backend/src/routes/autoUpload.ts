@@ -41,6 +41,9 @@ const MAX_SINGLE_POOL_FILE_BYTES = Math.max(
   env.r2Overflow.maxStorageBytes,
   env.r2Overflow3.maxStorageBytes,
   env.r2Overflow4.maxStorageBytes,
+  env.r2Overflow5.maxStorageBytes,
+  env.r2Overflow6.maxStorageBytes,
+  env.r2Overflow7.maxStorageBytes,
   Math.ceil(9.5 * 1024 * 1024 * 1024)
 );
 

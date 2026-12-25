@@ -19,29 +19,57 @@ import {
   isR2OverflowConfigured,
   isR2Overflow3Configured,
   isR2Overflow4Configured,
+  isR2Overflow5Configured,
+  isR2Overflow6Configured,
+  isR2Overflow7Configured,
 } from '../config/env';
 import { resolveMediaCacheControl, resolveMediaContentType } from './hlsCdn';
 
-export type R2PoolId = 'primary' | 'overflow' | 'overflow3' | 'overflow4';
+export type R2PoolId =
+  | 'primary'
+  | 'overflow'
+  | 'overflow3'
+  | 'overflow4'
+  | 'overflow5'
+  | 'overflow6'
+  | 'overflow7';
 
 export const OVERFLOW_KEY_PREFIX = 'r2p2::';
 export const OVERFLOW3_KEY_PREFIX = 'r2p3::';
 export const OVERFLOW4_KEY_PREFIX = 'r2p4::';
+export const OVERFLOW5_KEY_PREFIX = 'r2p5::';
+export const OVERFLOW6_KEY_PREFIX = 'r2p6::';
+export const OVERFLOW7_KEY_PREFIX = 'r2p7::';
 
 let primaryClient: S3Client | null = null;
 let overflowClient: S3Client | null = null;
 let overflow3Client: S3Client | null = null;
 let overflow4Client: S3Client | null = null;
+let overflow5Client: S3Client | null = null;
+let overflow6Client: S3Client | null = null;
+let overflow7Client: S3Client | null = null;
 
 export function isSecondaryPoolKey(objectKey: string): boolean {
   return (
     objectKey.startsWith(OVERFLOW_KEY_PREFIX) ||
     objectKey.startsWith(OVERFLOW3_KEY_PREFIX) ||
-    objectKey.startsWith(OVERFLOW4_KEY_PREFIX)
+    objectKey.startsWith(OVERFLOW4_KEY_PREFIX) ||
+    objectKey.startsWith(OVERFLOW5_KEY_PREFIX) ||
+    objectKey.startsWith(OVERFLOW6_KEY_PREFIX) ||
+    objectKey.startsWith(OVERFLOW7_KEY_PREFIX)
   );
 }
 
 export function stripPoolPrefix(objectKey: string): { prefix: string; rawKey: string } {
+  if (objectKey.startsWith(OVERFLOW7_KEY_PREFIX)) {
+    return { prefix: OVERFLOW7_KEY_PREFIX, rawKey: objectKey.slice(OVERFLOW7_KEY_PREFIX.length) };
+  }
+  if (objectKey.startsWith(OVERFLOW6_KEY_PREFIX)) {
+    return { prefix: OVERFLOW6_KEY_PREFIX, rawKey: objectKey.slice(OVERFLOW6_KEY_PREFIX.length) };
+  }
+  if (objectKey.startsWith(OVERFLOW5_KEY_PREFIX)) {
+    return { prefix: OVERFLOW5_KEY_PREFIX, rawKey: objectKey.slice(OVERFLOW5_KEY_PREFIX.length) };
+  }
   if (objectKey.startsWith(OVERFLOW4_KEY_PREFIX)) {
     return { prefix: OVERFLOW4_KEY_PREFIX, rawKey: objectKey.slice(OVERFLOW4_KEY_PREFIX.length) };
   }
@@ -55,6 +83,9 @@ export function stripPoolPrefix(objectKey: string): { prefix: string; rawKey: st
 }
 
 export function getBucketNameForPool(poolId: R2PoolId): string {
+  if (poolId === 'overflow7') return env.r2Overflow7.bucketName;
+  if (poolId === 'overflow6') return env.r2Overflow6.bucketName;
+  if (poolId === 'overflow5') return env.r2Overflow5.bucketName;
   if (poolId === 'overflow4') return env.r2Overflow4.bucketName;
   if (poolId === 'overflow3') return env.r2Overflow3.bucketName;
   if (poolId === 'overflow') return env.r2Overflow.bucketName;
@@ -62,6 +93,51 @@ export function getBucketNameForPool(poolId: R2PoolId): string {
 }
 
 export function getR2Client(poolId: R2PoolId = 'primary'): S3Client | null {
+  if (poolId === 'overflow7') {
+    if (!isR2Overflow7Configured) return null;
+    if (!overflow7Client) {
+      overflow7Client = new S3Client({
+        region: 'auto',
+        endpoint: `https://${env.r2Overflow7.accountId}.r2.cloudflarestorage.com`,
+        credentials: {
+          accessKeyId: env.r2Overflow7.accessKeyId,
+          secretAccessKey: env.r2Overflow7.secretAccessKey,
+        },
+      });
+    }
+    return overflow7Client;
+  }
+
+  if (poolId === 'overflow6') {
+    if (!isR2Overflow6Configured) return null;
+    if (!overflow6Client) {
+      overflow6Client = new S3Client({
+        region: 'auto',
+        endpoint: `https://${env.r2Overflow6.accountId}.r2.cloudflarestorage.com`,
+        credentials: {
+          accessKeyId: env.r2Overflow6.accessKeyId,
+          secretAccessKey: env.r2Overflow6.secretAccessKey,
+        },
+      });
+    }
+    return overflow6Client;
+  }
+
+  if (poolId === 'overflow5') {
+    if (!isR2Overflow5Configured) return null;
+    if (!overflow5Client) {
+      overflow5Client = new S3Client({
+        region: 'auto',
+        endpoint: `https://${env.r2Overflow5.accountId}.r2.cloudflarestorage.com`,
+        credentials: {
+          accessKeyId: env.r2Overflow5.accessKeyId,
+          secretAccessKey: env.r2Overflow5.secretAccessKey,
+        },
+      });
+    }
+    return overflow5Client;
+  }
+
   if (poolId === 'overflow4') {
     if (!isR2Overflow4Configured) return null;
     if (!overflow4Client) {
@@ -123,6 +199,9 @@ export function getR2Client(poolId: R2PoolId = 'primary'): S3Client | null {
 
 export function encodePoolObjectKey(poolId: R2PoolId, rawKey: string): string {
   const { rawKey: clean } = stripPoolPrefix(rawKey);
+  if (poolId === 'overflow7') return `${OVERFLOW7_KEY_PREFIX}${clean}`;
+  if (poolId === 'overflow6') return `${OVERFLOW6_KEY_PREFIX}${clean}`;
+  if (poolId === 'overflow5') return `${OVERFLOW5_KEY_PREFIX}${clean}`;
   if (poolId === 'overflow4') return `${OVERFLOW4_KEY_PREFIX}${clean}`;
   if (poolId === 'overflow3') return `${OVERFLOW3_KEY_PREFIX}${clean}`;
   if (poolId === 'overflow') return `${OVERFLOW_KEY_PREFIX}${clean}`;
@@ -135,6 +214,30 @@ export function resolveR2Target(objectKey: string): {
   bucketName: string;
   rawKey: string;
 } {
+  if (objectKey.startsWith(OVERFLOW7_KEY_PREFIX)) {
+    return {
+      poolId: 'overflow7',
+      client: getR2Client('overflow7'),
+      bucketName: env.r2Overflow7.bucketName,
+      rawKey: objectKey.slice(OVERFLOW7_KEY_PREFIX.length),
+    };
+  }
+  if (objectKey.startsWith(OVERFLOW6_KEY_PREFIX)) {
+    return {
+      poolId: 'overflow6',
+      client: getR2Client('overflow6'),
+      bucketName: env.r2Overflow6.bucketName,
+      rawKey: objectKey.slice(OVERFLOW6_KEY_PREFIX.length),
+    };
+  }
+  if (objectKey.startsWith(OVERFLOW5_KEY_PREFIX)) {
+    return {
+      poolId: 'overflow5',
+      client: getR2Client('overflow5'),
+      bucketName: env.r2Overflow5.bucketName,
+      rawKey: objectKey.slice(OVERFLOW5_KEY_PREFIX.length),
+    };
+  }
   if (objectKey.startsWith(OVERFLOW4_KEY_PREFIX)) {
     return {
       poolId: 'overflow4',
@@ -270,6 +373,9 @@ export async function getStorageUsage(forceRefresh = false): Promise<StorageUsag
   const overflow = getR2Client('overflow');
   const overflow3 = getR2Client('overflow3');
   const overflow4 = getR2Client('overflow4');
+  const overflow5 = getR2Client('overflow5');
+  const overflow6 = getR2Client('overflow6');
+  const overflow7 = getR2Client('overflow7');
 
   if (primary) {
     const primaryStats = await measureR2Bucket(primary, env.r2.bucketName);
@@ -374,6 +480,72 @@ export async function getStorageUsage(forceRefresh = false): Promise<StorageUsag
       remainingGb: toGb(remainingBytes),
       usedPercent: limitBytes > 0 ? Number(Math.min(100, (overflow4Stats.bytes / limitBytes) * 100).toFixed(2)) : 0,
       objectCount: overflow4Stats.count,
+      isFull: remainingBytes <= 0,
+      isActiveTarget: false,
+    });
+  }
+
+  if (overflow5) {
+    const overflow5Stats = await measureR2Bucket(overflow5, env.r2Overflow5.bucketName);
+    const limitBytes = env.r2Overflow5.maxStorageBytes;
+    const remainingBytes = Math.max(0, limitBytes - overflow5Stats.bytes);
+    buckets.push({
+      poolId: 'overflow5',
+      label: 'Overflow R2 (Account 5)',
+      provider: 'R2',
+      bucketName: env.r2Overflow5.bucketName,
+      usedBytes: overflow5Stats.bytes,
+      limitBytes,
+      remainingBytes,
+      usedGb: toGb(overflow5Stats.bytes),
+      limitGb: toGb(limitBytes),
+      remainingGb: toGb(remainingBytes),
+      usedPercent: limitBytes > 0 ? Number(Math.min(100, (overflow5Stats.bytes / limitBytes) * 100).toFixed(2)) : 0,
+      objectCount: overflow5Stats.count,
+      isFull: remainingBytes <= 0,
+      isActiveTarget: false,
+    });
+  }
+
+  if (overflow6) {
+    const overflow6Stats = await measureR2Bucket(overflow6, env.r2Overflow6.bucketName);
+    const limitBytes = env.r2Overflow6.maxStorageBytes;
+    const remainingBytes = Math.max(0, limitBytes - overflow6Stats.bytes);
+    buckets.push({
+      poolId: 'overflow6',
+      label: 'Overflow R2 (Account 6)',
+      provider: 'R2',
+      bucketName: env.r2Overflow6.bucketName,
+      usedBytes: overflow6Stats.bytes,
+      limitBytes,
+      remainingBytes,
+      usedGb: toGb(overflow6Stats.bytes),
+      limitGb: toGb(limitBytes),
+      remainingGb: toGb(remainingBytes),
+      usedPercent: limitBytes > 0 ? Number(Math.min(100, (overflow6Stats.bytes / limitBytes) * 100).toFixed(2)) : 0,
+      objectCount: overflow6Stats.count,
+      isFull: remainingBytes <= 0,
+      isActiveTarget: false,
+    });
+  }
+
+  if (overflow7) {
+    const overflow7Stats = await measureR2Bucket(overflow7, env.r2Overflow7.bucketName);
+    const limitBytes = env.r2Overflow7.maxStorageBytes;
+    const remainingBytes = Math.max(0, limitBytes - overflow7Stats.bytes);
+    buckets.push({
+      poolId: 'overflow7',
+      label: 'Overflow R2 (Account 7)',
+      provider: 'R2',
+      bucketName: env.r2Overflow7.bucketName,
+      usedBytes: overflow7Stats.bytes,
+      limitBytes,
+      remainingBytes,
+      usedGb: toGb(overflow7Stats.bytes),
+      limitGb: toGb(limitBytes),
+      remainingGb: toGb(remainingBytes),
+      usedPercent: limitBytes > 0 ? Number(Math.min(100, (overflow7Stats.bytes / limitBytes) * 100).toFixed(2)) : 0,
+      objectCount: overflow7Stats.count,
       isFull: remainingBytes <= 0,
       isActiveTarget: false,
     });
@@ -665,7 +837,7 @@ export async function findLatestApkObjectKey(preferredKey?: string): Promise<str
     }
   }
 
-  const pools: R2PoolId[] = ['primary', 'overflow', 'overflow3', 'overflow4'];
+  const pools: R2PoolId[] = ['primary', 'overflow', 'overflow3', 'overflow4', 'overflow5', 'overflow6', 'overflow7'];
   let newest: { key: string; lastModified: number } | null = null;
 
   for (const poolId of pools) {
@@ -1136,7 +1308,7 @@ export async function cleanupOldApkReleases(keepObjectKey: string): Promise<stri
   const deleted: string[] = [];
   const keepTarget = resolveR2Target(keepObjectKey);
 
-  const pools: R2PoolId[] = ['primary', 'overflow', 'overflow3', 'overflow4'];
+  const pools: R2PoolId[] = ['primary', 'overflow', 'overflow3', 'overflow4', 'overflow5', 'overflow6', 'overflow7'];
   for (const poolId of pools) {
     const client = getR2Client(poolId);
     if (!client) continue;
