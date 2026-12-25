@@ -15,6 +15,7 @@ import { CourseCard, CourseCardData } from '../components/CourseCard';
 import { CreatorsSection } from '../components/CreatorsSection';
 import { COURSE_BATCH_PILLS } from './CoursesPage';
 import { useAuth } from '../context/AuthContext';
+import { useLearnixTheme } from '../lib/theme';
 
 interface PlatformSection {
   slug: string;
@@ -106,8 +107,12 @@ const CourseRow: React.FC<{
 
 export const HomePage: React.FC = () => {
   const { user } = useAuth();
+  const [theme] = useLearnixTheme();
+  const isDark = theme === 'dark';
   const [searchParams, setSearchParams] = useSearchParams();
   const [home, setHome] = useState<HomePayload | null>(null);
+  const [batchHome, setBatchHome] = useState<HomePayload | null>(null);
+  const [batchLoading, setBatchLoading] = useState(false);
   const [filteredCourses, setFilteredCourses] = useState<CourseCardData[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [heroIndex, setHeroIndex] = useState(0);
@@ -124,11 +129,31 @@ export const HomePage: React.FC = () => {
 
   useEffect(() => {
     setLoading(true);
-    const qs = activeBatch ? `?batch=${encodeURIComponent(activeBatch)}` : '';
-    apiFetch<HomePayload>(`/courses/home${qs}`)
+    apiFetch<HomePayload>('/courses/home')
       .then((data) => setHome(data))
       .catch(console.error)
       .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    if (!activeBatch) {
+      setBatchHome(null);
+      setBatchLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setBatchLoading(true);
+    apiFetch<HomePayload>(`/courses/home?batch=${encodeURIComponent(activeBatch)}`)
+      .then((data) => {
+        if (!cancelled) setBatchHome(data);
+      })
+      .catch(console.error)
+      .finally(() => {
+        if (!cancelled) setBatchLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [activeBatch]);
 
   // Auto-rotate featured carousel
@@ -343,10 +368,14 @@ export const HomePage: React.FC = () => {
                   key={pill.label}
                   type="button"
                   onClick={() => updateFilter('batch', pill.key)}
-                  className={`shrink-0 rounded-full px-5 py-2.5 text-sm font-bold transition-colors duration-150 ${
+                  className={`shrink-0 rounded-xl px-5 py-2.5 text-sm font-bold transition-all duration-150 cursor-pointer ${
                     active
-                      ? 'bg-indigo-600 text-white border border-indigo-600 shadow-md shadow-indigo-600/25'
-                      : 'bg-[#131D33] text-slate-100 border border-slate-700/75 hover:border-indigo-500/70'
+                      ? isDark
+                        ? 'bg-[#f4f4f5] text-[#09090b] border border-white shadow-sm'
+                        : 'bg-white text-slate-950 border-2 border-slate-900 shadow-sm'
+                      : isDark
+                        ? 'bg-[#18181b] text-slate-100 border border-white/10 hover:bg-[#27272a] hover:border-white/25'
+                        : 'bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200'
                   }`}
                 >
                   {pill.label}
@@ -447,8 +476,10 @@ export const HomePage: React.FC = () => {
             </div>
           )}
         </section>
-      ) : (
-        <>
+      ) : (() => {
+        const catalogHome = batchHome || home;
+        return (
+        <div className={`space-y-12 transition-opacity duration-150 ${batchLoading ? 'opacity-60' : 'opacity-100'}`}>
           <CourseRow
             title={activeBatch ? `Recently Added · ${activeBatch}` : 'Recently Added'}
             subtitle={
@@ -456,24 +487,24 @@ export const HomePage: React.FC = () => {
                 ? `Latest published courses for ${activeBatch}`
                 : 'Freshly published courses and updated modules'
             }
-            courses={home.recentlyAdded}
+            courses={catalogHome.recentlyAdded}
             showWhenEmpty={Boolean(activeBatch)}
           />
 
-          {(home.platformSections && home.platformSections.length > 0
-            ? home.platformSections
+          {(catalogHome.platformSections && catalogHome.platformSections.length > 0
+            ? catalogHome.platformSections
             : [
                 {
                   slug: 'acs',
                   title: 'Acs',
                   subtitle: 'Structured academic mastery & HSC/Admission tracks',
-                  courses: home.premium,
+                  courses: catalogHome.premium,
                 },
                 {
                   slug: 'fahads-tutorial',
                   title: "Fahad's Tutorial",
                   subtitle: 'Concept-first lessons & open demo tracks',
-                  courses: home.freeDemo,
+                  courses: catalogHome.freeDemo,
                 },
                 {
                   slug: 'redwans-method',
@@ -513,24 +544,25 @@ export const HomePage: React.FC = () => {
           <CourseRow
             title="Continue Learning"
             subtitle="Pick up right where you left off with synced playback positions"
-            courses={home.continueLearning}
+            courses={catalogHome.continueLearning}
           />
 
           <CourseRow
             title="Popular on Learnix"
             subtitle="Top-rated tracks engineered by industry leaders"
-            courses={home.popular}
+            courses={catalogHome.popular}
           />
 
           <CourseRow
             title="Recommended For You"
             subtitle="Curated based on mastery paths and high completion scores"
-            courses={home.recommended}
+            courses={catalogHome.recommended}
           />
 
           <CreatorsSection />
-        </>
-      )}
+        </div>
+        );
+      })()}
     </div>
   );
 };
