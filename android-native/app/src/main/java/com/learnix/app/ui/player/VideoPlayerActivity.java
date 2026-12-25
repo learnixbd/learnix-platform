@@ -80,9 +80,11 @@ import com.learnix.app.core.OfflineDownloadService;
 import com.learnix.app.core.OfflineVaultManager;
 import com.learnix.app.core.ThemeManager;
 import com.learnix.app.core.UiInsets;
+import com.learnix.app.core.VaultAesCtrDataSource;
 import com.learnix.app.data.Models;
 import com.learnix.app.ui.MainActivity;
 import com.learnix.app.ui.auth.AuthActivity;
+import com.learnix.app.ui.course.CourseEnrollActivity;
 import com.learnix.app.ui.widget.AnimatedDownloadRingView;
 
 import java.io.File;
@@ -157,6 +159,14 @@ public class VideoPlayerActivity extends AppCompatActivity {
     private String lessonId;
     private String offlineFileName;
     private String currentCourseTitle = "Learnix";
+    private String currentCourseSlug = null;
+    private boolean currentAdsEnabled = false;
+    private int currentPaidPriceCents = 49900;
+    private Models.AdCampaignPayload currentAdConfig = null;
+    private FrameLayout prerollAdOverlay = null;
+    private Runnable activePrerollTick = null;
+    private boolean prerollAdPlaying = false;
+    private boolean waitingForUpgradeReturn = false;
     private String currentThumbnailUrl = null;
     private String currentLessonDesc = "";
     private String currentPostedAtIso = null;
@@ -1759,6 +1769,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
     }
 
     private void playOfflineVaultLesson() {
+        dismissPrerollAdOverlay(false);
         loader.setVisibility(View.VISIBLE);
         tvError.setVisibility(View.GONE);
         btnCenterPlayPause.setVisibility(View.GONE);
@@ -1770,25 +1781,47 @@ public class VideoPlayerActivity extends AppCompatActivity {
             if (storedEntry.lessonTitle != null && !storedEntry.lessonTitle.isEmpty()) {
                 tvFullTitle.setText(storedEntry.lessonTitle);
             }
-            String coursePart = (storedEntry.courseTitle != null && !storedEntry.courseTitle.isEmpty())
+            currentCourseTitle = (storedEntry.courseTitle != null && !storedEntry.courseTitle.isEmpty())
                     ? storedEntry.courseTitle
                     : "Learnix";
+            currentCourseSlug = storedEntry.courseSlug;
+            currentAdsEnabled = storedEntry.adsEnabled;
+            currentPaidPriceCents = storedEntry.paidPriceCents > 0 ? storedEntry.paidPriceCents : 49900;
             String qPart = (storedEntry.qualityLabel != null && !storedEntry.qualityLabel.isEmpty())
                     ? storedEntry.qualityLabel
                     : "HD";
             String sizePart = OfflineDownloadService.formatBytes(storedEntry.fileSizeBytes);
-            tvLessonStats.setText(coursePart + "  ·  " + qPart + "  ·  " + sizePart + "  ·  Saved Offline");
+            String tierPart = storedEntry.adsEnabled ? "Free Plan" : "Ad-Free";
+            tvLessonStats.setText(currentCourseTitle + "  ·  " + qPart + "  ·  " + sizePart + "  ·  " + tierPart);
         }
 
+        final OfflineVaultManager.VaultEntry entry = storedEntry != null
+                ? storedEntry
+                : new OfflineVaultManager.VaultEntry();
+        if (entry.lessonId == null || entry.lessonId.isEmpty()) {
+            entry.lessonId = lessonId;
+        }
+        if (entry.fileName == null || entry.fileName.isEmpty()) {
+            entry.fileName = offlineFileName;
+        }
+        final File encFile = new File(OfflineVaultManager.getVaultDir(this),
+                entry.fileName != null ? entry.fileName : "");
+
+        // Fast-path: Zero-temp-copy O(1) random-access AES-CTR streaming (<50ms YouTube-instant startup)
         ApiClient.runBackground(() -> {
             try {
-                OfflineVaultManager.VaultEntry entry = storedEntry != null ? storedEntry : new OfflineVaultManager.VaultEntry();
-                if (entry.lessonId == null || entry.lessonId.isEmpty()) {
-                    entry.lessonId = lessonId;
+                final OfflineVaultManager.Lxv2PlaybackMeta lxv2Meta =
+                        OfflineVaultManager.openLxv2PlaybackMeta(this, entry);
+
+                if (lxv2Meta != null) {
+                    ApiClient.runMain(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        startInstantVaultExoPlayer(encFile, lxv2Meta, entry.adsEnabled);
+                    });
+                    return;
                 }
-                if (entry.fileName == null || entry.fileName.isEmpty()) {
-                    entry.fileName = offlineFileName;
-                }
+
+                // Legacy LXV1 fallback only
                 final File decrypted = OfflineVaultManager.decryptToTempCache(this, entry);
                 tempDecryptedFile = decrypted;
                 final String lowerName = decrypted.getName().toLowerCase(Locale.US);
@@ -1814,9 +1847,15 @@ public class VideoPlayerActivity extends AppCompatActivity {
                     DefaultMediaSourceFactory mediaSourceFactory =
                             new DefaultMediaSourceFactory(this, extractorsFactory);
 
+                    DefaultLoadControl fastLocalLoadControl = new DefaultLoadControl.Builder()
+                            .setBufferDurationsMs(15_000, 45_000, 100, 250)
+                            .setPrioritizeTimeOverSizeThresholds(true)
+                            .build();
+
                     trackSelector = new DefaultTrackSelector(this);
                     player = new ExoPlayer.Builder(this)
                             .setMediaSourceFactory(mediaSourceFactory)
+                            .setLoadControl(fastLocalLoadControl)
                             .setTrackSelector(trackSelector)
                             .build();
                     playerView.setPlayer(player);
@@ -1830,9 +1869,13 @@ public class VideoPlayerActivity extends AppCompatActivity {
                     player.setPlaybackParameters(new PlaybackParameters(currentSpeed));
                     player.setVolume(isMuted ? 0f : 1f);
                     player.prepare();
-                    player.setPlayWhenReady(true);
+                    boolean gateWithAd = entry.adsEnabled;
+                    player.setPlayWhenReady(!gateWithAd);
                     uiHandler.removeCallbacks(uiTickTask);
                     uiHandler.post(uiTickTask);
+                    if (gateWithAd) {
+                        showPrerollAdOverlay();
+                    }
                 });
             } catch (Exception e) {
                 ApiClient.runMain(() -> showError("Unable to play this downloaded lesson. Please re-download it."));
@@ -1840,9 +1883,62 @@ public class VideoPlayerActivity extends AppCompatActivity {
         });
     }
 
+    private void startInstantVaultExoPlayer(
+            File encFile,
+            OfflineVaultManager.Lxv2PlaybackMeta lxv2Meta,
+            boolean showAdBeforeStart
+    ) {
+        releasePlayer();
+
+        DefaultExtractorsFactory extractorsFactory = new DefaultExtractorsFactory()
+                .setConstantBitrateSeekingEnabled(true)
+                .setTsExtractorFlags(
+                        DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
+                                | DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+                );
+        VaultAesCtrDataSource.Factory vaultDataSourceFactory =
+                new VaultAesCtrDataSource.Factory(encFile, lxv2Meta);
+        DefaultMediaSourceFactory mediaSourceFactory =
+                new DefaultMediaSourceFactory(vaultDataSourceFactory, extractorsFactory);
+
+        // Ultra-low local flash buffer threshold (100ms) so offline videos render the first frame instantaneously
+        DefaultLoadControl fastLocalLoadControl = new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(15_000, 50_000, 100, 250)
+                .setBackBuffer(15_000, true)
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build();
+
+        trackSelector = new DefaultTrackSelector(this);
+        player = new ExoPlayer.Builder(this)
+                .setMediaSourceFactory(mediaSourceFactory)
+                .setLoadControl(fastLocalLoadControl)
+                .setTrackSelector(trackSelector)
+                .build();
+        playerView.setPlayer(player);
+        attachCommonPlayerListener(player, new int[]{0});
+
+        Uri syntheticUri = Uri.parse("learnix-vault://lesson/" + Uri.encode(encFile.getName()) + lxv2Meta.containerExt);
+        MediaItem item = new MediaItem.Builder()
+                .setUri(syntheticUri)
+                .setMimeType(lxv2Meta.mimeType)
+                .build();
+        player.setMediaItem(item);
+        player.setPlaybackParameters(new PlaybackParameters(currentSpeed));
+        player.setVolume(isMuted ? 0f : 1f);
+        player.prepare();
+        player.setPlayWhenReady(!showAdBeforeStart);
+
+        uiHandler.removeCallbacks(uiTickTask);
+        uiHandler.post(uiTickTask);
+        if (showAdBeforeStart) {
+            showPrerollAdOverlay();
+        }
+    }
+
     private void loadLesson(String targetLessonId, String fallbackTitle) {
         this.lessonId = targetLessonId;
         this.isDescriptionExpanded = false;
+        dismissPrerollAdOverlay(false);
         hideSettingsGlassMenu(false);
         refreshDownloadActionVisual();
         releasePlayer();
@@ -1878,6 +1974,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
                         if (auth.lesson != null) {
                             tvFullTitle.setText(auth.lesson.title);
                             currentCourseTitle = auth.lesson.courseTitle != null ? auth.lesson.courseTitle : "Learnix";
+                            currentCourseSlug = auth.lesson.courseSlug;
                             currentThumbnailUrl = auth.lesson.thumbnailUrl != null && !auth.lesson.thumbnailUrl.isEmpty()
                                     ? auth.lesson.thumbnailUrl
                                     : (auth.playlist != null ? auth.playlist.courseThumbnailUrl : null);
@@ -1906,6 +2003,13 @@ public class VideoPlayerActivity extends AppCompatActivity {
 
                         if (auth.savedPlaybackRate >= 0.25f && auth.savedPlaybackRate <= 4.0f) {
                             currentSpeed = auth.savedPlaybackRate;
+                        }
+
+                        currentAdsEnabled = auth.adsEnabled;
+                        currentPaidPriceCents = auth.paidPriceCents > 0 ? auth.paidPriceCents : 49900;
+                        currentAdConfig = auth.adConfig;
+                        if (!auth.adsEnabled && currentCourseSlug != null) {
+                            OfflineVaultManager.markCourseAdFree(VideoPlayerActivity.this, currentCourseSlug);
                         }
 
                         renderPlaylist(auth);
@@ -2005,12 +2109,217 @@ public class VideoPlayerActivity extends AppCompatActivity {
         if (resumeSec > 3) {
             player.seekTo(resumeSec * 1000L);
         }
-        player.setPlayWhenReady(true);
+        player.setPlayWhenReady(!currentAdsEnabled);
 
         uiHandler.removeCallbacks(uiTickTask);
         uiHandler.post(uiTickTask);
         uiHandler.removeCallbacks(progressSyncTask);
         uiHandler.postDelayed(progressSyncTask, 12000);
+
+        if (currentAdsEnabled) {
+            showPrerollAdOverlay();
+        }
+    }
+
+    /**
+     * Renders a YouTube-style skippable in-player pre-roll ad when enrolled on the Free (With Ads) tier.
+     * Pre-buffers the actual lecture underneath so playback starts instantaneously on Skip Ad.
+     */
+    private void showPrerollAdOverlay() {
+        dismissPrerollAdOverlay(false);
+        if (videoContainer == null) return;
+
+        prerollAdPlaying = true;
+        final Models.AdCampaignPayload ad = currentAdConfig;
+        final int skipSec = (ad != null && ad.skipAfterSec >= 3) ? ad.skipAfterSec : 5;
+        final int totalSec = (ad != null && ad.durationSec > skipSec) ? ad.durationSec : 10;
+        final int priceCents = currentPaidPriceCents > 0 ? currentPaidPriceCents : 49900;
+
+        FrameLayout overlay = new FrameLayout(this);
+        overlay.setClickable(true);
+        overlay.setFocusable(true);
+        GradientDrawable bg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.parseColor("#060B1E"), Color.parseColor("#0E1A3D"), Color.parseColor("#1A1142")}
+        );
+        overlay.setBackground(bg);
+
+        // Top-Left Ad countdown badge
+        final TextView tvAdBadge = new TextView(this);
+        tvAdBadge.setText("Ad · 0:" + String.format(Locale.US, "%02d", totalSec) + " · Sponsored");
+        tvAdBadge.setTextColor(Color.parseColor("#FCD34D"));
+        tvAdBadge.setTextSize(11f);
+        tvAdBadge.setTypeface(null, Typeface.BOLD);
+        tvAdBadge.setPadding(dp(11), dp(5), dp(11), dp(5));
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setColor(Color.parseColor("#AA000000"));
+        badgeBg.setCornerRadius(dp(14));
+        badgeBg.setStroke(dp(1), Color.parseColor("#66FBBF24"));
+        tvAdBadge.setBackground(badgeBg);
+        FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.START);
+        badgeLp.setMargins(dp(12), dp(10), dp(12), 0);
+        overlay.addView(tvAdBadge, badgeLp);
+
+        // Center content column
+        LinearLayout centerCol = new LinearLayout(this);
+        centerCol.setOrientation(LinearLayout.VERTICAL);
+        centerCol.setGravity(Gravity.CENTER);
+        centerCol.setPadding(dp(20), dp(28), dp(20), dp(36));
+
+        TextView tvHeadline = new TextView(this);
+        tvHeadline.setText(ad != null && ad.headline != null
+                ? ad.headline
+                : "Watch 100% Ad-Free With TK Upgrade");
+        tvHeadline.setTextColor(Color.WHITE);
+        tvHeadline.setTextSize(15.5f);
+        tvHeadline.setTypeface(null, Typeface.BOLD);
+        tvHeadline.setGravity(Gravity.CENTER);
+        tvHeadline.setMaxLines(2);
+        tvHeadline.setEllipsize(TextUtils.TruncateAt.END);
+        centerCol.addView(tvHeadline);
+
+        TextView tvSub = new LinearLayout.LayoutParams(0, 0) != null ? new TextView(this) : new TextView(this);
+        tvSub.setText(currentCourseTitle + " · Free Enrollment (Ad-Supported)");
+        tvSub.setTextColor(Color.parseColor("#CBD5E1"));
+        tvSub.setTextSize(12f);
+        tvSub.setGravity(Gravity.CENTER);
+        tvSub.setMaxLines(1);
+        tvSub.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(4);
+        tvSub.setLayoutParams(subLp);
+        centerCol.addView(tvSub);
+
+        if (currentCourseSlug != null && !currentCourseSlug.isEmpty()) {
+            TextView btnRemoveAds = new TextView(this);
+            btnRemoveAds.setText("Remove Ads · " + Models.formatPrice(priceCents));
+            btnRemoveAds.setTextColor(Color.WHITE);
+            btnRemoveAds.setTextSize(12.5f);
+            btnRemoveAds.setTypeface(null, Typeface.BOLD);
+            btnRemoveAds.setPadding(dp(15), dp(8), dp(15), dp(8));
+            GradientDrawable ctaBg = new GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{Color.parseColor("#1570EF"), Color.parseColor("#7C3AED")}
+            );
+            ctaBg.setCornerRadius(dp(12));
+            btnRemoveAds.setBackground(ctaBg);
+            LinearLayout.LayoutParams ctaLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ctaLp.topMargin = dp(11);
+            btnRemoveAds.setLayoutParams(ctaLp);
+            btnRemoveAds.setOnClickListener(v -> {
+                if (!ApiClient.isLoggedIn()) {
+                    startActivity(new Intent(VideoPlayerActivity.this, AuthActivity.class));
+                    return;
+                }
+                waitingForUpgradeReturn = true;
+                Intent upg = new Intent(VideoPlayerActivity.this, CourseEnrollActivity.class);
+                upg.putExtra("slug", currentCourseSlug);
+                upg.putExtra("title", currentCourseTitle);
+                upg.putExtra("fromPlayer", true);
+                upg.putExtra("initialMode", "PAID");
+                startActivity(upg);
+            });
+            centerCol.addView(btnRemoveAds);
+        }
+
+        FrameLayout.LayoutParams centerLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER);
+        overlay.addView(centerCol, centerLp);
+
+        // Bottom-Right Skip Ad button
+        final TextView btnSkip = new TextView(this);
+        btnSkip.setText("Skip Ad in " + skipSec + "s");
+        btnSkip.setTextColor(Color.parseColor("#E2E8F0"));
+        btnSkip.setTextSize(12.5f);
+        btnSkip.setTypeface(null, Typeface.BOLD);
+        btnSkip.setPadding(dp(14), dp(8), dp(14), dp(8));
+        btnSkip.setEnabled(false);
+        GradientDrawable skipWaitBg = new GradientDrawable();
+        skipWaitBg.setColor(Color.parseColor("#CC000000"));
+        skipWaitBg.setCornerRadius(dp(10));
+        skipWaitBg.setStroke(dp(1), Color.parseColor("#44FFFFFF"));
+        btnSkip.setBackground(skipWaitBg);
+        FrameLayout.LayoutParams skipLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.END);
+        skipLp.setMargins(dp(12), 0, dp(12), dp(12));
+        overlay.addView(btnSkip, skipLp);
+
+        // Thin amber progress bar at bottom edge
+        final ProgressBar adProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        adProgress.setMax(totalSec * 10);
+        adProgress.setProgress(0);
+        adProgress.getProgressDrawable().setColorFilter(
+                Color.parseColor("#FBBF24"), android.graphics.PorterDuff.Mode.SRC_IN);
+        FrameLayout.LayoutParams pbLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(3), Gravity.BOTTOM);
+        overlay.addView(adProgress, pbLp);
+
+        videoContainer.addView(overlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        prerollAdOverlay = overlay;
+
+        final int[] elapsedTenths = {0};
+        final Runnable tick = new Runnable() {
+            @Override
+            public void run() {
+                if (!prerollAdPlaying || prerollAdOverlay == null || isFinishing() || isDestroyed()) {
+                    return;
+                }
+                elapsedTenths[0] += 2;
+                int elapsedSec = elapsedTenths[0] / 10;
+                adProgress.setProgress(Math.min(totalSec * 10, elapsedTenths[0]));
+                int remTotal = Math.max(0, totalSec - elapsedSec);
+                tvAdBadge.setText("Ad · 0:" + String.format(Locale.US, "%02d", remTotal) + " · Sponsored");
+
+                if (elapsedTenths[0] >= totalSec * 10) {
+                    dismissPrerollAdOverlay(true);
+                    return;
+                }
+                if (elapsedSec >= skipSec) {
+                    if (!btnSkip.isEnabled()) {
+                        btnSkip.setEnabled(true);
+                        btnSkip.setText("Skip Ad »");
+                        btnSkip.setTextColor(Color.parseColor("#0F172A"));
+                        GradientDrawable readyBg = new GradientDrawable();
+                        readyBg.setColor(Color.WHITE);
+                        readyBg.setCornerRadius(dp(10));
+                        btnSkip.setBackground(readyBg);
+                    }
+                } else {
+                    btnSkip.setText("Skip Ad in " + (skipSec - elapsedSec) + "s");
+                }
+                uiHandler.postDelayed(this, 200L);
+            }
+        };
+        activePrerollTick = tick;
+
+        btnSkip.setOnClickListener(v -> dismissPrerollAdOverlay(true));
+        uiHandler.postDelayed(tick, 200L);
+    }
+
+    private void dismissPrerollAdOverlay(boolean startMainPlayback) {
+        prerollAdPlaying = false;
+        if (activePrerollTick != null) {
+            uiHandler.removeCallbacks(activePrerollTick);
+            activePrerollTick = null;
+        }
+        if (prerollAdOverlay != null) {
+            if (videoContainer != null) {
+                videoContainer.removeView(prerollAdOverlay);
+            }
+            prerollAdOverlay = null;
+        }
+        if (startMainPlayback && player != null) {
+            player.setPlayWhenReady(true);
+            player.play();
+            showControlsTemporarily();
+        }
     }
 
     private void attachCommonPlayerListener(ExoPlayer exoPlayer, int[] retryCount) {
@@ -2542,6 +2851,24 @@ public class VideoPlayerActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        ForceUpdateManager.setCurrentActivity(this);
+        if (waitingForUpgradeReturn) {
+            waitingForUpgradeReturn = false;
+            if (offlineFileName != null && !offlineFileName.isEmpty()) {
+                OfflineVaultManager.VaultEntry updated = OfflineVaultManager.getEntry(this, lessonId);
+                if (updated != null && !updated.adsEnabled) {
+                    currentAdsEnabled = false;
+                    dismissPrerollAdOverlay(true);
+                }
+            } else if (lessonId != null) {
+                loadLesson(lessonId, null);
+            }
+        }
+    }
+
+    @Override
     protected void onStop() {
         OfflineDownloadService.removeObserver(downloadObserver);
         super.onStop();
@@ -2553,6 +2880,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        dismissPrerollAdOverlay(false);
         super.onDestroy();
         releasePlayer();
         if (tempDecryptedFile != null && tempDecryptedFile.exists()) {

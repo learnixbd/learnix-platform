@@ -15,10 +15,12 @@ import {
   ClipboardEdit,
   CheckCheck,
   ExternalLink,
+  Sparkles,
 } from 'lucide-react';
-import { apiFetch, getDeviceId, resolveApiUrl } from '../lib/api';
+import { apiFetch, formatPrice, getDeviceId, resolveApiUrl } from '../lib/api';
 import { syncServerClock } from '../lib/deviceCrypto';
 import { PremiumVideoPlayer, PlayerSubtitle } from '../components/PremiumVideoPlayer';
+import { SponsoredAdOverlay, AdCampaignData } from '../components/SponsoredAdOverlay';
 import { LearnixLogo, LearnixWordmark } from '../components/LearnixLogo';
 import { downloadEncryptedLesson, DownloadProgressState } from '../lib/offlineVault';
 import { isNativeMobile } from '../lib/nativeSecurity';
@@ -93,6 +95,11 @@ interface AuthPlaybackResponse {
   };
   resumePositionSec: number;
   savedPlaybackRate: number;
+  enrollmentTier?: 'FREE_ADS' | 'PAID_AD_FREE' | null;
+  adsEnabled?: boolean;
+  canUpgradeAdFree?: boolean;
+  paidPriceCents?: number;
+  adConfig?: AdCampaignData | null;
   navigation: {
     prevLesson: { id: string; title: string } | null;
     nextLesson: { id: string; title: string } | null;
@@ -157,6 +164,7 @@ export const WatchPage: React.FC = () => {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [dlState, setDlState] = useState<DownloadProgressState | null>(null);
+  const [prerollAdActive, setPrerollAdActive] = useState(false);
 
   // YouTube-style UI states
   const [descExpanded, setDescExpanded] = useState(false);
@@ -221,6 +229,7 @@ export const WatchPage: React.FC = () => {
           syncServerClock(res.playback.serverTimeMs);
         }
         setData(res);
+        setPrerollAdActive(Boolean(res.adsEnabled));
         setViewCount(res.lesson.viewCount ?? 1);
         setLikesCount(res.lesson.likesCount ?? 0);
         setLiked(Boolean(res.lesson.likedByMe));
@@ -437,10 +446,10 @@ export const WatchPage: React.FC = () => {
             Go Back
           </button>
           <Link
-            to="/auth"
+            to={user ? '/courses' : '/auth'}
             className="rounded-xl bg-[#1570EF] px-5 py-2.5 text-sm font-semibold text-white"
           >
-            Sign In / Enroll
+            {user ? 'Browse & Enroll' : 'Sign In / Enroll'}
           </Link>
         </div>
       </div>
@@ -455,29 +464,41 @@ export const WatchPage: React.FC = () => {
 
   return (
     <div className="mx-auto max-w-5xl px-0 sm:px-6 pt-0 sm:pt-4 pb-24">
-      {/* 1. Video Player */}
+      {/* 1. Video Player (with skippable Pre-Roll Ad when on Free Ad-Supported Enrollment) */}
       <div className="sm:rounded-2xl overflow-hidden shadow-lg">
-        <PremiumVideoPlayer
-          bsaHash={data.playback.bsaHash}
-          proofSeed={data.playback.proofSeed}
-          serverTimeMs={data.playback.serverTimeMs}
-          streamType={data.playback.streamType}
-          title={data.lesson.title}
-          subtitleTrack={data.playback.subtitles}
-          resumePositionSec={data.resumePositionSec}
-          initialPlaybackRate={data.savedPlaybackRate}
-          watermarkText={data.playback.protectionPolicy.watermarkText}
-          hasPrev={Boolean(data.navigation.prevLesson)}
-          hasNext={Boolean(data.navigation.nextLesson)}
-          autoPlayNext={autoplay}
-          onPrev={() =>
-            data.navigation.prevLesson && navigate(`/watch/${data.navigation.prevLesson.id}`)
-          }
-          onNext={() =>
-            data.navigation.nextLesson && navigate(`/watch/${data.navigation.nextLesson.id}`)
-          }
-          onProgressSync={handleProgressSync}
-        />
+        {prerollAdActive && data.adsEnabled ? (
+          <SponsoredAdOverlay
+            mode="preroll"
+            courseTitle={data.lesson.courseTitle}
+            courseSlug={data.lesson.courseSlug}
+            paidPriceCents={data.paidPriceCents || 49900}
+            ad={data.adConfig}
+            onCompleteOrSkip={() => setPrerollAdActive(false)}
+            onUpgradeClick={() => navigate(`/enroll/${data.lesson.courseSlug}?mode=upgrade`)}
+          />
+        ) : (
+          <PremiumVideoPlayer
+            bsaHash={data.playback.bsaHash}
+            proofSeed={data.playback.proofSeed}
+            serverTimeMs={data.playback.serverTimeMs}
+            streamType={data.playback.streamType}
+            title={data.lesson.title}
+            subtitleTrack={data.playback.subtitles}
+            resumePositionSec={data.resumePositionSec}
+            initialPlaybackRate={data.savedPlaybackRate}
+            watermarkText={data.playback.protectionPolicy.watermarkText}
+            hasPrev={Boolean(data.navigation.prevLesson)}
+            hasNext={Boolean(data.navigation.nextLesson)}
+            autoPlayNext={autoplay}
+            onPrev={() =>
+              data.navigation.prevLesson && navigate(`/watch/${data.navigation.prevLesson.id}`)
+            }
+            onNext={() =>
+              data.navigation.nextLesson && navigate(`/watch/${data.navigation.nextLesson.id}`)
+            }
+            onProgressSync={handleProgressSync}
+          />
+        )}
       </div>
 
       {/* Info, Brand Row, Horizontal Side-by-Side CLASS PLAYLIST, NOTES & MATERIALS, Comments */}
@@ -539,6 +560,17 @@ export const WatchPage: React.FC = () => {
             </Link>
 
             <div className="flex items-center gap-2 shrink-0">
+              {data.adsEnabled && (
+                <button
+                  type="button"
+                  onClick={() => navigate(`/enroll/${data.lesson.courseSlug}?mode=upgrade`)}
+                  className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-[#1570EF] to-violet-600 px-3 py-2 text-xs font-extrabold text-white shadow-sm hover:brightness-110 transition"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Ad-Free · {formatPrice(data.paidPriceCents || 49900)}</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={handleToggleLike}

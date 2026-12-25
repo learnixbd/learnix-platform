@@ -310,7 +310,7 @@ router.post('/courses', async (req, res, next) => {
         categoryId,
         level: data.level,
         priceCents: data.priceCents,
-        isPremium: data.priceCents > 0 ? data.isPremium : false,
+        isPremium: data.isPremium,
         isFeatured: data.isFeatured,
         isPublished: data.isPublished,
         featuresJson: JSON.stringify([

@@ -28,6 +28,12 @@ import {
 } from '../lib/bsaSecurity';
 import { createPresignedPlaybackUrl, OVERFLOW_KEY_PREFIX } from '../lib/r2';
 import { buildSignedCdnStreamUrl } from '../lib/hlsCdn';
+import {
+  buildCourseAdPayload,
+  EnrollmentTier,
+  normalizeEnrollmentTier,
+  resolvePaidPriceCents,
+} from '../lib/courseAds';
 import { env, isCdnEdgeConfigured, isR2Configured } from '../config/env';
 import { optionalAuth, requireAuth, AuthRequest } from '../middleware/auth';
 
@@ -106,36 +112,68 @@ async function checkLessonAccess(lessonId: string, user?: { sub: string; role: s
   });
 
   if (!lesson || !lesson.isPublished) {
-    return { allowed: false, status: 404, reason: 'Lesson not found', lesson: null };
-  }
-
-  const course = lesson.chapter.course;
-  if (lesson.isDemo || !course.isPremium) {
-    return { allowed: true, status: 200, reason: 'DEMO_OR_FREE', lesson };
-  }
-
-  if (!user) {
-    return { allowed: false, status: 401, reason: 'Login required for premium lessons', lesson };
-  }
-
-  if (user.role === 'ADMIN') {
-    return { allowed: true, status: 200, reason: 'ADMIN_ACCESS', lesson };
-  }
-
-  const enrollment = await prisma.enrollment.findUnique({
-    where: { userId_courseId: { userId: user.sub, courseId: course.id } },
-  });
-
-  if (!enrollment || enrollment.status !== 'ACTIVE') {
     return {
       allowed: false,
-      status: 403,
-      reason: 'Active course enrollment required to watch this lesson',
-      lesson,
+      status: 404,
+      reason: 'Lesson not found',
+      lesson: null,
+      enrollmentTier: null as EnrollmentTier | null,
     };
   }
 
-  return { allowed: true, status: 200, reason: 'ENROLLED', lesson };
+  const course = lesson.chapter.course;
+  if (user?.role === 'ADMIN') {
+    return {
+      allowed: true,
+      status: 200,
+      reason: 'ADMIN_ACCESS',
+      lesson,
+      enrollmentTier: 'PAID_AD_FREE' as EnrollmentTier,
+    };
+  }
+
+  if (user) {
+    const enrollment = await prisma.enrollment.findUnique({
+      where: { userId_courseId: { userId: user.sub, courseId: course.id } },
+    });
+    if (enrollment && enrollment.status === 'ACTIVE') {
+      return {
+        allowed: true,
+        status: 200,
+        reason: 'ENROLLED',
+        lesson,
+        enrollmentTier: normalizeEnrollmentTier(enrollment.accessTier),
+      };
+    }
+  }
+
+  if (lesson.isDemo) {
+    return {
+      allowed: true,
+      status: 200,
+      reason: 'DEMO_PREVIEW',
+      lesson,
+      enrollmentTier: null as EnrollmentTier | null,
+    };
+  }
+
+  if (!user) {
+    return {
+      allowed: false,
+      status: 401,
+      reason: 'Please sign in and enroll in this course to unlock video lessons',
+      lesson,
+      enrollmentTier: null as EnrollmentTier | null,
+    };
+  }
+
+  return {
+    allowed: false,
+    status: 403,
+    reason: 'Please enroll in this course (Free with Ads or TK Ad-Free) to unlock this lesson',
+    lesson,
+    enrollmentTier: null as EnrollmentTier | null,
+  };
 }
 
 /**
@@ -246,9 +284,20 @@ router.post(
 
       const courseThumb = lesson.chapter.course.thumbnailUrl || null;
       const hasFullCourseAccess =
-        !lesson.chapter.course.isPremium ||
-        req.user?.role === 'ADMIN' ||
-        access.reason === 'ENROLLED';
+        req.user?.role === 'ADMIN' || access.reason === 'ENROLLED';
+      const paidPriceCents = resolvePaidPriceCents(lesson.chapter.course);
+      const adsEnabled = Boolean(
+        access.reason === 'ENROLLED' && access.enrollmentTier === 'FREE_ADS'
+      );
+      const adConfig = adsEnabled
+        ? buildCourseAdPayload({
+            courseTitle: lesson.chapter.course.title,
+            courseSlug: lesson.chapter.course.slug,
+            paidPriceCents,
+            placement: 'VIDEO_PREROLL',
+            seed: lesson.id,
+          })
+        : null;
 
       const flatLessons = lesson.chapter.course.chapters.flatMap((ch) =>
         ch.lessons.map((l) => ({
@@ -487,6 +536,11 @@ router.post(
         },
         resumePositionSec,
         savedPlaybackRate,
+        enrollmentTier: access.enrollmentTier,
+        adsEnabled,
+        canUpgradeAdFree: adsEnabled,
+        paidPriceCents,
+        adConfig,
         navigation: { prevLesson, nextLesson },
         playlist: {
           title:
@@ -1281,7 +1335,7 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
     }
 
     const asset = access.lesson.videoAsset;
-    const isDemoOrFree = access.lesson.isDemo || !access.lesson.chapter.course.isPremium;
+    const isDemoOrFree = access.lesson.isDemo;
     if (!asset && !isDemoOrFree) {
       return res.status(404).json({ error: 'Video file not available for download yet' });
     }
@@ -1447,6 +1501,10 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
 
     const thumbUrl =
       access.lesson.thumbnailUrl || access.lesson.chapter.course.thumbnailUrl || null;
+    const dlPaidPriceCents = resolvePaidPriceCents(access.lesson.chapter.course);
+    const dlAdsEnabled = Boolean(
+      access.reason === 'ENROLLED' && access.enrollmentTier === 'FREE_ADS'
+    );
 
     return res.status(200).json({
       downloadId: record.id,
@@ -1463,6 +1521,9 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
       ...(proofSeed ? { proofSeed } : {}),
       expiresAtMs: expiresAt.getTime(),
       fileSizeBytes: asset?.fileSizeBytes || 0,
+      enrollmentTier: access.enrollmentTier,
+      adsEnabled: dlAdsEnabled,
+      paidPriceCents: dlPaidPriceCents,
     });
   } catch (err) {
     next(err);

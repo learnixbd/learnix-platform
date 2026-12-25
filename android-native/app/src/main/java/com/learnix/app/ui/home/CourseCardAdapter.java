@@ -61,14 +61,15 @@ public class CourseCardAdapter extends RecyclerView.Adapter<CourseCardAdapter.VH
         h.tvTitle.setText(c.title);
         h.tvInstructor.setText(c.instructorName != null ? c.instructorName : "Learnix Faculty");
         h.tvMeta.setText(c.totalLessons + " lessons · " + Models.formatDuration(c.totalDurationSec));
-        h.tvPrice.setText(c.isEnrolled ? "Enrolled" : Models.formatPrice(c.priceCents));
-
-        if (!c.isPremium || c.priceCents <= 0) {
-            h.tvBadge.setText("FREE");
+        int resolvedPaid = c.paidPriceCents > 0 ? c.paidPriceCents : (c.priceCents > 0 ? c.priceCents : 49900);
+        if (c.isEnrolled) {
+            h.tvPrice.setText(c.adsEnabled ? "Free Plan" : "Ad-Free");
+            h.tvBadge.setText(c.adsEnabled ? "ENROLLED" : "AD-FREE");
             h.tvBadge.setBackgroundResource(R.drawable.bg_badge_free);
             h.tvBadge.setTextColor(ContextCompat.getColor(h.itemView.getContext(), R.color.accent_emerald));
         } else {
-            h.tvBadge.setText("PREMIUM");
+            h.tvPrice.setText(Models.formatPrice(resolvedPaid) + " / Free");
+            h.tvBadge.setText("FREE / TK");
             h.tvBadge.setBackgroundResource(R.drawable.bg_badge_premium);
             h.tvBadge.setTextColor(ContextCompat.getColor(h.itemView.getContext(), R.color.brand_violet));
         }

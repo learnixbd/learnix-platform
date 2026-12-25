@@ -84,6 +84,21 @@ public final class Models {
         public String icon;
     }
 
+    public static class AdCampaignPayload {
+        public String id;
+        public String placement;
+        public String badge;
+        public String sponsorName;
+        public String headline;
+        public String subheadline;
+        public String ctaText;
+        public String upgradeText;
+        public int skipAfterSec;
+        public int durationSec;
+        public int paidPriceCents;
+        public String courseSlug;
+    }
+
     public static class CourseCard {
         public String id;
         public String slug;
@@ -97,6 +112,8 @@ public final class Models {
         public String batchName;
         public String level;
         public int priceCents;
+        public int paidPriceCents;
+        public boolean allowFreeEnrollment;
         public Integer originalCents;
         public boolean isPremium;
         public boolean isFeatured;
@@ -108,6 +125,9 @@ public final class Models {
         public int ratingCount;
         public Category category;
         public boolean isEnrolled;
+        public String enrollmentTier;
+        public boolean adsEnabled;
+        public boolean canUpgradeAdFree;
         public int progressPercent;
         public int completedLessons;
         public String lastLessonId;
@@ -155,6 +175,8 @@ public final class Models {
         public String batchName;
         public String level;
         public int priceCents;
+        public int paidPriceCents;
+        public boolean allowFreeEnrollment;
         public Integer originalCents;
         public boolean isPremium;
         public int totalDurationSec;
@@ -163,6 +185,10 @@ public final class Models {
         public int ratingCount;
         public Category category;
         public boolean isEnrolled;
+        public String enrollmentTier;
+        public boolean adsEnabled;
+        public boolean canUpgradeAdFree;
+        public AdCampaignPayload entryAd;
         public int progressPercent;
         public List<String> features;
         public List<CourseSubject> subjects;
@@ -225,6 +251,9 @@ public final class Models {
     public static class CheckoutResponse {
         public String message;
         public boolean enrolled;
+        public boolean upgraded;
+        public String enrollmentTier;
+        public boolean adsEnabled;
     }
 
     public static class LessonMaterialItem {
@@ -241,6 +270,11 @@ public final class Models {
         public PlaybackInfo playback;
         public int resumePositionSec;
         public float savedPlaybackRate;
+        public String enrollmentTier;
+        public boolean adsEnabled;
+        public boolean canUpgradeAdFree;
+        public int paidPriceCents;
+        public AdCampaignPayload adConfig;
         public NavigationInfo navigation;
         public PlaylistInfo playlist;
         public List<LessonMaterialItem> materials;
@@ -351,6 +385,9 @@ public final class Models {
         public String proofSeed;
         public long expiresAtMs;
         public long fileSizeBytes;
+        public String enrollmentTier;
+        public boolean adsEnabled;
+        public int paidPriceCents;
     }
 
     public static class LessonLikeResponse {

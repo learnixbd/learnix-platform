@@ -307,9 +307,11 @@ model Enrollment {
   courseId          String
   course            Course    @relation(fields: [courseId], references: [id], onDelete: Cascade)
   status            String    @default("ACTIVE") // ACTIVE | REVOKED | EXPIRED
+  accessTier        String    @default("FREE_ADS") // FREE_ADS | PAID_AD_FREE
   progressPercent   Float     @default(0)
   completedLessons  Int       @default(0)
   enrolledAt        DateTime  @default(now())
+  upgradedAt        DateTime?
   completedAt       DateTime?
   lastAccessedAt    DateTime  @default(now())
 

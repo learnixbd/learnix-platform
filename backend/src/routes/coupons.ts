@@ -2,6 +2,11 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { v4 as uuidv4 } from 'uuid';
 import { prisma } from '../lib/prisma';
+import {
+  EnrollmentTier,
+  normalizeEnrollmentTier,
+  resolvePaidPriceCents,
+} from '../lib/courseAds';
 import { requireAuth, AuthRequest } from '../middleware/auth';
 
 const router = Router();
@@ -16,7 +21,7 @@ async function evaluateCouponForCourse(userId: string, courseId: string, rawCode
     throw Object.assign(new Error('Course not found'), { status: 404 });
   }
 
-  const originalCents = course.priceCents;
+  const originalCents = resolvePaidPriceCents(course);
   if (!rawCode || !rawCode.trim()) {
     return {
       course,
@@ -97,17 +102,118 @@ router.post('/validate', requireAuth, async (req: AuthRequest, res, next) => {
 
 router.post('/checkout', requireAuth, async (req: AuthRequest, res, next) => {
   try {
-    const { courseId, couponCode } = z
-      .object({ courseId: z.string().min(1), couponCode: z.string().max(40).optional() })
+    const { courseId, couponCode, mode } = z
+      .object({
+        courseId: z.string().min(1),
+        couponCode: z.string().max(40).optional(),
+        mode: z.enum(['FREE', 'PAID']).optional(),
+      })
       .parse(req.body);
+
+    const course = await prisma.course.findUnique({ where: { id: courseId } });
+    if (!course || !course.isPublished) {
+      return res.status(404).json({ error: 'Course not found' });
+    }
 
     const existingEnrollment = await prisma.enrollment.findUnique({
       where: { userId_courseId: { userId: req.user!.sub, courseId } },
     });
-    if (existingEnrollment && existingEnrollment.status === 'ACTIVE') {
-      return res.status(409).json({ error: 'You are already enrolled in this course' });
+    const existingActive = existingEnrollment && existingEnrollment.status === 'ACTIVE';
+    const existingTier: EnrollmentTier | null = existingActive
+      ? normalizeEnrollmentTier(existingEnrollment.accessTier)
+      : null;
+
+    // Default mode: if already FREE_ADS and hitting checkout without explicit mode, treat as PAID upgrade;
+    // otherwise default to PAID when couponCode is supplied or mode === 'PAID', else FREE if course raw price is 0 and mode omitted.
+    const requestedMode: 'FREE' | 'PAID' =
+      mode ||
+      (existingTier === 'FREE_ADS'
+        ? 'PAID'
+        : couponCode && couponCode.trim()
+        ? 'PAID'
+        : course.priceCents > 0
+        ? 'PAID'
+        : 'FREE');
+
+    if (existingActive && existingTier === 'PAID_AD_FREE') {
+      return res.status(200).json({
+        message: 'You already have Ad-Free Premium access to this course',
+        enrolled: true,
+        upgraded: false,
+        enrollmentTier: 'PAID_AD_FREE',
+        adsEnabled: false,
+        enrollment: existingEnrollment,
+      });
     }
 
+    if (requestedMode === 'FREE') {
+      if (existingActive && existingTier === 'FREE_ADS') {
+        return res.status(200).json({
+          message: 'Enrolled successfully (Free Plan with Ads)',
+          enrolled: true,
+          upgraded: false,
+          enrollmentTier: 'FREE_ADS',
+          adsEnabled: true,
+          enrollment: existingEnrollment,
+        });
+      }
+
+      const freeResult = await prisma.$transaction(async (tx) => {
+        const payment = await tx.payment.create({
+          data: {
+            userId: req.user!.sub,
+            courseId: course.id,
+            originalCents: 0,
+            discountCents: 0,
+            finalCents: 0,
+            currency: 'BDT',
+            status: 'SUCCEEDED',
+            provider: 'FREE_ADS_ENROLLMENT',
+            providerPaymentRef: `LNX-FREE-${uuidv4().slice(0, 12).toUpperCase()}`,
+          },
+        });
+
+        const enrollment = await tx.enrollment.upsert({
+          where: { userId_courseId: { userId: req.user!.sub, courseId: course.id } },
+          update: {
+            status: 'ACTIVE',
+            accessTier: 'FREE_ADS',
+            lastAccessedAt: new Date(),
+          },
+          create: {
+            userId: req.user!.sub,
+            courseId: course.id,
+            status: 'ACTIVE',
+            accessTier: 'FREE_ADS',
+          },
+        });
+
+        await tx.notification.create({
+          data: {
+            userId: req.user!.sub,
+            title: 'Free Enrollment Activated',
+            message: `You are now enrolled in "${course.title}" (Free Ad-Supported Plan). Upgrade anytime with TK for 100% Ad-Free classes.`,
+            type: 'COURSE',
+            linkUrl: `/courses/${course.slug}`,
+          },
+        });
+
+        return { payment, enrollment };
+      });
+
+      return res.status(201).json({
+        message: 'Enrolled for Free (Ad-Supported). Upgrade anytime for Ad-Free playback!',
+        enrolled: true,
+        upgraded: false,
+        enrollmentTier: 'FREE_ADS',
+        adsEnabled: true,
+        enrollment: freeResult.enrollment,
+        payment: freeResult.payment,
+      });
+    }
+
+    // PAID_AD_FREE mode (Direct TK purchase OR Free -> TK Ad-Free Upgrade)
+    const wasFreeUpgrade = existingActive && existingTier === 'FREE_ADS';
     const calc = await evaluateCouponForCourse(req.user!.sub, courseId, couponCode);
 
     const result = await prisma.$transaction(async (tx) => {
@@ -121,7 +227,7 @@ router.post('/checkout', requireAuth, async (req: AuthRequest, res, next) => {
           finalCents: calc.finalCents,
           currency: 'BDT',
           status: 'SUCCEEDED',
-          provider: calc.finalCents === 0 ? 'FREE_ENROLLMENT' : 'LEARNIX_PAY',
+          provider: wasFreeUpgrade ? 'LEARNIX_PAY_UPGRADE' : 'LEARNIX_PAY',
           providerPaymentRef: `LNX-PAY-${uuidv4().slice(0, 12).toUpperCase()}`,
         },
       });
@@ -143,19 +249,26 @@ router.post('/checkout', requireAuth, async (req: AuthRequest, res, next) => {
 
       const enrollment = await tx.enrollment.upsert({
         where: { userId_courseId: { userId: req.user!.sub, courseId: calc.course.id } },
-        update: { status: 'ACTIVE', lastAccessedAt: new Date() },
+        update: {
+          status: 'ACTIVE',
+          accessTier: 'PAID_AD_FREE',
+          upgradedAt: new Date(),
+          lastAccessedAt: new Date(),
+        },
         create: {
           userId: req.user!.sub,
           courseId: calc.course.id,
           status: 'ACTIVE',
+          accessTier: 'PAID_AD_FREE',
+          upgradedAt: new Date(),
         },
       });
 
       await tx.notification.create({
         data: {
           userId: req.user!.sub,
-          title: 'Enrollment Confirmed',
-          message: `You now have full access to "${calc.course.title}" including HD streaming & offline downloads.`,
+          title: wasFreeUpgrade ? 'Upgraded to Ad-Free Premium' : 'Ad-Free Enrollment Confirmed',
+          message: `You now have 100% Ad-Free Premium access to "${calc.course.title}" including HD streaming & offline downloads.`,
           type: 'COURSE',
           linkUrl: `/courses/${calc.course.slug}`,
         },
@@ -165,7 +278,13 @@ router.post('/checkout', requireAuth, async (req: AuthRequest, res, next) => {
     });
 
     return res.status(201).json({
-      message: 'Enrolled successfully',
+      message: wasFreeUpgrade
+        ? 'Upgraded to Ad-Free Premium successfully!'
+        : 'Enrolled with Ad-Free Premium access!',
+      enrolled: true,
+      upgraded: Boolean(wasFreeUpgrade),
+      enrollmentTier: 'PAID_AD_FREE',
+      adsEnabled: false,
       enrollment: result.enrollment,
       payment: result.payment,
     });

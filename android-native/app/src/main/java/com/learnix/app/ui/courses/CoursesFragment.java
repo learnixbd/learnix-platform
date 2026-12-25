@@ -331,8 +331,9 @@ public class CoursesFragment extends Fragment {
                     : "PREMIUM";
             h.tvBadge.setText(catName.toUpperCase());
 
+            int resolvedPaid = c.paidPriceCents > 0 ? c.paidPriceCents : (c.priceCents > 0 ? c.priceCents : 49900);
             if (c.isEnrolled) {
-                h.tvPrice.setText("Enrolled");
+                h.tvPrice.setText(c.adsEnabled ? "Free Plan" : "Ad-Free");
                 h.btnAction.setText("Watch");
                 h.btnAction.setBackgroundResource(R.drawable.bg_badge_free);
                 h.btnAction.setTextColor(androidx.core.content.ContextCompat.getColor(h.itemView.getContext(), R.color.accent_emerald));
@@ -343,7 +344,7 @@ public class CoursesFragment extends Fragment {
                     h.pbProgress.setVisibility(View.GONE);
                 }
             } else {
-                h.tvPrice.setText(c.priceCents <= 0 ? "৳0" : Models.formatPrice(c.priceCents));
+                h.tvPrice.setText(Models.formatPrice(resolvedPaid) + " / Free");
                 h.btnAction.setText("Enroll");
                 h.btnAction.setBackgroundResource(R.drawable.bg_gradient_primary);
                 h.btnAction.setTextColor(androidx.core.content.ContextCompat.getColor(h.itemView.getContext(), R.color.white));

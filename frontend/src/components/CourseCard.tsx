@@ -16,6 +16,8 @@ export interface CourseCardData {
   totalDurationSec: number;
   totalLessons: number;
   priceCents: number;
+  paidPriceCents?: number;
+  allowFreeEnrollment?: boolean;
   originalCents?: number | null;
   isPremium: boolean;
   ratingAvg: number;
@@ -23,6 +25,8 @@ export interface CourseCardData {
   level: string;
   category?: { name: string; slug: string };
   isEnrolled?: boolean;
+  enrollmentTier?: 'FREE_ADS' | 'PAID_AD_FREE' | null;
+  adsEnabled?: boolean;
   progressPercent?: number;
 }
 
@@ -91,13 +95,18 @@ export const CourseCard: React.FC<{
             )}
 
             <div className="mt-auto pt-2.5 flex items-center justify-between gap-1.5 border-t border-white/5">
-              <span className="font-display text-xs sm:text-sm font-extrabold text-white">
-                {course.isEnrolled
-                  ? 'Enrolled'
-                  : course.priceCents <= 0
-                  ? '৳0'
-                  : formatPrice(course.priceCents)}
-              </span>
+              <div className="flex flex-col leading-tight">
+                <span className="font-display text-xs sm:text-sm font-extrabold text-white">
+                  {course.isEnrolled
+                    ? course.adsEnabled
+                      ? 'Free Plan'
+                      : 'Ad-Free'
+                    : formatPrice(course.paidPriceCents || course.priceCents || 49900)}
+                </span>
+                {!course.isEnrolled && (
+                  <span className="text-[9.5px] font-bold text-emerald-400">or Free w/ Ads</span>
+                )}
+              </div>
 
               {course.isEnrolled ? (
                 <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[10.5px] font-bold text-white">
@@ -211,14 +220,14 @@ export const CourseCard: React.FC<{
             <div className="flex items-baseline gap-2">
               <span className="font-display text-base font-bold text-white">
                 {course.isEnrolled
-                  ? 'Enrolled'
-                  : course.priceCents <= 0
-                  ? '৳0'
-                  : formatPrice(course.priceCents)}
+                  ? course.adsEnabled
+                    ? 'Enrolled (Free)'
+                    : 'Enrolled (Ad-Free)'
+                  : formatPrice(course.paidPriceCents || course.priceCents || 49900)}
               </span>
-              {!course.isEnrolled && course.originalCents && course.originalCents > course.priceCents && (
-                <span className="text-xs text-slate-500 line-through">
-                  {formatPrice(course.originalCents)}
+              {!course.isEnrolled && (
+                <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-400">
+                  Free Option
                 </span>
               )}
             </div>

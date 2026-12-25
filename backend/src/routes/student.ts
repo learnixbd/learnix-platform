@@ -105,6 +105,8 @@ router.get('/dashboard', requireAuth, async (req: AuthRequest, res, next) => {
         thumbnailUrl: e.course.thumbnailUrl,
         instructorName: e.course.instructorName,
         categoryName: e.course.category.name,
+        enrollmentTier: e.accessTier === 'PAID_AD_FREE' ? 'PAID_AD_FREE' : 'FREE_ADS',
+        adsEnabled: e.accessTier !== 'PAID_AD_FREE',
         progressPercent: e.progressPercent,
         completedLessons: e.completedLessons,
         totalLessons: e.course.chapters.reduce((sum, ch) => sum + ch.lessons.length, 0),

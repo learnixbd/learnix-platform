@@ -1,17 +1,22 @@
 package com.learnix.app.ui.course;
 
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -43,6 +48,7 @@ import com.learnix.app.ui.notifications.NotificationsActivity;
 import com.learnix.app.ui.player.VideoPlayerActivity;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -70,9 +76,20 @@ public class CourseDetailActivity extends AppCompatActivity {
             {Color.parseColor("#261405"), Color.parseColor("#854611")}
     };
 
+    private static final Set<String> SESSION_ENTRY_AD_SHOWN_SLUGS =
+            Collections.synchronizedSet(new HashSet<>());
+
+    public static void clearSessionAdState(String courseSlug) {
+        if (courseSlug != null) {
+            SESSION_ENTRY_AD_SHOWN_SLUGS.remove(courseSlug);
+        }
+    }
+
     private String slug;
     private Models.CourseDetail course;
     private boolean needsReloadOnResume = false;
+    private Dialog activeEntryAdDialog = null;
+    private final Handler adHandler = new Handler(Looper.getMainLooper());
 
     // Enrolled Course Hub state
     private String hubTab = "subjects"; // subjects | notices | exams | notes
@@ -200,16 +217,212 @@ public class CourseDetailActivity extends AppCompatActivity {
 
     private void renderCourse() {
         if (course == null) return;
-        boolean hasFullAccess = course.isEnrolled || !course.isPremium;
+        // Strict enrollment lock: non-demo lessons remain locked on ALL courses until explicit enrollment
+        boolean hasFullAccess = course.isEnrolled;
         if (hasFullAccess) {
             detailScroll.setVisibility(View.GONE);
             enrolledHubScroll.setVisibility(View.VISIBLE);
             renderEnrolledHub();
+            maybeShowCourseEntryAd();
         } else {
             enrolledHubScroll.setVisibility(View.GONE);
             detailScroll.setVisibility(View.VISIBLE);
             renderUnenrolledOverview();
         }
+    }
+
+    private int resolveCoursePaidPriceCents() {
+        if (course == null) return 49900;
+        if (course.paidPriceCents > 0) return course.paidPriceCents;
+        if (course.priceCents > 0) return course.priceCents;
+        if (course.originalCents != null && course.originalCents > 0) return course.originalCents;
+        return 49900;
+    }
+
+    private void openUpgradeToAdFree() {
+        if (course == null) return;
+        if (!ApiClient.isLoggedIn()) {
+            startActivity(new Intent(this, AuthActivity.class));
+            return;
+        }
+        needsReloadOnResume = true;
+        Intent enrollIntent = new Intent(this, CourseEnrollActivity.class);
+        enrollIntent.putExtra("slug", course.slug);
+        enrollIntent.putExtra("title", course.title);
+        enrollIntent.putExtra("fromDetail", true);
+        enrollIntent.putExtra("initialMode", "PAID");
+        startActivity(enrollIntent);
+        overridePendingTransition(R.anim.theme_fade_in, R.anim.theme_fade_out);
+    }
+
+    private void maybeShowCourseEntryAd() {
+        if (course == null || !course.isEnrolled || !course.adsEnabled || course.slug == null) {
+            return;
+        }
+        if (SESSION_ENTRY_AD_SHOWN_SLUGS.contains(course.slug)) {
+            return;
+        }
+        SESSION_ENTRY_AD_SHOWN_SLUGS.add(course.slug);
+
+        if (activeEntryAdDialog != null && activeEntryAdDialog.isShowing()) {
+            return;
+        }
+
+        final int paidCents = resolveCoursePaidPriceCents();
+        final Models.AdCampaignPayload ad = course.entryAd;
+        final int skipSec = (ad != null && ad.skipAfterSec >= 3) ? ad.skipAfterSec : 5;
+        final int totalSec = (ad != null && ad.durationSec > skipSec) ? ad.durationSec : 10;
+
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCancelable(false);
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        }
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(18), dp(20), dp(20));
+        GradientDrawable rootBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.parseColor("#0A122C"), Color.parseColor("#131D46")}
+        );
+        rootBg.setCornerRadius(dp(24));
+        rootBg.setStroke(dp(1), Color.parseColor("#4438BDF8"));
+        root.setBackground(rootBg);
+
+        // Top row: Sponsored badge + Skip button
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView tvBadge = new TextView(this);
+        tvBadge.setText(ad != null && ad.badge != null ? ad.badge : "Sponsored · Free Plan Ad");
+        tvBadge.setTextColor(Color.parseColor("#FCD34D"));
+        tvBadge.setTextSize(11f);
+        tvBadge.setTypeface(null, Typeface.BOLD);
+        tvBadge.setPadding(dp(10), dp(5), dp(10), dp(5));
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setColor(Color.parseColor("#26F59E0B"));
+        badgeBg.setCornerRadius(dp(12));
+        badgeBg.setStroke(dp(1), Color.parseColor("#55FBBF24"));
+        tvBadge.setBackground(badgeBg);
+
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout badgeWrap = new LinearLayout(this);
+        badgeWrap.setLayoutParams(badgeLp);
+        badgeWrap.addView(tvBadge);
+        topRow.addView(badgeWrap);
+
+        final TextView btnSkip = new TextView(this);
+        btnSkip.setText("Skip in " + skipSec + "s");
+        btnSkip.setTextColor(Color.parseColor("#CBD5E1"));
+        btnSkip.setTextSize(12f);
+        btnSkip.setTypeface(null, Typeface.BOLD);
+        btnSkip.setPadding(dp(13), dp(7), dp(13), dp(7));
+        btnSkip.setEnabled(false);
+        final GradientDrawable skipLockedBg = new GradientDrawable();
+        skipLockedBg.setColor(Color.parseColor("#1FFFFFFF"));
+        skipLockedBg.setCornerRadius(dp(11));
+        btnSkip.setBackground(skipLockedBg);
+        topRow.addView(btnSkip);
+        root.addView(topRow);
+
+        // Headline
+        TextView tvHeadline = new TextView(this);
+        tvHeadline.setText(ad != null && ad.headline != null
+                ? ad.headline
+                : "Study Without Interruptions — Zero Ads Across All Lectures");
+        tvHeadline.setTextColor(Color.WHITE);
+        tvHeadline.setTextSize(18f);
+        tvHeadline.setTypeface(null, Typeface.BOLD);
+        tvHeadline.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams hlLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlLp.topMargin = dp(16);
+        tvHeadline.setLayoutParams(hlLp);
+        root.addView(tvHeadline);
+
+        // Subheadline
+        TextView tvSub = new TextView(this);
+        tvSub.setText(ad != null && ad.subheadline != null
+                ? ad.subheadline
+                : ("You are enrolled in \"" + course.title + "\" on the Free (With Ads) plan. Upgrade with TK to remove all course & video ads permanently."));
+        tvSub.setTextColor(Color.parseColor("#CBD5E1"));
+        tvSub.setTextSize(13f);
+        tvSub.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(8);
+        tvSub.setLayoutParams(subLp);
+        root.addView(tvSub);
+
+        // Upgrade Ad-Free CTA Button
+        TextView btnUpgrade = new TextView(this);
+        btnUpgrade.setText("Upgrade to Ad-Free · " + Models.formatPrice(paidCents));
+        btnUpgrade.setTextColor(Color.WHITE);
+        btnUpgrade.setTextSize(14f);
+        btnUpgrade.setTypeface(null, Typeface.BOLD);
+        btnUpgrade.setGravity(Gravity.CENTER);
+        btnUpgrade.setPadding(dp(16), dp(13), dp(16), dp(13));
+        GradientDrawable upgBg = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{Color.parseColor("#1570EF"), Color.parseColor("#7C3AED")}
+        );
+        upgBg.setCornerRadius(dp(14));
+        btnUpgrade.setBackground(upgBg);
+        LinearLayout.LayoutParams upgLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        upgLp.topMargin = dp(18);
+        btnUpgrade.setLayoutParams(upgLp);
+        root.addView(btnUpgrade);
+
+        dialog.setContentView(root);
+        if (dialog.getWindow() != null) {
+            int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.90f);
+            dialog.getWindow().setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+
+        final int[] elapsed = {0};
+        final Runnable tick = new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed() || !dialog.isShowing()) return;
+                elapsed[0]++;
+                if (elapsed[0] >= totalSec) {
+                    dialog.dismiss();
+                    return;
+                }
+                if (elapsed[0] >= skipSec) {
+                    btnSkip.setEnabled(true);
+                    btnSkip.setText("Skip Ad »");
+                    btnSkip.setTextColor(Color.parseColor("#0F172A"));
+                    GradientDrawable unlockedBg = new GradientDrawable();
+                    unlockedBg.setColor(Color.WHITE);
+                    unlockedBg.setCornerRadius(dp(11));
+                    btnSkip.setBackground(unlockedBg);
+                    dialog.setCancelable(true);
+                } else {
+                    btnSkip.setText("Skip in " + (skipSec - elapsed[0]) + "s");
+                }
+                adHandler.postDelayed(this, 1000L);
+            }
+        };
+
+        btnSkip.setOnClickListener(v -> {
+            adHandler.removeCallbacks(tick);
+            dialog.dismiss();
+        });
+        btnUpgrade.setOnClickListener(v -> {
+            adHandler.removeCallbacks(tick);
+            dialog.dismiss();
+            openUpgradeToAdFree();
+        });
+
+        activeEntryAdDialog = dialog;
+        dialog.show();
+        adHandler.postDelayed(tick, 1000L);
     }
 
     // =========================================================================
@@ -461,7 +674,43 @@ public class CourseDetailActivity extends AppCompatActivity {
         // =====================================================================
         LinearLayout topCourseCard = createSurfaceCard(cardSurface, cardStroke, 24);
         topCourseCard.setPadding(dp(20), dp(18), dp(20), dp(22));
-        topCourseCard.addView(createBackPillRow(tintCircleBg, royalBlue, primaryText, this::finish));
+
+        LinearLayout headerTopRow = new LinearLayout(this);
+        headerTopRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerTopRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout backRow = createBackPillRow(tintCircleBg, royalBlue, primaryText, this::finish);
+        LinearLayout.LayoutParams backWrapLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        FrameLayout backHolder = new FrameLayout(this);
+        backHolder.setLayoutParams(backWrapLp);
+        backHolder.addView(backRow);
+        headerTopRow.addView(backHolder);
+
+        TextView tvTierPill = new TextView(this);
+        tvTierPill.setTextSize(11.5f);
+        tvTierPill.setTypeface(null, Typeface.BOLD);
+        tvTierPill.setPadding(dp(12), dp(6), dp(12), dp(6));
+        if (course.adsEnabled) {
+            tvTierPill.setText("Remove Ads · " + Models.formatPrice(resolveCoursePaidPriceCents()));
+            tvTierPill.setTextColor(Color.WHITE);
+            GradientDrawable upgPillBg = new GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{royalBlue, Color.parseColor("#7C3AED")}
+            );
+            upgPillBg.setCornerRadius(dp(14));
+            tvTierPill.setBackground(upgPillBg);
+            tvTierPill.setOnClickListener(v -> openUpgradeToAdFree());
+        } else {
+            tvTierPill.setText("✓ Ad-Free");
+            tvTierPill.setTextColor(Color.parseColor("#10B981"));
+            GradientDrawable adFreeBg = new GradientDrawable();
+            adFreeBg.setColor(Color.parseColor("#1F10B981"));
+            adFreeBg.setCornerRadius(dp(14));
+            adFreeBg.setStroke(dp(1), Color.parseColor("#4D10B981"));
+            tvTierPill.setBackground(adFreeBg);
+        }
+        headerTopRow.addView(tvTierPill);
+        topCourseCard.addView(headerTopRow);
 
         TextView tvCourseHeading = new TextView(this);
         tvCourseHeading.setText(course.title);
@@ -1013,9 +1262,10 @@ public class CourseDetailActivity extends AppCompatActivity {
         tvDetailMeta.setText(meta.toString());
 
         tvDetailDesc.setText(course.description != null ? course.description : course.subtitle);
-        String priceLabel = course.priceCents <= 0 ? "৳0" : Models.formatPrice(course.priceCents);
-        tvDetailPrice.setText(priceLabel);
-        btnEnroll.setText("Enroll Now · " + priceLabel);
+        int paidPrice = resolveCoursePaidPriceCents();
+        String priceLabel = Models.formatPrice(paidPrice);
+        tvDetailPrice.setText(priceLabel + "  (or ৳0 Free w/ Ads)");
+        btnEnroll.setText("Enroll Free / Buy Ad-Free (" + priceLabel + ")");
 
         Glide.with(this)
                 .load(ApiClient.resolveUrl(course.coverUrl != null ? course.coverUrl : course.thumbnailUrl))
@@ -1063,8 +1313,10 @@ public class CourseDetailActivity extends AppCompatActivity {
                         ivState.setImageResource(R.drawable.ic_lock);
                         btnAction.setText("Locked");
                         btnAction.setBackgroundResource(R.drawable.bg_input_field);
-                        row.setOnClickListener(v ->
-                                Toast.makeText(this, "Enroll in this course to unlock premium lessons.", Toast.LENGTH_SHORT).show());
+                        row.setOnClickListener(v -> {
+                            Toast.makeText(this, "Enroll Free (with Ads) or Buy Ad-Free to unlock all lectures.", Toast.LENGTH_SHORT).show();
+                            handleEnroll();
+                        });
                     }
                     curriculumContainer.addView(row);
                 }
@@ -1092,6 +1344,15 @@ public class CourseDetailActivity extends AppCompatActivity {
         enrollIntent.putExtra("fromDetail", true);
         startActivity(enrollIntent);
         overridePendingTransition(R.anim.theme_fade_in, R.anim.theme_fade_out);
+    }
+
+    @Override
+    protected void onDestroy() {
+        adHandler.removeCallbacksAndMessages(null);
+        if (activeEntryAdDialog != null && activeEntryAdDialog.isShowing()) {
+            activeEntryAdDialog.dismiss();
+        }
+        super.onDestroy();
     }
 
     private int dp(int val) {

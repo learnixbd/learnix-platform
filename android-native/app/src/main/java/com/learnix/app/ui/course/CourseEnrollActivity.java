@@ -1,6 +1,8 @@
 package com.learnix.app.ui.course;
 
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -27,6 +29,7 @@ import com.learnix.app.LearnixNativeCore;
 import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
 import com.learnix.app.core.ForceUpdateManager;
+import com.learnix.app.core.OfflineVaultManager;
 import com.learnix.app.core.ThemeManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
@@ -36,15 +39,20 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Dedicated premium, animated Course Enrollment screen.
- * - When price is ৳0: hides coupon clutter and enables instant one-tap Direct Buy.
- * - When price > 0: offers a clean optional collapsible coupon field (no coupon required).
+ * Dual-Tier Course Enrollment & Upgrade Screen:
+ * - Plan A: Ad-Free TK Pass (PAID_AD_FREE) with optional coupon support and 100% zero ads.
+ * - Plan B: Free Enrollment (FREE_ADS, ৳0) unlocking all course videos/notes with short skippable ads.
+ * - Also supports seamless Free -> TK Ad-Free upgrade for existing Free-enrolled students.
  */
 public class CourseEnrollActivity extends AppCompatActivity {
     private String slug;
     private Models.CourseDetail course;
+    private String selectedMode = "PAID"; // "PAID" | "FREE"
+    private boolean isUpgradingFromFree = false;
+
     private String appliedCouponCode = null;
-    private int finalPriceCents = 0;
+    private int basePaidPriceCents = 49900;
+    private int discountedPaidPriceCents = 49900;
     private int discountCents = 0;
 
     private ProgressBar enrollLoadingBar;
@@ -52,6 +60,10 @@ public class CourseEnrollActivity extends AppCompatActivity {
     private LinearLayout enrollCardsContainer, enrollBottomBar;
     private ImageView ivEnrollCover;
     private TextView tvEnrollPlatformBadge, tvEnrollCourseTitle, tvEnrollInstructor, tvEnrollStats;
+
+    private TextView tvPlanSelectorHeader, tvPlanPaidTitle, tvPlanPaidPrice;
+    private LinearLayout cardPlanPaid, cardPlanFree;
+
     private LinearLayout layoutCouponSection, layoutCouponInputBox, rowSummaryDiscount;
     private TextView tvToggleCoupon, tvEnrollCouponFeedback;
     private EditText etEnrollCoupon;
@@ -85,6 +97,13 @@ public class CourseEnrollActivity extends AppCompatActivity {
             return;
         }
 
+        String requestedInitialMode = getIntent().getStringExtra("initialMode");
+        if ("FREE".equalsIgnoreCase(requestedInitialMode)) {
+            selectedMode = "FREE";
+        } else {
+            selectedMode = "PAID";
+        }
+
         ImageButton btnBack = findViewById(R.id.btnEnrollBack);
         btnBack.setOnClickListener(v -> finishWithFade());
 
@@ -97,6 +116,12 @@ public class CourseEnrollActivity extends AppCompatActivity {
         tvEnrollCourseTitle = findViewById(R.id.tvEnrollCourseTitle);
         tvEnrollInstructor = findViewById(R.id.tvEnrollInstructor);
         tvEnrollStats = findViewById(R.id.tvEnrollStats);
+
+        tvPlanSelectorHeader = findViewById(R.id.tvPlanSelectorHeader);
+        tvPlanPaidTitle = findViewById(R.id.tvPlanPaidTitle);
+        tvPlanPaidPrice = findViewById(R.id.tvPlanPaidPrice);
+        cardPlanPaid = findViewById(R.id.cardPlanPaid);
+        cardPlanFree = findViewById(R.id.cardPlanFree);
 
         layoutCouponSection = findViewById(R.id.layoutCouponSection);
         layoutCouponInputBox = findViewById(R.id.layoutCouponInputBox);
@@ -117,6 +142,17 @@ public class CourseEnrollActivity extends AppCompatActivity {
         tvSuccessCheckCircle = findViewById(R.id.tvSuccessCheckCircle);
         tvSuccessTitle = findViewById(R.id.tvSuccessTitle);
         tvSuccessSubtitle = findViewById(R.id.tvSuccessSubtitle);
+
+        cardPlanPaid.setOnClickListener(v -> {
+            selectedMode = "PAID";
+            refreshPriceUi();
+        });
+        cardPlanFree.setOnClickListener(v -> {
+            if (!isUpgradingFromFree) {
+                selectedMode = "FREE";
+                refreshPriceUi();
+            }
+        });
 
         tvToggleCoupon.setOnClickListener(v -> {
             boolean showing = layoutCouponInputBox.getVisibility() == View.VISIBLE;
@@ -146,9 +182,20 @@ public class CourseEnrollActivity extends AppCompatActivity {
                     return;
                 }
                 course = data.course;
-                if (course.isEnrolled) {
+                // Only auto-exit if the student ALREADY owns PAID_AD_FREE.
+                // If they are on FREE_ADS (adsEnabled == true), let them upgrade to PAID_AD_FREE!
+                boolean alreadyPaidAdFree = course.isEnrolled
+                        && !course.adsEnabled
+                        && "PAID_AD_FREE".equalsIgnoreCase(course.enrollmentTier);
+                if (alreadyPaidAdFree) {
+                    OfflineVaultManager.markCourseAdFree(CourseEnrollActivity.this, course.slug);
                     openCourseDetailsAndFinish();
                     return;
+                }
+                isUpgradingFromFree = course.isEnrolled
+                        && (course.adsEnabled || !"PAID_AD_FREE".equalsIgnoreCase(course.enrollmentTier));
+                if (isUpgradingFromFree) {
+                    selectedMode = "PAID";
                 }
                 bindCourseData();
             }
@@ -162,14 +209,22 @@ public class CourseEnrollActivity extends AppCompatActivity {
         });
     }
 
+    private int resolveBasePaidCents() {
+        if (course == null) return 49900;
+        if (course.paidPriceCents > 0) return course.paidPriceCents;
+        if (course.priceCents > 0) return course.priceCents;
+        if (course.originalCents != null && course.originalCents > 0) return course.originalCents;
+        return 49900;
+    }
+
     private void bindCourseData() {
-        finalPriceCents = Math.max(0, course.priceCents);
+        basePaidPriceCents = resolveBasePaidCents();
+        discountedPaidPriceCents = basePaidPriceCents;
         discountCents = 0;
 
         enrollScrollContent.setVisibility(View.VISIBLE);
         enrollBottomBar.setVisibility(View.VISIBLE);
 
-        // Smooth entrance animation
         enrollCardsContainer.setAlpha(0f);
         enrollCardsContainer.setTranslationY(24f);
         enrollCardsContainer.animate()
@@ -207,32 +262,76 @@ public class CourseEnrollActivity extends AppCompatActivity {
                 .placeholder(R.color.bg_surface_elevated)
                 .into(ivEnrollCover);
 
-        // Only show optional coupon section when price > 0; for ৳0 show clean direct buy
-        layoutCouponSection.setVisibility(course.priceCents > 0 ? View.VISIBLE : View.GONE);
+        tvPlanPaidPrice.setText(Models.formatPrice(basePaidPriceCents));
+        if (isUpgradingFromFree) {
+            tvPlanSelectorHeader.setText("UPGRADE FROM FREE (WITH ADS) TO AD-FREE");
+            tvPlanPaidTitle.setText("Upgrade to Ad-Free TK Pass  ·  NO ADS");
+            cardPlanFree.setVisibility(View.GONE);
+        } else {
+            tvPlanSelectorHeader.setText("SELECT ENROLLMENT PLAN");
+            tvPlanPaidTitle.setText("Ad-Free TK Pass  ·  NO ADS");
+            cardPlanFree.setVisibility(View.VISIBLE);
+        }
+
         refreshPriceUi();
     }
 
-    private void refreshPriceUi() {
-        String orig = course.priceCents <= 0 ? "৳0" : Models.formatPrice(course.priceCents);
-        String fin = finalPriceCents <= 0 ? "৳0" : Models.formatPrice(finalPriceCents);
-
-        tvSummaryOrigPrice.setText(orig);
-        tvSummaryFinalPrice.setText(fin);
-
-        if (discountCents > 0 && appliedCouponCode != null) {
-            rowSummaryDiscount.setVisibility(View.VISIBLE);
-            tvSummaryDiscountLabel.setText("Discount (" + appliedCouponCode + ")");
-            tvSummaryDiscountVal.setText("-" + Models.formatPrice(discountCents));
+    private void stylePlanCard(LinearLayout card, boolean selected, int activeColor) {
+        int surfaceBg = ContextCompat.getColor(this, R.color.bg_surface);
+        int idleStroke = ContextCompat.getColor(this, R.color.bg_card_stroke);
+        GradientDrawable gd = new GradientDrawable();
+        gd.setCornerRadius(dp(15));
+        if (selected) {
+            int alphaTint = Color.argb(26, Color.red(activeColor), Color.green(activeColor), Color.blue(activeColor));
+            gd.setColor(alphaTint);
+            gd.setStroke(dp(2), activeColor);
         } else {
-            rowSummaryDiscount.setVisibility(View.GONE);
+            gd.setColor(surfaceBg);
+            gd.setStroke(dp(1), idleStroke);
         }
+        card.setBackground(gd);
+    }
 
-        if (finalPriceCents <= 0) {
+    private void refreshPriceUi() {
+        boolean paidSelected = "PAID".equals(selectedMode) || isUpgradingFromFree;
+        stylePlanCard(cardPlanPaid, paidSelected, Color.parseColor("#1570EF"));
+        stylePlanCard(cardPlanFree, !paidSelected, Color.parseColor("#10B981"));
+
+        if (paidSelected) {
+            layoutCouponSection.setVisibility(View.VISIBLE);
+            String origLabel = Models.formatPrice(basePaidPriceCents);
+            String finLabel = discountedPaidPriceCents <= 0 ? "৳0" : Models.formatPrice(discountedPaidPriceCents);
+            tvSummaryOrigPrice.setText(origLabel);
+            tvSummaryFinalPrice.setText(finLabel);
+
+            if (discountCents > 0 && appliedCouponCode != null) {
+                rowSummaryDiscount.setVisibility(View.VISIBLE);
+                tvSummaryDiscountLabel.setText("Discount (" + appliedCouponCode + ")");
+                tvSummaryDiscountVal.setText("-" + Models.formatPrice(discountCents));
+            } else {
+                rowSummaryDiscount.setVisibility(View.GONE);
+            }
+
             tvZeroPriceBanner.setVisibility(View.VISIBLE);
-            btnConfirmEnroll.setText("Direct Buy · Enroll Free (৳0)");
+            tvZeroPriceBanner.setText("100% Ad-Free Pass — Zero ads on course entry, videos & offline downloads.");
+            tvZeroPriceBanner.setTextColor(Color.parseColor("#1570EF"));
+
+            if (isUpgradingFromFree) {
+                btnConfirmEnroll.setText("Upgrade to Ad-Free · " + finLabel);
+            } else {
+                btnConfirmEnroll.setText("Buy Ad-Free · " + finLabel);
+            }
         } else {
-            tvZeroPriceBanner.setVisibility(View.GONE);
-            btnConfirmEnroll.setText("Confirm Enrollment · " + fin);
+            layoutCouponSection.setVisibility(View.GONE);
+            rowSummaryDiscount.setVisibility(View.GONE);
+            tvSummaryOrigPrice.setText("৳0 (Free w/ Ads)");
+            tvSummaryFinalPrice.setText("৳0");
+
+            tvZeroPriceBanner.setVisibility(View.VISIBLE);
+            tvZeroPriceBanner.setText("Free Plan (With Ads) — Unlocks all videos & notes with short skippable ads. Upgrade anytime!");
+            tvZeroPriceBanner.setTextColor(ContextCompat.getColor(this, R.color.accent_emerald));
+
+            btnConfirmEnroll.setText("Enroll Free (With Ads) · ৳0");
         }
     }
 
@@ -252,7 +351,7 @@ public class CourseEnrollActivity extends AppCompatActivity {
                 btnEnrollApplyCoupon.setEnabled(true);
                 if (data != null && data.valid) {
                     appliedCouponCode = data.code;
-                    finalPriceCents = Math.max(0, data.finalCents);
+                    discountedPaidPriceCents = Math.max(0, data.finalCents);
                     discountCents = Math.max(0, data.discountCents);
                     tvEnrollCouponFeedback.setText("Coupon " + data.code + " applied!");
                     tvEnrollCouponFeedback.setTextColor(ContextCompat.getColor(CourseEnrollActivity.this, R.color.accent_emerald));
@@ -260,7 +359,7 @@ public class CourseEnrollActivity extends AppCompatActivity {
                     refreshPriceUi();
                 } else {
                     appliedCouponCode = null;
-                    finalPriceCents = Math.max(0, course.priceCents);
+                    discountedPaidPriceCents = basePaidPriceCents;
                     discountCents = 0;
                     tvEnrollCouponFeedback.setText(data != null && data.message != null ? data.message : "Invalid coupon");
                     tvEnrollCouponFeedback.setTextColor(ContextCompat.getColor(CourseEnrollActivity.this, R.color.accent_rose));
@@ -273,7 +372,7 @@ public class CourseEnrollActivity extends AppCompatActivity {
             public void onError(String message, int statusCode) {
                 btnEnrollApplyCoupon.setEnabled(true);
                 appliedCouponCode = null;
-                finalPriceCents = Math.max(0, course.priceCents);
+                discountedPaidPriceCents = basePaidPriceCents;
                 discountCents = 0;
                 tvEnrollCouponFeedback.setText(message);
                 tvEnrollCouponFeedback.setTextColor(ContextCompat.getColor(CourseEnrollActivity.this, R.color.accent_rose));
@@ -285,19 +384,26 @@ public class CourseEnrollActivity extends AppCompatActivity {
 
     private void executeEnrollment() {
         if (course == null) return;
+        final String modeToSend = isUpgradingFromFree ? "PAID" : selectedMode;
+
         btnConfirmEnroll.setEnabled(false);
-        btnConfirmEnroll.setText("Unlocking Course...");
+        btnConfirmEnroll.setText("PAID".equals(modeToSend) ? "Activating Ad-Free..." : "Activating Free Plan...");
 
         Map<String, Object> body = new HashMap<>();
         body.put("courseId", course.id);
-        if (appliedCouponCode != null && !appliedCouponCode.isEmpty()) {
+        body.put("mode", modeToSend);
+        if ("PAID".equals(modeToSend) && appliedCouponCode != null && !appliedCouponCode.isEmpty()) {
             body.put("couponCode", appliedCouponCode);
         }
 
         ApiClient.post("/coupons/checkout", body, Models.CheckoutResponse.class, new ApiClient.Callback<Models.CheckoutResponse>() {
             @Override
             public void onSuccess(Models.CheckoutResponse data) {
-                playSuccessAnimationAndProceed();
+                if ("PAID".equals(modeToSend) || (data != null && !data.adsEnabled)) {
+                    OfflineVaultManager.markCourseAdFree(CourseEnrollActivity.this, course.slug);
+                    CourseDetailActivity.clearSessionAdState(course.slug);
+                }
+                playSuccessAnimationAndProceed("PAID".equals(modeToSend));
             }
 
             @Override
@@ -309,7 +415,7 @@ public class CourseEnrollActivity extends AppCompatActivity {
         });
     }
 
-    private void playSuccessAnimationAndProceed() {
+    private void playSuccessAnimationAndProceed(boolean paidAdFree) {
         enrollSuccessOverlay.setAlpha(0f);
         enrollSuccessOverlay.setVisibility(View.VISIBLE);
         enrollSuccessOverlay.animate().alpha(1f).setDuration(180).start();
@@ -323,6 +429,9 @@ public class CourseEnrollActivity extends AppCompatActivity {
                 .setInterpolator(new OvershootInterpolator(1.6f))
                 .start();
 
+        tvSuccessTitle.setText(paidAdFree
+                ? (isUpgradingFromFree ? "Upgraded to Ad-Free!" : "Ad-Free Pass Activated!")
+                : "Free Enrollment Activated!");
         tvSuccessTitle.setAlpha(0f);
         tvSuccessTitle.setTranslationY(14f);
         tvSuccessTitle.animate()
@@ -332,7 +441,9 @@ public class CourseEnrollActivity extends AppCompatActivity {
                 .setDuration(220)
                 .start();
 
-        tvSuccessSubtitle.setText(course.title + " is now unlocked!");
+        tvSuccessSubtitle.setText(paidAdFree
+                ? (course.title + " is now 100% Ad-Free across all classes & downloads.")
+                : (course.title + " is now unlocked (Free w/ Ads). Upgrade anytime!"));
         tvSuccessSubtitle.setAlpha(0f);
         tvSuccessSubtitle.animate()
                 .alpha(1f)
@@ -347,7 +458,8 @@ public class CourseEnrollActivity extends AppCompatActivity {
     private void openCourseDetailsAndFinish() {
         if (isFinishing()) return;
         boolean launchedFromDetail = getIntent().getBooleanExtra("fromDetail", false);
-        if (!launchedFromDetail && course != null) {
+        boolean launchedFromPlayer = getIntent().getBooleanExtra("fromPlayer", false);
+        if (!launchedFromDetail && !launchedFromPlayer && course != null) {
             Intent i = new Intent(this, CourseDetailActivity.class);
             i.putExtra("slug", course.slug);
             i.putExtra("title", course.title);
@@ -359,6 +471,10 @@ public class CourseEnrollActivity extends AppCompatActivity {
     private void finishWithFade() {
         finish();
         overridePendingTransition(R.anim.theme_fade_in, R.anim.theme_fade_out);
+    }
+
+    private int dp(int val) {
+        return Math.round(val * getResources().getDisplayMetrics().density);
     }
 
     @Override

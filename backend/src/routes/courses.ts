@@ -7,6 +7,12 @@ import { prisma } from '../lib/prisma';
 import { env } from '../config/env';
 import { resolveR2Target } from '../lib/r2';
 import { isNativeAndroidClient } from '../lib/bsaSecurity';
+import {
+  buildCourseAdPayload,
+  EnrollmentTier,
+  normalizeEnrollmentTier,
+  resolvePaidPriceCents,
+} from '../lib/courseAds';
 import { optionalAuth, requireAuth, AuthRequest } from '../middleware/auth';
 
 const router = Router();
@@ -36,7 +42,10 @@ function formatCourseCard(
     category: { id: string; name: string; slug: string; icon: string | null };
     chapters: Array<{ lessons: Array<{ id: string; isDemo: boolean }> }>;
   },
-  enrollmentMap?: Map<string, { progressPercent: number; completedLessons: number }>
+  enrollmentMap?: Map<
+    string,
+    { progressPercent: number; completedLessons: number; accessTier: EnrollmentTier }
+  >
 ) {
   const totalLessons = course.chapters.reduce((sum, ch) => sum + ch.lessons.length, 0);
   const demoLessons = course.chapters.reduce(
@@ -44,6 +53,9 @@ function formatCourseCard(
     0
   );
   const enrollment = enrollmentMap?.get(course.id);
+  const paidPriceCents = resolvePaidPriceCents(course);
+  const enrollmentTier: EnrollmentTier | null = enrollment ? enrollment.accessTier : null;
+  const adsEnabled = Boolean(enrollment && enrollment.accessTier === 'FREE_ADS');
 
   return {
     id: course.id,
@@ -57,9 +69,11 @@ function formatCourseCard(
     className: course.className || null,
     batchName: course.batchName || null,
     level: course.level,
-    priceCents: course.priceCents,
+    priceCents: paidPriceCents,
+    paidPriceCents,
+    allowFreeEnrollment: true,
     originalCents: course.originalCents,
-    isPremium: course.isPremium,
+    isPremium: true,
     isFeatured: course.isFeatured,
     isPopular: course.isPopular,
     totalDurationSec: course.totalDurationSec,
@@ -70,6 +84,9 @@ function formatCourseCard(
     tags: JSON.parse(course.tagsJson || '[]'),
     category: course.category,
     isEnrolled: Boolean(enrollment),
+    enrollmentTier,
+    adsEnabled,
+    canUpgradeAdFree: adsEnabled,
     progressPercent: enrollment?.progressPercent ?? 0,
     completedLessons: enrollment?.completedLessons ?? 0,
   };
@@ -254,10 +271,14 @@ router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
         : Promise.resolve([]),
     ]);
 
-    const enrollmentMap = new Map<string, { progressPercent: number; completedLessons: number }>();
+    const enrollmentMap = new Map<
+      string,
+      { progressPercent: number; completedLessons: number; accessTier: EnrollmentTier }
+    >();
     let continueLearning: Array<ReturnType<typeof formatCourseCard> & { lastLessonId?: string }> = [];
 
     if (req.user) {
+      const isAdminUser = req.user.role === 'ADMIN';
       const enrollments = await prisma.enrollment.findMany({
         where: { userId: req.user.sub, status: 'ACTIVE' },
         orderBy: { lastAccessedAt: 'desc' },
@@ -266,6 +287,7 @@ router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
         enrollmentMap.set(e.courseId, {
           progressPercent: e.progressPercent,
           completedLessons: e.completedLessons,
+          accessTier: isAdminUser ? 'PAID_AD_FREE' : normalizeEnrollmentTier(e.accessTier),
         });
       }
 
@@ -381,8 +403,12 @@ router.get('/', optionalAuth, async (req: AuthRequest, res, next) => {
       orderBy: [{ isFeatured: 'desc' }, { ratingAvg: 'desc' }],
     });
 
-    const enrollmentMap = new Map<string, { progressPercent: number; completedLessons: number }>();
+    const enrollmentMap = new Map<
+      string,
+      { progressPercent: number; completedLessons: number; accessTier: EnrollmentTier }
+    >();
     if (req.user) {
+      const isAdminUser = req.user.role === 'ADMIN';
       const enrollments = await prisma.enrollment.findMany({
         where: { userId: req.user.sub, status: 'ACTIVE' },
       });
@@ -390,6 +416,7 @@ router.get('/', optionalAuth, async (req: AuthRequest, res, next) => {
         enrollmentMap.set(e.courseId, {
           progressPercent: e.progressPercent,
           completedLessons: e.completedLessons,
+          accessTier: isAdminUser ? 'PAID_AD_FREE' : normalizeEnrollmentTier(e.accessTier),
         });
       }
     }
@@ -544,6 +571,7 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
     }
 
     let isEnrolled = false;
+    let enrollmentTier: EnrollmentTier | null = null;
     let enrollmentProgress = 0;
     const progressByLesson = new Map<string, { positionSec: number; completed: boolean }>();
 
@@ -551,11 +579,14 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
       const enrollment = await prisma.enrollment.findUnique({
         where: { userId_courseId: { userId: req.user.sub, courseId: course.id } },
       });
-      if (enrollment && enrollment.status === 'ACTIVE') {
+      if (req.user.role === 'ADMIN') {
         isEnrolled = true;
+        enrollmentTier = 'PAID_AD_FREE';
+        enrollmentProgress = enrollment?.progressPercent ?? 0;
+      } else if (enrollment && enrollment.status === 'ACTIVE') {
+        isEnrolled = true;
+        enrollmentTier = normalizeEnrollmentTier(enrollment.accessTier);
         enrollmentProgress = enrollment.progressPercent;
-      } else if (req.user.role === 'ADMIN') {
-        isEnrolled = true;
       }
 
       const lessonIds = course.chapters.flatMap((ch) => ch.lessons.map((l) => l.id));
@@ -568,6 +599,18 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
     }
 
     const totalLessons = course.chapters.reduce((sum, ch) => sum + ch.lessons.length, 0);
+    const paidPriceCents = resolvePaidPriceCents(course);
+    const adsEnabled = Boolean(isEnrolled && enrollmentTier === 'FREE_ADS');
+    const canUpgradeAdFree = adsEnabled;
+    const entryAd = adsEnabled
+      ? buildCourseAdPayload({
+          courseTitle: course.title,
+          courseSlug: course.slug,
+          paidPriceCents,
+          placement: 'COURSE_ENTRY',
+          seed: req.user?.sub || 'guest',
+        })
+      : null;
 
     return res.json({
       course: {
@@ -587,9 +630,11 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
         batchName: course.batchName || null,
         level: course.level,
         language: course.language,
-        priceCents: course.priceCents,
+        priceCents: paidPriceCents,
+        paidPriceCents,
+        allowFreeEnrollment: true,
         originalCents: course.originalCents,
-        isPremium: course.isPremium,
+        isPremium: true,
         totalDurationSec: course.totalDurationSec,
         totalLessons,
         ratingAvg: course.ratingAvg,
@@ -597,6 +642,10 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
         features: JSON.parse(course.featuresJson || '[]'),
         tags: JSON.parse(course.tagsJson || '[]'),
         isEnrolled,
+        enrollmentTier,
+        adsEnabled,
+        canUpgradeAdFree,
+        entryAd,
         progressPercent: enrollmentProgress,
         subjects: course.subjects.map((sub) => ({
           id: sub.id,
@@ -608,7 +657,7 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
             description: ch.description,
             sortOrder: ch.sortOrder,
             lessons: ch.lessons.map((l) => {
-              const canWatch = l.isDemo || !course.isPremium || isEnrolled;
+              const canWatch = Boolean(l.isDemo || isEnrolled);
               const prog = progressByLesson.get(l.id);
               return {
                 id: l.id,
@@ -635,9 +684,9 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
             topic: n.topic || null,
             description: n.description || null,
             chapterId: n.chapterId || null,
-            fileUrl: !course.isPremium || isEnrolled ? n.fileUrl || null : null,
-            content: !course.isPremium || isEnrolled ? n.content || null : null,
-            locked: course.isPremium && !isEnrolled,
+            fileUrl: isEnrolled ? n.fileUrl || null : null,
+            content: isEnrolled ? n.content || null : null,
+            locked: !isEnrolled,
           })),
           exams: sub.exams.map((ex) => ({
             id: ex.id,
@@ -655,7 +704,7 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
           description: ch.description,
           sortOrder: ch.sortOrder,
           lessons: ch.lessons.map((l) => {
-            const canWatch = l.isDemo || !course.isPremium || isEnrolled;
+            const canWatch = Boolean(l.isDemo || isEnrolled);
             const prog = progressByLesson.get(l.id);
             return {
               id: l.id,
@@ -683,9 +732,9 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
           title: n.title,
           topic: n.topic || null,
           description: n.description || null,
-          fileUrl: !course.isPremium || isEnrolled ? n.fileUrl || null : null,
-          content: !course.isPremium || isEnrolled ? n.content || null : null,
-          locked: course.isPremium && !isEnrolled,
+          fileUrl: isEnrolled ? n.fileUrl || null : null,
+          content: isEnrolled ? n.content || null : null,
+          locked: !isEnrolled,
         })),
         reviews: course.reviews,
         exams: course.exams.map((ex) => ({

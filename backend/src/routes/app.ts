@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 28;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.27';
-const LATEST_DEFAULT_SIZE_MB = 5.36;
+const LATEST_DEFAULT_VERSION_CODE = 29;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.28';
+const LATEST_DEFAULT_SIZE_MB = 5.42;
+
+const DEFAULT_V1_0_28_NOTES = [
+  '- Instant offline downloaded video playback with zero loading delay',
+  '- Dual course enrollment modes: Free with Ads and Ad-Free TK Pass with instant upgrade',
+  '- Strict enrollment lock on all unenrolled courses across app and web',
+].join('\n');
 
 const DEFAULT_V1_0_27_NOTES = [
   '- Opens app updates directly in your main default browser',
@@ -215,7 +221,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: 1,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_27_NOTES,
+        releaseNotes: DEFAULT_V1_0_28_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -242,11 +248,11 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
             ? {
                 latestVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
-                releaseNotes: DEFAULT_V1_0_27_NOTES,
+                releaseNotes: DEFAULT_V1_0_28_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
-          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_27_NOTES } : {}),
+          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_28_NOTES } : {}),
           ...(needsUrlFix
             ? {
                 websiteDownloadUrl: defaultWebsiteUrl,

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate, useParams, Link } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
 import {
   ArrowLeft,
   BookOpen,
@@ -10,6 +10,7 @@ import {
   FileText,
   Award,
   Play,
+  ShieldCheck,
   Sparkles,
   Tag,
   Zap,
@@ -32,10 +33,14 @@ interface EnrollCourseDetail {
   batchName?: string | null;
   level: string;
   priceCents: number;
+  paidPriceCents?: number;
   originalCents: number | null;
   totalDurationSec: number;
   totalLessons: number;
   isEnrolled: boolean;
+  enrollmentTier?: 'FREE_ADS' | 'PAID_AD_FREE' | null;
+  adsEnabled?: boolean;
+  canUpgradeAdFree?: boolean;
   chapters: Array<{
     id: string;
     lessons: Array<{ id: string; canWatch: boolean }>;
@@ -44,11 +49,17 @@ interface EnrollCourseDetail {
 
 export const CourseEnrollPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { user } = useAuth();
 
+  const initialQueryMode = searchParams.get('mode');
   const [course, setCourse] = useState<EnrollCourseDetail | null>(null);
   const [loading, setLoading] = useState(true);
+  const [selectedMode, setSelectedMode] = useState<'FREE' | 'PAID'>(
+    initialQueryMode === 'free' ? 'FREE' : 'PAID'
+  );
+
   const [couponOpen, setCouponOpen] = useState(false);
   const [couponInput, setCouponInput] = useState('');
   const [couponApplying, setCouponApplying] = useState(false);
@@ -60,7 +71,7 @@ export const CourseEnrollPage: React.FC = () => {
   const [couponError, setCouponError] = useState('');
   const [enrolling, setEnrolling] = useState(false);
   const [enrollError, setEnrollError] = useState('');
-  const [enrollSuccess, setEnrollSuccess] = useState(false);
+  const [enrollSuccess, setEnrollSuccess] = useState<'FREE' | 'PAID' | null>(null);
 
   useEffect(() => {
     if (!slug) return;
@@ -70,6 +81,14 @@ export const CourseEnrollPage: React.FC = () => {
       .then((res) => {
         if (!active) return;
         setCourse(res.course);
+        const isUpgradingFromFree =
+          res.course.isEnrolled &&
+          (res.course.enrollmentTier === 'FREE_ADS' || Boolean(res.course.adsEnabled));
+        if (isUpgradingFromFree || initialQueryMode === 'upgrade' || initialQueryMode === 'paid') {
+          setSelectedMode('PAID');
+        } else if (initialQueryMode === 'free') {
+          setSelectedMode('FREE');
+        }
       })
       .catch(() => {
         if (active) navigate('/courses', { replace: true });
@@ -81,7 +100,7 @@ export const CourseEnrollPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [slug, navigate]);
+  }, [slug, navigate, initialQueryMode]);
 
   const handleApplyCoupon = async () => {
     if (!course || !couponInput.trim()) return;
@@ -109,16 +128,25 @@ export const CourseEnrollPage: React.FC = () => {
     }
   };
 
-  const handleDirectEnroll = async () => {
+  const alreadyPaidAdFree = Boolean(
+    course?.isEnrolled && !course?.adsEnabled && course?.enrollmentTier === 'PAID_AD_FREE'
+  );
+  const isUpgradingFromFree = Boolean(
+    course?.isEnrolled && (course?.adsEnabled || course?.enrollmentTier === 'FREE_ADS')
+  );
+
+  const handleCheckout = async () => {
     if (!course) return;
     if (!user) {
       navigate('/auth');
       return;
     }
-    if (course.isEnrolled) {
+    if (alreadyPaidAdFree) {
       navigate(`/courses/${course.slug}`);
       return;
     }
+
+    const modeToSubmit: 'FREE' | 'PAID' = isUpgradingFromFree ? 'PAID' : selectedMode;
 
     setEnrolling(true);
     setEnrollError('');
@@ -127,13 +155,19 @@ export const CourseEnrollPage: React.FC = () => {
         method: 'POST',
         body: JSON.stringify({
           courseId: course.id,
-          couponCode: couponResult?.code || undefined,
+          mode: modeToSubmit,
+          couponCode: modeToSubmit === 'PAID' ? couponResult?.code || undefined : undefined,
         }),
       });
-      setEnrollSuccess(true);
+      try {
+        sessionStorage.removeItem(`lnx_entry_ad_seen_${course.slug}`);
+      } catch {
+        // ignore storage restrictions
+      }
+      setEnrollSuccess(modeToSubmit);
       setTimeout(() => {
         navigate(`/courses/${course.slug}`, { replace: true });
-      }, 1150);
+      }, 1100);
     } catch (err) {
       setEnrollError(err instanceof Error ? err.message : 'Could not complete enrollment');
       setEnrolling(false);
@@ -152,8 +186,10 @@ export const CourseEnrollPage: React.FC = () => {
     );
   }
 
-  const effectivePrice = couponResult ? couponResult.finalCents : course.priceCents;
-  const isZeroPrice = course.priceCents <= 0;
+  const basePaidCents = course.paidPriceCents || course.priceCents || 49900;
+  const effectiveMode: 'FREE' | 'PAID' = isUpgradingFromFree ? 'PAID' : selectedMode;
+  const effectivePaidPrice = couponResult ? couponResult.finalCents : basePaidCents;
+  const payableCents = effectiveMode === 'FREE' ? 0 : effectivePaidPrice;
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-6 sm:px-6 lg:px-8 pb-24 animate-learnix-pop">
@@ -168,9 +204,9 @@ export const CourseEnrollPage: React.FC = () => {
           <span>Back</span>
         </button>
 
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-600 px-3 py-1 text-[11px] font-bold text-white shadow-sm">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#1570EF] px-3 py-1 text-[11px] font-bold text-white shadow-sm">
           <Sparkles className="h-3 w-3" />
-          Instant Enrollment
+          {isUpgradingFromFree ? 'Upgrade to Ad-Free' : 'Choose Enrollment Plan'}
         </span>
       </div>
 
@@ -180,11 +216,17 @@ export const CourseEnrollPage: React.FC = () => {
             <CheckCircle2 className="h-11 w-11" />
           </div>
           <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
-            Enrollment Confirmed!
+            {enrollSuccess === 'PAID'
+              ? isUpgradingFromFree
+                ? 'Upgraded to Ad-Free!'
+                : 'Ad-Free Enrollment Confirmed!'
+              : 'Free Enrollment Activated!'}
           </h1>
           <p className="text-sm text-slate-400 max-w-md mx-auto">
-            <span className="font-semibold text-white">{course.title}</span> is now unlocked on your
-            account. Redirecting you to your classes...
+            <span className="font-semibold text-white">{course.title}</span> is now unlocked{' '}
+            {enrollSuccess === 'PAID'
+              ? 'with 100% Ad-Free HD classes, notes & exams.'
+              : 'on the Free (Ad-Supported) plan. You can upgrade to Ad-Free anytime!'}
           </p>
           <div className="pt-2">
             <Link
@@ -198,7 +240,7 @@ export const CourseEnrollPage: React.FC = () => {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
-          {/* Left: Course Showcase & Unlocked Benefits */}
+          {/* Left: Course Showcase & Benefits */}
           <div className="md:col-span-7 glass-card rounded-3xl overflow-hidden">
             <div className="dark-hero relative aspect-[16/9] w-full bg-slate-900">
               <img
@@ -208,7 +250,7 @@ export const CourseEnrollPage: React.FC = () => {
               />
               <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-transparent" />
               <div className="absolute left-4 top-4 flex flex-wrap items-center gap-2">
-                <span className="rounded-full bg-indigo-600 px-3 py-1 text-[11px] font-bold text-white shadow">
+                <span className="rounded-full bg-[#1570EF] px-3 py-1 text-[11px] font-bold text-white shadow">
                   {course.category?.name || 'Premium'}
                 </span>
                 {course.batchName && (
@@ -242,12 +284,12 @@ export const CourseEnrollPage: React.FC = () => {
 
               <div className="border-t border-white/10 pt-4 space-y-2.5">
                 <div className="text-xs font-bold uppercase tracking-wider text-violet-300">
-                  Included With Your Enrollment
+                  Included With Your Course
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs text-slate-300">
                   <div className="flex items-center gap-2 rounded-xl bg-white/5 px-3 py-2.5">
                     <Play className="h-3.5 w-3.5 text-indigo-500 shrink-0" />
-                    <span>HD Adaptive Video Classes</span>
+                    <span>All HD Video Lectures</span>
                   </div>
                   <div className="flex items-center gap-2 rounded-xl bg-white/5 px-3 py-2.5">
                     <FileText className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
@@ -258,31 +300,106 @@ export const CourseEnrollPage: React.FC = () => {
                     <span>Chapter &amp; Model Exams</span>
                   </div>
                   <div className="flex items-center gap-2 rounded-xl bg-white/5 px-3 py-2.5">
-                    <Zap className="h-3.5 w-3.5 text-amber-500 shrink-0" />
-                    <span>Instant Sync Across Web &amp; App</span>
+                    <ShieldCheck className="h-3.5 w-3.5 text-sky-500 shrink-0" />
+                    <span>
+                      {effectiveMode === 'PAID'
+                        ? '100% Ad-Free Experience'
+                        : 'Ad-Supported Free Access'}
+                    </span>
                   </div>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Right: Clean Direct Buy & Optional Coupon Summary */}
-          <div className="md:col-span-5 glass-card rounded-3xl p-5 sm:p-6 space-y-5">
+          {/* Right: Dual-Tier Enrollment Selector & Checkout */}
+          <div className="md:col-span-5 glass-card rounded-3xl p-5 sm:p-6 space-y-4">
             <div>
               <p className="text-[11px] font-bold uppercase tracking-wider text-violet-300">
-                Order Summary
+                {isUpgradingFromFree ? 'Upgrade Plan' : 'Select Access Mode'}
               </p>
               <h2 className="mt-1 font-display text-xl font-extrabold text-white">
-                {course.isEnrolled
-                  ? 'Already Enrolled'
-                  : isZeroPrice
-                  ? 'Direct Free Enrollment'
-                  : 'Complete Enrollment'}
+                {alreadyPaidAdFree
+                  ? 'Ad-Free Active'
+                  : isUpgradingFromFree
+                  ? 'Remove All Ads With TK'
+                  : 'Buy Ad-Free or Enroll Free'}
               </h2>
             </div>
 
-            {/* Optional Coupon Toggle ONLY when course has a non-zero price */}
-            {!course.isEnrolled && !isZeroPrice && (
+            {!alreadyPaidAdFree && (
+              <div className="space-y-2.5">
+                {/* Plan Card 1: Ad-Free TK Pass */}
+                <button
+                  type="button"
+                  onClick={() => setSelectedMode('PAID')}
+                  className={`w-full text-left rounded-2xl border-2 p-3.5 transition ${
+                    effectiveMode === 'PAID'
+                      ? 'border-[#1570EF] bg-[#1570EF]/10 shadow-sm'
+                      : 'border-white/10 bg-white/[0.03] hover:border-white/25'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-display text-sm font-extrabold text-white">
+                          Ad-Free Premium Pass
+                        </span>
+                        <span className="rounded-full bg-[#1570EF] px-2 py-0.5 text-[10px] font-extrabold text-white">
+                          NO ADS
+                        </span>
+                      </div>
+                      <p className="text-[11.5px] text-slate-400">
+                        Zero ads on course entry, videos &amp; offline downloads
+                      </p>
+                    </div>
+                    <span className="font-display text-base font-extrabold text-[#1570EF] shrink-0">
+                      {formatPrice(basePaidCents)}
+                    </span>
+                  </div>
+                </button>
+
+                {/* Plan Card 2: Free Enrollment (With Ads) */}
+                {!isUpgradingFromFree ? (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMode('FREE')}
+                    className={`w-full text-left rounded-2xl border-2 p-3.5 transition ${
+                      effectiveMode === 'FREE'
+                        ? 'border-emerald-500 bg-emerald-500/10 shadow-sm'
+                        : 'border-white/10 bg-white/[0.03] hover:border-white/25'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-display text-sm font-extrabold text-white">
+                            Free Enrollment
+                          </span>
+                          <span className="rounded-full bg-amber-500/20 border border-amber-400/30 px-2 py-0.5 text-[10px] font-bold text-amber-400">
+                            WITH ADS
+                          </span>
+                        </div>
+                        <p className="text-[11.5px] text-slate-400">
+                          Unlock all videos &amp; notes for free (supported by short ads)
+                        </p>
+                      </div>
+                      <span className="font-display text-base font-extrabold text-emerald-500 shrink-0">
+                        ৳0
+                      </span>
+                    </div>
+                  </button>
+                ) : (
+                  <div className="rounded-2xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5 text-[11.5px] text-amber-300">
+                    Current Plan: <span className="font-bold">Free Enrollment (With Ads)</span>.
+                    Complete TK payment below to remove all ads immediately.
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Optional Coupon Toggle when Paid Mode is selected */}
+            {!alreadyPaidAdFree && effectiveMode === 'PAID' && (
               <div className="rounded-2xl border border-white/10 bg-[#080d22] p-3.5 space-y-2.5">
                 <button
                   type="button"
@@ -313,7 +430,7 @@ export const CourseEnrollPage: React.FC = () => {
                         type="button"
                         onClick={handleApplyCoupon}
                         disabled={couponApplying || !couponInput.trim()}
-                        className="rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white disabled:opacity-50"
+                        className="rounded-xl bg-[#1570EF] px-3.5 py-2 text-xs font-bold text-white disabled:opacity-50"
                       >
                         {couponApplying ? '...' : 'Apply'}
                       </button>
@@ -332,13 +449,15 @@ export const CourseEnrollPage: React.FC = () => {
             {/* Price Breakdown */}
             <div className="rounded-2xl border border-white/10 bg-[#080d22] p-4 space-y-2.5 text-xs sm:text-sm">
               <div className="flex items-center justify-between text-slate-300">
-                <span>Course Fee</span>
+                <span>
+                  {effectiveMode === 'FREE' ? 'Free Enrollment (With Ads)' : 'Ad-Free Course Pass'}
+                </span>
                 <span className="font-semibold text-white">
-                  {isZeroPrice ? '৳0' : formatPrice(course.priceCents)}
+                  {effectiveMode === 'FREE' ? '৳0' : formatPrice(basePaidCents)}
                 </span>
               </div>
 
-              {couponResult && couponResult.discountCents > 0 && (
+              {effectiveMode === 'PAID' && couponResult && couponResult.discountCents > 0 && (
                 <div className="flex items-center justify-between text-emerald-500 font-medium">
                   <span>Discount ({couponResult.code})</span>
                   <span>−{formatPrice(couponResult.discountCents)}</span>
@@ -348,49 +467,54 @@ export const CourseEnrollPage: React.FC = () => {
               <div className="border-t border-white/10 pt-2.5 flex items-center justify-between">
                 <span className="font-bold text-white">Total Payable</span>
                 <span className="font-display text-2xl font-extrabold text-emerald-500">
-                  {effectivePrice <= 0 ? '৳0' : formatPrice(effectivePrice)}
+                  {payableCents <= 0 ? '৳0' : formatPrice(payableCents)}
                 </span>
               </div>
             </div>
-
-            {effectivePrice <= 0 && !course.isEnrolled && (
-              <div className="flex items-center gap-2.5 rounded-2xl bg-emerald-600 px-4 py-3 text-xs font-semibold text-white shadow-sm">
-                <Zap className="h-4 w-4 shrink-0" />
-                <span>৳0 Direct Buy active — tap once to unlock the full course immediately.</span>
-              </div>
-            )}
 
             {enrollError && (
               <p className="text-xs font-semibold text-rose-500 text-center">{enrollError}</p>
             )}
 
-            {course.isEnrolled ? (
+            {alreadyPaidAdFree ? (
               <Link
                 to={`/courses/${course.slug}`}
                 className="learnix-gradient-btn flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 text-sm font-bold text-white"
               >
                 <Play className="h-4 w-4 fill-current" />
-                Go to Course Classes
+                Go to Ad-Free Classes
               </Link>
             ) : (
               <button
                 type="button"
-                onClick={handleDirectEnroll}
+                onClick={handleCheckout}
                 disabled={enrolling}
-                className="learnix-gradient-btn flex w-full items-center justify-center gap-2 rounded-2xl py-4 text-sm sm:text-base font-extrabold text-white disabled:opacity-60"
+                className={`flex w-full items-center justify-center gap-2 rounded-2xl py-4 text-sm sm:text-base font-extrabold text-white shadow-lg transition disabled:opacity-60 ${
+                  effectiveMode === 'FREE'
+                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                    : 'learnix-gradient-btn'
+                }`}
               >
                 {enrolling ? (
                   <>
                     <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                    <span>Unlocking Course...</span>
+                    <span>Processing...</span>
                   </>
-                ) : effectivePrice <= 0 ? (
+                ) : effectiveMode === 'FREE' ? (
                   <>
                     <Zap className="h-4 w-4 fill-current" />
-                    <span>Direct Buy · Enroll Free (৳0)</span>
+                    <span>Enroll Free (With Ads) · ৳0</span>
+                  </>
+                ) : isUpgradingFromFree ? (
+                  <>
+                    <Sparkles className="h-4 w-4" />
+                    <span>Upgrade to Ad-Free · {formatPrice(payableCents)}</span>
                   </>
                 ) : (
-                  <span>Confirm Enrollment · {formatPrice(effectivePrice)}</span>
+                  <>
+                    <ShieldCheck className="h-4 w-4" />
+                    <span>Buy Ad-Free · {formatPrice(payableCents)}</span>
+                  </>
                 )}
               </button>
             )}

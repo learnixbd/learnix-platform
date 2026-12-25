@@ -21,6 +21,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -53,6 +54,33 @@ public final class OfflineVaultManager {
     private static final byte[] MAGIC_LXV2 = new byte[]{'L', 'X', 'V', '2'};
     private static final Gson GSON = new Gson();
     private static final SecureRandom RNG = new SecureRandom();
+    private static final ConcurrentHashMap<String, Lxv2PlaybackMeta> LXV2_META_CACHE =
+            new ConcurrentHashMap<>();
+
+    public static final class Lxv2PlaybackMeta {
+        public final SecretKeySpec dekKeySpec;
+        public final byte[] ctrIv;
+        public final long payloadOffset;
+        public final long plaintextLength;
+        public final String containerExt;
+        public final String mimeType;
+
+        Lxv2PlaybackMeta(
+                SecretKeySpec dekKeySpec,
+                byte[] ctrIv,
+                long payloadOffset,
+                long plaintextLength,
+                String containerExt,
+                String mimeType
+        ) {
+            this.dekKeySpec = dekKeySpec;
+            this.ctrIv = ctrIv;
+            this.payloadOffset = payloadOffset;
+            this.plaintextLength = plaintextLength;
+            this.containerExt = containerExt;
+            this.mimeType = mimeType;
+        }
+    }
 
     public static class VaultEntry {
         public String lessonId;
@@ -68,6 +96,8 @@ public final class OfflineVaultManager {
         public long fileSizeBytes;
         public long savedAtMs;
         public long expiresAtMs;
+        public boolean adsEnabled;
+        public int paidPriceCents;
     }
 
     public interface ProgressCallback {
@@ -224,6 +254,27 @@ public final class OfflineVaultManager {
                 .edit()
                 .putString(KEY_ENTRIES, GSON.toJson(list))
                 .apply();
+    }
+
+    /**
+     * Marks all downloaded lessons belonging to a course as Ad-Free immediately after TK purchase/upgrade.
+     */
+    public static synchronized void markCourseAdFree(Context context, String courseSlug) {
+        if (context == null || courseSlug == null || courseSlug.isEmpty()) return;
+        List<VaultEntry> list = listEntries(context);
+        boolean changed = false;
+        for (VaultEntry e : list) {
+            if (courseSlug.equalsIgnoreCase(e.courseSlug) && e.adsEnabled) {
+                e.adsEnabled = false;
+                changed = true;
+            }
+        }
+        if (changed) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_ENTRIES, GSON.toJson(list))
+                    .apply();
+        }
     }
 
     public static synchronized void deleteEntry(Context context, String lessonId) {
@@ -779,6 +830,103 @@ public final class OfflineVaultManager {
             int r = in.read(target, off, target.length - off);
             if (r < 0) throw new IllegalStateException("Unexpected EOF reading encrypted vault header");
             off += r;
+        }
+    }
+
+    /**
+     * Fast-path O(1) header inspection & KeyStore DEK unwrap for LXV2 files (~2-4ms, cached in RAM).
+     * Returns null only if the file is legacy LXV1 format (which falls back to decryptToTempCache).
+     */
+    public static Lxv2PlaybackMeta openLxv2PlaybackMeta(Context context, VaultEntry entry) throws Exception {
+        if (entry == null || entry.fileName == null || entry.fileName.isEmpty()) {
+            throw new IllegalArgumentException("Missing offline vault file reference");
+        }
+        File encFile = new File(getVaultDir(context), entry.fileName);
+        if (!encFile.exists() || encFile.length() < 48) {
+            throw new IllegalStateException("Offline video file is missing or incomplete");
+        }
+
+        String cacheKey = encFile.getAbsolutePath() + ":" + encFile.length() + ":" + encFile.lastModified();
+        Lxv2PlaybackMeta cached = LXV2_META_CACHE.get(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
+
+        try (FileInputStream fis = new FileInputStream(encFile);
+             DataInputStream dis = new DataInputStream(fis)) {
+            byte[] first4 = new byte[4];
+            readFullyOrThrow(dis, first4);
+            boolean isLxv2 = first4[0] == MAGIC_LXV2[0]
+                    && first4[1] == MAGIC_LXV2[1]
+                    && first4[2] == MAGIC_LXV2[2]
+                    && first4[3] == MAGIC_LXV2[3];
+            if (!isLxv2) {
+                return null; // Legacy LXV1 file
+            }
+
+            int gcmIvLen = dis.readUnsignedByte();
+            if (gcmIvLen <= 0 || gcmIvLen > 32) {
+                throw new IllegalStateException("Invalid LXV2 GCM IV length");
+            }
+            byte[] gcmIv = new byte[gcmIvLen];
+            readFullyOrThrow(dis, gcmIv);
+
+            int wrappedLen = dis.readUnsignedShort();
+            if (wrappedLen < 32 || wrappedLen > 256) {
+                throw new IllegalStateException("Invalid LXV2 wrapped key length");
+            }
+            byte[] wrappedDek = new byte[wrappedLen];
+            readFullyOrThrow(dis, wrappedDek);
+
+            int ctrIvLen = dis.readUnsignedByte();
+            if (ctrIvLen != 16) {
+                throw new IllegalStateException("Invalid LXV2 CTR IV length");
+            }
+            byte[] ctrIv = new byte[16];
+            readFullyOrThrow(dis, ctrIv);
+
+            long headerSize = 4L + 1L + gcmIvLen + 2L + wrappedLen + 1L + 16L;
+            long plaintextLen = encFile.length() - headerSize;
+            if (plaintextLen < 512L) {
+                throw new IllegalStateException("Offline video payload is empty");
+            }
+
+            SecretKey hardwareMasterKey = DeviceCrypto.getVaultAesKey();
+            Cipher unwrapCipher = Cipher.getInstance("AES/GCM/NoPadding");
+            unwrapCipher.init(Cipher.DECRYPT_MODE, hardwareMasterKey, new GCMParameterSpec(128, gcmIv));
+            byte[] dek = unwrapCipher.doFinal(wrappedDek);
+            SecretKeySpec dekSpec = new SecretKeySpec(dek, "AES");
+
+            int sniffRead = (int) Math.min(512L, plaintextLen);
+            byte[] encSniff = new byte[sniffRead];
+            readFullyOrThrow(dis, encSniff);
+            Cipher sniffCipher = Cipher.getInstance("AES/CTR/NoPadding");
+            sniffCipher.init(Cipher.DECRYPT_MODE, dekSpec, new IvParameterSpec(ctrIv));
+            byte[] plainSniff = sniffCipher.doFinal(encSniff);
+
+            String ext = sniffContainerExtension(plainSniff, plainSniff.length);
+            String mimeType;
+            if (".ts".equals(ext)) {
+                mimeType = "video/mp2t";
+            } else if (".mkv".equals(ext)) {
+                mimeType = "video/x-matroska";
+            } else {
+                mimeType = "video/mp4";
+            }
+
+            Lxv2PlaybackMeta meta = new Lxv2PlaybackMeta(
+                    dekSpec,
+                    ctrIv,
+                    headerSize,
+                    plaintextLen,
+                    ext,
+                    mimeType
+            );
+            if (LXV2_META_CACHE.size() > 48) {
+                LXV2_META_CACHE.clear();
+            }
+            LXV2_META_CACHE.put(cacheKey, meta);
+            return meta;
         }
     }
 

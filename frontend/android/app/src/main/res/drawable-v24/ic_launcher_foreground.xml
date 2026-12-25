@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <group
+        android:scaleX="0.62"
+        android:scaleY="0.62"
+        android:translateX="12.16"
+        android:translateY="12.16">
+        <!-- Primary vertical prism pillar -->
+        <path
+            android:fillColor="#6366F1"
+            android:pathData="M19,15 L29,11 L29,39 L19,45 Z" />
+        <!-- Lower ascending base prism -->
+        <path
+            android:fillColor="#7C3AED"
+            android:pathData="M19,45 L29,39 L48,39 L43,49 L23,49 Z" />
+        <!-- Floating spark / apex node -->
+        <path
+            android:fillColor="#C4B5FD"
+            android:pathData="M36,17 L47,24 L36,31 Z" />
+    </group>
+</vector>
