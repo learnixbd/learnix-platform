@@ -11,12 +11,14 @@ import {
 } from './AppNavIcons';
 import { useAuth } from '../context/AuthContext';
 import { useLearnixTheme } from '../lib/theme';
+import { useLearnixLanguage } from '../lib/language';
 
 export const Navbar: React.FC = () => {
   const { user } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const [theme, toggleTheme] = useLearnixTheme();
+  const [lang] = useLearnixLanguage();
   const isDark = theme === 'dark';
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -29,12 +31,12 @@ export const Navbar: React.FC = () => {
   };
 
   const navLinks = [
-    { to: '/', label: 'Home', icon: AppHomeIcon, exact: true },
-    { to: '/courses', label: 'Courses', icon: AppCoursesIcon, exact: false },
-    { to: '/exams', label: 'Exams', icon: AppExamsIcon, exact: false },
-    { to: '/download-app', label: 'Get App', icon: AppDownloadIcon, exact: false },
+    { to: '/', label: lang === 'bn' ? 'হোম' : 'Home', icon: AppHomeIcon, exact: true },
+    { to: '/courses', label: lang === 'bn' ? 'কোর্স' : 'Courses', icon: AppCoursesIcon, exact: false },
+    { to: '/exams', label: lang === 'bn' ? 'পরীক্ষা' : 'Exams', icon: AppExamsIcon, exact: false },
+    { to: '/download-app', label: lang === 'bn' ? 'অ্যাপ নিন' : 'Get App', icon: AppDownloadIcon, exact: false },
     ...(user?.role === 'ADMIN'
-      ? [{ to: '/admin', label: 'Admin', icon: ShieldCheck, exact: false }]
+      ? [{ to: '/admin', label: lang === 'bn' ? 'অ্যাডমিন' : 'Admin', icon: ShieldCheck, exact: false }]
       : []),
   ];
 

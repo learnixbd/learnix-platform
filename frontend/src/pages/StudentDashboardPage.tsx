@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { useLearnixTheme } from '../lib/theme';
+import { useLearnixLanguage } from '../lib/language';
 import { useAuth } from '../context/AuthContext';
 import {
   AvatarConfig,
@@ -148,6 +149,7 @@ export const StudentDashboardPage: React.FC = () => {
   const { user, logout, refreshUser } = useAuth();
   const navigate = useNavigate();
 
+  const [lang, setLang] = useLearnixLanguage();
   const [data, setData] = useState<DashboardData | null>(null);
   const [activeModal, setActiveModal] = useState<ModalType>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -640,7 +642,7 @@ export const StudentDashboardPage: React.FC = () => {
                 {activeModal === 'about' && 'আমাদের সম্পর্কে'}
                 {activeModal === 'terms' && 'নীতিমালা'}
                 {activeModal === 'privacy' && 'গোপনীয়তা নীতি'}
-                {activeModal === 'settings' && 'অ্যাপ সেটিংস'}
+                {activeModal === 'settings' && (lang === 'bn' ? 'অ্যাপ সেটিংস' : 'App Settings')}
                 {activeModal === 'accountInfo' && 'অ্যাকাউন্ট ইনফো'}
                 {activeModal === 'deleteAccount' && 'অ্যাকাউন্ট ডিলিট'}
                 {activeModal === 'widget' && 'স্ট্রিক উইজেট'}
@@ -892,12 +894,47 @@ export const StudentDashboardPage: React.FC = () => {
               {activeModal === 'settings' && (
                 <div className="space-y-3 text-sm">
                   <div className="flex items-center justify-between rounded-xl bg-[#F8FAFC] px-3.5 py-3">
-                    <span>থিম</span>
-                    <span className="font-semibold text-[#4F46E5]">লাইট (হোয়াইট)</span>
+                    <span>{lang === 'bn' ? 'ভাষা (Language)' : 'Language'}</span>
+                    <div className="inline-flex items-center gap-1 rounded-lg bg-slate-200/70 p-0.5 text-xs font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => setLang('en')}
+                        className={`rounded-md px-2.5 py-1 transition-all ${
+                          lang === 'en'
+                            ? 'bg-[#4F46E5] text-white shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        English
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLang('bn')}
+                        className={`rounded-md px-2.5 py-1 transition-all ${
+                          lang === 'bn'
+                            ? 'bg-[#4F46E5] text-white shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        বাংলা
+                      </button>
+                    </div>
                   </div>
                   <div className="flex items-center justify-between rounded-xl bg-[#F8FAFC] px-3.5 py-3">
-                    <span>অ্যাপ ভার্সন</span>
-                    <span className="font-semibold text-[#111827]">v1.0.6</span>
+                    <span>{lang === 'bn' ? 'থিম' : 'Theme'}</span>
+                    <span className="font-semibold text-[#4F46E5]">
+                      {isDark
+                        ? lang === 'bn'
+                          ? 'ডার্ক (নাইট)'
+                          : 'Dark'
+                        : lang === 'bn'
+                        ? 'লাইট (হোয়াইট)'
+                        : 'Light'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between rounded-xl bg-[#F8FAFC] px-3.5 py-3">
+                    <span>{lang === 'bn' ? 'অ্যাপ ভার্সন' : 'App Version'}</span>
+                    <span className="font-semibold text-[#111827]">v1.0.29</span>
                   </div>
                 </div>
               )}

@@ -9,25 +9,27 @@ import {
 } from './AppNavIcons';
 import { useAuth } from '../context/AuthContext';
 import { useLearnixTheme } from '../lib/theme';
+import { useLearnixLanguage } from '../lib/language';
 
 export const MobileBottomNav: React.FC = () => {
   const location = useLocation();
   const { user } = useAuth();
   const [theme] = useLearnixTheme();
+  const [lang] = useLearnixLanguage();
   const isDark = theme === 'dark';
   const userInitial = user?.fullName?.trim().charAt(0).toUpperCase() || 'L';
 
   const items = [
-    { to: '/', label: 'Home', icon: AppHomeIcon, exact: true },
+    { to: '/', label: lang === 'bn' ? 'হোম' : 'Home', icon: AppHomeIcon, exact: true },
     {
       to: '/courses',
-      label: 'Courses',
+      label: lang === 'bn' ? 'কোর্স' : 'Courses',
       icon: AppCoursesIcon,
       exact: false,
       extraMatch: (p: string) => p.startsWith('/enroll/') || p.startsWith('/watch/'),
     },
-    { to: '/exams', label: 'Exams', icon: AppExamsIcon, exact: false },
-    { to: '/download-app', label: 'Get App', icon: AppDownloadIcon, exact: false },
+    { to: '/exams', label: lang === 'bn' ? 'পরীক্ষা' : 'Exams', icon: AppExamsIcon, exact: false },
+    { to: '/download-app', label: lang === 'bn' ? 'অ্যাপ নিন' : 'Get App', icon: AppDownloadIcon, exact: false },
   ];
 
   const profileTarget = user ? (user.role === 'ADMIN' ? '/admin' : '/dashboard') : '/auth';
