@@ -13,17 +13,54 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import fs from 'fs';
 import path from 'path';
-import { env, isR2Configured, isR2OverflowConfigured } from '../config/env';
+import { env, isR2Configured, isR2OverflowConfigured, isR2Overflow3Configured } from '../config/env';
 import { resolveMediaCacheControl, resolveMediaContentType } from './hlsCdn';
 
-export type R2PoolId = 'primary' | 'overflow';
+export type R2PoolId = 'primary' | 'overflow' | 'overflow3';
 
 export const OVERFLOW_KEY_PREFIX = 'r2p2::';
+export const OVERFLOW3_KEY_PREFIX = 'r2p3::';
 
 let primaryClient: S3Client | null = null;
 let overflowClient: S3Client | null = null;
+let overflow3Client: S3Client | null = null;
+
+export function isSecondaryPoolKey(objectKey: string): boolean {
+  return objectKey.startsWith(OVERFLOW_KEY_PREFIX) || objectKey.startsWith(OVERFLOW3_KEY_PREFIX);
+}
+
+export function stripPoolPrefix(objectKey: string): { prefix: string; rawKey: string } {
+  if (objectKey.startsWith(OVERFLOW3_KEY_PREFIX)) {
+    return { prefix: OVERFLOW3_KEY_PREFIX, rawKey: objectKey.slice(OVERFLOW3_KEY_PREFIX.length) };
+  }
+  if (objectKey.startsWith(OVERFLOW_KEY_PREFIX)) {
+    return { prefix: OVERFLOW_KEY_PREFIX, rawKey: objectKey.slice(OVERFLOW_KEY_PREFIX.length) };
+  }
+  return { prefix: '', rawKey: objectKey };
+}
+
+export function getBucketNameForPool(poolId: R2PoolId): string {
+  if (poolId === 'overflow3') return env.r2Overflow3.bucketName;
+  if (poolId === 'overflow') return env.r2Overflow.bucketName;
+  return env.r2.bucketName;
+}
 
 export function getR2Client(poolId: R2PoolId = 'primary'): S3Client | null {
+  if (poolId === 'overflow3') {
+    if (!isR2Overflow3Configured) return null;
+    if (!overflow3Client) {
+      overflow3Client = new S3Client({
+        region: 'auto',
+        endpoint: `https://${env.r2Overflow3.accountId}.r2.cloudflarestorage.com`,
+        credentials: {
+          accessKeyId: env.r2Overflow3.accessKeyId,
+          secretAccessKey: env.r2Overflow3.secretAccessKey,
+        },
+      });
+    }
+    return overflow3Client;
+  }
+
   if (poolId === 'overflow') {
     if (!isR2OverflowConfigured) return null;
     if (!overflowClient) {
@@ -54,10 +91,10 @@ export function getR2Client(poolId: R2PoolId = 'primary'): S3Client | null {
 }
 
 export function encodePoolObjectKey(poolId: R2PoolId, rawKey: string): string {
-  const clean = rawKey.startsWith(OVERFLOW_KEY_PREFIX)
-    ? rawKey.slice(OVERFLOW_KEY_PREFIX.length)
-    : rawKey;
-  return poolId === 'overflow' ? `${OVERFLOW_KEY_PREFIX}${clean}` : clean;
+  const { rawKey: clean } = stripPoolPrefix(rawKey);
+  if (poolId === 'overflow3') return `${OVERFLOW3_KEY_PREFIX}${clean}`;
+  if (poolId === 'overflow') return `${OVERFLOW_KEY_PREFIX}${clean}`;
+  return clean;
 }
 
 export function resolveR2Target(objectKey: string): {
@@ -66,6 +103,14 @@ export function resolveR2Target(objectKey: string): {
   bucketName: string;
   rawKey: string;
 } {
+  if (objectKey.startsWith(OVERFLOW3_KEY_PREFIX)) {
+    return {
+      poolId: 'overflow3',
+      client: getR2Client('overflow3'),
+      bucketName: env.r2Overflow3.bucketName,
+      rawKey: objectKey.slice(OVERFLOW3_KEY_PREFIX.length),
+    };
+  }
   if (objectKey.startsWith(OVERFLOW_KEY_PREFIX)) {
     return {
       poolId: 'overflow',
@@ -183,6 +228,7 @@ export async function getStorageUsage(forceRefresh = false): Promise<StorageUsag
   const buckets: BucketUsageItem[] = [];
   const primary = getR2Client('primary');
   const overflow = getR2Client('overflow');
+  const overflow3 = getR2Client('overflow3');
 
   if (primary) {
     const primaryStats = await measureR2Bucket(primary, env.r2.bucketName);
@@ -243,6 +289,28 @@ export async function getStorageUsage(forceRefresh = false): Promise<StorageUsag
       remainingGb: toGb(remainingBytes),
       usedPercent: limitBytes > 0 ? Number(Math.min(100, (overflowStats.bytes / limitBytes) * 100).toFixed(2)) : 0,
       objectCount: overflowStats.count,
+      isFull: remainingBytes <= 0,
+      isActiveTarget: false,
+    });
+  }
+
+  if (overflow3) {
+    const overflow3Stats = await measureR2Bucket(overflow3, env.r2Overflow3.bucketName);
+    const limitBytes = env.r2Overflow3.maxStorageBytes;
+    const remainingBytes = Math.max(0, limitBytes - overflow3Stats.bytes);
+    buckets.push({
+      poolId: 'overflow3',
+      label: 'Overflow R2 (Account 3)',
+      provider: 'R2',
+      bucketName: env.r2Overflow3.bucketName,
+      usedBytes: overflow3Stats.bytes,
+      limitBytes,
+      remainingBytes,
+      usedGb: toGb(overflow3Stats.bytes),
+      limitGb: toGb(limitBytes),
+      remainingGb: toGb(remainingBytes),
+      usedPercent: limitBytes > 0 ? Number(Math.min(100, (overflow3Stats.bytes / limitBytes) * 100).toFixed(2)) : 0,
+      objectCount: overflow3Stats.count,
       isFull: remainingBytes <= 0,
       isActiveTarget: false,
     });
@@ -534,13 +602,13 @@ export async function findLatestApkObjectKey(preferredKey?: string): Promise<str
     }
   }
 
-  const pools: R2PoolId[] = ['primary', 'overflow'];
+  const pools: R2PoolId[] = ['primary', 'overflow', 'overflow3'];
   let newest: { key: string; lastModified: number } | null = null;
 
   for (const poolId of pools) {
     const client = getR2Client(poolId);
     if (!client) continue;
-    const bucketName = poolId === 'overflow' ? env.r2Overflow.bucketName : env.r2.bucketName;
+    const bucketName = getBucketNameForPool(poolId);
     try {
       const res = await client.send(
         new ListObjectsV2Command({
@@ -1005,11 +1073,11 @@ export async function cleanupOldApkReleases(keepObjectKey: string): Promise<stri
   const deleted: string[] = [];
   const keepTarget = resolveR2Target(keepObjectKey);
 
-  const pools: R2PoolId[] = ['primary', 'overflow'];
+  const pools: R2PoolId[] = ['primary', 'overflow', 'overflow3'];
   for (const poolId of pools) {
     const client = getR2Client(poolId);
     if (!client) continue;
-    const bucketName = poolId === 'overflow' ? env.r2Overflow.bucketName : env.r2.bucketName;
+    const bucketName = getBucketNameForPool(poolId);
     try {
       let continuationToken: string | undefined;
       do {

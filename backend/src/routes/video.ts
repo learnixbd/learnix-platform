@@ -27,7 +27,7 @@ import {
   verifyAndCompleteBsaAdGate,
   verifyHardwareAttestation,
 } from '../lib/bsaSecurity';
-import { createPresignedPlaybackUrl, OVERFLOW_KEY_PREFIX } from '../lib/r2';
+import { createPresignedPlaybackUrl, isSecondaryPoolKey, stripPoolPrefix } from '../lib/r2';
 import { buildSignedCdnStreamUrl } from '../lib/hlsCdn';
 import {
   buildCourseAdPayload,
@@ -665,12 +665,12 @@ router.post('/bsa/unlock', playbackRateLimiter, antiBotStreamGuard, async (req, 
     const { ticket } = check;
     res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
 
-    // Fast Path: Production Cloudflare Custom Domain Edge CDN (Primary R2 bucket only; overflow pool routes via Account 2 signed R2)
+    // Fast Path: Production Cloudflare Custom Domain Edge CDN (Primary R2 bucket only; overflow pools route via signed R2)
     if (
       ticket.sourceMode === 'R2' &&
       isR2Configured &&
       isCdnEdgeConfigured &&
-      !ticket.sourceTarget.startsWith(OVERFLOW_KEY_PREFIX)
+      !isSecondaryPoolKey(ticket.sourceTarget)
     ) {
       const signedCdn = buildSignedCdnStreamUrl(ticket.sourceTarget);
       if (signedCdn) {
@@ -757,10 +757,7 @@ router.get('/bsa/m/:hash', bsaChunkRateLimiter, antiBotStreamGuard, async (req, 
     }
 
     if (ticket.sourceMode === 'R2' && isR2Configured && entry.r2ObjectKey) {
-      const hasOverflowPrefix = entry.r2ObjectKey.startsWith(OVERFLOW_KEY_PREFIX);
-      const rawParentKey = hasOverflowPrefix
-        ? entry.r2ObjectKey.slice(OVERFLOW_KEY_PREFIX.length)
-        : entry.r2ObjectKey;
+      const { prefix: poolPrefix, rawKey: rawParentKey } = stripPoolPrefix(entry.r2ObjectKey);
       const parentDir = path.posix.dirname(rawParentKey);
 
       const resolveR2ChildKey = (relUri: string): string => {
@@ -770,7 +767,7 @@ router.get('/bsa/m/:hash', bsaChunkRateLimiter, antiBotStreamGuard, async (req, 
           : parentDir === '.'
           ? cleanRel
           : path.posix.normalize(`${parentDir}/${cleanRel}`);
-        return hasOverflowPrefix ? `${OVERFLOW_KEY_PREFIX}${joined}` : joined;
+        return poolPrefix ? `${poolPrefix}${joined}` : joined;
       };
 
       const registerR2Uri = async (
@@ -1447,7 +1444,7 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
         (asset?.storageProvider === 'R2' &&
           isR2Configured &&
           isCdnEdgeConfigured &&
-          !(asset.hlsManifestKey || asset.r2ObjectKey).startsWith(OVERFLOW_KEY_PREFIX)));
+          !isSecondaryPoolKey(asset.hlsManifestKey || asset.r2ObjectKey)));
 
     const preferredKey = asset
       ? useHlsForQuality
@@ -1464,7 +1461,7 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
     let proofSeed: string | undefined;
 
     if (asset?.storageProvider === 'R2' && isR2Configured && preferredKey) {
-      if (isHlsKey && isCdnEdgeConfigured && !preferredKey.startsWith(OVERFLOW_KEY_PREFIX)) {
+      if (isHlsKey && isCdnEdgeConfigured && !isSecondaryPoolKey(preferredKey)) {
         const signedEdge = buildSignedCdnStreamUrl(preferredKey, 7200);
         if (signedEdge) {
           downloadUrl = signedEdge.url;
