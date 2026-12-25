@@ -99,6 +99,11 @@
             android:exported="false"
             android:screenOrientation="portrait" />
 
+        <activity
+            android:name=".ui.profile.ProfileSubPageActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <service
             android:name=".core.OfflineDownloadService"
             android:enabled="true"

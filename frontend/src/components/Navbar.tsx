@@ -10,6 +10,7 @@ import {
   AppProfileIcon,
 } from './AppNavIcons';
 import { useAuth } from '../context/AuthContext';
+import { isCustomAvatar, LearnixAvatar, parseAvatarConfig } from './LearnixAvatar';
 import { useLearnixTheme } from '../lib/theme';
 import { useLearnixLanguage } from '../lib/language';
 
@@ -182,7 +183,9 @@ export const Navbar: React.FC = () => {
                 }`}
               >
                 {user ? (
-                  user.avatarUrl ? (
+                  isCustomAvatar(user.avatarUrl) ? (
+                    <LearnixAvatar config={parseAvatarConfig(user.avatarUrl)} size={24} rounded />
+                  ) : user.avatarUrl ? (
                     <img
                       src={user.avatarUrl}
                       alt={user.fullName}

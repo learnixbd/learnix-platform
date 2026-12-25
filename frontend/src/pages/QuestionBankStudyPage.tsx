@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, CheckSquare, Eye, EyeOff, Lightbulb, Search } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { MathText } from '../components/MathText';
+import { playCorrectSound, playWrongSound } from '../lib/soundEffects';
 
 interface StudyOption {
   id: string;
@@ -68,6 +69,7 @@ export const QuestionBankStudyPage: React.FC = () => {
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
+  const [pickedOptions, setPickedOptions] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (!examId) return;
@@ -77,6 +79,7 @@ export const QuestionBankStudyPage: React.FC = () => {
       .then((res) => {
         setData(res);
         setRevealedIds({});
+        setPickedOptions({});
       })
       .catch((err) => setError(err instanceof Error ? err.message : 'প্রশ্নব্যাংক লোড করা যায়নি'))
       .finally(() => setLoading(false));
@@ -100,7 +103,21 @@ export const QuestionBankStudyPage: React.FC = () => {
     filteredQuestions.length > 0 && filteredQuestions.every((q) => Boolean(revealedIds[q.id]));
 
   const toggleOne = (id: string) => {
-    setRevealedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+    setRevealedIds((prev) => {
+      const nextVal = !prev[id];
+      if (nextVal) playCorrectSound();
+      return { ...prev, [id]: nextVal };
+    });
+  };
+
+  const handlePickOption = (q: StudyQuestion, optId: string) => {
+    setPickedOptions((prev) => ({ ...prev, [q.id]: optId }));
+    setRevealedIds((prev) => ({ ...prev, [q.id]: true }));
+    if (optId === q.correctOption) {
+      playCorrectSound();
+    } else {
+      playWrongSound();
+    }
   };
 
   const toggleAll = () => {
@@ -239,21 +256,30 @@ export const QuestionBankStudyPage: React.FC = () => {
                   {q.options.length > 0 && (
                     <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {q.options.map((opt, idx) => {
-                        const isCorrectOpt = isRevealed && opt.id === q.correctOption;
+                        const pickedId = pickedOptions[q.id];
+                        const isPicked = pickedId === opt.id;
+                        const isCorrectOpt = (isRevealed || Boolean(pickedId)) && opt.id === q.correctOption;
+                        const isWrongPicked = isPicked && opt.id !== q.correctOption;
                         const label = BN_OPTION_LABELS[idx] || String(idx + 1);
                         return (
-                          <div
+                          <button
                             key={opt.id}
-                            className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-sm transition-colors ${
+                            type="button"
+                            onClick={() => handlePickOption(q, opt.id)}
+                            className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-left text-sm transition-colors ${
                               isCorrectOpt
                                 ? 'border-emerald-400 bg-emerald-50 font-semibold text-emerald-950'
-                                : 'border-slate-200 bg-slate-50/70 text-slate-800'
+                                : isWrongPicked
+                                ? 'border-rose-400 bg-rose-50 font-semibold text-rose-950'
+                                : 'border-slate-200 bg-slate-50/70 text-slate-800 hover:border-slate-300 hover:bg-slate-100/70'
                             }`}
                           >
                             <span
                               className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
                                 isCorrectOpt
                                   ? 'bg-emerald-600 text-white'
+                                  : isWrongPicked
+                                  ? 'bg-rose-600 text-white'
                                   : 'border border-slate-300 bg-white text-slate-700'
                               }`}
                             >
@@ -262,7 +288,7 @@ export const QuestionBankStudyPage: React.FC = () => {
                             <span className="pt-0.5 leading-snug">
                               <MathText text={opt.text} />
                             </span>
-                          </div>
+                          </button>
                         );
                       })}
                     </div>

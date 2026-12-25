@@ -13,6 +13,7 @@ import {
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { MathText } from '../components/MathText';
+import { playCorrectSound } from '../lib/soundEffects';
 
 interface ExamQuestion {
   id: string;
@@ -120,6 +121,9 @@ export const TakeExamPage: React.FC = () => {
     markedForReview?: boolean
   ) => {
     if (!session) return;
+    if (selectedOption) {
+      playCorrectSound('Soft');
+    }
     setQuestions((prev) =>
       prev.map((q) =>
         q.id === questionId

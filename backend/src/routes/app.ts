@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 31;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.30';
-const LATEST_DEFAULT_SIZE_MB = 5.12;
+const LATEST_DEFAULT_VERSION_CODE = 32;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.31';
+const LATEST_DEFAULT_SIZE_MB = 5.14;
+
+const DEFAULT_V1_0_31_NOTES = [
+  '- Redesigned Profile experience with Personal, Academic, Account Linking & Password tabs',
+  '- New Premium+ Subscription overview, App Sound Settings & one-tap Account Info card',
+  '- Cleaner profile menu and smoother light & dark mode polish across app and web',
+].join('\n');
 
 const DEFAULT_V1_0_30_NOTES = [
   '- New featured banner showcase across Recent & Most Purchased courses with discount pricing',
@@ -233,7 +239,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_30_NOTES,
+        releaseNotes: DEFAULT_V1_0_31_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -269,7 +275,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_30_NOTES,
+                releaseNotes: DEFAULT_V1_0_31_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),

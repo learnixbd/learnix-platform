@@ -24,6 +24,10 @@ export interface UserProfile {
   bio: string | null;
   onboardingCompleted?: boolean;
   academicProfile?: AcademicProfile | null;
+  googleLinked?: boolean;
+  googleId?: string | null;
+  hasPassword?: boolean;
+  authProvider?: string;
   emailVerified: boolean;
   role: 'STUDENT' | 'ADMIN' | 'INSTRUCTOR';
   boundPlatform?: 'WEB' | 'APK' | null;

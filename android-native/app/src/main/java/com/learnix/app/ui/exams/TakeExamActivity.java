@@ -26,6 +26,7 @@ import com.learnix.app.LearnixNativeCore;
 import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
 import com.learnix.app.core.ForceUpdateManager;
+import com.learnix.app.core.SoundManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
 import com.learnix.app.ui.widget.MathTextView;
@@ -495,6 +496,7 @@ public class TakeExamActivity extends AppCompatActivity {
                     row.addView(mtvOpt);
 
                     row.setOnClickListener(v -> {
+                        SoundManager.playSoftTap(TakeExamActivity.this);
                         q.selectedOption = optId;
                         saveAnswer(q.id, optId, null);
                         int pos = h.getBindingAdapterPosition();

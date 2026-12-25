@@ -68,6 +68,10 @@ public final class Models {
         public String bio;
         public Boolean onboardingCompleted;
         public AcademicProfile academicProfile;
+        public Boolean googleLinked;
+        public String googleId;
+        public Boolean hasPassword;
+        public String authProvider;
         public String role;
         public String boundPlatform;
         public String boundExpiresAt;
@@ -555,8 +559,31 @@ public final class Models {
         public String explanation;
     }
 
+    public static class SubscriptionHistoryItem {
+        public String id;
+        public String courseId;
+        public String courseSlug;
+        public String title;
+        public String badge;
+        public double amountTaka;
+        public String orderRef;
+        public String purchasedAt;
+    }
+
+    public static class SubscriptionSummary {
+        public String activeTier;
+        public String badge;
+        public String planTitle;
+        public Integer remainingDays;
+        public boolean isLifetime;
+        public String dateISO;
+        public int paidCount;
+        public List<SubscriptionHistoryItem> history;
+    }
+
     public static class DashboardResponse {
         public DashboardStats stats;
+        public SubscriptionSummary subscription;
         public List<EnrolledCourseItem> enrolledCourses;
         public List<ExamHistoryItem> examHistory;
         public List<NotificationItem> notifications;

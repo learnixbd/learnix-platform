@@ -140,6 +140,9 @@ function serializeUser(user: {
   fullName: string;
   avatarUrl: string | null;
   bio: string | null;
+  googleId?: string | null;
+  authProvider?: string;
+  passwordHash?: string | null;
   emailVerified: boolean;
   role: { name: string };
   boundPlatform?: string | null;
@@ -156,6 +159,10 @@ function serializeUser(user: {
     bio: parsedBio.textBio,
     onboardingCompleted: isAdmin ? true : parsedBio.onboardingCompleted,
     academicProfile: parsedBio.academicProfile,
+    googleLinked: Boolean(user.googleId || user.authProvider === 'GOOGLE'),
+    googleId: user.googleId ?? null,
+    hasPassword: Boolean(user.passwordHash),
+    authProvider: user.authProvider ?? 'LOCAL',
     emailVerified: user.emailVerified,
     role: user.role.name,
     boundPlatform: user.boundPlatform ?? null,
@@ -894,38 +901,103 @@ router.patch('/me', requireAuth, async (req: AuthRequest, res, next) => {
     const data = z
       .object({
         fullName: z.string().min(2).max(120).optional(),
-        bio: z.string().max(1000).optional(),
+        bio: z.string().max(4000).optional(),
         avatarUrl: z
           .string()
-          .max(1024)
+          .max(450_000)
           .refine(
             (val) =>
               val === '' ||
               val.startsWith('learnix-avatar:') ||
+              /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(val) ||
               /^https?:\/\/.+/.test(val),
-            { message: 'Invalid avatar format' }
+            { message: 'Invalid avatar format (PNG/JPEG under 2MB required)' }
           )
           .optional(),
+        academicProfile: z
+          .object({
+            stream: z.string().min(1).max(80).optional(),
+            level: z.string().max(80).optional(),
+            version: z.string().max(80).optional(),
+            batch: z.string().max(80).optional(),
+            group: z.string().max(80).optional(),
+          })
+          .optional(),
+        newPassword: z.string().min(6).max(128).optional(),
       })
       .parse(req.body);
 
-    let nextBioValue: string | undefined;
+    const existingUser = await prisma.user.findUnique({
+      where: { id: req.user!.sub },
+      select: { bio: true },
+    });
+    const parsedExisting = parseUserBio(existingUser?.bio ?? null);
+
+    let mergedTextBio: string | null = parsedExisting.textBio;
+    let incomingBioJson: Record<string, unknown> | null = null;
     if (data.bio !== undefined) {
-      const existingUser = await prisma.user.findUnique({
-        where: { id: req.user!.sub },
-        select: { bio: true },
-      });
-      const parsedExisting = parseUserBio(existingUser?.bio ?? null);
-      if (parsedExisting.onboardingCompleted || parsedExisting.academicProfile) {
-        nextBioValue = encodeUserBio(
-          parsedExisting.onboardingCompleted,
-          parsedExisting.academicProfile,
-          data.bio || null
-        );
-      } else {
-        nextBioValue = data.bio;
+      let existingJson: Record<string, unknown> = {};
+      if (parsedExisting.textBio) {
+        try {
+          const parsed = JSON.parse(parsedExisting.textBio);
+          if (parsed && typeof parsed === 'object') existingJson = parsed as Record<string, unknown>;
+        } catch {
+          // ignore plain text bio
+        }
+      }
+      try {
+        const parsedNew = JSON.parse(data.bio);
+        if (parsedNew && typeof parsedNew === 'object') {
+          incomingBioJson = { ...existingJson, ...(parsedNew as Record<string, unknown>) };
+          mergedTextBio = JSON.stringify(incomingBioJson);
+        } else {
+          mergedTextBio = data.bio || null;
+        }
+      } catch {
+        mergedTextBio = data.bio || null;
       }
     }
+
+    let nextAcademic = parsedExisting.academicProfile;
+    if (data.academicProfile || (incomingBioJson && (incomingBioJson.batch || incomingBioJson.level || incomingBioJson.group))) {
+      const prev = parsedExisting.academicProfile;
+      const nextLevel =
+        data.academicProfile?.level ??
+        (typeof incomingBioJson?.level === 'string' && incomingBioJson.level ? incomingBioJson.level : prev?.level);
+      const nextBatch =
+        data.academicProfile?.batch ??
+        (typeof incomingBioJson?.batch === 'string' && incomingBioJson.batch ? incomingBioJson.batch : prev?.batch);
+      const nextGroup =
+        data.academicProfile?.group ??
+        (typeof incomingBioJson?.group === 'string' && incomingBioJson.group ? incomingBioJson.group : prev?.group);
+      const nextStream =
+        data.academicProfile?.stream ||
+        nextLevel ||
+        prev?.stream ||
+        'Academic';
+      nextAcademic = {
+        stream: nextStream,
+        ...(nextLevel ? { level: nextLevel } : {}),
+        ...(data.academicProfile?.version || prev?.version
+          ? { version: data.academicProfile?.version || prev?.version }
+          : {}),
+        ...(nextBatch ? { batch: nextBatch } : {}),
+        ...(nextGroup ? { group: nextGroup } : {}),
+      };
+    }
+
+    let nextBioValue: string | undefined;
+    if (data.bio !== undefined || data.academicProfile !== undefined) {
+      if (parsedExisting.onboardingCompleted || nextAcademic) {
+        nextBioValue = encodeUserBio(true, nextAcademic, mergedTextBio);
+      } else {
+        nextBioValue = mergedTextBio ?? '';
+      }
+    }
+
+    const passwordHashUpdate = data.newPassword
+      ? await bcrypt.hash(data.newPassword, 12)
+      : undefined;
 
     const updated = await prisma.user.update({
       where: { id: req.user!.sub },
@@ -933,6 +1005,7 @@ router.patch('/me', requireAuth, async (req: AuthRequest, res, next) => {
         ...(data.fullName ? { fullName: data.fullName.trim() } : {}),
         ...(nextBioValue !== undefined ? { bio: nextBioValue } : {}),
         ...(data.avatarUrl !== undefined ? { avatarUrl: data.avatarUrl || null } : {}),
+        ...(passwordHashUpdate ? { passwordHash: passwordHashUpdate } : {}),
       },
       include: { role: true },
     });

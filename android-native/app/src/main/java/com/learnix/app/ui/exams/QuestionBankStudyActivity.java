@@ -20,6 +20,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
+import com.learnix.app.core.SoundManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
 import com.learnix.app.ui.widget.MathTextView;
@@ -163,11 +164,13 @@ public class QuestionBankStudyActivity extends AppCompatActivity {
     private static class StudyAdapter extends RecyclerView.Adapter<StudyAdapter.VH> {
         private final List<Models.StudyQuestion> items = new ArrayList<>();
         private final Set<String> revealedIds = new HashSet<>();
+        private final java.util.Map<String, String> pickedMap = new java.util.HashMap<>();
         private String sourceTag = "";
 
         void setItems(List<Models.StudyQuestion> list, String sourceTag) {
             items.clear();
             revealedIds.clear();
+            pickedMap.clear();
             this.sourceTag = sourceTag != null ? sourceTag : "";
             if (list != null) items.addAll(list);
             notifyDataSetChanged();
@@ -213,8 +216,11 @@ public class QuestionBankStudyActivity extends AppCompatActivity {
                 h.optionsContainer.setVisibility(View.VISIBLE);
                 for (int i = 0; i < q.options.size(); i++) {
                     Models.ExamOption opt = q.options.get(i);
+                    String optKey = opt.key != null ? opt.key : String.valueOf(i);
                     String lbl = i < BN_OPTIONS.length ? BN_OPTIONS[i] : String.valueOf(i + 1);
                     boolean isCorrectOpt = opt.key != null && opt.key.equals(q.correctOption);
+                    String pickedKey = q.id != null ? pickedMap.get(q.id) : null;
+                    boolean isPicked = optKey.equals(pickedKey);
                     if (isCorrectOpt) matchedBnLabel = lbl;
 
                     MathTextView mtvOpt = new MathTextView(h.itemView.getContext());
@@ -223,9 +229,13 @@ public class QuestionBankStudyActivity extends AppCompatActivity {
                             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                     lp.bottomMargin = 12;
                     mtvOpt.setLayoutParams(lp);
-                    if (isRevealed && isCorrectOpt) {
+                    if ((isRevealed || pickedKey != null) && isCorrectOpt) {
                         mtvOpt.setBackgroundColor(Color.parseColor("#ECFDF5"));
                         mtvOpt.setTextColorInt(Color.parseColor("#065F46"));
+                        mtvOpt.setBold(true);
+                    } else if (isPicked) {
+                        mtvOpt.setBackgroundColor(Color.parseColor("#FFF1F2"));
+                        mtvOpt.setTextColorInt(Color.parseColor("#9F1239"));
                         mtvOpt.setBold(true);
                     } else {
                         mtvOpt.setBackgroundColor(Color.parseColor("#F8FAFC"));
@@ -234,6 +244,19 @@ public class QuestionBankStudyActivity extends AppCompatActivity {
                     }
                     mtvOpt.setTextSizeSp(14f);
                     mtvOpt.setMathText("(" + lbl + ")  " + (opt.text != null ? opt.text : ""));
+                    final boolean correctFinal = isCorrectOpt;
+                    mtvOpt.setOnClickListener(v -> {
+                        if (q.id == null) return;
+                        pickedMap.put(q.id, optKey);
+                        revealedIds.add(q.id);
+                        if (correctFinal) {
+                            SoundManager.playCorrect(v.getContext());
+                        } else {
+                            SoundManager.playWrong(v.getContext());
+                        }
+                        int pos = h.getBindingAdapterPosition();
+                        if (pos != RecyclerView.NO_POSITION) notifyItemChanged(pos);
+                    });
                     h.optionsContainer.addView(mtvOpt);
                 }
             } else {
@@ -279,6 +302,7 @@ public class QuestionBankStudyActivity extends AppCompatActivity {
                     revealedIds.remove(q.id);
                 } else {
                     revealedIds.add(q.id);
+                    SoundManager.playCorrect(v.getContext());
                 }
                 notifyItemChanged(h.getBindingAdapterPosition());
             });
