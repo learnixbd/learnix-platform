@@ -156,14 +156,30 @@ export const HomePage: React.FC = () => {
     };
   }, [activeBatch]);
 
-  // Auto-rotate featured carousel
+  // Combine Featured + Recently Added + Most Popular courses (deduplicated) for hero auto-rotation
+  const heroCourses: Array<{ course: CourseCardData; badge: string }> = [];
+  const seenHeroIds = new Set<string>();
+  const pushHeroGroup = (list: CourseCardData[] | undefined, badge: string) => {
+    if (!list) return;
+    for (const c of list) {
+      if (!c?.id || seenHeroIds.has(c.id)) continue;
+      seenHeroIds.add(c.id);
+      heroCourses.push({ course: c, badge });
+      if (heroCourses.length >= 8) break;
+    }
+  };
+  pushHeroGroup(home?.recentlyAdded, 'Recently Added');
+  pushHeroGroup(home?.popular, 'Most Popular');
+  pushHeroGroup(home?.featured, 'Featured Original');
+
+  // Auto-rotate hero carousel across recent & popular courses
   useEffect(() => {
-    if (!home?.featured?.length) return;
+    if (heroCourses.length <= 1) return;
     const timer = setInterval(() => {
-      setHeroIndex((i) => (i + 1) % home.featured.length);
-    }, 6500);
+      setHeroIndex((i) => (i + 1) % heroCourses.length);
+    }, 5500);
     return () => clearInterval(timer);
-  }, [home?.featured?.length]);
+  }, [heroCourses.length]);
 
   // Fetch flat search grid only when search/category/tier filter is active (batch filters the serial platform rows directly!)
   const isFiltering = Boolean(activeCategory || activeTier || activeQuery);
@@ -202,7 +218,10 @@ export const HomePage: React.FC = () => {
     );
   }
 
-  const heroCourse = home.featured[heroIndex] || home.popular[0] || home.recentlyAdded[0];
+  const safeHeroIndex = heroCourses.length > 0 ? heroIndex % heroCourses.length : 0;
+  const activeHero = heroCourses[safeHeroIndex];
+  const heroCourse = activeHero?.course;
+  const heroBadge = activeHero?.badge || 'Featured Original';
   const hasAnyCourses =
     home.featured.length > 0 ||
     home.popular.length > 0 ||
@@ -211,140 +230,161 @@ export const HomePage: React.FC = () => {
     home.premium.length > 0;
 
   return (
-    <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-6 space-y-12 pb-20">
-      {/* Clean Production Empty State Hero when no courses have been published yet */}
-      {!hasAnyCourses && !isFiltering && (
-        <section className="dark-hero relative overflow-hidden rounded-3xl border border-indigo-500/25 bg-gradient-to-br from-[#0e1538] via-[#0a1026] to-[#130d2e] p-8 sm:p-14 text-center space-y-5 shadow-2xl">
-          <div className="inline-flex items-center gap-2 rounded-full border border-violet-400/30 bg-violet-500/15 px-4 py-1.5 text-xs font-semibold text-violet-200">
-            <Sparkles className="h-3.5 w-3.5 text-violet-300" />
-            Learnix Production Environment Ready
-          </div>
-          <h1 className="font-display text-3xl sm:text-5xl font-extrabold text-white max-w-2xl mx-auto leading-tight">
-            Your Premium Learning Catalog Starts Here
-          </h1>
-          <p className="text-sm sm:text-base text-slate-300 max-w-xl mx-auto leading-relaxed">
-            {user?.role === 'ADMIN'
-              ? 'Publish your first course, upload HD videos, or create timed exams from the Admin Studio.'
-              : 'Explore courses, interactive lessons, and live examinations on Learnix.'}
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-            {!user ? (
-              <Link
-                to="/auth"
-                className="learnix-gradient-btn rounded-xl px-6 py-3 text-sm font-semibold text-white"
-              >
-                Sign In
-              </Link>
-            ) : user.role === 'ADMIN' ? (
-              <Link
-                to="/admin"
-                className="learnix-gradient-btn rounded-xl px-6 py-3 text-sm font-semibold text-white"
-              >
-                Admin Studio
-              </Link>
-            ) : (
-              <Link
-                to="/dashboard"
-                className="learnix-gradient-btn rounded-xl px-6 py-3 text-sm font-semibold text-white"
-              >
-                My Dashboard
-              </Link>
-            )}
-            <Link
-              to="/exams"
-              className="glass-panel rounded-xl px-5 py-3 text-sm font-semibold text-slate-100 hover:border-violet-400/40"
-            >
-              Examination Center
-            </Link>
-          </div>
-        </section>
-      )}
-
-      {/* Netflix-style Featured Hero Carousel */}
+    <div className="pb-20">
+      {/* Full-Bleed Blended Hero Carousel (no box/shape, melts into background) */}
       {heroCourse && !isFiltering && (
-        <section className="dark-hero relative overflow-hidden rounded-3xl border border-indigo-500/20 bg-[#0a1026] shadow-2xl">
+        <section className="dark-hero relative w-full overflow-hidden bg-[#060918]">
           <AnimatePresence mode="wait">
             <motion.div
               key={heroCourse.id}
-              initial={{ opacity: 0.35 }}
+              initial={{ opacity: 0.25 }}
               animate={{ opacity: 1 }}
-              exit={{ opacity: 0.35 }}
-              transition={{ duration: 0.45 }}
-              className="relative min-h-[430px] sm:min-h-[470px] flex items-end"
+              exit={{ opacity: 0.25 }}
+              transition={{ duration: 0.5 }}
+              className="relative min-h-[300px] sm:min-h-[340px] lg:min-h-[360px] flex items-end"
             >
               <img
                 src={heroCourse.coverUrl || heroCourse.thumbnailUrl}
                 alt={heroCourse.title}
-                className="absolute inset-0 h-full w-full object-cover"
+                className="absolute inset-0 h-full w-full object-cover object-center"
               />
-              <div className="absolute inset-0 bg-gradient-to-r from-[#060918] via-[#060918]/85 to-transparent" />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#060918] via-transparent to-[#060918]/30" />
+              {/* Left readability gradient */}
+              <div className="absolute inset-0 bg-gradient-to-r from-[#060918]/92 via-[#060918]/65 to-transparent" />
+              {/* Top subtle blend */}
+              <div
+                className="absolute inset-x-0 top-0 h-16 pointer-events-none"
+                style={{
+                  background:
+                    'linear-gradient(to bottom, color-mix(in srgb, var(--learnix-navy) 45%, transparent) 0%, transparent 100%)',
+                }}
+              />
+              {/* Bottom seamless fade into page background (zero hard edge) */}
+              <div
+                className="absolute inset-x-0 bottom-0 h-36 pointer-events-none"
+                style={{
+                  background:
+                    'linear-gradient(to top, var(--learnix-navy) 0%, color-mix(in srgb, var(--learnix-navy) 75%, transparent) 42%, transparent 100%)',
+                }}
+              />
 
-              <div className="relative z-10 max-w-2xl p-6 sm:p-10 lg:p-12 space-y-5">
-                <div className="inline-flex items-center gap-2 rounded-full border border-violet-400/30 bg-violet-500/15 px-3.5 py-1 text-xs font-semibold text-violet-200 backdrop-blur-md">
-                  <Sparkles className="h-3.5 w-3.5 text-violet-300" />
-                  Featured Original · {heroCourse.category?.name}
-                </div>
+              <div className="relative z-10 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 pt-8 pb-8 sm:pb-10">
+                <div className="max-w-2xl space-y-3.5">
+                  <div className="inline-flex items-center gap-2 rounded-full border border-violet-400/30 bg-violet-500/15 px-3 py-1 text-xs font-semibold text-violet-200 backdrop-blur-md">
+                    <Sparkles className="h-3.5 w-3.5 text-violet-300" />
+                    {heroBadge} · {heroCourse.category?.name}
+                  </div>
 
-                <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl font-extrabold leading-tight text-white">
-                  {heroCourse.title}
-                </h1>
+                  <h1 className="font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold leading-tight text-white">
+                    {heroCourse.title}
+                  </h1>
 
-                <p className="text-sm sm:text-base text-slate-300 leading-relaxed line-clamp-3">
-                  {heroCourse.subtitle}
-                </p>
+                  <p className="text-xs sm:text-sm text-slate-300 leading-relaxed line-clamp-2">
+                    {heroCourse.subtitle}
+                  </p>
 
-                <div className="flex flex-wrap items-center gap-4 text-xs sm:text-sm text-slate-300">
-                  <span className="font-semibold text-white">{heroCourse.instructorName}</span>
-                  <span>•</span>
-                  <span className="flex items-center gap-1">
-                    <Clock className="h-4 w-4 text-violet-400" />
-                    {formatDuration(heroCourse.totalDurationSec)}
-                  </span>
-                  <span>•</span>
-                  <span>{heroCourse.totalLessons} HD Lessons</span>
-                  <span>•</span>
-                  <span className="font-bold text-violet-300">
-                    {formatPrice(heroCourse.priceCents)}
-                  </span>
-                </div>
+                  <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm text-slate-300">
+                    <span className="font-semibold text-white">{heroCourse.instructorName}</span>
+                    <span>•</span>
+                    <span className="flex items-center gap-1">
+                      <Clock className="h-3.5 w-3.5 text-violet-400" />
+                      {formatDuration(heroCourse.totalDurationSec)}
+                    </span>
+                    <span>•</span>
+                    <span>{heroCourse.totalLessons} HD Lessons</span>
+                    <span>•</span>
+                    <span className="font-bold text-violet-300">
+                      {formatPrice(heroCourse.priceCents)}
+                    </span>
+                  </div>
 
-                <div className="flex flex-wrap items-center gap-3 pt-1">
-                  <Link
-                    to={`/courses/${heroCourse.slug}`}
-                    className="learnix-gradient-btn inline-flex items-center gap-2 rounded-xl px-6 py-3 text-sm font-semibold text-white"
-                  >
-                    <Play className="h-4 w-4 fill-current" />
-                    {heroCourse.isEnrolled ? 'Continue Learning' : 'Watch Free Demo'}
-                  </Link>
-                  <Link
-                    to={`/courses/${heroCourse.slug}`}
-                    className="glass-panel inline-flex items-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold text-slate-100 hover:border-violet-400/40 transition-colors"
-                  >
-                    Explore Curriculum
-                  </Link>
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    <Link
+                      to={`/courses/${heroCourse.slug}`}
+                      className="learnix-gradient-btn inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold text-white"
+                    >
+                      <Play className="h-4 w-4 fill-current" />
+                      {heroCourse.isEnrolled ? 'Continue Learning' : 'Watch Free Demo'}
+                    </Link>
+                    <Link
+                      to={`/courses/${heroCourse.slug}`}
+                      className="glass-panel inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-100 hover:border-violet-400/40 transition-colors"
+                    >
+                      Explore Curriculum
+                    </Link>
+                  </div>
                 </div>
               </div>
             </motion.div>
           </AnimatePresence>
 
           {/* Carousel Dots */}
-          {home.featured.length > 1 && (
-            <div className="absolute bottom-5 right-6 z-20 flex items-center gap-2">
-              {home.featured.map((c, idx) => (
-                <button
-                  key={c.id}
-                  onClick={() => setHeroIndex(idx)}
-                  aria-label={`Slide ${idx + 1}`}
-                  className={`h-2 rounded-full transition-all ${
-                    idx === heroIndex ? 'w-8 bg-violet-400' : 'w-2 bg-white/30 hover:bg-white/50'
-                  }`}
-                />
-              ))}
+          {heroCourses.length > 1 && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-6 z-20 mx-auto flex max-w-7xl justify-end px-4 sm:px-6 lg:px-8">
+              <div className="pointer-events-auto flex items-center gap-1.5">
+                {heroCourses.map((item, idx) => (
+                  <button
+                    key={item.course.id}
+                    onClick={() => setHeroIndex(idx)}
+                    aria-label={`Slide ${idx + 1}`}
+                    className={`h-1.5 rounded-full transition-all ${
+                      idx === safeHeroIndex ? 'w-7 bg-violet-400' : 'w-1.5 bg-white/35 hover:bg-white/60'
+                    }`}
+                  />
+                ))}
+              </div>
             </div>
           )}
         </section>
       )}
+
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 pt-2 space-y-10">
+        {/* Clean Production Empty State Hero when no courses have been published yet */}
+        {!hasAnyCourses && !isFiltering && (
+          <section className="dark-hero relative overflow-hidden rounded-3xl border border-indigo-500/25 bg-gradient-to-br from-[#0e1538] via-[#0a1026] to-[#130d2e] p-8 sm:p-14 text-center space-y-5 shadow-2xl mt-4">
+            <div className="inline-flex items-center gap-2 rounded-full border border-violet-400/30 bg-violet-500/15 px-4 py-1.5 text-xs font-semibold text-violet-200">
+              <Sparkles className="h-3.5 w-3.5 text-violet-300" />
+              Learnix Production Environment Ready
+            </div>
+            <h1 className="font-display text-3xl sm:text-5xl font-extrabold text-white max-w-2xl mx-auto leading-tight">
+              Your Premium Learning Catalog Starts Here
+            </h1>
+            <p className="text-sm sm:text-base text-slate-300 max-w-xl mx-auto leading-relaxed">
+              {user?.role === 'ADMIN'
+                ? 'Publish your first course, upload HD videos, or create timed exams from the Admin Studio.'
+                : 'Explore courses, interactive lessons, and live examinations on Learnix.'}
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+              {!user ? (
+                <Link
+                  to="/auth"
+                  className="learnix-gradient-btn rounded-xl px-6 py-3 text-sm font-semibold text-white"
+                >
+                  Sign In
+                </Link>
+              ) : user.role === 'ADMIN' ? (
+                <Link
+                  to="/admin"
+                  className="learnix-gradient-btn rounded-xl px-6 py-3 text-sm font-semibold text-white"
+                >
+                  Admin Studio
+                </Link>
+              ) : (
+                <Link
+                  to="/dashboard"
+                  className="learnix-gradient-btn rounded-xl px-6 py-3 text-sm font-semibold text-white"
+                >
+                  My Dashboard
+                </Link>
+              )}
+              <Link
+                to="/exams"
+                className="glass-panel rounded-xl px-5 py-3 text-sm font-semibold text-slate-100 hover:border-violet-400/40"
+              >
+                Examination Center
+              </Link>
+            </div>
+          </section>
+        )}
 
       {/* All Courses Batch / Class Pills + Filter Bar */}
       <section className="space-y-4">
@@ -563,6 +603,7 @@ export const HomePage: React.FC = () => {
         </div>
         );
       })()}
+      </div>
     </div>
   );
 };
