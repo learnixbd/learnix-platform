@@ -465,23 +465,6 @@ export const HomePage: React.FC = () => {
                 className="w-40 sm:w-48 rounded-xl border border-indigo-500/20 bg-[#0d1430] py-2 pl-8 pr-3 text-xs text-white placeholder-slate-400 outline-none focus:border-violet-400/60"
               />
             </div>
-            <div className="flex items-center rounded-xl border border-indigo-500/20 bg-[#0d1430] p-0.5 text-xs">
-              {[
-                { key: '', label: 'All' },
-                { key: 'free', label: 'Free' },
-                { key: 'premium', label: 'Premium' },
-              ].map((t) => (
-                <button
-                  key={t.key}
-                  onClick={() => updateFilter('tier', t.key)}
-                  className={`rounded-lg px-2.5 py-1.5 font-medium transition-colors ${
-                    activeTier === t.key ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
           </div>
         </div>
       </section>
