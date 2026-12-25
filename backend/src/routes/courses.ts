@@ -9,8 +9,10 @@ import { resolveR2Target } from '../lib/r2';
 import { isNativeAndroidClient } from '../lib/bsaSecurity';
 import {
   buildCourseAdPayload,
+  EffectiveEnrollmentState,
   EnrollmentTier,
-  normalizeEnrollmentTier,
+  FREE_TRIAL_DURATION_DAYS,
+  resolveEffectiveEnrollmentState,
   resolvePaidPriceCents,
 } from '../lib/courseAds';
 import { optionalAuth, requireAuth, AuthRequest } from '../middleware/auth';
@@ -44,7 +46,7 @@ function formatCourseCard(
   },
   enrollmentMap?: Map<
     string,
-    { progressPercent: number; completedLessons: number; accessTier: EnrollmentTier }
+    { progressPercent: number; completedLessons: number; state: EffectiveEnrollmentState }
   >
 ) {
   const totalLessons = course.chapters.reduce((sum, ch) => sum + ch.lessons.length, 0);
@@ -54,8 +56,9 @@ function formatCourseCard(
   );
   const enrollment = enrollmentMap?.get(course.id);
   const paidPriceCents = resolvePaidPriceCents(course);
-  const enrollmentTier: EnrollmentTier | null = enrollment ? enrollment.accessTier : null;
-  const adsEnabled = Boolean(enrollment && enrollment.accessTier === 'FREE_ADS');
+  const enrollmentTier: EnrollmentTier | null = enrollment ? enrollment.state.effectiveTier : null;
+  const adsEnabled = Boolean(enrollment && enrollment.state.adsEnabled);
+  const canUpgradeAdFree = Boolean(enrollment && enrollment.state.canUpgradeAdFree);
 
   return {
     id: course.id,
@@ -86,7 +89,11 @@ function formatCourseCard(
     isEnrolled: Boolean(enrollment),
     enrollmentTier,
     adsEnabled,
-    canUpgradeAdFree: adsEnabled,
+    canUpgradeAdFree,
+    trialActive: enrollment?.state.trialActive ?? false,
+    trialExpired: enrollment?.state.trialExpired ?? false,
+    trialExpiresAt: enrollment?.state.trialExpiresAt ?? null,
+    trialRemainingSec: enrollment?.state.trialRemainingSec ?? 0,
     progressPercent: enrollment?.progressPercent ?? 0,
     completedLessons: enrollment?.completedLessons ?? 0,
   };
@@ -273,12 +280,13 @@ router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
 
     const enrollmentMap = new Map<
       string,
-      { progressPercent: number; completedLessons: number; accessTier: EnrollmentTier }
+      { progressPercent: number; completedLessons: number; state: EffectiveEnrollmentState }
     >();
     let continueLearning: Array<ReturnType<typeof formatCourseCard> & { lastLessonId?: string }> = [];
 
     if (req.user) {
       const isAdminUser = req.user.role === 'ADMIN';
+      const nowMs = Date.now();
       const enrollments = await prisma.enrollment.findMany({
         where: { userId: req.user.sub, status: 'ACTIVE' },
         orderBy: { lastAccessedAt: 'desc' },
@@ -287,7 +295,9 @@ router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
         enrollmentMap.set(e.courseId, {
           progressPercent: e.progressPercent,
           completedLessons: e.completedLessons,
-          accessTier: isAdminUser ? 'PAID_AD_FREE' : normalizeEnrollmentTier(e.accessTier),
+          state: isAdminUser
+            ? resolveEffectiveEnrollmentState({ accessTier: 'PAID_AD_FREE' }, nowMs)
+            : resolveEffectiveEnrollmentState(e, nowMs),
         });
       }
 
@@ -405,10 +415,11 @@ router.get('/', optionalAuth, async (req: AuthRequest, res, next) => {
 
     const enrollmentMap = new Map<
       string,
-      { progressPercent: number; completedLessons: number; accessTier: EnrollmentTier }
+      { progressPercent: number; completedLessons: number; state: EffectiveEnrollmentState }
     >();
     if (req.user) {
       const isAdminUser = req.user.role === 'ADMIN';
+      const nowMs = Date.now();
       const enrollments = await prisma.enrollment.findMany({
         where: { userId: req.user.sub, status: 'ACTIVE' },
       });
@@ -416,7 +427,9 @@ router.get('/', optionalAuth, async (req: AuthRequest, res, next) => {
         enrollmentMap.set(e.courseId, {
           progressPercent: e.progressPercent,
           completedLessons: e.completedLessons,
-          accessTier: isAdminUser ? 'PAID_AD_FREE' : normalizeEnrollmentTier(e.accessTier),
+          state: isAdminUser
+            ? resolveEffectiveEnrollmentState({ accessTier: 'PAID_AD_FREE' }, nowMs)
+            : resolveEffectiveEnrollmentState(e, nowMs),
         });
       }
     }
@@ -571,21 +584,40 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
     }
 
     let isEnrolled = false;
-    let enrollmentTier: EnrollmentTier | null = null;
+    let enrollmentState: EffectiveEnrollmentState | null = null;
     let enrollmentProgress = 0;
+    let userHasUsedTrial = false;
     const progressByLesson = new Map<string, { positionSec: number; completed: boolean }>();
 
     if (req.user) {
-      const enrollment = await prisma.enrollment.findUnique({
-        where: { userId_courseId: { userId: req.user.sub, courseId: course.id } },
-      });
+      const [enrollment, usedRegistryRow, usedTrialEnrollment] = await Promise.all([
+        prisma.enrollment.findUnique({
+          where: { userId_courseId: { userId: req.user.sub, courseId: course.id } },
+        }),
+        prisma.hardwareTrialRegistry.findFirst({
+          where: {
+            OR: [
+              { firstUserId: req.user.sub },
+              ...(req.user.deviceKeyHash ? [{ boundDeviceKeyHash: req.user.deviceKeyHash }] : []),
+            ],
+          },
+          select: { id: true },
+        }),
+        prisma.enrollment.findFirst({
+          where: { userId: req.user.sub, trialExpiresAt: { not: null } },
+          select: { id: true },
+        }),
+      ]);
+
+      userHasUsedTrial = Boolean(usedRegistryRow || usedTrialEnrollment);
+
       if (req.user.role === 'ADMIN') {
         isEnrolled = true;
-        enrollmentTier = 'PAID_AD_FREE';
+        enrollmentState = resolveEffectiveEnrollmentState({ accessTier: 'PAID_AD_FREE' });
         enrollmentProgress = enrollment?.progressPercent ?? 0;
       } else if (enrollment && enrollment.status === 'ACTIVE') {
         isEnrolled = true;
-        enrollmentTier = normalizeEnrollmentTier(enrollment.accessTier);
+        enrollmentState = resolveEffectiveEnrollmentState(enrollment);
         enrollmentProgress = enrollment.progressPercent;
       }
 
@@ -600,8 +632,10 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
 
     const totalLessons = course.chapters.reduce((sum, ch) => sum + ch.lessons.length, 0);
     const paidPriceCents = resolvePaidPriceCents(course);
-    const adsEnabled = Boolean(isEnrolled && enrollmentTier === 'FREE_ADS');
-    const canUpgradeAdFree = adsEnabled;
+    const enrollmentTier: EnrollmentTier | null = enrollmentState ? enrollmentState.effectiveTier : null;
+    const adsEnabled = Boolean(isEnrolled && enrollmentState?.adsEnabled);
+    const canUpgradeAdFree = Boolean(isEnrolled && enrollmentState?.canUpgradeAdFree);
+    const nativeApp = isNativeAndroidClient(req);
     const entryAd = adsEnabled
       ? buildCourseAdPayload({
           courseTitle: course.title,
@@ -645,6 +679,13 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
         enrollmentTier,
         adsEnabled,
         canUpgradeAdFree,
+        trialActive: enrollmentState?.trialActive ?? false,
+        trialExpired: enrollmentState?.trialExpired ?? false,
+        trialExpiresAt: enrollmentState?.trialExpiresAt ?? null,
+        trialRemainingSec: enrollmentState?.trialRemainingSec ?? 0,
+        trialAvailableOnPlatform: nativeApp,
+        trialDays: FREE_TRIAL_DURATION_DAYS,
+        userHasUsedTrial,
         entryAd,
         progressPercent: enrollmentProgress,
         subjects: course.subjects.map((sub) => ({

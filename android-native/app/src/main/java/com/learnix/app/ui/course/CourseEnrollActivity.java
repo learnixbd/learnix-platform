@@ -28,6 +28,7 @@ import com.learnix.app.BuildConfig;
 import com.learnix.app.LearnixNativeCore;
 import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
+import com.learnix.app.core.DeviceCrypto;
 import com.learnix.app.core.ForceUpdateManager;
 import com.learnix.app.core.OfflineVaultManager;
 import com.learnix.app.core.ThemeManager;
@@ -39,16 +40,17 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Dual-Tier Course Enrollment & Upgrade Screen:
- * - Plan A: Ad-Free TK Pass (PAID_AD_FREE) with optional coupon support and 100% zero ads.
- * - Plan B: Free Enrollment (FREE_ADS, ৳0) unlocking all course videos/notes with short skippable ads.
- * - Also supports seamless Free -> TK Ad-Free upgrade for existing Free-enrolled students.
+ * Triple-Tier Course Enrollment & Upgrade Screen:
+ * - Plan 0: 7-Day Free Trial · NO ADS (Mobile Exclusive, 1 time per physical device across all accounts)
+ * - Plan 1: Ad-Free TK Pass (PAID_AD_FREE) with optional coupon support and lifetime zero ads
+ * - Plan 2: Free Enrollment (FREE_ADS, ৳0) unlocking all course videos/notes with short skippable ads
  */
 public class CourseEnrollActivity extends AppCompatActivity {
     private String slug;
     private Models.CourseDetail course;
-    private String selectedMode = "PAID"; // "PAID" | "FREE"
+    private String selectedMode = "PAID"; // "TRIAL" | "PAID" | "FREE"
     private boolean isUpgradingFromFree = false;
+    private boolean trialEligible = false;
 
     private String appliedCouponCode = null;
     private int basePaidPriceCents = 49900;
@@ -61,8 +63,9 @@ public class CourseEnrollActivity extends AppCompatActivity {
     private ImageView ivEnrollCover;
     private TextView tvEnrollPlatformBadge, tvEnrollCourseTitle, tvEnrollInstructor, tvEnrollStats;
 
-    private TextView tvPlanSelectorHeader, tvPlanPaidTitle, tvPlanPaidPrice;
-    private LinearLayout cardPlanPaid, cardPlanFree;
+    private TextView tvPlanSelectorHeader, tvPlanTrialTitle, tvPlanTrialSub, tvPlanTrialPrice;
+    private TextView tvPlanPaidTitle, tvPlanPaidPrice;
+    private LinearLayout cardPlanTrial, cardPlanPaid, cardPlanFree;
 
     private LinearLayout layoutCouponSection, layoutCouponInputBox, rowSummaryDiscount;
     private TextView tvToggleCoupon, tvEnrollCouponFeedback;
@@ -100,6 +103,8 @@ public class CourseEnrollActivity extends AppCompatActivity {
         String requestedInitialMode = getIntent().getStringExtra("initialMode");
         if ("FREE".equalsIgnoreCase(requestedInitialMode)) {
             selectedMode = "FREE";
+        } else if ("TRIAL".equalsIgnoreCase(requestedInitialMode)) {
+            selectedMode = "TRIAL";
         } else {
             selectedMode = "PAID";
         }
@@ -118,6 +123,11 @@ public class CourseEnrollActivity extends AppCompatActivity {
         tvEnrollStats = findViewById(R.id.tvEnrollStats);
 
         tvPlanSelectorHeader = findViewById(R.id.tvPlanSelectorHeader);
+        cardPlanTrial = findViewById(R.id.cardPlanTrial);
+        tvPlanTrialTitle = findViewById(R.id.tvPlanTrialTitle);
+        tvPlanTrialSub = findViewById(R.id.tvPlanTrialSub);
+        tvPlanTrialPrice = findViewById(R.id.tvPlanTrialPrice);
+
         tvPlanPaidTitle = findViewById(R.id.tvPlanPaidTitle);
         tvPlanPaidPrice = findViewById(R.id.tvPlanPaidPrice);
         cardPlanPaid = findViewById(R.id.cardPlanPaid);
@@ -143,6 +153,14 @@ public class CourseEnrollActivity extends AppCompatActivity {
         tvSuccessTitle = findViewById(R.id.tvSuccessTitle);
         tvSuccessSubtitle = findViewById(R.id.tvSuccessSubtitle);
 
+        cardPlanTrial.setOnClickListener(v -> {
+            if (trialEligible) {
+                selectedMode = "TRIAL";
+                refreshPriceUi();
+            } else {
+                Toast.makeText(this, "7-Day Free Trial can only be claimed once per mobile device.", Toast.LENGTH_SHORT).show();
+            }
+        });
         cardPlanPaid.setOnClickListener(v -> {
             selectedMode = "PAID";
             refreshPriceUi();
@@ -182,8 +200,6 @@ public class CourseEnrollActivity extends AppCompatActivity {
                     return;
                 }
                 course = data.course;
-                // Only auto-exit if the student ALREADY owns PAID_AD_FREE.
-                // If they are on FREE_ADS (adsEnabled == true), let them upgrade to PAID_AD_FREE!
                 boolean alreadyPaidAdFree = course.isEnrolled
                         && !course.adsEnabled
                         && "PAID_AD_FREE".equalsIgnoreCase(course.enrollmentTier);
@@ -192,9 +208,21 @@ public class CourseEnrollActivity extends AppCompatActivity {
                     openCourseDetailsAndFinish();
                     return;
                 }
+
                 isUpgradingFromFree = course.isEnrolled
-                        && (course.adsEnabled || !"PAID_AD_FREE".equalsIgnoreCase(course.enrollmentTier));
+                        && !"PAID_AD_FREE".equalsIgnoreCase(course.enrollmentTier);
+                trialEligible = !course.userHasUsedTrial && !course.trialActive;
+
+                String requestedInitialMode = getIntent().getStringExtra("initialMode");
                 if (isUpgradingFromFree) {
+                    if (trialEligible && "TRIAL".equalsIgnoreCase(requestedInitialMode)) {
+                        selectedMode = "TRIAL";
+                    } else {
+                        selectedMode = "PAID";
+                    }
+                } else if (trialEligible && (requestedInitialMode == null || "TRIAL".equalsIgnoreCase(requestedInitialMode))) {
+                    selectedMode = "TRIAL";
+                } else if ("TRIAL".equalsIgnoreCase(selectedMode) && !trialEligible) {
                     selectedMode = "PAID";
                 }
                 bindCourseData();
@@ -263,9 +291,33 @@ public class CourseEnrollActivity extends AppCompatActivity {
                 .into(ivEnrollCover);
 
         tvPlanPaidPrice.setText(Models.formatPrice(basePaidPriceCents));
+
+        if (trialEligible) {
+            cardPlanTrial.setVisibility(View.VISIBLE);
+            cardPlanTrial.setAlpha(1.0f);
+            tvPlanTrialTitle.setText("7-Day Free Trial  ·  NO ADS");
+            tvPlanTrialSub.setText("7 days 100% Ad-Free on mobile (1 time per device)");
+            tvPlanTrialPrice.setText("৳0");
+            tvPlanTrialPrice.setTextColor(Color.parseColor("#7C3AED"));
+        } else if (course.trialActive) {
+            cardPlanTrial.setVisibility(View.GONE);
+        } else {
+            cardPlanTrial.setVisibility(View.VISIBLE);
+            cardPlanTrial.setAlpha(0.55f);
+            tvPlanTrialTitle.setText("7-Day Free Trial  ·  USED");
+            tvPlanTrialSub.setText("Already claimed on this mobile device or account");
+            tvPlanTrialPrice.setText("Used");
+            tvPlanTrialPrice.setTextColor(ContextCompat.getColor(this, R.color.text_muted));
+        }
+
         if (isUpgradingFromFree) {
-            tvPlanSelectorHeader.setText("UPGRADE FROM FREE (WITH ADS) TO AD-FREE");
-            tvPlanPaidTitle.setText("Upgrade to Ad-Free TK Pass  ·  NO ADS");
+            if (course.trialActive) {
+                int daysLeft = Math.max(1, (int) Math.ceil(course.trialRemainingSec / 86400.0));
+                tvPlanSelectorHeader.setText("7-DAY TRIAL ACTIVE (" + daysLeft + "D LEFT) · UPGRADE LIFETIME");
+            } else {
+                tvPlanSelectorHeader.setText("UPGRADE TO AD-FREE");
+            }
+            tvPlanPaidTitle.setText("Lifetime Ad-Free TK Pass  ·  NO ADS");
             cardPlanFree.setVisibility(View.GONE);
         } else {
             tvPlanSelectorHeader.setText("SELECT ENROLLMENT PLAN");
@@ -282,7 +334,7 @@ public class CourseEnrollActivity extends AppCompatActivity {
         GradientDrawable gd = new GradientDrawable();
         gd.setCornerRadius(dp(15));
         if (selected) {
-            int alphaTint = Color.argb(26, Color.red(activeColor), Color.green(activeColor), Color.blue(activeColor));
+            int alphaTint = Color.argb(28, Color.red(activeColor), Color.green(activeColor), Color.blue(activeColor));
             gd.setColor(alphaTint);
             gd.setStroke(dp(2), activeColor);
         } else {
@@ -293,11 +345,26 @@ public class CourseEnrollActivity extends AppCompatActivity {
     }
 
     private void refreshPriceUi() {
-        boolean paidSelected = "PAID".equals(selectedMode) || isUpgradingFromFree;
-        stylePlanCard(cardPlanPaid, paidSelected, Color.parseColor("#1570EF"));
-        stylePlanCard(cardPlanFree, !paidSelected, Color.parseColor("#10B981"));
+        boolean trialSelected = trialEligible && "TRIAL".equals(selectedMode);
+        boolean freeSelected = !isUpgradingFromFree && "FREE".equals(selectedMode);
+        boolean paidSelected = !trialSelected && !freeSelected;
 
-        if (paidSelected) {
+        stylePlanCard(cardPlanTrial, trialSelected, Color.parseColor("#7C3AED"));
+        stylePlanCard(cardPlanPaid, paidSelected, Color.parseColor("#1570EF"));
+        stylePlanCard(cardPlanFree, freeSelected, Color.parseColor("#10B981"));
+
+        if (trialSelected) {
+            layoutCouponSection.setVisibility(View.GONE);
+            rowSummaryDiscount.setVisibility(View.GONE);
+            tvSummaryOrigPrice.setText("৳0 (7-Day Ad-Free Trial)");
+            tvSummaryFinalPrice.setText("৳0");
+
+            tvZeroPriceBanner.setVisibility(View.VISIBLE);
+            tvZeroPriceBanner.setText("7-Day Free Trial — Enjoy 100% Ad-Free classes & offline downloads for 7 days (1 time per mobile device).");
+            tvZeroPriceBanner.setTextColor(Color.parseColor("#7C3AED"));
+
+            btnConfirmEnroll.setText("Start 7-Day Free Trial (No Ads) · ৳0");
+        } else if (paidSelected) {
             layoutCouponSection.setVisibility(View.VISIBLE);
             String origLabel = Models.formatPrice(basePaidPriceCents);
             String finLabel = discountedPaidPriceCents <= 0 ? "৳0" : Models.formatPrice(discountedPaidPriceCents);
@@ -313,7 +380,7 @@ public class CourseEnrollActivity extends AppCompatActivity {
             }
 
             tvZeroPriceBanner.setVisibility(View.VISIBLE);
-            tvZeroPriceBanner.setText("100% Ad-Free Pass — Zero ads on course entry, videos & offline downloads.");
+            tvZeroPriceBanner.setText("100% Lifetime Ad-Free Pass — Zero ads on course entry, videos & offline downloads.");
             tvZeroPriceBanner.setTextColor(Color.parseColor("#1570EF"));
 
             if (isUpgradingFromFree) {
@@ -384,7 +451,13 @@ public class CourseEnrollActivity extends AppCompatActivity {
 
     private void executeEnrollment() {
         if (course == null) return;
-        final String modeToSend = isUpgradingFromFree ? "PAID" : selectedMode;
+
+        if (trialEligible && "TRIAL".equals(selectedMode)) {
+            executeHardwareSevenDayTrial();
+            return;
+        }
+
+        final String modeToSend = isUpgradingFromFree ? "PAID" : ("FREE".equals(selectedMode) ? "FREE" : "PAID");
 
         btnConfirmEnroll.setEnabled(false);
         btnConfirmEnroll.setText("PAID".equals(modeToSend) ? "Activating Ad-Free..." : "Activating Free Plan...");
@@ -403,7 +476,7 @@ public class CourseEnrollActivity extends AppCompatActivity {
                     OfflineVaultManager.markCourseAdFree(CourseEnrollActivity.this, course.slug);
                     CourseDetailActivity.clearSessionAdState(course.slug);
                 }
-                playSuccessAnimationAndProceed("PAID".equals(modeToSend));
+                playSuccessAnimationAndProceed(modeToSend);
             }
 
             @Override
@@ -415,7 +488,93 @@ public class CourseEnrollActivity extends AppCompatActivity {
         });
     }
 
-    private void playSuccessAnimationAndProceed(boolean paidAdFree) {
+    private void executeHardwareSevenDayTrial() {
+        if (LearnixNativeCore.getAndroidUserSlot() != 0) {
+            Toast.makeText(this, "7-Day Free Trial is only available on the primary phone profile.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (LearnixNativeCore.isVpnOrProxyActive(this)) {
+            Toast.makeText(this, "Please disable VPN or Proxy to activate your 7-Day Free Trial.", Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        btnConfirmEnroll.setEnabled(false);
+        btnConfirmEnroll.setText("Verifying Device...");
+
+        ApiClient.post("/coupons/trial/challenge", new HashMap<>(), Models.TrialChallengeResponse.class,
+                new ApiClient.Callback<Models.TrialChallengeResponse>() {
+                    @Override
+                    public void onSuccess(Models.TrialChallengeResponse ch) {
+                        if (ch == null || ch.challengeId == null || ch.challenge == null) {
+                            btnConfirmEnroll.setEnabled(true);
+                            refreshPriceUi();
+                            Toast.makeText(CourseEnrollActivity.this, "Unable to start trial verification.", Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        if (ch.serverTimeMs > 0) {
+                            ApiClient.syncServerClock(ch.serverTimeMs);
+                        }
+
+                        ApiClient.runBackground(() -> {
+                            try {
+                                Map<String, Object> attestation = DeviceCrypto.buildChipTrialAttestationPayload(
+                                        CourseEnrollActivity.this,
+                                        ch.challengeId,
+                                        ch.challenge
+                                );
+                                Map<String, Object> reqBody = new HashMap<>();
+                                reqBody.put("courseId", course.id);
+                                reqBody.put("attestation", attestation);
+
+                                ApiClient.post("/coupons/trial/activate", reqBody, Models.CheckoutResponse.class,
+                                        new ApiClient.Callback<Models.CheckoutResponse>() {
+                                            @Override
+                                            public void onSuccess(Models.CheckoutResponse data) {
+                                                CourseDetailActivity.clearSessionAdState(course.slug);
+                                                playSuccessAnimationAndProceed("TRIAL");
+                                            }
+
+                                            @Override
+                                            public void onError(String message, int statusCode) {
+                                                if (statusCode == 409) {
+                                                    trialEligible = false;
+                                                    selectedMode = "PAID";
+                                                    bindCourseData();
+                                                }
+                                                btnConfirmEnroll.setEnabled(true);
+                                                refreshPriceUi();
+                                                Toast.makeText(CourseEnrollActivity.this, message, Toast.LENGTH_LONG).show();
+                                            }
+                                        });
+                            } catch (Exception e) {
+                                ApiClient.runMain(() -> {
+                                    btnConfirmEnroll.setEnabled(true);
+                                    refreshPriceUi();
+                                    Toast.makeText(
+                                            CourseEnrollActivity.this,
+                                            e.getMessage() != null ? e.getMessage() : "Device verification failed",
+                                            Toast.LENGTH_LONG
+                                    ).show();
+                                });
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onError(String message, int statusCode) {
+                        if (statusCode == 409) {
+                            trialEligible = false;
+                            selectedMode = "PAID";
+                            bindCourseData();
+                        }
+                        btnConfirmEnroll.setEnabled(true);
+                        refreshPriceUi();
+                        Toast.makeText(CourseEnrollActivity.this, message, Toast.LENGTH_LONG).show();
+                    }
+                });
+    }
+
+    private void playSuccessAnimationAndProceed(String activatedMode) {
         enrollSuccessOverlay.setAlpha(0f);
         enrollSuccessOverlay.setVisibility(View.VISIBLE);
         enrollSuccessOverlay.animate().alpha(1f).setDuration(180).start();
@@ -429,9 +588,20 @@ public class CourseEnrollActivity extends AppCompatActivity {
                 .setInterpolator(new OvershootInterpolator(1.6f))
                 .start();
 
-        tvSuccessTitle.setText(paidAdFree
-                ? (isUpgradingFromFree ? "Upgraded to Ad-Free!" : "Ad-Free Pass Activated!")
-                : "Free Enrollment Activated!");
+        String titleText;
+        String subText;
+        if ("TRIAL".equals(activatedMode)) {
+            titleText = "7-Day Free Trial Activated!";
+            subText = course.title + " is now 100% Ad-Free for 7 days across all lectures & downloads.";
+        } else if ("PAID".equals(activatedMode)) {
+            titleText = isUpgradingFromFree ? "Upgraded to Ad-Free!" : "Ad-Free Pass Activated!";
+            subText = course.title + " is now 100% Ad-Free across all classes & downloads.";
+        } else {
+            titleText = "Free Enrollment Activated!";
+            subText = course.title + " is now unlocked (Free w/ Ads). Upgrade anytime!";
+        }
+
+        tvSuccessTitle.setText(titleText);
         tvSuccessTitle.setAlpha(0f);
         tvSuccessTitle.setTranslationY(14f);
         tvSuccessTitle.animate()
@@ -441,9 +611,7 @@ public class CourseEnrollActivity extends AppCompatActivity {
                 .setDuration(220)
                 .start();
 
-        tvSuccessSubtitle.setText(paidAdFree
-                ? (course.title + " is now 100% Ad-Free across all classes & downloads.")
-                : (course.title + " is now unlocked (Free w/ Ads). Upgrade anytime!"));
+        tvSuccessSubtitle.setText(subText);
         tvSuccessSubtitle.setAlpha(0f);
         tvSuccessSubtitle.animate()
                 .alpha(1f)

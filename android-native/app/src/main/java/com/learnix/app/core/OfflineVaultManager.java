@@ -96,6 +96,7 @@ public final class OfflineVaultManager {
         public long fileSizeBytes;
         public long savedAtMs;
         public long expiresAtMs;
+        public long trialExpiresAtMs;
         public boolean adsEnabled;
         public int paidPriceCents;
     }
@@ -264,8 +265,9 @@ public final class OfflineVaultManager {
         List<VaultEntry> list = listEntries(context);
         boolean changed = false;
         for (VaultEntry e : list) {
-            if (courseSlug.equalsIgnoreCase(e.courseSlug) && e.adsEnabled) {
+            if (courseSlug.equalsIgnoreCase(e.courseSlug) && (e.adsEnabled || e.trialExpiresAtMs > 0)) {
                 e.adsEnabled = false;
+                e.trialExpiresAtMs = 0L;
                 changed = true;
             }
         }

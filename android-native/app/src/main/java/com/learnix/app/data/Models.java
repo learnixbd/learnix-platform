@@ -128,6 +128,9 @@ public final class Models {
         public String enrollmentTier;
         public boolean adsEnabled;
         public boolean canUpgradeAdFree;
+        public boolean trialActive;
+        public boolean trialExpired;
+        public int trialRemainingSec;
         public int progressPercent;
         public int completedLessons;
         public String lastLessonId;
@@ -188,6 +191,13 @@ public final class Models {
         public String enrollmentTier;
         public boolean adsEnabled;
         public boolean canUpgradeAdFree;
+        public boolean trialActive;
+        public boolean trialExpired;
+        public String trialExpiresAt;
+        public int trialRemainingSec;
+        public boolean trialAvailableOnPlatform;
+        public int trialDays;
+        public boolean userHasUsedTrial;
         public AdCampaignPayload entryAd;
         public int progressPercent;
         public List<String> features;
@@ -254,6 +264,23 @@ public final class Models {
         public boolean upgraded;
         public String enrollmentTier;
         public boolean adsEnabled;
+        public boolean trialActive;
+        public String trialExpiresAt;
+        public int trialRemainingSec;
+    }
+
+    public static class TrialChallengeResponse {
+        public String challengeId;
+        public String challenge;
+        public int expiresInSeconds;
+        public long serverTimeMs;
+    }
+
+    public static class AdCompleteResponse {
+        public boolean ok;
+        public boolean adCleared;
+        public long serverTimeMs;
+        public int remainingMs;
     }
 
     public static class LessonMaterialItem {
@@ -272,7 +299,13 @@ public final class Models {
         public float savedPlaybackRate;
         public String enrollmentTier;
         public boolean adsEnabled;
+        public boolean adRequired;
+        public String adGateToken;
         public boolean canUpgradeAdFree;
+        public boolean trialActive;
+        public boolean trialExpired;
+        public String trialExpiresAt;
+        public int trialRemainingSec;
         public int paidPriceCents;
         public AdCampaignPayload adConfig;
         public NavigationInfo navigation;
@@ -387,6 +420,8 @@ public final class Models {
         public long fileSizeBytes;
         public String enrollmentTier;
         public boolean adsEnabled;
+        public boolean trialActive;
+        public long trialExpiresAtMs;
         public int paidPriceCents;
     }
 

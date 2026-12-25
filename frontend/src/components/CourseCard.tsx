@@ -25,8 +25,9 @@ export interface CourseCardData {
   level: string;
   category?: { name: string; slug: string };
   isEnrolled?: boolean;
-  enrollmentTier?: 'FREE_ADS' | 'PAID_AD_FREE' | null;
+  enrollmentTier?: 'FREE_ADS' | 'FREE_TRIAL_7D' | 'PAID_AD_FREE' | null;
   adsEnabled?: boolean;
+  trialActive?: boolean;
   progressPercent?: number;
 }
 
@@ -98,7 +99,9 @@ export const CourseCard: React.FC<{
               <div className="flex flex-col leading-tight">
                 <span className="font-display text-xs sm:text-sm font-extrabold text-white">
                   {course.isEnrolled
-                    ? course.adsEnabled
+                    ? course.trialActive
+                      ? '7-Day Trial'
+                      : course.adsEnabled
                       ? 'Free Plan'
                       : 'Ad-Free'
                     : formatPrice(course.paidPriceCents || course.priceCents || 49900)}

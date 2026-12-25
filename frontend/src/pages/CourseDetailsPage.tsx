@@ -16,6 +16,7 @@ import {
   FileCheck2,
   FileText,
   ExternalLink,
+  Smartphone,
   Sparkles,
   Zap,
   X,
@@ -105,9 +106,13 @@ interface CourseDetail {
   features: string[];
   tags: string[];
   isEnrolled: boolean;
-  enrollmentTier?: 'FREE_ADS' | 'PAID_AD_FREE' | null;
+  enrollmentTier?: 'FREE_ADS' | 'FREE_TRIAL_7D' | 'PAID_AD_FREE' | null;
   adsEnabled?: boolean;
   canUpgradeAdFree?: boolean;
+  trialActive?: boolean;
+  trialExpired?: boolean;
+  trialRemainingSec?: number;
+  userHasUsedTrial?: boolean;
   entryAd?: AdCampaignData | null;
   progressPercent: number;
   subjects?: CourseSubjectItem[];
@@ -549,6 +554,23 @@ export const CourseDetailsPage: React.FC = () => {
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>Upgrade Ad-Free · {formatPrice(resolvedPaidPriceCents)}</span>
               </button>
+            ) : course.trialActive ? (
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-3 py-1 text-xs font-extrabold text-emerald-500">
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>
+                    7-Day Trial · {Math.max(1, Math.ceil((course.trialRemainingSec || 86400) / 86400))}d left (No Ads)
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => navigate(`/enroll/${course.slug}?mode=upgrade`)}
+                  className="inline-flex items-center gap-1 rounded-full bg-[#1570EF] px-3 py-1 text-[11px] font-extrabold text-white shadow-sm hover:bg-[#1D4ED8] transition"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  <span>Lifetime Ad-Free</span>
+                </button>
+              </div>
             ) : (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-3 py-1 text-xs font-extrabold text-emerald-500">
                 <ShieldCheck className="h-3.5 w-3.5" />
@@ -1032,6 +1054,14 @@ export const CourseDetailsPage: React.FC = () => {
                 <Zap className="h-4 w-4 fill-current" />
                 <span>Enroll Free (With Ads) · ৳0</span>
               </button>
+
+              <Link
+                to="/download-app"
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-violet-400/35 bg-violet-500/15 py-2.5 px-3 text-[11.5px] font-bold text-violet-200 hover:bg-violet-500/25 transition-colors text-center"
+              >
+                <Smartphone className="h-3.5 w-3.5 text-violet-300 shrink-0" />
+                <span>7-Day Ad-Free Trial in Android App (1x / device)</span>
+              </Link>
 
               {firstWatchable && (
                 <Link

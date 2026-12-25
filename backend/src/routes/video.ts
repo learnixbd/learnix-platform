@@ -24,16 +24,19 @@ import {
   rewriteHlsManifest,
   signBsaCookieValue,
   validateBsaTicketForRequest,
+  verifyAndCompleteBsaAdGate,
   verifyHardwareAttestation,
 } from '../lib/bsaSecurity';
 import { createPresignedPlaybackUrl, OVERFLOW_KEY_PREFIX } from '../lib/r2';
 import { buildSignedCdnStreamUrl } from '../lib/hlsCdn';
 import {
   buildCourseAdPayload,
+  EffectiveEnrollmentState,
   EnrollmentTier,
-  normalizeEnrollmentTier,
+  resolveEffectiveEnrollmentState,
   resolvePaidPriceCents,
 } from '../lib/courseAds';
+import { detectVpnOrProxyRequest } from '../lib/hardwareTrialGuard';
 import { env, isCdnEdgeConfigured, isR2Configured } from '../config/env';
 import { optionalAuth, requireAuth, AuthRequest } from '../middleware/auth';
 
@@ -118,17 +121,20 @@ async function checkLessonAccess(lessonId: string, user?: { sub: string; role: s
       reason: 'Lesson not found',
       lesson: null,
       enrollmentTier: null as EnrollmentTier | null,
+      effectiveEnrollment: null as EffectiveEnrollmentState | null,
     };
   }
 
   const course = lesson.chapter.course;
   if (user?.role === 'ADMIN') {
+    const adminState = resolveEffectiveEnrollmentState({ accessTier: 'PAID_AD_FREE' });
     return {
       allowed: true,
       status: 200,
       reason: 'ADMIN_ACCESS',
       lesson,
       enrollmentTier: 'PAID_AD_FREE' as EnrollmentTier,
+      effectiveEnrollment: adminState,
     };
   }
 
@@ -137,12 +143,14 @@ async function checkLessonAccess(lessonId: string, user?: { sub: string; role: s
       where: { userId_courseId: { userId: user.sub, courseId: course.id } },
     });
     if (enrollment && enrollment.status === 'ACTIVE') {
+      const eff = resolveEffectiveEnrollmentState(enrollment);
       return {
         allowed: true,
         status: 200,
         reason: 'ENROLLED',
         lesson,
-        enrollmentTier: normalizeEnrollmentTier(enrollment.accessTier),
+        enrollmentTier: eff.effectiveTier,
+        effectiveEnrollment: eff,
       };
     }
   }
@@ -154,6 +162,7 @@ async function checkLessonAccess(lessonId: string, user?: { sub: string; role: s
       reason: 'DEMO_PREVIEW',
       lesson,
       enrollmentTier: null as EnrollmentTier | null,
+      effectiveEnrollment: null as EffectiveEnrollmentState | null,
     };
   }
 
@@ -164,15 +173,17 @@ async function checkLessonAccess(lessonId: string, user?: { sub: string; role: s
       reason: 'Please sign in and enroll in this course to unlock video lessons',
       lesson,
       enrollmentTier: null as EnrollmentTier | null,
+      effectiveEnrollment: null as EffectiveEnrollmentState | null,
     };
   }
 
   return {
     allowed: false,
     status: 403,
-    reason: 'Please enroll in this course (Free with Ads or TK Ad-Free) to unlock this lesson',
+    reason: 'Please enroll in this course (Free with Ads, 7-Day Mobile Trial, or TK Ad-Free) to unlock this lesson',
     lesson,
     enrollmentTier: null as EnrollmentTier | null,
+    effectiveEnrollment: null as EffectiveEnrollmentState | null,
   };
 }
 
@@ -203,6 +214,14 @@ router.post(
       if (body.riskSignals?.isDebuggerAttached || body.riskSignals?.screenCaptureActive) {
         return res.status(403).json({
           error: 'Playback blocked due to active debugger or screen capture detection.',
+        });
+      }
+
+      const vpnCheck = detectVpnOrProxyRequest(req, req.nativeIntegrityState);
+      if (vpnCheck.blocked) {
+        return res.status(403).json({
+          code: 'VPN_PROXY_BLOCKED',
+          error: vpnCheck.reason,
         });
       }
 
@@ -249,6 +268,26 @@ router.post(
         streamType = 'HLS';
       }
 
+      const courseThumb = lesson.chapter.course.thumbnailUrl || null;
+      const hasFullCourseAccess =
+        req.user?.role === 'ADMIN' || access.reason === 'ENROLLED';
+      const paidPriceCents = resolvePaidPriceCents(lesson.chapter.course);
+      const adsEnabled = Boolean(
+        access.reason === 'ENROLLED' && access.effectiveEnrollment?.adsEnabled
+      );
+      const canUpgradeAdFree = Boolean(
+        access.reason === 'ENROLLED' && access.effectiveEnrollment?.canUpgradeAdFree
+      );
+      const adConfig = adsEnabled
+        ? buildCourseAdPayload({
+            courseTitle: lesson.chapter.course.title,
+            courseSlug: lesson.chapter.course.slug,
+            paidPriceCents,
+            placement: 'VIDEO_PREROLL',
+            seed: `${lesson.id}:${Date.now() >> 12}`,
+          })
+        : null;
+
       const bsaTtlSec = Math.max(env.signedUrlTtlSeconds, 3600);
       const ticket = issueBsaTicket({
         userId: req.user?.sub || `guest-${req.ip}`,
@@ -261,6 +300,8 @@ router.post(
         sourceTarget,
         mimeType: asset?.mimeType || 'video/mp4',
         ttlSeconds: bsaTtlSec,
+        adLocked: adsEnabled,
+        adMinWaitMs: adConfig ? adConfig.skipAfterSec * 1000 : 0,
       });
 
       // Bind hidden HttpOnly BSA cookie to browser session so scripts/DevTools cannot read it
@@ -281,23 +322,6 @@ router.post(
           savedPlaybackRate = progress.playbackRate;
         }
       }
-
-      const courseThumb = lesson.chapter.course.thumbnailUrl || null;
-      const hasFullCourseAccess =
-        req.user?.role === 'ADMIN' || access.reason === 'ENROLLED';
-      const paidPriceCents = resolvePaidPriceCents(lesson.chapter.course);
-      const adsEnabled = Boolean(
-        access.reason === 'ENROLLED' && access.enrollmentTier === 'FREE_ADS'
-      );
-      const adConfig = adsEnabled
-        ? buildCourseAdPayload({
-            courseTitle: lesson.chapter.course.title,
-            courseSlug: lesson.chapter.course.slug,
-            paidPriceCents,
-            placement: 'VIDEO_PREROLL',
-            seed: lesson.id,
-          })
-        : null;
 
       const flatLessons = lesson.chapter.course.chapters.flatMap((ch) =>
         ch.lessons.map((l) => ({
@@ -538,7 +562,13 @@ router.post(
         savedPlaybackRate,
         enrollmentTier: access.enrollmentTier,
         adsEnabled,
-        canUpgradeAdFree: adsEnabled,
+        adRequired: ticket.adLocked,
+        adGateToken: ticket.adLocked ? ticket.adGateToken : null,
+        canUpgradeAdFree,
+        trialActive: access.effectiveEnrollment?.trialActive ?? false,
+        trialExpired: access.effectiveEnrollment?.trialExpired ?? false,
+        trialExpiresAt: access.effectiveEnrollment?.trialExpiresAt ?? null,
+        trialRemainingSec: access.effectiveEnrollment?.trialRemainingSec ?? 0,
         paidPriceCents,
         adConfig,
         navigation: { prevLesson, nextLesson },
@@ -565,11 +595,67 @@ router.post(
 );
 
 /**
+ * Step 1.5 (Server-Enforced Sponsored Ad Gate):
+ * Called by Web & Android players after the server-configured ad timer (`skipAfterSec`) completes.
+ * Until this endpoint verifies the HMAC token AND confirms real wall-clock elapsed time on the server,
+ * `/api/video/bsa/unlock` and all manifest/chunk gateways remain hard-locked (403 AD_VERIFICATION_REQUIRED).
+ */
+router.post(
+  '/ads/complete',
+  playbackRateLimiter,
+  antiBotStreamGuard,
+  optionalAuth,
+  async (req: AuthRequest, res, next) => {
+    try {
+      const vpnCheck = detectVpnOrProxyRequest(req, req.nativeIntegrityState);
+      if (vpnCheck.blocked) {
+        return res.status(403).json({
+          code: 'VPN_PROXY_BLOCKED',
+          error: vpnCheck.reason,
+        });
+      }
+
+      const { bsaHash, adGateToken } = z
+        .object({
+          bsaHash: z.string().startsWith('bsa_').max(120),
+          adGateToken: z.string().min(16).max(200),
+        })
+        .parse(req.body || {});
+
+      const gateRes = verifyAndCompleteBsaAdGate(req, bsaHash, adGateToken, req.user?.sub);
+      if (!gateRes.ok) {
+        return res.status(gateRes.status).json({
+          code: gateRes.code,
+          error: gateRes.reason,
+          ...(gateRes.remainingMs ? { remainingMs: gateRes.remainingMs } : {}),
+        });
+      }
+
+      return res.json({
+        ok: true,
+        adCleared: true,
+        serverTimeMs: gateRes.serverTimeMs,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+/**
  * Step 2: Unlock a specific video using its opaque BSA hash + cryptographic proof + hidden cookie.
  * Returns an opaque manifest/chunk gateway path with NO real stream ID or upstream URL.
  */
 router.post('/bsa/unlock', playbackRateLimiter, antiBotStreamGuard, async (req, res, next) => {
   try {
+    const vpnCheck = detectVpnOrProxyRequest(req, req.nativeIntegrityState);
+    if (vpnCheck.blocked) {
+      return res.status(403).json({
+        code: 'VPN_PROXY_BLOCKED',
+        error: vpnCheck.reason,
+      });
+    }
+
     const { bsaHash } = z.object({ bsaHash: z.string().startsWith('bsa_').max(120) }).parse(req.body);
     const check = validateBsaTicketForRequest(req, bsaHash, true);
     if (!check.ok) {
@@ -1317,6 +1403,14 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
       });
     }
 
+    const dlVpnCheck = detectVpnOrProxyRequest(req, req.nativeIntegrityState);
+    if (dlVpnCheck.blocked) {
+      return res.status(403).json({
+        code: 'VPN_PROXY_BLOCKED',
+        error: dlVpnCheck.reason,
+      });
+    }
+
     const { deviceId, quality } = z
       .object({
         deviceId: z.string().min(4).max(120).optional(),
@@ -1503,7 +1597,7 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
       access.lesson.thumbnailUrl || access.lesson.chapter.course.thumbnailUrl || null;
     const dlPaidPriceCents = resolvePaidPriceCents(access.lesson.chapter.course);
     const dlAdsEnabled = Boolean(
-      access.reason === 'ENROLLED' && access.enrollmentTier === 'FREE_ADS'
+      access.reason === 'ENROLLED' && access.effectiveEnrollment?.adsEnabled
     );
 
     return res.status(200).json({
@@ -1523,6 +1617,8 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
       fileSizeBytes: asset?.fileSizeBytes || 0,
       enrollmentTier: access.enrollmentTier,
       adsEnabled: dlAdsEnabled,
+      trialActive: access.effectiveEnrollment?.trialActive ?? false,
+      trialExpiresAtMs: access.effectiveEnrollment?.trialExpiresAtMs ?? 0,
       paidPriceCents: dlPaidPriceCents,
     });
   } catch (err) {

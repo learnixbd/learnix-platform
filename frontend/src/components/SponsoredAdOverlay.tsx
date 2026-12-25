@@ -24,6 +24,7 @@ interface SponsoredAdOverlayProps {
   courseSlug: string;
   paidPriceCents: number;
   ad?: AdCampaignData | null;
+  verifying?: boolean;
   onCompleteOrSkip: () => void;
   onUpgradeClick: () => void;
 }
@@ -33,6 +34,7 @@ export const SponsoredAdOverlay: React.FC<SponsoredAdOverlayProps> = ({
   courseTitle,
   paidPriceCents,
   ad,
+  verifying = false,
   onCompleteOrSkip,
   onUpgradeClick,
 }) => {
@@ -55,10 +57,10 @@ export const SponsoredAdOverlay: React.FC<SponsoredAdOverlayProps> = ({
   }, [totalDuration, ad?.id]);
 
   useEffect(() => {
-    if (elapsedSec >= totalDuration) {
+    if (elapsedSec >= totalDuration && !verifying) {
       onCompleteOrSkip();
     }
-  }, [elapsedSec, totalDuration, onCompleteOrSkip]);
+  }, [elapsedSec, totalDuration, verifying, onCompleteOrSkip]);
 
   const canSkip = elapsedSec >= skipAfter;
   const skipRemaining = Math.max(0, skipAfter - elapsedSec);
@@ -134,15 +136,17 @@ export const SponsoredAdOverlay: React.FC<SponsoredAdOverlayProps> = ({
 
             <button
               type="button"
-              disabled={!canSkip}
+              disabled={!canSkip || verifying}
               onClick={onCompleteOrSkip}
               className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-xs sm:text-sm font-extrabold transition ${
-                canSkip
+                canSkip && !verifying
                   ? 'border-white/70 bg-black/80 text-white hover:bg-white hover:text-slate-950 cursor-pointer shadow-lg'
                   : 'border-white/20 bg-black/65 text-slate-300 cursor-not-allowed'
               }`}
             >
-              {canSkip ? (
+              {verifying ? (
+                <span>Starting video...</span>
+              ) : canSkip ? (
                 <>
                   <span>Skip Ad</span>
                   <FastForward className="h-3.5 w-3.5 fill-current" />

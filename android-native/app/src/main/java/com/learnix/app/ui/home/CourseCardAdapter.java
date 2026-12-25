@@ -63,8 +63,13 @@ public class CourseCardAdapter extends RecyclerView.Adapter<CourseCardAdapter.VH
         h.tvMeta.setText(c.totalLessons + " lessons · " + Models.formatDuration(c.totalDurationSec));
         int resolvedPaid = c.paidPriceCents > 0 ? c.paidPriceCents : (c.priceCents > 0 ? c.priceCents : 49900);
         if (c.isEnrolled) {
-            h.tvPrice.setText(c.adsEnabled ? "Free Plan" : "Ad-Free");
-            h.tvBadge.setText(c.adsEnabled ? "ENROLLED" : "AD-FREE");
+            if (c.trialActive) {
+                h.tvPrice.setText("7-Day Trial");
+                h.tvBadge.setText("7D TRIAL");
+            } else {
+                h.tvPrice.setText(c.adsEnabled ? "Free Plan" : "Ad-Free");
+                h.tvBadge.setText(c.adsEnabled ? "ENROLLED" : "AD-FREE");
+            }
             h.tvBadge.setBackgroundResource(R.drawable.bg_badge_free);
             h.tvBadge.setTextColor(ContextCompat.getColor(h.itemView.getContext(), R.color.accent_emerald));
         } else {

@@ -307,7 +307,8 @@ model Enrollment {
   courseId          String
   course            Course    @relation(fields: [courseId], references: [id], onDelete: Cascade)
   status            String    @default("ACTIVE") // ACTIVE | REVOKED | EXPIRED
-  accessTier        String    @default("FREE_ADS") // FREE_ADS | PAID_AD_FREE
+  accessTier        String    @default("FREE_ADS") // FREE_ADS | FREE_TRIAL_7D | PAID_AD_FREE
+  trialExpiresAt    DateTime?
   progressPercent   Float     @default(0)
   completedLessons  Int       @default(0)
   enrolledAt        DateTime  @default(now())
@@ -318,6 +319,25 @@ model Enrollment {
   @@unique([userId, courseId])
   @@index([userId])
   @@index([courseId])
+}
+
+model HardwareTrialRegistry {
+  id                 String   @id @default(cuid())
+  chipUidHash        String   @unique // SHA-256 of TEE Widevine DeviceUniqueId (cross-profile, cross-account)
+  socBoardHash       String   // SHA-256 of VBMeta + SoC + Board + BootDevice + RAM
+  vbmetaHash         String?  // Optional SHA-256 of Verified Boot vbmeta.digest + bootdevice
+  attestRootFp       String?  // Hardware Keystore X.509 attestation root fingerprint
+  boundDeviceKeyHash String
+  firstUserId        String
+  courseId           String
+  deviceModel        String?
+  ipAddress          String?
+  activatedAt        DateTime @default(now())
+  trialExpiresAt     DateTime
+
+  @@index([firstUserId])
+  @@index([socBoardHash])
+  @@index([vbmetaHash])
 }
 
 model Coupon {

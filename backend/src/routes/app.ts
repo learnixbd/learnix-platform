@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 29;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.28';
-const LATEST_DEFAULT_SIZE_MB = 5.42;
+const LATEST_DEFAULT_VERSION_CODE = 30;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.29';
+const LATEST_DEFAULT_SIZE_MB = 5.48;
+
+const DEFAULT_V1_0_29_NOTES = [
+  '- 7-Day Ad-Free Free Trial exclusively on the mobile app (1 time per device)',
+  '- Server-synced ad-supported and ad-free video streaming across app and web',
+  '- Enhanced device protection and faster playback performance',
+].join('\n');
 
 const DEFAULT_V1_0_28_NOTES = [
   '- Instant offline downloaded video playback with zero loading delay',
@@ -219,9 +225,9 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         platform: 'ANDROID',
         latestVersionCode: LATEST_DEFAULT_VERSION_CODE,
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
-        minSupportedVersionCode: 1,
+        minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_28_NOTES,
+        releaseNotes: DEFAULT_V1_0_29_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -240,7 +246,14 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
       row.latestVersionCode === LATEST_DEFAULT_VERSION_CODE &&
       SENSITIVE_NOTE_PATTERN.test(row.releaseNotes || '');
 
-    if (row.latestVersionCode < LATEST_DEFAULT_VERSION_CODE || needsUrlFix || needsNotesCleanup) {
+    const needsMinVersionBump = row.minSupportedVersionCode < LATEST_DEFAULT_VERSION_CODE;
+
+    if (
+      row.latestVersionCode < LATEST_DEFAULT_VERSION_CODE ||
+      needsMinVersionBump ||
+      needsUrlFix ||
+      needsNotesCleanup
+    ) {
       row = await prisma.appRelease.update({
         where: { platform: 'ANDROID' },
         data: {
@@ -248,11 +261,19 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
             ? {
                 latestVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
-                releaseNotes: DEFAULT_V1_0_28_NOTES,
+                minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
+                forceUpdate: true,
+                releaseNotes: DEFAULT_V1_0_29_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
-          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_28_NOTES } : {}),
+          ...(needsMinVersionBump
+            ? {
+                minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
+                forceUpdate: true,
+              }
+            : {}),
+          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_29_NOTES } : {}),
           ...(needsUrlFix
             ? {
                 websiteDownloadUrl: defaultWebsiteUrl,
@@ -360,6 +381,20 @@ export async function getAndroidReleaseHistory(): Promise<AppReleaseHistoryItem[
         apkDownloadUrl: release.apkDownloadUrl,
         fileSizeMb: 4.67,
         releasedAt: new Date(Date.now() - 10_800_000),
+      },
+    });
+
+    await prisma.appReleaseHistory.upsert({
+      where: { platform_versionCode: { platform: 'ANDROID', versionCode: 29 } },
+      update: { releaseNotes: DEFAULT_V1_0_28_NOTES },
+      create: {
+        platform: 'ANDROID',
+        versionCode: 29,
+        versionName: '1.0.28',
+        releaseNotes: DEFAULT_V1_0_28_NOTES,
+        apkDownloadUrl: release.apkDownloadUrl,
+        fileSizeMb: 5.42,
+        releasedAt: new Date(Date.now() - 3_600_000),
       },
     });
 

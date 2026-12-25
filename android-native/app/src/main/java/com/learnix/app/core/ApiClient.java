@@ -98,25 +98,44 @@ public final class ApiClient {
                         builder.header("Authorization", "Bearer " + token);
                     }
 
-                    // Attach DPoP & native proof headers for API calls (clock-synced)
+                    // Attach DPoP & v2 native kernel-attested proof headers for API calls (clock-synced)
                     String path = original.url().encodedPath();
                     String ts = String.valueOf(System.currentTimeMillis() + serverClockOffsetMs);
                     String nonce = DeviceCrypto.randomNonceHex(16);
+                    builder.header("X-Learnix-Ts", ts);
+                    builder.header("X-Learnix-Nonce", nonce);
                     try {
                         String dpop = DeviceCrypto.signDpopProof(original.method(), path, ts, nonce);
-                        builder.header("X-Learnix-Ts", ts);
-                        builder.header("X-Learnix-Nonce", nonce);
                         builder.header("X-Learnix-DPoP", dpop);
-                        String nativeSig = LearnixNativeCore.computeRequestProof(
-                                original.method() + ":" + path + ":" + ts + ":" + BuildConfig.VERSION_CODE
+                    } catch (Exception ignored) {
+                    }
+                    try {
+                        String sealedV2 = LearnixNativeCore.sealRequestV2(
+                                appContext,
+                                original.method().toUpperCase(),
+                                path,
+                                ts,
+                                nonce,
+                                BuildConfig.VERSION_CODE
                         );
-                        if (nativeSig != null && !nativeSig.isEmpty()) {
-                            builder.header("X-Learnix-Native-Sig", nativeSig);
+                        if (sealedV2 != null && sealedV2.contains("|")) {
+                            int sep = sealedV2.indexOf('|');
+                            String state = sealedV2.substring(0, sep);
+                            String sigV2 = sealedV2.substring(sep + 1);
+                            builder.header("X-Learnix-Native-State", state);
+                            builder.header("X-Learnix-Native-Sig", sigV2);
                         }
                     } catch (Exception ignored) {
                     }
 
                     Response response = chain.proceed(builder.build());
+                    String srvTime = response.header("X-Server-Time");
+                    if (srvTime != null && !srvTime.isEmpty()) {
+                        try {
+                            syncServerClock(Long.parseLong(srvTime.trim()));
+                        } catch (Exception ignored) {
+                        }
+                    }
 
                     // Detect server-enforced mandatory APK update (HTTP 426)
                     if (response.code() == 426) {
@@ -169,6 +188,10 @@ public final class ApiClient {
         if (serverTimeMs > 0) {
             serverClockOffsetMs = serverTimeMs - System.currentTimeMillis();
         }
+    }
+
+    public static long getServerClockOffsetMs() {
+        return serverClockOffsetMs;
     }
 
     public static void saveSession(Models.User user, String accessToken) {
@@ -421,8 +444,14 @@ public final class ApiClient {
                 .addInterceptor(chain -> {
                     Request orig = chain.request();
                     String path = orig.url().encodedPath();
-                    String ts = String.valueOf(System.currentTimeMillis() + serverClockOffsetMs);
-                    String nonce = DeviceCrypto.randomNonceHex(12);
+                    String existingTs = orig.header("X-Learnix-Ts");
+                    String existingNonce = orig.header("X-Learnix-Nonce");
+                    String ts = (existingTs != null && !existingTs.isEmpty())
+                            ? existingTs
+                            : String.valueOf(System.currentTimeMillis() + serverClockOffsetMs);
+                    String nonce = (existingNonce != null && !existingNonce.isEmpty())
+                            ? existingNonce
+                            : DeviceCrypto.randomNonceHex(16);
                     Request.Builder b = orig.newBuilder();
                     try {
                         String proof = DeviceCrypto.signBsaProof(proofSeed, orig.method(), path, ts, nonce);

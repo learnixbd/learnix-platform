@@ -12,6 +12,7 @@ import {
   Play,
   ShieldCheck,
   Sparkles,
+  Smartphone,
   Tag,
   Zap,
 } from 'lucide-react';
@@ -38,9 +39,13 @@ interface EnrollCourseDetail {
   totalDurationSec: number;
   totalLessons: number;
   isEnrolled: boolean;
-  enrollmentTier?: 'FREE_ADS' | 'PAID_AD_FREE' | null;
+  enrollmentTier?: 'FREE_ADS' | 'FREE_TRIAL_7D' | 'PAID_AD_FREE' | null;
   adsEnabled?: boolean;
   canUpgradeAdFree?: boolean;
+  trialActive?: boolean;
+  trialExpired?: boolean;
+  trialRemainingSec?: number;
+  userHasUsedTrial?: boolean;
   chapters: Array<{
     id: string;
     lessons: Array<{ id: string; canWatch: boolean }>;
@@ -83,7 +88,7 @@ export const CourseEnrollPage: React.FC = () => {
         setCourse(res.course);
         const isUpgradingFromFree =
           res.course.isEnrolled &&
-          (res.course.enrollmentTier === 'FREE_ADS' || Boolean(res.course.adsEnabled));
+          res.course.enrollmentTier !== 'PAID_AD_FREE';
         if (isUpgradingFromFree || initialQueryMode === 'upgrade' || initialQueryMode === 'paid') {
           setSelectedMode('PAID');
         } else if (initialQueryMode === 'free') {
@@ -132,7 +137,7 @@ export const CourseEnrollPage: React.FC = () => {
     course?.isEnrolled && !course?.adsEnabled && course?.enrollmentTier === 'PAID_AD_FREE'
   );
   const isUpgradingFromFree = Boolean(
-    course?.isEnrolled && (course?.adsEnabled || course?.enrollmentTier === 'FREE_ADS')
+    course?.isEnrolled && course?.enrollmentTier !== 'PAID_AD_FREE'
   );
 
   const handleCheckout = async () => {
@@ -391,8 +396,37 @@ export const CourseEnrollPage: React.FC = () => {
                   </button>
                 ) : (
                   <div className="rounded-2xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5 text-[11.5px] text-amber-300">
-                    Current Plan: <span className="font-bold">Free Enrollment (With Ads)</span>.
-                    Complete TK payment below to remove all ads immediately.
+                    Current Plan:{' '}
+                    <span className="font-bold">
+                      {course.trialActive
+                        ? `7-Day Free Trial (Ad-Free · ${Math.max(1, Math.ceil((course.trialRemainingSec || 86400) / 86400))}d left)`
+                        : 'Free Enrollment (With Ads)'}
+                    </span>
+                    . Complete TK payment below for lifetime Ad-Free access.
+                  </div>
+                )}
+
+                {/* Mobile App Exclusive 7-Day Ad-Free Free Trial Info Card */}
+                {!course.trialActive && !course.userHasUsedTrial && (
+                  <div className="rounded-2xl border border-violet-500/30 bg-violet-500/10 p-3.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-violet-200">
+                        <Smartphone className="h-3.5 w-3.5 text-violet-400" />
+                        7-Day Free Trial (Ad-Free)
+                      </span>
+                      <span className="rounded-full bg-violet-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                        MOBILE APP ONLY
+                      </span>
+                    </div>
+                    <p className="text-[11.5px] text-slate-300 leading-relaxed">
+                      Enjoy 7 days of 100% Ad-Free classes &amp; offline downloads exclusively in the official Learnix Android App (1 time per mobile device).
+                    </p>
+                    <Link
+                      to="/download-app"
+                      className="inline-flex items-center gap-1.5 text-xs font-extrabold text-sky-400 hover:text-sky-300 hover:underline"
+                    >
+                      <span>Get the Learnix Android App →</span>
+                    </Link>
                   </div>
                 )}
               </div>

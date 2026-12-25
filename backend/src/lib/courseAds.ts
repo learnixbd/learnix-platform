@@ -1,4 +1,15 @@
-export type EnrollmentTier = 'FREE_ADS' | 'PAID_AD_FREE';
+export type EnrollmentTier = 'FREE_ADS' | 'FREE_TRIAL_7D' | 'PAID_AD_FREE';
+
+export interface EffectiveEnrollmentState {
+  effectiveTier: EnrollmentTier;
+  adsEnabled: boolean;
+  canUpgradeAdFree: boolean;
+  trialActive: boolean;
+  trialExpired: boolean;
+  trialExpiresAt: string | null;
+  trialExpiresAtMs: number;
+  trialRemainingSec: number;
+}
 
 export interface AdCampaignPayload {
   id: string;
@@ -16,6 +27,8 @@ export interface AdCampaignPayload {
 }
 
 const DEFAULT_AD_FREE_PRICE_CENTS = 49900; // ৳499 default Ad-Free price when course priceCents is 0
+export const FREE_TRIAL_DURATION_DAYS = 7;
+export const FREE_TRIAL_DURATION_MS = FREE_TRIAL_DURATION_DAYS * 24 * 60 * 60 * 1000;
 
 export function resolvePaidPriceCents(course: {
   priceCents: number;
@@ -31,7 +44,83 @@ export function resolvePaidPriceCents(course: {
 }
 
 export function normalizeEnrollmentTier(raw?: string | null): EnrollmentTier {
-  return raw === 'PAID_AD_FREE' ? 'PAID_AD_FREE' : 'FREE_ADS';
+  if (raw === 'PAID_AD_FREE') return 'PAID_AD_FREE';
+  if (raw === 'FREE_TRIAL_7D') return 'FREE_TRIAL_7D';
+  return 'FREE_ADS';
+}
+
+/**
+ * Evaluates an enrollment strictly against the authoritative server UTC clock.
+ * - `PAID_AD_FREE`: permanent ad-free access.
+ * - `FREE_TRIAL_7D` with `trialExpiresAt > nowMs`: active 7-day ad-free access (can still upgrade to permanent TK Pass).
+ * - `FREE_TRIAL_7D` with `trialExpiresAt <= nowMs`: trial expired -> automatically falls back to `FREE_ADS` (`adsEnabled: true`).
+ * - `FREE_ADS`: ad-supported access (`adsEnabled: true`).
+ */
+export function resolveEffectiveEnrollmentState(
+  enrollment: {
+    accessTier?: string | null;
+    trialExpiresAt?: Date | string | null;
+  },
+  nowMs = Date.now()
+): EffectiveEnrollmentState {
+  const rawTier = normalizeEnrollmentTier(enrollment.accessTier);
+  const expDate =
+    enrollment.trialExpiresAt instanceof Date
+      ? enrollment.trialExpiresAt
+      : typeof enrollment.trialExpiresAt === 'string' && enrollment.trialExpiresAt
+      ? new Date(enrollment.trialExpiresAt)
+      : null;
+  const expMs = expDate && !Number.isNaN(expDate.getTime()) ? expDate.getTime() : 0;
+
+  if (rawTier === 'PAID_AD_FREE') {
+    return {
+      effectiveTier: 'PAID_AD_FREE',
+      adsEnabled: false,
+      canUpgradeAdFree: false,
+      trialActive: false,
+      trialExpired: false,
+      trialExpiresAt: expDate ? expDate.toISOString() : null,
+      trialExpiresAtMs: expMs,
+      trialRemainingSec: 0,
+    };
+  }
+
+  if (rawTier === 'FREE_TRIAL_7D') {
+    if (expMs > nowMs) {
+      return {
+        effectiveTier: 'FREE_TRIAL_7D',
+        adsEnabled: false,
+        canUpgradeAdFree: true,
+        trialActive: true,
+        trialExpired: false,
+        trialExpiresAt: expDate!.toISOString(),
+        trialExpiresAtMs: expMs,
+        trialRemainingSec: Math.max(1, Math.floor((expMs - nowMs) / 1000)),
+      };
+    }
+    // 7-day trial expired on server clock -> enforce ads unless upgraded with TK
+    return {
+      effectiveTier: 'FREE_ADS',
+      adsEnabled: true,
+      canUpgradeAdFree: true,
+      trialActive: false,
+      trialExpired: true,
+      trialExpiresAt: expDate ? expDate.toISOString() : null,
+      trialExpiresAtMs: expMs,
+      trialRemainingSec: 0,
+    };
+  }
+
+  return {
+    effectiveTier: 'FREE_ADS',
+    adsEnabled: true,
+    canUpgradeAdFree: true,
+    trialActive: false,
+    trialExpired: expMs > 0 && expMs <= nowMs,
+    trialExpiresAt: expDate ? expDate.toISOString() : null,
+    trialExpiresAtMs: expMs,
+    trialRemainingSec: 0,
+  };
 }
 
 const CAMPAIGNS = [

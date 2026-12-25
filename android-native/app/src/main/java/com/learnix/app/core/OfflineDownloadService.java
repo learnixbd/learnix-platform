@@ -572,6 +572,7 @@ public class OfflineDownloadService extends Service {
                 entry.expiresAtMs = meta.expiresAtMs > 0
                         ? meta.expiresAtMs
                         : (System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000);
+                entry.trialExpiresAtMs = meta.trialExpiresAtMs;
                 entry.adsEnabled = meta.adsEnabled;
                 entry.paidPriceCents = meta.paidPriceCents > 0 ? meta.paidPriceCents : 49900;
                 OfflineVaultManager.saveEntryMeta(getApplicationContext(), entry);

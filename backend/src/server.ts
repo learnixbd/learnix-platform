@@ -20,6 +20,7 @@ import studentRoutes from './routes/student';
 import adminRoutes from './routes/admin';
 import autoUploadRoutes from './routes/autoUpload';
 import appRoutes, { enforceAndroidMinVersion, getAndroidReleaseConfig } from './routes/app';
+import { enforceAndroidNativeIntegrity } from './lib/hardwareTrialGuard';
 
 const app = express();
 
@@ -86,7 +87,9 @@ app.use(
       'X-Learnix-Proof',
       'X-Learnix-DPoP',
       'X-Learnix-App-Version',
+      'X-Learnix-Native-State',
       'X-Learnix-Native-Sig',
+      'X-Learnix-Ad-Token',
       'X-Learnix-Upload-Secret',
     ],
     exposedHeaders: ['Content-Range', 'X-Server-Time', 'Date'],
@@ -140,6 +143,7 @@ const autoUploadLimiter = rateLimit({
 app.use('/api/auto-upload', autoUploadLimiter, autoUploadRoutes);
 app.use('/api', globalLimiter);
 app.use('/api', enforceAndroidMinVersion);
+app.use('/api', enforceAndroidNativeIntegrity);
 app.use('/api/app', appRoutes);
 app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/register', authLimiter);
@@ -147,8 +151,8 @@ app.use('/api/auth/google', authLimiter);
 app.use('/api/auth/forgot-password', authLimiter);
 
 app.get('/api/health', async (_req, res) => {
-  let version = '1.0.28';
-  let versionCode = 29;
+  let version = '1.0.29';
+  let versionCode = 30;
   try {
     const rel = await getAndroidReleaseConfig();
     version = rel.latestVersionName;

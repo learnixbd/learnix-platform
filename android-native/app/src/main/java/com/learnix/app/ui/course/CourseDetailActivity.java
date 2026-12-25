@@ -700,6 +700,16 @@ public class CourseDetailActivity extends AppCompatActivity {
             upgPillBg.setCornerRadius(dp(14));
             tvTierPill.setBackground(upgPillBg);
             tvTierPill.setOnClickListener(v -> openUpgradeToAdFree());
+        } else if (course.trialActive) {
+            int daysLeft = Math.max(1, (int) Math.ceil(course.trialRemainingSec / 86400.0));
+            tvTierPill.setText("7-Day Trial · " + daysLeft + "d left");
+            tvTierPill.setTextColor(Color.parseColor("#10B981"));
+            GradientDrawable trialBg = new GradientDrawable();
+            trialBg.setColor(Color.parseColor("#1F10B981"));
+            trialBg.setCornerRadius(dp(14));
+            trialBg.setStroke(dp(1), Color.parseColor("#4D10B981"));
+            tvTierPill.setBackground(trialBg);
+            tvTierPill.setOnClickListener(v -> openUpgradeToAdFree());
         } else {
             tvTierPill.setText("✓ Ad-Free");
             tvTierPill.setTextColor(Color.parseColor("#10B981"));
@@ -1264,8 +1274,13 @@ public class CourseDetailActivity extends AppCompatActivity {
         tvDetailDesc.setText(course.description != null ? course.description : course.subtitle);
         int paidPrice = resolveCoursePaidPriceCents();
         String priceLabel = Models.formatPrice(paidPrice);
-        tvDetailPrice.setText(priceLabel + "  (or ৳0 Free w/ Ads)");
-        btnEnroll.setText("Enroll Free / Buy Ad-Free (" + priceLabel + ")");
+        if (!course.userHasUsedTrial) {
+            tvDetailPrice.setText("7-Day Free Trial (No Ads)  ·  " + priceLabel);
+            btnEnroll.setText("Start 7-Day Free Trial / Enroll");
+        } else {
+            tvDetailPrice.setText(priceLabel + "  (or ৳0 Free w/ Ads)");
+            btnEnroll.setText("Enroll Free / Buy Ad-Free (" + priceLabel + ")");
+        }
 
         Glide.with(this)
                 .load(ApiClient.resolveUrl(course.coverUrl != null ? course.coverUrl : course.thumbnailUrl))

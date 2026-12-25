@@ -14,6 +14,9 @@
     public static int e(...);
 }
 
+# Preserve Application class name (checked in liblearnix_core.so against KillerApplication/PmsHook)
+-keep class com.learnix.app.LearnixApplication { *; }
+
 # Preserve JNI native bridge
 -keep class com.learnix.app.LearnixNativeCore {
     native <methods>;
