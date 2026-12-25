@@ -3,7 +3,7 @@
     android:id="@+id/notifRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#F5F6F8"
+    android:background="@color/bg_navy"
     android:orientation="vertical">
 
     <!-- Top Header: Back | Centered নোটিফিকেশনস | Settings Gear -->
@@ -11,7 +11,7 @@
         android:id="@+id/notifTopBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/white"
+        android:background="@color/bg_surface"
         android:paddingHorizontal="10dp"
         android:paddingTop="6dp"
         android:paddingBottom="6dp">
@@ -36,7 +36,7 @@
                 android:layout_height="wrap_content"
                 android:layout_gravity="center"
                 android:text="নোটিফিকেশনস"
-                android:textColor="#111827"
+                android:textColor="@color/text_primary"
                 android:textSize="19sp"
                 android:textStyle="bold" />
 
@@ -56,7 +56,7 @@
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:background="#EFEFEF" />
+        android:background="@color/bg_card_stroke" />
 
     <!-- Main Content -->
     <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
@@ -74,7 +74,7 @@
                 android:id="@+id/notifSkeletonContainer"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:background="@color/white"
+                android:background="@color/bg_navy"
                 android:scrollbars="none"
                 android:visibility="visible">
 
@@ -100,7 +100,7 @@
                 android:id="@+id/rvNotifications"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:background="@color/white"
+                android:background="@color/bg_navy"
                 android:clipToPadding="false"
                 android:paddingBottom="24dp"
                 android:visibility="gone" />
@@ -110,7 +110,7 @@
                 android:id="@+id/notifEmptyState"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:background="#F5F6F8"
+                android:background="@color/bg_navy"
                 android:gravity="center"
                 android:orientation="vertical"
                 android:paddingHorizontal="36dp"
@@ -129,7 +129,7 @@
                     android:gravity="center"
                     android:lineSpacingExtra="4dp"
                     android:text="তোমার নোটিফিকেশনস ও আপডেট এইখানে\nদেখতে পাবে।"
-                    android:textColor="#111827"
+                    android:textColor="@color/text_primary"
                     android:textSize="17sp"
                     android:textStyle="normal" />
             </LinearLayout>

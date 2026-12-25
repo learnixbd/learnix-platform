@@ -176,7 +176,7 @@
                         android:paddingHorizontal="16dp"
                         android:paddingVertical="5dp"
                         android:text="এসএসসি ২০২৭"
-                        android:textColor="#9D2848"
+                        android:textColor="@color/profile_batch_pill_text"
                         android:textSize="13sp"
                         android:textStyle="bold" />
                 </LinearLayout>

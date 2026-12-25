@@ -62,8 +62,8 @@ export const CourseEnrollPage: React.FC = () => {
   const initialQueryMode = searchParams.get('mode');
   const [course, setCourse] = useState<EnrollCourseDetail | null>(null);
   const [loading, setLoading] = useState(true);
-  const [selectedMode, setSelectedMode] = useState<'FREE' | 'PAID'>(
-    initialQueryMode === 'free' ? 'FREE' : 'PAID'
+  const [selectedMode, setSelectedMode] = useState<'TRIAL' | 'PAID' | 'FREE'>(
+    initialQueryMode === 'free' ? 'FREE' : initialQueryMode === 'trial' ? 'TRIAL' : 'PAID'
   );
 
   const [couponOpen, setCouponOpen] = useState(false);
@@ -94,6 +94,8 @@ export const CourseEnrollPage: React.FC = () => {
           setSelectedMode('PAID');
         } else if (initialQueryMode === 'free') {
           setSelectedMode('FREE');
+        } else if (!res.course.trialActive && !res.course.userHasUsedTrial) {
+          setSelectedMode('TRIAL');
         }
       })
       .catch(() => {
@@ -152,7 +154,13 @@ export const CourseEnrollPage: React.FC = () => {
       return;
     }
 
-    const modeToSubmit: 'FREE' | 'PAID' = isUpgradingFromFree ? 'PAID' : selectedMode;
+    if (!isUpgradingFromFree && selectedMode === 'TRIAL') {
+      navigate('/download-app');
+      return;
+    }
+
+    const modeToSubmit: 'FREE' | 'PAID' =
+      isUpgradingFromFree || selectedMode === 'PAID' ? 'PAID' : 'FREE';
 
     setEnrolling(true);
     setEnrollError('');
@@ -201,9 +209,14 @@ export const CourseEnrollPage: React.FC = () => {
     course.discountPercent && course.discountPercent > 0
       ? course.discountPercent
       : Math.max(1, Math.min(95, Math.round(((origPaidCents - basePaidCents) / origPaidCents) * 100)));
-  const effectiveMode: 'FREE' | 'PAID' = isUpgradingFromFree ? 'PAID' : selectedMode;
+  const trialAvailable = Boolean(!course.trialActive && !course.userHasUsedTrial);
+  const effectiveMode: 'TRIAL' | 'PAID' | 'FREE' = isUpgradingFromFree
+    ? 'PAID'
+    : selectedMode === 'TRIAL' && !trialAvailable
+    ? 'PAID'
+    : selectedMode;
   const effectivePaidPrice = couponResult ? couponResult.finalCents : basePaidCents;
-  const payableCents = effectiveMode === 'FREE' ? 0 : effectivePaidPrice;
+  const payableCents = effectiveMode === 'PAID' ? effectivePaidPrice : 0;
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-6 sm:px-6 lg:px-8 pb-24 animate-learnix-pop">
@@ -316,9 +329,9 @@ export const CourseEnrollPage: React.FC = () => {
                   <div className="flex items-center gap-2 rounded-xl bg-white/5 px-3 py-2.5">
                     <ShieldCheck className="h-3.5 w-3.5 text-sky-500 shrink-0" />
                     <span>
-                      {effectiveMode === 'PAID'
-                        ? '100% Ad-Free Experience'
-                        : 'Ad-Supported Free Access'}
+                      {effectiveMode === 'FREE'
+                        ? 'Ad-Supported Free Access'
+                        : '100% Ad-Free Experience'}
                     </span>
                   </div>
                 </div>
@@ -343,7 +356,40 @@ export const CourseEnrollPage: React.FC = () => {
 
             {!alreadyPaidAdFree && (
               <div className="space-y-2.5">
-                {/* Plan Card 1: Ad-Free TK Pass */}
+                {/* Option 1: 7-Day Free Trial (Ad-Free · 1x Per Mobile Device) */}
+                {trialAvailable && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMode('TRIAL')}
+                    className={`w-full text-left rounded-2xl border-2 p-3.5 transition ${
+                      effectiveMode === 'TRIAL'
+                        ? 'border-violet-500 bg-violet-500/15 shadow-sm'
+                        : 'border-white/10 bg-white/[0.03] hover:border-white/25'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="inline-flex items-center gap-1 font-display text-sm font-extrabold text-white">
+                            <Smartphone className="h-3.5 w-3.5 text-violet-400" />
+                            7-Day Free Trial
+                          </span>
+                          <span className="rounded-full bg-violet-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                            NO ADS
+                          </span>
+                        </div>
+                        <p className="text-[11.5px] text-slate-400 leading-relaxed">
+                          7 days 100% Ad-Free classes &amp; offline downloads on mobile (1 time per device)
+                        </p>
+                      </div>
+                      <span className="font-display text-base font-extrabold text-violet-400 shrink-0">
+                        ৳0
+                      </span>
+                    </div>
+                  </button>
+                )}
+
+                {/* Option 2: Ad-Free TK Pass */}
                 <button
                   type="button"
                   onClick={() => setSelectedMode('PAID')}
@@ -383,7 +429,7 @@ export const CourseEnrollPage: React.FC = () => {
                   </div>
                 </button>
 
-                {/* Plan Card 2: Free Enrollment (With Ads) */}
+                {/* Option 3: Free Enrollment (With Ads) */}
                 {!isUpgradingFromFree ? (
                   <button
                     type="button"
@@ -422,37 +468,6 @@ export const CourseEnrollPage: React.FC = () => {
                         : 'Free Enrollment (With Ads)'}
                     </span>
                     . Complete TK payment below for lifetime Ad-Free access.
-                  </div>
-                )}
-
-                {/* Option 3: 7-Day Free Trial (Ad-Free · Mobile App Exclusive) */}
-                {!course.trialActive && !course.userHasUsedTrial && (
-                  <div className="rounded-2xl border-2 border-violet-500/40 bg-gradient-to-br from-violet-600/15 via-indigo-600/10 to-transparent p-3.5 space-y-2 shadow-sm">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="space-y-0.5">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="inline-flex items-center gap-1 font-display text-sm font-extrabold text-violet-200">
-                            <Smartphone className="h-3.5 w-3.5 text-violet-400" />
-                            7-Day Free Trial
-                          </span>
-                          <span className="rounded-full bg-violet-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
-                            NO ADS · APP ONLY
-                          </span>
-                        </div>
-                        <p className="text-[11.5px] text-slate-300 leading-relaxed">
-                          7 days 100% Ad-Free classes &amp; offline downloads inside the official Learnix Android App (1 time per mobile device).
-                        </p>
-                      </div>
-                      <span className="font-display text-base font-extrabold text-violet-400 shrink-0">
-                        ৳0
-                      </span>
-                    </div>
-                    <Link
-                      to="/download-app"
-                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 py-2 text-xs font-extrabold text-white transition-colors"
-                    >
-                      <span>Claim 7-Day Trial in Android App →</span>
-                    </Link>
                   </div>
                 )}
               </div>
@@ -510,10 +525,14 @@ export const CourseEnrollPage: React.FC = () => {
             <div className="rounded-2xl border border-white/10 bg-[#080d22] p-4 space-y-2.5 text-xs sm:text-sm">
               <div className="flex items-center justify-between text-slate-300">
                 <span>
-                  {effectiveMode === 'FREE' ? 'Free Enrollment (With Ads)' : 'Ad-Free Course Pass'}
+                  {effectiveMode === 'TRIAL'
+                    ? '7-Day Free Trial (No Ads · Mobile App)'
+                    : effectiveMode === 'FREE'
+                    ? 'Free Enrollment (With Ads)'
+                    : 'Ad-Free Course Pass'}
                 </span>
                 <span className="font-semibold text-white">
-                  {effectiveMode === 'FREE' ? '৳0' : formatPrice(basePaidCents)}
+                  {effectiveMode === 'PAID' ? formatPrice(basePaidCents) : '৳0'}
                 </span>
               </div>
 
@@ -552,6 +571,8 @@ export const CourseEnrollPage: React.FC = () => {
                 className={`flex w-full items-center justify-center gap-2 rounded-2xl py-4 text-sm sm:text-base font-extrabold text-white shadow-lg transition disabled:opacity-60 ${
                   effectiveMode === 'FREE'
                     ? 'bg-emerald-600 hover:bg-emerald-700'
+                    : effectiveMode === 'TRIAL'
+                    ? 'bg-violet-600 hover:bg-violet-700'
                     : 'learnix-gradient-btn'
                 }`}
               >
@@ -559,6 +580,11 @@ export const CourseEnrollPage: React.FC = () => {
                   <>
                     <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
                     <span>Processing...</span>
+                  </>
+                ) : effectiveMode === 'TRIAL' ? (
+                  <>
+                    <Smartphone className="h-4 w-4" />
+                    <span>Start 7-Day Free Trial in App · ৳0</span>
                   </>
                 ) : effectiveMode === 'FREE' ? (
                   <>

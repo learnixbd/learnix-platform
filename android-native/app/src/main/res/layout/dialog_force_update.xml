@@ -58,7 +58,7 @@
                 android:paddingEnd="14dp"
                 android:paddingBottom="5dp"
                 android:text="NEW · v1.0.15"
-                android:textColor="#5B21B6"
+                android:textColor="@color/update_pill_text"
                 android:textSize="11.5sp"
                 android:textStyle="bold" />
 
@@ -71,7 +71,7 @@
                 android:gravity="center"
                 android:lineSpacingExtra="2dp"
                 android:text="New Version v1.0.15 Available"
-                android:textColor="#0F172A"
+                android:textColor="@color/text_primary"
                 android:textSize="22sp"
                 android:textStyle="bold" />
 
@@ -84,7 +84,7 @@
                 android:gravity="center"
                 android:lineSpacingExtra="3dp"
                 android:text="অনুগ্রহ করে সর্বশেষ ভার্সনটি আপডেট করুন।"
-                android:textColor="#475569"
+                android:textColor="@color/text_secondary"
                 android:textSize="15sp" />
 
             <!-- Large colourful premium Update CTA button -->

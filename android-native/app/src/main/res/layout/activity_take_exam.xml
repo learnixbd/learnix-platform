@@ -2,15 +2,15 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#F8FAFC"
+    android:background="@color/bg_navy"
     android:orientation="vertical">
 
-    <!-- Sticky Top Exam Header (Chorcha-style single-page exam bar) -->
+    <!-- Sticky Top Exam Header -->
     <LinearLayout
         android:id="@+id/examTopBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#FFFFFF"
+        android:background="@color/bg_surface"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="14dp"
@@ -39,7 +39,7 @@
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:text="পরীক্ষা"
-                android:textColor="#0F172A"
+                android:textColor="@color/text_primary"
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
@@ -48,7 +48,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="উত্তরিত: ০ / ০"
-                android:textColor="#475569"
+                android:textColor="@color/text_secondary"
                 android:textSize="12sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -62,7 +62,7 @@
             android:paddingHorizontal="10dp"
             android:paddingVertical="6dp"
             android:text="20:00"
-            android:textColor="#4F46E5"
+            android:textColor="@color/qb_badge_text"
             android:textSize="13sp"
             android:textStyle="bold" />
 
@@ -71,11 +71,11 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
-            android:background="@drawable/bg_badge_free"
+            android:background="@drawable/bg_auth_green_btn"
             android:paddingHorizontal="12dp"
             android:paddingVertical="7dp"
             android:text="সাবমিট"
-            android:textColor="#FFFFFF"
+            android:textColor="@color/white"
             android:textSize="12sp"
             android:textStyle="bold" />
     </LinearLayout>
@@ -88,15 +88,15 @@
         android:layout_height="3dp"
         android:max="100"
         android:progress="0"
-        android:progressBackgroundTint="#E2E8F0"
-        android:progressTint="#4F46E5" />
+        android:progressBackgroundTint="@color/bg_card_stroke"
+        android:progressTint="@color/brand_indigo" />
 
     <!-- Quick Question-Jump Strip -->
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/rvExamJumpStrip"
         android:layout_width="match_parent"
         android:layout_height="46dp"
-        android:background="#FFFFFF"
+        android:background="@color/bg_surface"
         android:clipToPadding="false"
         android:paddingHorizontal="12dp"
         android:paddingVertical="6dp" />
@@ -104,7 +104,7 @@
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:background="#E2E8F0" />
+        android:background="@color/bg_card_stroke" />
 
     <!-- Main Single-Page All-Questions Scrollable List -->
     <FrameLayout
@@ -134,7 +134,7 @@
         android:id="@+id/examBottomBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#FFFFFF"
+        android:background="@color/bg_surface"
         android:elevation="6dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
@@ -147,7 +147,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="সব প্রশ্ন এক পেজে"
-            android:textColor="#475569"
+            android:textColor="@color/text_secondary"
             android:textSize="13sp"
             android:textStyle="bold" />
 

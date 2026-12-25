@@ -28,10 +28,10 @@
             android:background="@drawable/bg_gradient_primary"
             android:paddingHorizontal="8dp"
             android:paddingVertical="3dp"
-            android:text="40% OFF"
             android:textColor="@color/white"
             android:textSize="9.5sp"
-            android:textStyle="bold" />
+            android:textStyle="bold"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/tvCourseBadge"
@@ -42,10 +42,10 @@
             android:background="@drawable/bg_badge_premium"
             android:paddingHorizontal="8dp"
             android:paddingVertical="3dp"
-            android:text="FREE / TK"
             android:textColor="@color/brand_violet"
             android:textSize="9.5sp"
-            android:textStyle="bold" />
+            android:textStyle="bold"
+            android:visibility="gone" />
     </FrameLayout>
 
     <LinearLayout
@@ -86,11 +86,13 @@
             android:textSize="11sp" />
 
         <LinearLayout
+            android:id="@+id/rowCoursePricing"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:orientation="horizontal"
+            android:visibility="gone">
 
             <TextView
                 android:id="@+id/tvCoursePrice"

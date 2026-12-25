@@ -21,6 +21,7 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
+import com.learnix.app.core.ThemeManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
 
@@ -52,6 +53,7 @@ public class NotificationsActivity extends AppCompatActivity {
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
+        ThemeManager.applySavedTheme(this);
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_notifications);
 

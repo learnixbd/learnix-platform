@@ -2,14 +2,14 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#FFFFFF"
+    android:background="@color/bg_navy"
     android:orientation="vertical">
 
     <LinearLayout
         android:id="@+id/qbStudyTopBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#FFFFFF"
+        android:background="@color/bg_surface"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="12dp"
@@ -38,7 +38,7 @@
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:text="প্রশ্নব্যাংক"
-                android:textColor="#0F172A"
+                android:textColor="@color/text_primary"
                 android:textSize="17sp"
                 android:textStyle="bold" />
 
@@ -49,7 +49,7 @@
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:text=""
-                android:textColor="#64748B"
+                android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
         </LinearLayout>
 
@@ -61,7 +61,7 @@
             android:paddingHorizontal="12dp"
             android:paddingVertical="7dp"
             android:text="সব দেখুন"
-            android:textColor="#1D4ED8"
+            android:textColor="@color/qb_badge_text"
             android:textSize="12sp"
             android:textStyle="bold" />
     </LinearLayout>
@@ -69,7 +69,7 @@
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:background="#E2E8F0" />
+        android:background="@color/bg_card_stroke" />
 
     <FrameLayout
         android:layout_width="match_parent"
@@ -97,7 +97,7 @@
             android:layout_gravity="center"
             android:padding="24dp"
             android:text="কোনো প্রশ্ন পাওয়া যায়নি।"
-            android:textColor="#64748B"
+            android:textColor="@color/text_secondary"
             android:textSize="14sp"
             android:visibility="gone" />
     </FrameLayout>

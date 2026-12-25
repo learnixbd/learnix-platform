@@ -29,6 +29,25 @@
     <color name="accent_rose_bg">#1AE11D48</color>
     <color name="accent_purple_bg">#1A4F46E5</color>
 
+    <!-- Adaptive component tokens -->
+    <color name="icon_circle_bg">#F1F5F9</color>
+    <color name="pill_track_bg">#F1F3F5</color>
+    <color name="skeleton_shimmer">#EFEFEF</color>
+    <color name="qb_badge_bg">#EFF6FF</color>
+    <color name="qb_badge_stroke">#BFDBFE</color>
+    <color name="qb_badge_text">#1D4ED8</color>
+    <color name="qb_answer_bg">#F8F6EE</color>
+    <color name="profile_batch_pill_bg">#FCE8EE</color>
+    <color name="profile_batch_pill_text">#9D2848</color>
+    <color name="profile_phone_pill_bg">#F0FDF4</color>
+    <color name="profile_phone_pill_stroke">#4ADE80</color>
+    <color name="profile_phone_pill_text">#166534</color>
+    <color name="update_card_bg">#FFFFFF</color>
+    <color name="update_pill_start">#EEF2FF</color>
+    <color name="update_pill_end">#FCE7F3</color>
+    <color name="update_pill_stroke">#DDD6FE</color>
+    <color name="update_pill_text">#5B21B6</color>
+
     <color name="transparent">#00000000</color>
     <color name="white">#FFFFFF</color>
     <color name="black">#000000</color>

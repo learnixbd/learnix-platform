@@ -14,6 +14,9 @@ import android.view.animation.LinearInterpolator;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
+
+import com.learnix.app.R;
 
 /**
  * Hardware-accelerated 60fps animated download indicator:
@@ -57,6 +60,7 @@ public class AnimatedDownloadRingView extends View {
     }
 
     private void init() {
+        idleIconColor = ContextCompat.getColor(getContext(), R.color.text_primary);
         float d = getResources().getDisplayMetrics().density;
 
         trackPaint.setStyle(Paint.Style.STROKE);

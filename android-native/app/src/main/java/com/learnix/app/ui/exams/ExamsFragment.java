@@ -1,6 +1,7 @@
 package com.learnix.app.ui.exams;
 
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -23,6 +24,7 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
+import androidx.core.widget.CompoundButtonCompat;
 import androidx.fragment.app.Fragment;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
@@ -104,14 +106,14 @@ public class ExamsFragment extends Fragment {
 
     private void switchMode(boolean questionBank) {
         isQuestionBankMode = questionBank;
+        int inactiveColor = ContextCompat.getColor(requireContext(), R.color.text_secondary);
+
         tabQuestionBank.setBackgroundResource(questionBank ? R.drawable.bg_nav_active_pill : 0);
-        tabQuestionBank.setTextColor(ContextCompat.getColor(requireContext(),
-                questionBank ? R.color.brand_indigo : R.color.text_muted));
+        tabQuestionBank.setTextColor(questionBank ? Color.WHITE : inactiveColor);
         tabQuestionBank.setTypeface(null, questionBank ? Typeface.BOLD : Typeface.NORMAL);
 
         tabExamMode.setBackgroundResource(questionBank ? 0 : R.drawable.bg_nav_active_pill);
-        tabExamMode.setTextColor(ContextCompat.getColor(requireContext(),
-                questionBank ? R.color.text_muted : R.color.brand_indigo));
+        tabExamMode.setTextColor(questionBank ? inactiveColor : Color.WHITE);
         tabExamMode.setTypeface(null, questionBank ? Typeface.NORMAL : Typeface.BOLD);
 
         if (tvHeaderSub != null) {
@@ -235,13 +237,9 @@ public class ExamsFragment extends Fragment {
             badge.setText(cls + "  •  " + grp + "  •  " + bch);
             badge.setTextSize(12f);
             badge.setTypeface(null, Typeface.BOLD);
-            badge.setTextColor(Color.parseColor("#4F46E5"));
+            badge.setTextColor(ContextCompat.getColor(requireContext(), R.color.brand_indigo));
             badge.setPadding(dp(14), dp(7), dp(14), dp(7));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.parseColor("#1A4F46E5"));
-            bg.setCornerRadius(dp(999));
-            bg.setStroke(dp(1), Color.parseColor("#404F46E5"));
-            badge.setBackground(bg);
+            badge.setBackgroundResource(R.drawable.bg_badge_premium);
 
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -257,13 +255,16 @@ public class ExamsFragment extends Fragment {
         rlp.bottomMargin = dp(14);
         row.setLayoutParams(rlp);
 
-        row.addView(buildStatChip("সমাধান", String.valueOf(s.totalSolved), "#4F46E5"));
-        row.addView(buildStatChip("পয়েন্ট", String.valueOf(s.points), "#059669"));
-        row.addView(buildStatChip("স্ট্রিক", s.streakDays + " দিন", "#D97706"));
+        row.addView(buildStatChip("সমাধান", String.valueOf(s.totalSolved),
+                ContextCompat.getColor(requireContext(), R.color.brand_indigo)));
+        row.addView(buildStatChip("পয়েন্ট", String.valueOf(s.points),
+                ContextCompat.getColor(requireContext(), R.color.accent_emerald)));
+        row.addView(buildStatChip("স্ট্রিক", s.streakDays + " দিন",
+                ContextCompat.getColor(requireContext(), R.color.accent_amber)));
         contentContainer.addView(row);
     }
 
-    private View buildStatChip(String label, String val, String accentHex) {
+    private View buildStatChip(String label, String val, int accentColor) {
         LinearLayout box = new LinearLayout(requireContext());
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
@@ -275,7 +276,7 @@ public class ExamsFragment extends Fragment {
 
         TextView tvVal = new TextView(requireContext());
         tvVal.setText(val);
-        tvVal.setTextColor(Color.parseColor(accentHex));
+        tvVal.setTextColor(accentColor);
         tvVal.setTextSize(16f);
         tvVal.setTypeface(null, Typeface.BOLD);
         box.addView(tvVal);
@@ -635,6 +636,10 @@ public class ExamsFragment extends Fragment {
                 CheckBox cb = new CheckBox(requireContext());
                 cb.setText(ch.name + " (" + ch.totalQuestions + " প্রশ্ন)");
                 cb.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_primary));
+                CompoundButtonCompat.setButtonTintList(
+                        cb,
+                        ColorStateList.valueOf(ContextCompat.getColor(requireContext(), R.color.brand_indigo))
+                );
                 cb.setTextSize(13f);
                 cb.setChecked(selectedSet.contains(ch.name));
                 cb.setOnCheckedChangeListener((btn, checked) -> {

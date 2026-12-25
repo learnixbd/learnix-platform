@@ -323,7 +323,7 @@ public class CourseEnrollActivity extends AppCompatActivity {
             tvPlanTrialTitle.setText("7-Day Free Trial  ·  NO ADS");
             tvPlanTrialSub.setText("7 days 100% Ad-Free on mobile (1 time per device)");
             tvPlanTrialPrice.setText("৳0");
-            tvPlanTrialPrice.setTextColor(Color.parseColor("#7C3AED"));
+            tvPlanTrialPrice.setTextColor(ContextCompat.getColor(this, R.color.brand_purple));
         } else if (course.trialActive) {
             cardPlanTrial.setVisibility(View.GONE);
         } else {
@@ -386,7 +386,7 @@ public class CourseEnrollActivity extends AppCompatActivity {
 
             tvZeroPriceBanner.setVisibility(View.VISIBLE);
             tvZeroPriceBanner.setText("7-Day Free Trial — Enjoy 100% Ad-Free classes & offline downloads for 7 days (1 time per mobile device).");
-            tvZeroPriceBanner.setTextColor(Color.parseColor("#7C3AED"));
+            tvZeroPriceBanner.setTextColor(ContextCompat.getColor(this, R.color.brand_purple));
 
             btnConfirmEnroll.setText("Start 7-Day Free Trial (No Ads) · ৳0");
         } else if (paidSelected) {
@@ -411,7 +411,7 @@ public class CourseEnrollActivity extends AppCompatActivity {
 
             tvZeroPriceBanner.setVisibility(View.VISIBLE);
             tvZeroPriceBanner.setText("100% Lifetime Ad-Free Pass — Zero ads on course entry, videos & offline downloads.");
-            tvZeroPriceBanner.setTextColor(Color.parseColor("#1570EF"));
+            tvZeroPriceBanner.setTextColor(ContextCompat.getColor(this, R.color.brand_blue));
 
             if (isUpgradingFromFree) {
                 btnConfirmEnroll.setText("Upgrade to Ad-Free · " + finLabel);

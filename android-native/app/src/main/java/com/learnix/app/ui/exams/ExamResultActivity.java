@@ -14,6 +14,7 @@ import com.learnix.app.LearnixNativeCore;
 import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
 import com.learnix.app.core.ForceUpdateManager;
+import com.learnix.app.core.ThemeManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
 import com.learnix.app.ui.widget.MathTextView;
@@ -21,6 +22,7 @@ import com.learnix.app.ui.widget.MathTextView;
 public class ExamResultActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        ThemeManager.applySavedTheme(this);
         super.onCreate(savedInstanceState);
         UiInsets.setupEdgeToEdge(this);
         UiInsets.enableScreenProtection(this);

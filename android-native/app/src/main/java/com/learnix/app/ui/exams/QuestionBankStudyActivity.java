@@ -15,12 +15,14 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
 import com.learnix.app.core.SoundManager;
+import com.learnix.app.core.ThemeManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
 import com.learnix.app.ui.widget.MathTextView;
@@ -42,6 +44,7 @@ public class QuestionBankStudyActivity extends AppCompatActivity {
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
+        ThemeManager.applySavedTheme(this);
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_question_bank_study);
 
@@ -91,7 +94,7 @@ public class QuestionBankStudyActivity extends AppCompatActivity {
         } else {
             btnToggleAll.setText("সব দেখুন");
             btnToggleAll.setBackgroundResource(R.drawable.bg_qb_btn_show);
-            btnToggleAll.setTextColor(Color.parseColor("#1D4ED8"));
+            btnToggleAll.setTextColor(ContextCompat.getColor(this, R.color.qb_badge_text));
         }
     }
 
@@ -195,6 +198,12 @@ public class QuestionBankStudyActivity extends AppCompatActivity {
 
         @Override
         public void onBindViewHolder(@NonNull VH h, int position) {
+            android.content.Context ctx = h.itemView.getContext();
+            boolean dark = ThemeManager.isDarkMode(ctx);
+            int primaryColor = ContextCompat.getColor(ctx, R.color.text_primary);
+            int secondaryColor = ContextCompat.getColor(ctx, R.color.text_secondary);
+            int qbBadgeTextColor = ContextCompat.getColor(ctx, R.color.qb_badge_text);
+
             Models.StudyQuestion q = items.get(position);
             boolean isRevealed = q.id != null && revealedIds.contains(q.id);
 
@@ -204,7 +213,7 @@ public class QuestionBankStudyActivity extends AppCompatActivity {
             if (sourceTag != null && !sourceTag.isEmpty()) {
                 basePrompt = basePrompt + "  [" + sourceTag + "]";
             }
-            h.tvPrompt.setTextColorInt(Color.parseColor("#0F172A"));
+            h.tvPrompt.setTextColorInt(primaryColor);
             h.tvPrompt.setTextSizeSp(15f);
             h.tvPrompt.setBold(true);
             h.tvPrompt.setMathText(basePrompt);
@@ -223,25 +232,32 @@ public class QuestionBankStudyActivity extends AppCompatActivity {
                     boolean isPicked = optKey.equals(pickedKey);
                     if (isCorrectOpt) matchedBnLabel = lbl;
 
-                    MathTextView mtvOpt = new MathTextView(h.itemView.getContext());
+                    MathTextView mtvOpt = new MathTextView(ctx);
                     mtvOpt.setPadding(24, 16, 24, 16);
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                     lp.bottomMargin = 12;
                     mtvOpt.setLayoutParams(lp);
+
+                    android.graphics.drawable.GradientDrawable optBg = new android.graphics.drawable.GradientDrawable();
+                    optBg.setCornerRadius(20f);
                     if ((isRevealed || pickedKey != null) && isCorrectOpt) {
-                        mtvOpt.setBackgroundColor(Color.parseColor("#ECFDF5"));
-                        mtvOpt.setTextColorInt(Color.parseColor("#065F46"));
+                        optBg.setColor(Color.parseColor(dark ? "#0D3B2E" : "#ECFDF5"));
+                        optBg.setStroke(2, Color.parseColor(dark ? "#10B981" : "#34D399"));
+                        mtvOpt.setTextColorInt(Color.parseColor(dark ? "#6EE7B7" : "#065F46"));
                         mtvOpt.setBold(true);
                     } else if (isPicked) {
-                        mtvOpt.setBackgroundColor(Color.parseColor("#FFF1F2"));
-                        mtvOpt.setTextColorInt(Color.parseColor("#9F1239"));
+                        optBg.setColor(Color.parseColor(dark ? "#3F1222" : "#FFF1F2"));
+                        optBg.setStroke(2, Color.parseColor(dark ? "#FB7185" : "#FDA4AF"));
+                        mtvOpt.setTextColorInt(Color.parseColor(dark ? "#FDA4AF" : "#9F1239"));
                         mtvOpt.setBold(true);
                     } else {
-                        mtvOpt.setBackgroundColor(Color.parseColor("#F8FAFC"));
-                        mtvOpt.setTextColorInt(Color.parseColor("#1E293B"));
+                        optBg.setColor(ContextCompat.getColor(ctx, R.color.bg_surface));
+                        optBg.setStroke(2, ContextCompat.getColor(ctx, R.color.bg_card_stroke));
+                        mtvOpt.setTextColorInt(primaryColor);
                         mtvOpt.setBold(false);
                     }
+                    mtvOpt.setBackground(optBg);
                     mtvOpt.setTextSizeSp(14f);
                     mtvOpt.setMathText("(" + lbl + ")  " + (opt.text != null ? opt.text : ""));
                     final boolean correctFinal = isCorrectOpt;
@@ -274,14 +290,14 @@ public class QuestionBankStudyActivity extends AppCompatActivity {
                 if (!matchedBnLabel.isEmpty() && !ans.isEmpty()) {
                     ans = "(" + matchedBnLabel + ") " + ans;
                 }
-                h.tvAnswerText.setTextColorInt(Color.parseColor("#0F172A"));
+                h.tvAnswerText.setTextColorInt(primaryColor);
                 h.tvAnswerText.setTextSizeSp(14f);
                 h.tvAnswerText.setBold(false);
                 h.tvAnswerText.setMathText(ans);
 
                 String exp = q.explanation != null ? q.explanation.trim() : "";
                 if (!exp.isEmpty() && !exp.equals(q.correctAnswerText != null ? q.correctAnswerText.trim() : "")) {
-                    h.tvExplanation.setTextColorInt(Color.parseColor("#475569"));
+                    h.tvExplanation.setTextColorInt(secondaryColor);
                     h.tvExplanation.setTextSizeSp(13f);
                     h.tvExplanation.setBold(false);
                     h.tvExplanation.setMathText("ব্যাখ্যা: " + exp);
@@ -292,7 +308,7 @@ public class QuestionBankStudyActivity extends AppCompatActivity {
             } else {
                 h.btnToggle.setText("উত্তর ও ব্যাখ্যা দেখুন");
                 h.btnToggle.setBackgroundResource(R.drawable.bg_qb_btn_show);
-                h.btnToggle.setTextColor(Color.parseColor("#1D4ED8"));
+                h.btnToggle.setTextColor(qbBadgeTextColor);
                 h.answerBox.setVisibility(View.GONE);
             }
 

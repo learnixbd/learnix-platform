@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <solid android:color="#FCE8EE" />
+    <solid android:color="@color/profile_batch_pill_bg" />
     <corners android:radius="999dp" />
 </shape>

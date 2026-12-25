@@ -39,6 +39,7 @@ import com.learnix.app.core.ApiClient;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
 import com.learnix.app.ui.course.CourseDetailActivity;
+import com.learnix.app.ui.course.CourseEnrollActivity;
 import com.learnix.app.ui.notifications.NotificationsActivity;
 
 import java.util.ArrayList;
@@ -274,10 +275,19 @@ public class HomeFragment extends Fragment {
     }
 
     private void openCourse(Models.CourseCard course) {
-        Intent i = new Intent(requireContext(), CourseDetailActivity.class);
-        i.putExtra("slug", course.slug);
-        i.putExtra("title", course.title);
-        startActivity(i);
+        if (course == null || course.slug == null) return;
+        if (course.isEnrolled) {
+            Intent i = new Intent(requireContext(), CourseDetailActivity.class);
+            i.putExtra("slug", course.slug);
+            i.putExtra("title", course.title);
+            startActivity(i);
+        } else {
+            // First-time click on unenrolled course opens 3-option Enrollment Screen (7D Trial, Ads, TK)
+            Intent i = new Intent(requireContext(), CourseEnrollActivity.class);
+            i.putExtra("slug", course.slug);
+            i.putExtra("title", course.title);
+            startActivity(i);
+        }
     }
 
     private void loadHome(final boolean preserveHeroBanner) {
@@ -375,38 +385,15 @@ public class HomeFragment extends Fragment {
         String batchPart = (hero.batchName != null && !hero.batchName.isEmpty()) ? (hero.batchName + " · ") : "";
         tvHeroMeta.setText(batchPart + hero.instructorName + " · " + hero.totalLessons + " HD Lessons");
 
-        int paidCents = Models.resolvePaidCents(hero.paidPriceCents, hero.priceCents, hero.originalCents);
-        int origCents = Models.resolveOriginalCents(hero.originalCents, paidCents);
-        int discountPct = Models.resolveDiscountPercent(hero.discountPercent, paidCents, origCents);
-
+        tvHeroDiscount.setVisibility(View.GONE);
+        tvHeroOrigPrice.setVisibility(View.GONE);
+        tvHeroFreeHint.setVisibility(View.GONE);
         if (hero.isEnrolled) {
-            tvHeroDiscount.setVisibility(View.GONE);
-            tvHeroOrigPrice.setVisibility(View.GONE);
-            tvHeroFreeHint.setVisibility(View.GONE);
-            tvHeroPrice.setText(hero.trialActive ? "7-Day Trial Active" : (hero.adsEnabled ? "Continue (Free Plan)" : "Continue (Ad-Free)"));
+            tvHeroPrice.setVisibility(View.VISIBLE);
+            tvHeroPrice.setText(hero.trialActive ? "7-Day Trial Active" : (hero.adsEnabled ? "Enrolled" : "Ad-Free Active"));
             tvHeroPrice.setTextColor(Color.parseColor("#34D399"));
         } else {
-            tvHeroPrice.setText(Models.formatPrice(paidCents));
-            tvHeroPrice.setTextColor(Color.WHITE);
-
-            tvHeroOrigPrice.setVisibility(View.VISIBLE);
-            tvHeroOrigPrice.setText(Models.formatPrice(origCents));
-            tvHeroOrigPrice.setPaintFlags(tvHeroOrigPrice.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
-
-            tvHeroFreeHint.setVisibility(View.VISIBLE);
-
-            if (discountPct > 0) {
-                tvHeroDiscount.setVisibility(View.VISIBLE);
-                tvHeroDiscount.setText(discountPct + "% OFF");
-                GradientDrawable discBg = new GradientDrawable(
-                        GradientDrawable.Orientation.LEFT_RIGHT,
-                        new int[]{Color.parseColor("#E11D48"), Color.parseColor("#F97316")}
-                );
-                discBg.setCornerRadius(999f);
-                tvHeroDiscount.setBackground(discBg);
-            } else {
-                tvHeroDiscount.setVisibility(View.GONE);
-            }
+            tvHeroPrice.setVisibility(View.GONE);
         }
 
         Glide.with(this)

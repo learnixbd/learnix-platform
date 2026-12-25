@@ -10,7 +10,7 @@ import {
   SlidersHorizontal,
   Search,
 } from 'lucide-react';
-import { apiFetch, formatDuration, formatPrice } from '../lib/api';
+import { apiFetch, formatDuration } from '../lib/api';
 import { CourseCard, CourseCardData } from '../components/CourseCard';
 import { CreatorsSection } from '../components/CreatorsSection';
 import { COURSE_BATCH_PILLS } from './CoursesPage';
@@ -292,25 +292,21 @@ export const HomePage: React.FC = () => {
                     </span>
                     <span>•</span>
                     <span>{heroCourse.totalLessons} HD Lessons</span>
-                    <span>•</span>
-                    <span className="font-bold text-violet-300">
-                      {formatPrice(heroCourse.priceCents)}
-                    </span>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3 pt-1">
                     <Link
-                      to={`/courses/${heroCourse.slug}`}
+                      to={heroCourse.isEnrolled ? `/courses/${heroCourse.slug}` : `/enroll/${heroCourse.slug}`}
                       className="learnix-gradient-btn inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold text-white"
                     >
                       <Play className="h-4 w-4 fill-current" />
-                      {heroCourse.isEnrolled ? 'Continue Learning' : 'Watch Free Demo'}
+                      {heroCourse.isEnrolled ? 'Continue Learning' : 'Get Access'}
                     </Link>
                     <Link
-                      to={`/courses/${heroCourse.slug}`}
+                      to={heroCourse.isEnrolled ? `/courses/${heroCourse.slug}` : `/enroll/${heroCourse.slug}`}
                       className="glass-panel inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-100 hover:border-violet-400/40 transition-colors"
                     >
-                      Explore Curriculum
+                      {heroCourse.isEnrolled ? 'Open Course' : 'View Options'}
                     </Link>
                   </div>
                 </div>

@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="#FFFFFF"
+    android:background="@color/bg_navy"
     android:orientation="vertical"
     android:paddingHorizontal="18dp"
     android:paddingTop="18dp">
@@ -16,7 +16,7 @@
         android:paddingHorizontal="12dp"
         android:paddingVertical="4dp"
         android:text="ক নং • জ্ঞানমূলক • মান ১"
-        android:textColor="#1D4ED8"
+        android:textColor="@color/qb_badge_text"
         android:textSize="11sp"
         android:textStyle="bold" />
 
@@ -46,11 +46,11 @@
         android:paddingHorizontal="14dp"
         android:paddingVertical="8dp"
         android:text="উত্তর ও ব্যাখ্যা দেখুন"
-        android:textColor="#1D4ED8"
+        android:textColor="@color/qb_badge_text"
         android:textSize="13sp"
         android:textStyle="bold" />
 
-    <!-- Warm Cream Ideal Answer Box with Blue Left Accent -->
+    <!-- Ideal Answer Box with Blue Left Accent -->
     <LinearLayout
         android:id="@+id/qbAnswerBox"
         android:layout_width="match_parent"
@@ -69,7 +69,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="✓ আদর্শ উত্তর:"
-            android:textColor="#1D4ED8"
+            android:textColor="@color/qb_badge_text"
             android:textSize="13sp"
             android:textStyle="bold" />
 
@@ -87,10 +87,10 @@
             android:visibility="gone" />
     </LinearLayout>
 
-    <!-- Dashed Bottom Divider -->
+    <!-- Bottom Divider -->
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:layout_marginTop="18dp"
-        android:background="#E2E8F0" />
+        android:background="@color/bg_card_stroke" />
 </LinearLayout>

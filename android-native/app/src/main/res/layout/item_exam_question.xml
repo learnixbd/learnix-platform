@@ -22,7 +22,7 @@
             android:paddingHorizontal="10dp"
             android:paddingVertical="4dp"
             android:text="প্রশ্ন ১"
-            android:textColor="#4F46E5"
+            android:textColor="@color/qb_badge_text"
             android:textSize="11sp"
             android:textStyle="bold" />
 
@@ -35,7 +35,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="মান +১"
-            android:textColor="#64748B"
+            android:textColor="@color/text_muted"
             android:textSize="11sp" />
 
         <TextView
@@ -46,7 +46,7 @@
             android:paddingHorizontal="6dp"
             android:paddingVertical="4dp"
             android:text="মুছুন"
-            android:textColor="#64748B"
+            android:textColor="@color/text_secondary"
             android:textSize="11sp"
             android:textStyle="bold"
             android:visibility="gone" />
@@ -59,7 +59,7 @@
             android:paddingHorizontal="10dp"
             android:paddingVertical="4dp"
             android:text="রিভিউ"
-            android:textColor="#475569"
+            android:textColor="@color/text_secondary"
             android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>

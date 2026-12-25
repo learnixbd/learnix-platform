@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@color/white"
+    android:background="@color/bg_navy"
     android:orientation="vertical">
 
     <LinearLayout
@@ -47,5 +47,5 @@
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:background="#EFEFEF" />
+        android:background="@color/bg_card_stroke" />
 </LinearLayout>

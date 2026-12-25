@@ -16,9 +16,11 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 
 import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
+import com.learnix.app.core.ThemeManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
 
@@ -55,6 +57,7 @@ public class AvatarEditorActivity extends AppCompatActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        ThemeManager.applySavedTheme(this);
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_avatar_editor);
 
@@ -123,8 +126,9 @@ public class AvatarEditorActivity extends AppCompatActivity {
     }
 
     private void updateTabHighlight() {
-        int green = Color.parseColor("#00703C");
-        int muted = Color.parseColor("#64748B");
+        boolean dark = ThemeManager.isDarkMode(this);
+        int green = Color.parseColor(dark ? "#34D399" : "#00703C");
+        int muted = ContextCompat.getColor(this, R.color.text_muted);
         for (String[] tab : TABS) {
             String key = tab[0];
             boolean selected = key.equals(activeTab);
@@ -238,7 +242,7 @@ public class AvatarEditorActivity extends AppCompatActivity {
 
         TextView tvTitle = new TextView(this);
         tvTitle.setText(title);
-        tvTitle.setTextColor(Color.parseColor("#111827"));
+        tvTitle.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
         tvTitle.setTextSize(17f);
         tvTitle.setTypeface(null, Typeface.BOLD);
         box.addView(tvTitle);
@@ -259,7 +263,7 @@ public class AvatarEditorActivity extends AppCompatActivity {
     private void addColorPicker(LinearLayout parent, String[] colors, String selected, ColorCallback cb) {
         TextView sub = new TextView(this);
         sub.setText("রঙ নির্বাচন করো");
-        sub.setTextColor(Color.parseColor("#64748B"));
+        sub.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
         sub.setTextSize(13f);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -297,7 +301,7 @@ public class AvatarEditorActivity extends AppCompatActivity {
     private void addOptionGrid(LinearLayout parent, String category, int count, int selected, String color, IndexCallback cb) {
         TextView sub = new TextView(this);
         sub.setText("আকার নির্বাচন করো");
-        sub.setTextColor(Color.parseColor("#64748B"));
+        sub.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
         sub.setTextSize(13f);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -316,11 +320,17 @@ public class AvatarEditorActivity extends AppCompatActivity {
             final int idx = i;
             boolean active = (i == selected);
 
+            boolean dark = ThemeManager.isDarkMode(this);
             FrameLayout card = new FrameLayout(this);
             GradientDrawable bg = new GradientDrawable();
             bg.setCornerRadius(dp(14));
-            bg.setColor(active ? Color.parseColor("#D7EBE0") : Color.WHITE);
-            bg.setStroke(active ? dp(2) : dp(1), active ? Color.parseColor("#00703C") : Color.parseColor("#E2E8F0"));
+            bg.setColor(active
+                    ? Color.parseColor(dark ? "#133A2E" : "#D7EBE0")
+                    : ContextCompat.getColor(this, R.color.bg_surface));
+            bg.setStroke(active ? dp(2) : dp(1),
+                    active
+                            ? Color.parseColor(dark ? "#34D399" : "#00703C")
+                            : ContextCompat.getColor(this, R.color.bg_card_stroke));
             card.setBackground(bg);
 
             LearnixAvatarView thumb = new LearnixAvatarView(this);

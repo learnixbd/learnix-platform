@@ -74,7 +74,7 @@
                 android:background="@drawable/bg_nav_active_pill"
                 android:gravity="center"
                 android:text="প্রশ্নব্যাংক"
-                android:textColor="@color/brand_indigo"
+                android:textColor="@color/white"
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
@@ -85,7 +85,7 @@
                 android:layout_weight="1"
                 android:gravity="center"
                 android:text="পরীক্ষা"
-                android:textColor="@color/text_muted"
+                android:textColor="@color/text_secondary"
                 android:textSize="14sp"
                 android:textStyle="bold" />
         </LinearLayout>

@@ -175,7 +175,8 @@
                         android:text="40% OFF"
                         android:textColor="@color/white"
                         android:textSize="10.5sp"
-                        android:textStyle="bold" />
+                        android:textStyle="bold"
+                        android:visibility="gone" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -230,29 +231,29 @@
                                 android:id="@+id/tvHeroPrice"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="৳499"
-                                android:textColor="@color/white"
-                                android:textSize="15.5sp"
-                                android:textStyle="bold" />
+                                android:textColor="#34D399"
+                                android:textSize="12.5sp"
+                                android:textStyle="bold"
+                                android:visibility="gone" />
 
                             <TextView
                                 android:id="@+id/tvHeroOrigPrice"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginStart="7dp"
-                                android:text="৳850"
                                 android:textColor="#94A3B8"
-                                android:textSize="12sp" />
+                                android:textSize="12sp"
+                                android:visibility="gone" />
 
                             <TextView
                                 android:id="@+id/tvHeroFreeHint"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginStart="8dp"
-                                android:text="· Free / 7D Trial"
                                 android:textColor="#34D399"
                                 android:textSize="11sp"
-                                android:textStyle="bold" />
+                                android:textStyle="bold"
+                                android:visibility="gone" />
 
                             <View
                                 android:layout_width="0dp"

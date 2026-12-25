@@ -227,7 +227,7 @@
                             android:layout_height="wrap_content"
                             android:layout_marginStart="10dp"
                             android:text="৳0"
-                            android:textColor="#7C3AED"
+                            android:textColor="@color/brand_purple"
                             android:textSize="16sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -300,7 +300,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="৳499"
-                                android:textColor="#1570EF"
+                                android:textColor="@color/brand_blue"
                                 android:textSize="16.5sp"
                                 android:textStyle="bold" />
 

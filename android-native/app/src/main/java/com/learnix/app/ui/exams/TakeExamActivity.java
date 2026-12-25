@@ -18,6 +18,7 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -27,6 +28,7 @@ import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
 import com.learnix.app.core.ForceUpdateManager;
 import com.learnix.app.core.SoundManager;
+import com.learnix.app.core.ThemeManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
 import com.learnix.app.ui.widget.MathTextView;
@@ -58,6 +60,7 @@ public class TakeExamActivity extends AppCompatActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        ThemeManager.applySavedTheme(this);
         super.onCreate(savedInstanceState);
         UiInsets.setupEdgeToEdge(this);
         UiInsets.enableScreenProtection(this);
@@ -198,9 +201,9 @@ public class TakeExamActivity extends AppCompatActivity {
                 long sec = millisUntilFinished / 1000L;
                 tvTimer.setText(String.format(Locale.US, "%02d:%02d", sec / 60, sec % 60));
                 if (sec < 120) {
-                    tvTimer.setTextColor(Color.parseColor("#DC2626"));
+                    tvTimer.setTextColor(ContextCompat.getColor(TakeExamActivity.this, R.color.accent_rose));
                 } else {
-                    tvTimer.setTextColor(Color.parseColor("#4F46E5"));
+                    tvTimer.setTextColor(ContextCompat.getColor(TakeExamActivity.this, R.color.qb_badge_text));
                 }
             }
 
@@ -353,16 +356,21 @@ public class TakeExamActivity extends AppCompatActivity {
         @Override
         public void onBindViewHolder(@NonNull JVH h, int position) {
             Models.ExamQuestion q = questions.get(position);
+            boolean dark = ThemeManager.isDarkMode(TakeExamActivity.this);
             h.tv.setText(toBn(position + 1));
             if (q.markedForReview) {
-                h.tv.setBackground(roundedBox(Color.parseColor("#FEF3C7"), Color.parseColor("#F59E0B"), dp(1), 8));
-                h.tv.setTextColor(Color.parseColor("#92400E"));
+                h.tv.setBackground(roundedBox(
+                        Color.parseColor(dark ? "#451A03" : "#FEF3C7"),
+                        Color.parseColor("#F59E0B"), dp(1), 8));
+                h.tv.setTextColor(Color.parseColor(dark ? "#FDE68A" : "#92400E"));
             } else if (q.selectedOption != null && !q.selectedOption.isEmpty()) {
                 h.tv.setBackground(roundedBox(Color.parseColor("#059669"), 0, 0, 8));
                 h.tv.setTextColor(Color.WHITE);
             } else {
-                h.tv.setBackground(roundedBox(Color.parseColor("#F8FAFC"), Color.parseColor("#CBD5E1"), dp(1), 8));
-                h.tv.setTextColor(Color.parseColor("#475569"));
+                h.tv.setBackground(roundedBox(
+                        ContextCompat.getColor(TakeExamActivity.this, R.color.bg_surface_elevated),
+                        ContextCompat.getColor(TakeExamActivity.this, R.color.bg_card_stroke), dp(1), 8));
+                h.tv.setTextColor(ContextCompat.getColor(TakeExamActivity.this, R.color.text_secondary));
             }
             h.tv.setOnClickListener(v -> rvQuestions.smoothScrollToPosition(position));
         }
@@ -416,15 +424,23 @@ public class TakeExamActivity extends AppCompatActivity {
                 updateProgressUi();
             });
 
+            boolean dark = ThemeManager.isDarkMode(TakeExamActivity.this);
+            int primaryText = ContextCompat.getColor(TakeExamActivity.this, R.color.text_primary);
+            int secondaryText = ContextCompat.getColor(TakeExamActivity.this, R.color.text_secondary);
+            int idleBg = ContextCompat.getColor(TakeExamActivity.this, R.color.bg_surface_elevated);
+            int idleStroke = ContextCompat.getColor(TakeExamActivity.this, R.color.bg_card_stroke);
+
             // Flag for review button
             if (q.markedForReview) {
                 h.btnFlag.setText("রিভিউতে আছে");
-                h.btnFlag.setBackground(roundedBox(Color.parseColor("#FEF3C7"), Color.parseColor("#F59E0B"), dp(1), 8));
-                h.btnFlag.setTextColor(Color.parseColor("#92400E"));
+                h.btnFlag.setBackground(roundedBox(
+                        Color.parseColor(dark ? "#451A03" : "#FEF3C7"),
+                        Color.parseColor("#F59E0B"), dp(1), 8));
+                h.btnFlag.setTextColor(Color.parseColor(dark ? "#FDE68A" : "#92400E"));
             } else {
                 h.btnFlag.setText("রিভিউ");
-                h.btnFlag.setBackground(roundedBox(Color.parseColor("#F8FAFC"), Color.parseColor("#E2E8F0"), dp(1), 8));
-                h.btnFlag.setTextColor(Color.parseColor("#475569"));
+                h.btnFlag.setBackground(roundedBox(idleBg, idleStroke, dp(1), 8));
+                h.btnFlag.setTextColor(secondaryText);
             }
             h.btnFlag.setOnClickListener(v -> {
                 q.markedForReview = !q.markedForReview;
@@ -438,7 +454,7 @@ public class TakeExamActivity extends AppCompatActivity {
             });
 
             // Question prompt with KaTeX support
-            h.mtvPrompt.setTextColorInt(Color.parseColor("#0F172A"));
+            h.mtvPrompt.setTextColorInt(primaryText);
             h.mtvPrompt.setTextSizeSp(15.5f);
             h.mtvPrompt.setBold(true);
             h.mtvPrompt.setMathText(q.prompt != null ? q.prompt : "");
@@ -463,8 +479,10 @@ public class TakeExamActivity extends AppCompatActivity {
                     rlp.bottomMargin = dp(8);
                     row.setLayoutParams(rlp);
                     row.setBackground(isSelected
-                            ? roundedBox(Color.parseColor("#EEF2FF"), Color.parseColor("#4F46E5"), dp(1), 12)
-                            : roundedBox(Color.parseColor("#F8FAFC"), Color.parseColor("#E2E8F0"), dp(1), 12));
+                            ? roundedBox(
+                                    Color.parseColor(dark ? "#1E294D" : "#EEF2FF"),
+                                    Color.parseColor(dark ? "#818CF8" : "#4F46E5"), dp(1), 12)
+                            : roundedBox(idleBg, idleStroke, dp(1), 12));
 
                     TextView badge = new TextView(TakeExamActivity.this);
                     LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(28), dp(28));
@@ -478,8 +496,10 @@ public class TakeExamActivity extends AppCompatActivity {
                         badge.setBackground(circleBadge(Color.parseColor("#4F46E5"), 0, 0));
                         badge.setTextColor(Color.WHITE);
                     } else {
-                        badge.setBackground(circleBadge(Color.WHITE, Color.parseColor("#CBD5E1"), dp(1)));
-                        badge.setTextColor(Color.parseColor("#334155"));
+                        badge.setBackground(circleBadge(
+                                ContextCompat.getColor(TakeExamActivity.this, R.color.bg_surface),
+                                idleStroke, dp(1)));
+                        badge.setTextColor(primaryText);
                     }
                     row.addView(badge);
 
@@ -488,7 +508,9 @@ public class TakeExamActivity extends AppCompatActivity {
                             0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
                     );
                     mtvOpt.setLayoutParams(olp);
-                    mtvOpt.setTextColorInt(isSelected ? Color.parseColor("#1E1B4B") : Color.parseColor("#1E293B"));
+                    mtvOpt.setTextColorInt(isSelected
+                            ? Color.parseColor(dark ? "#E0E7FF" : "#1E1B4B")
+                            : primaryText);
                     mtvOpt.setTextSizeSp(14.5f);
                     mtvOpt.setBold(isSelected);
                     mtvOpt.setPassThroughTouch(true);
