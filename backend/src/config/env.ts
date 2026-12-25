@@ -52,6 +52,14 @@ export const env = {
     maxStorageBytes: Number(process.env.R2_3_MAX_STORAGE_BYTES || Math.floor(9.5 * 1024 * 1024 * 1024)),
   },
 
+  r2Overflow4: {
+    accountId: process.env.R2_4_ACCOUNT_ID || '',
+    accessKeyId: process.env.R2_4_ACCESS_KEY_ID || '',
+    secretAccessKey: process.env.R2_4_SECRET_ACCESS_KEY || '',
+    bucketName: process.env.R2_4_BUCKET_NAME || 'learnix-private-media-4',
+    maxStorageBytes: Number(process.env.R2_4_MAX_STORAGE_BYTES || Math.floor(9.5 * 1024 * 1024 * 1024)),
+  },
+
   cdn: {
     // Custom Cloudflare domain bound to learnix-cdn-edge Worker (NEVER r2.dev)
     streamDomain: (process.env.CDN_STREAM_DOMAIN || '').replace(/^https?:\/\//, '').replace(/\/+$/, ''),
@@ -99,6 +107,13 @@ export const isR2Overflow3Configured = Boolean(
     env.r2Overflow3.accessKeyId &&
     env.r2Overflow3.secretAccessKey &&
     env.r2Overflow3.bucketName
+);
+
+export const isR2Overflow4Configured = Boolean(
+  env.r2Overflow4.accountId &&
+    env.r2Overflow4.accessKeyId &&
+    env.r2Overflow4.secretAccessKey &&
+    env.r2Overflow4.bucketName
 );
 
 export const isCdnEdgeConfigured = Boolean(
