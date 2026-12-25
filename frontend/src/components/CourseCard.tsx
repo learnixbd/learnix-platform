@@ -137,11 +137,53 @@ export const CourseCard: React.FC<{
     );
   }
 
+  if (compact) {
+    return (
+      <div className="group relative flex w-[310px] sm:w-[400px] lg:w-[450px] shrink-0 flex-col transition-transform duration-200 hover:-translate-y-0.5">
+        <Link to={`/courses/${course.slug}`} className="flex flex-col flex-1">
+          <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-white/10 bg-slate-900 shadow-lg">
+            <img
+              src={thumbSrc}
+              alt={course.title}
+              loading="lazy"
+              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            />
+            <div className="absolute right-3 bottom-3 flex h-10 w-10 items-center justify-center rounded-full bg-violet-600/95 text-white opacity-0 shadow-lg transition-all duration-200 group-hover:opacity-100">
+              <Play className="h-4 w-4 fill-current ml-0.5" />
+            </div>
+          </div>
+
+          <div className="pt-3 px-0.5">
+            <h3 className="font-display text-[15px] sm:text-base font-bold leading-snug text-white line-clamp-1">
+              {course.title}
+            </h3>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+              <span className="rounded bg-white/10 px-1.5 py-0.5 text-[11px] font-bold text-slate-200">
+                {course.batchName || course.className || course.level}
+              </span>
+              <span>{course.totalLessons} lessons</span>
+              {course.totalDurationSec > 0 && (
+                <>
+                  <span>·</span>
+                  <span>{formatDuration(course.totalDurationSec)}</span>
+                </>
+              )}
+              {course.instructorName && (
+                <>
+                  <span>·</span>
+                  <span className="truncate">{course.instructorName}</span>
+                </>
+              )}
+            </div>
+          </div>
+        </Link>
+      </div>
+    );
+  }
+
   return (
     <div
-      className={`group glass-card relative flex flex-col overflow-hidden rounded-2xl transform-gpu transition-transform duration-200 hover:-translate-y-1 ${
-        compact ? 'w-[280px] shrink-0' : 'w-full'
-      }`}
+      className="group glass-card relative flex w-full flex-col overflow-hidden rounded-2xl transform-gpu transition-transform duration-200 hover:-translate-y-1"
     >
       <Link to={`/courses/${course.slug}`} className="flex flex-col flex-1">
         {/* Thumbnail */}

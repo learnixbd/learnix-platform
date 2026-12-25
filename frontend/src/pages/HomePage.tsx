@@ -58,7 +58,7 @@ const CourseRow: React.FC<{
   if ((!courses || courses.length === 0) && !showWhenEmpty) return null;
 
   const scroll = (dir: 'left' | 'right') => {
-    rowRef.current?.scrollBy({ left: dir === 'left' ? -340 : 340, behavior: 'smooth' });
+    rowRef.current?.scrollBy({ left: dir === 'left' ? -470 : 470, behavior: 'smooth' });
   };
 
   return (
@@ -68,33 +68,33 @@ const CourseRow: React.FC<{
           <h2 className="font-display text-xl sm:text-2xl font-bold text-white">{title}</h2>
           {subtitle && <p className="text-sm text-slate-400 mt-0.5">{subtitle}</p>}
         </div>
-        {courses && courses.length > 0 && (
-          <div className="hidden sm:flex items-center gap-2">
-            <button
-              onClick={() => scroll('left')}
-              className="rounded-full border border-indigo-500/20 bg-[#0d1430] p-2 text-slate-300 hover:border-violet-400/50 hover:text-white transition-colors"
-              aria-label="Scroll left"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <button
-              onClick={() => scroll('right')}
-              className="rounded-full border border-indigo-500/20 bg-[#0d1430] p-2 text-slate-300 hover:border-violet-400/50 hover:text-white transition-colors"
-              aria-label="Scroll right"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </div>
-        )}
       </div>
 
       {courses && courses.length > 0 ? (
-        <div ref={rowRef} className="no-scrollbar flex gap-5 overflow-x-auto pb-2 snap-x">
-          {courses.map((course) => (
-            <div key={course.id} className="snap-start">
-              <CourseCard course={course} compact />
-            </div>
-          ))}
+        <div className="relative group/row">
+          <button
+            type="button"
+            onClick={() => scroll('left')}
+            className="hidden sm:flex absolute -left-3 top-[38%] -translate-y-1/2 z-20 h-10 w-10 items-center justify-center rounded-full bg-white text-slate-900 shadow-lg border border-slate-200/80 hover:scale-105 transition-all"
+            aria-label="Scroll left"
+          >
+            <ChevronLeft className="h-5 w-5" />
+          </button>
+          <div ref={rowRef} className="no-scrollbar flex gap-5 overflow-x-auto pb-2 snap-x">
+            {courses.map((course) => (
+              <div key={course.id} className="snap-start">
+                <CourseCard course={course} compact />
+              </div>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => scroll('right')}
+            className="hidden sm:flex absolute -right-3 top-[38%] -translate-y-1/2 z-20 h-10 w-10 items-center justify-center rounded-full bg-white text-slate-900 shadow-lg border border-slate-200/80 hover:scale-105 transition-all"
+            aria-label="Scroll right"
+          >
+            <ChevronRight className="h-5 w-5" />
+          </button>
         </div>
       ) : (
         <div className="glass-panel rounded-2xl border border-indigo-500/15 px-5 py-6 text-sm text-slate-400">
