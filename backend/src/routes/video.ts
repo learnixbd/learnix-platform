@@ -18,10 +18,12 @@ import {
   isNativeAndroidClient,
   issueBsaTicket,
   issueHardwareChallenge,
+  recordBsaAdHeartbeat,
   registerOpaqueResource,
   resolveOpaqueResource,
   revokeBsaTicketByHash,
   rewriteHlsManifest,
+  sealDrmEnvelope,
   signBsaCookieValue,
   validateBsaTicketForRequest,
   verifyAndCompleteBsaAdGate,
@@ -601,6 +603,32 @@ router.post(
  * `/api/video/bsa/unlock` and all manifest/chunk gateways remain hard-locked (403 AD_VERIFICATION_REQUIRED).
  */
 router.post(
+  '/ads/heartbeat',
+  playbackRateLimiter,
+  antiBotStreamGuard,
+  optionalAuth,
+  async (req: AuthRequest, res, next) => {
+    try {
+      const { bsaHash, adGateToken, adVisible } = z
+        .object({
+          bsaHash: z.string().startsWith('bsa_').max(120),
+          adGateToken: z.string().min(16).max(200),
+          adVisible: z.boolean().default(true),
+        })
+        .parse(req.body || {});
+
+      const hb = recordBsaAdHeartbeat(req, bsaHash, adGateToken, adVisible, req.user?.sub);
+      if (!hb.ok) {
+        return res.status(hb.status).json({ code: hb.code, error: hb.reason });
+      }
+      return res.json({ ok: true, serverTimeMs: hb.serverTimeMs });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
   '/ads/complete',
   playbackRateLimiter,
   antiBotStreamGuard,
@@ -615,14 +643,21 @@ router.post(
         });
       }
 
-      const { bsaHash, adGateToken } = z
+      const { bsaHash, adGateToken, adVisible } = z
         .object({
           bsaHash: z.string().startsWith('bsa_').max(120),
           adGateToken: z.string().min(16).max(200),
+          adVisible: z.boolean().optional().default(true),
         })
         .parse(req.body || {});
 
-      const gateRes = verifyAndCompleteBsaAdGate(req, bsaHash, adGateToken, req.user?.sub);
+      const gateRes = verifyAndCompleteBsaAdGate(
+        req,
+        bsaHash,
+        adGateToken,
+        req.user?.sub,
+        adVisible
+      );
       if (!gateRes.ok) {
         return res.status(gateRes.status).json({
           code: gateRes.code,
@@ -665,33 +700,26 @@ router.post('/bsa/unlock', playbackRateLimiter, antiBotStreamGuard, async (req, 
     const { ticket } = check;
     res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
 
-    // Fast Path: Production Cloudflare Custom Domain Edge CDN (Primary R2 bucket only; overflow pools route via signed R2)
-    if (
-      ticket.sourceMode === 'R2' &&
-      isR2Configured &&
-      isCdnEdgeConfigured &&
-      !isSecondaryPoolKey(ticket.sourceTarget)
-    ) {
-      const signedCdn = buildSignedCdnStreamUrl(ticket.sourceTarget);
-      if (signedCdn) {
-        return res.json({
-          deliveryMode: 'CDN_EDGE',
-          cdnStreamUrl: signedCdn.url,
-          gatewayPath: signedCdn.url,
-          streamType: ticket.streamType,
-          expiresAt: signedCdn.expiresAt,
-        });
-      }
-    }
-
+    // NEVER leak raw CDN / R2 / upstream URLs to any client.
+    // If Cloudflare Custom Domain Edge is configured, use it strictly as the SERVER-INTERNAL upstream
+    // so edge caching still absorbs R2 GET requests while keeping the main URL 100% hidden inside BSA memory.
     let resolvedUpstream = ticket.sourceTarget;
 
     if (ticket.sourceMode === 'R2' && isR2Configured) {
-      const signed = await createPresignedPlaybackUrl(ticket.sourceTarget, 3600);
-      if (!signed) return res.status(503).json({ error: 'Private storage temporarily unavailable' });
-      resolvedUpstream = signed;
+      const internalEdge =
+        isCdnEdgeConfigured && !isSecondaryPoolKey(ticket.sourceTarget)
+          ? buildSignedCdnStreamUrl(ticket.sourceTarget)
+          : null;
+      if (internalEdge) {
+        resolvedUpstream = internalEdge.url;
+      } else {
+        const signed = await createPresignedPlaybackUrl(ticket.sourceTarget, 3600);
+        if (!signed) return res.status(503).json({ error: 'Private storage temporarily unavailable' });
+        resolvedUpstream = signed;
+      }
     }
 
+    let gatewayPath: string;
     if (ticket.streamType === 'HLS') {
       const manifestHash = registerOpaqueResource(
         ticket.ticketId,
@@ -700,19 +728,32 @@ router.post('/bsa/unlock', playbackRateLimiter, antiBotStreamGuard, async (req, 
         3600_000,
         ticket.sourceMode === 'R2' ? ticket.sourceTarget : undefined
       );
-      return res.json({
-        deliveryMode: 'BSA_PROXY',
-        gatewayPath: `/api/video/bsa/m/${manifestHash}`,
-        streamType: 'HLS',
-      });
+      gatewayPath = `/api/video/bsa/m/${manifestHash}`;
     } else {
       const chunkHash = registerOpaqueResource(ticket.ticketId, resolvedUpstream, 'CHUNK', 3600_000);
+      gatewayPath = `/api/video/bsa/c/${chunkHash}`;
+    }
+
+    const drmEnvelope = sealDrmEnvelope(
+      ticket.proofSeed,
+      JSON.stringify({ gatewayPath, streamType: ticket.streamType })
+    );
+
+    // Web browsers ONLY receive the AES-256-CTR + HMAC-SHA256 encrypted DRM envelope (no plaintext path at all)
+    if (!isNativeAndroidClient(req)) {
       return res.json({
-        deliveryMode: 'BSA_PROXY',
-        gatewayPath: `/api/video/bsa/c/${chunkHash}`,
-        streamType: 'MP4',
+        deliveryMode: 'DRM_SEALED',
+        drmEnvelope,
+        streamType: ticket.streamType,
       });
     }
+
+    return res.json({
+      deliveryMode: 'BSA_PROXY',
+      gatewayPath,
+      drmEnvelope,
+      streamType: ticket.streamType,
+    });
   } catch (err) {
     next(err);
   }
@@ -824,11 +865,20 @@ router.get('/bsa/m/:hash', bsaChunkRateLimiter, antiBotStreamGuard, async (req, 
         outLines.push(await registerR2Uri(trimmed));
       }
 
+      const finalR2Manifest = outLines.join('\n');
+      if (String(req.headers['x-learnix-drm'] || '').toLowerCase() === 'lxdrm1') {
+        res.setHeader('Content-Type', 'application/octet-stream');
+        return res.send(sealDrmEnvelope(ticket.proofSeed, finalR2Manifest));
+      }
       res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
-      return res.send(outLines.join('\n'));
+      return res.send(finalR2Manifest);
     }
 
     const rewritten = rewriteHlsManifest(manifestText, baseUrl, ticket.ticketId);
+    if (String(req.headers['x-learnix-drm'] || '').toLowerCase() === 'lxdrm1') {
+      res.setHeader('Content-Type', 'application/octet-stream');
+      return res.send(sealDrmEnvelope(ticket.proofSeed, rewritten));
+    }
     res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
     return res.send(rewritten);
   } catch {

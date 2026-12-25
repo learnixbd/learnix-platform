@@ -232,7 +232,7 @@
                             android:textStyle="bold" />
                     </LinearLayout>
 
-                    <!-- Plan 1: Paid Ad-Free TK Pass -->
+                    <!-- Plan 1: Paid Ad-Free TK Pass (with Strikethrough Regular Price + Discount Badge) -->
                     <LinearLayout
                         android:id="@+id/cardPlanPaid"
                         android:layout_width="match_parent"
@@ -251,33 +251,67 @@
                             android:layout_weight="1"
                             android:orientation="vertical">
 
-                            <TextView
-                                android:id="@+id/tvPlanPaidTitle"
+                            <LinearLayout
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="Ad-Free TK Pass  ·  NO ADS"
-                                android:textColor="@color/text_primary"
-                                android:textSize="14sp"
-                                android:textStyle="bold" />
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:id="@+id/tvPlanPaidTitle"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Ad-Free TK Pass  ·  NO ADS"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="14sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/tvPlanPaidDiscountBadge"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="6dp"
+                                    android:paddingHorizontal="6dp"
+                                    android:paddingVertical="2dp"
+                                    android:text="40% OFF"
+                                    android:textColor="@color/white"
+                                    android:textSize="9.5sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
 
                             <TextView
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="2dp"
-                                android:text="100% Ad-Free courses, videos &amp; offline downloads"
+                                android:text="Lifetime 100% Ad-Free HD classes, notes &amp; offline downloads"
                                 android:textColor="@color/text_secondary"
                                 android:textSize="11.5sp" />
                         </LinearLayout>
 
-                        <TextView
-                            android:id="@+id/tvPlanPaidPrice"
+                        <LinearLayout
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginStart="10dp"
-                            android:text="৳499"
-                            android:textColor="#1570EF"
-                            android:textSize="16sp"
-                            android:textStyle="bold" />
+                            android:gravity="end"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:id="@+id/tvPlanPaidPrice"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="৳499"
+                                android:textColor="#1570EF"
+                                android:textSize="16.5sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvPlanPaidOrigPrice"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="৳850"
+                                android:textColor="@color/text_muted"
+                                android:textSize="11.5sp" />
+                        </LinearLayout>
                     </LinearLayout>
 
                     <!-- Plan 2: Free Enrollment With Ads -->

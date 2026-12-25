@@ -248,6 +248,42 @@ export const WatchPage: React.FC = () => {
       .finally(() => setLoading(false));
   }, [lessonId]);
 
+  useEffect(() => {
+    if (!prerollAdActive || !data?.adGateToken || !data?.playback?.bsaHash) return;
+    let active = true;
+    const sendHeartbeat = () => {
+      if (!active) return;
+      const adEl = document.querySelector('[data-lx-ad-overlay="1"]') as HTMLElement | null;
+      const rect = adEl ? adEl.getBoundingClientRect() : null;
+      const style = adEl ? window.getComputedStyle(adEl) : null;
+      const adVisible = Boolean(
+        adEl &&
+          rect &&
+          rect.width > 120 &&
+          rect.height > 80 &&
+          style &&
+          style.display !== 'none' &&
+          style.visibility !== 'hidden' &&
+          parseFloat(style.opacity || '1') > 0.1
+      );
+      apiFetch('/video/ads/heartbeat', {
+        method: 'POST',
+        body: JSON.stringify({
+          bsaHash: data.playback.bsaHash,
+          adGateToken: data.adGateToken,
+          adVisible,
+        }),
+      }).catch(() => {});
+    };
+    const t1 = window.setTimeout(sendHeartbeat, 1500);
+    const t2 = window.setTimeout(sendHeartbeat, 3800);
+    return () => {
+      active = false;
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [prerollAdActive, data?.adGateToken, data?.playback?.bsaHash]);
+
   const handleCompleteServerAdGate = useCallback(async () => {
     if (!data) {
       setPrerollAdActive(false);
@@ -260,6 +296,20 @@ export const WatchPage: React.FC = () => {
     if (adVerifying) return;
     setAdVerifying(true);
 
+    const adEl = document.querySelector('[data-lx-ad-overlay="1"]') as HTMLElement | null;
+    const rect = adEl ? adEl.getBoundingClientRect() : null;
+    const style = adEl ? window.getComputedStyle(adEl) : null;
+    const adVisible = Boolean(
+      adEl &&
+        rect &&
+        rect.width > 120 &&
+        rect.height > 80 &&
+        style &&
+        style.display !== 'none' &&
+        style.visibility !== 'hidden' &&
+        parseFloat(style.opacity || '1') > 0.1
+    );
+
     const attemptVerify = async (retry = 0): Promise<void> => {
       try {
         const res = await apiFetch<{ ok: boolean; adCleared: boolean; serverTimeMs?: number }>(
@@ -269,6 +319,7 @@ export const WatchPage: React.FC = () => {
             body: JSON.stringify({
               bsaHash: data.playback.bsaHash,
               adGateToken: data.adGateToken,
+              adVisible,
             }),
           }
         );

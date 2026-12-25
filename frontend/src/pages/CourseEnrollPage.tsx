@@ -36,6 +36,7 @@ interface EnrollCourseDetail {
   priceCents: number;
   paidPriceCents?: number;
   originalCents: number | null;
+  discountPercent?: number;
   totalDurationSec: number;
   totalLessons: number;
   isEnrolled: boolean;
@@ -192,6 +193,14 @@ export const CourseEnrollPage: React.FC = () => {
   }
 
   const basePaidCents = course.paidPriceCents || course.priceCents || 49900;
+  const origPaidCents =
+    course.originalCents && course.originalCents > basePaidCents
+      ? course.originalCents
+      : Math.max(basePaidCents + 10000, Math.ceil((basePaidCents * 1.65) / 5000) * 5000);
+  const discountPct =
+    course.discountPercent && course.discountPercent > 0
+      ? course.discountPercent
+      : Math.max(1, Math.min(95, Math.round(((origPaidCents - basePaidCents) / origPaidCents) * 100)));
   const effectiveMode: 'FREE' | 'PAID' = isUpgradingFromFree ? 'PAID' : selectedMode;
   const effectivePaidPrice = couponResult ? couponResult.finalCents : basePaidCents;
   const payableCents = effectiveMode === 'FREE' ? 0 : effectivePaidPrice;
@@ -358,9 +367,19 @@ export const CourseEnrollPage: React.FC = () => {
                         Zero ads on course entry, videos &amp; offline downloads
                       </p>
                     </div>
-                    <span className="font-display text-base font-extrabold text-[#1570EF] shrink-0">
-                      {formatPrice(basePaidCents)}
-                    </span>
+                    <div className="text-right shrink-0">
+                      <div className="flex items-baseline justify-end gap-1.5">
+                        <span className="text-xs text-slate-400 line-through">
+                          {formatPrice(origPaidCents)}
+                        </span>
+                        <span className="font-display text-base font-extrabold text-[#1570EF]">
+                          {formatPrice(basePaidCents)}
+                        </span>
+                      </div>
+                      <span className="inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9.5px] font-extrabold text-emerald-400">
+                        {discountPct}% OFF
+                      </span>
+                    </div>
                   </div>
                 </button>
 
@@ -406,26 +425,33 @@ export const CourseEnrollPage: React.FC = () => {
                   </div>
                 )}
 
-                {/* Mobile App Exclusive 7-Day Ad-Free Free Trial Info Card */}
+                {/* Option 3: 7-Day Free Trial (Ad-Free · Mobile App Exclusive) */}
                 {!course.trialActive && !course.userHasUsedTrial && (
-                  <div className="rounded-2xl border border-violet-500/30 bg-violet-500/10 p-3.5 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-violet-200">
-                        <Smartphone className="h-3.5 w-3.5 text-violet-400" />
-                        7-Day Free Trial (Ad-Free)
-                      </span>
-                      <span className="rounded-full bg-violet-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
-                        MOBILE APP ONLY
+                  <div className="rounded-2xl border-2 border-violet-500/40 bg-gradient-to-br from-violet-600/15 via-indigo-600/10 to-transparent p-3.5 space-y-2 shadow-sm">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="inline-flex items-center gap-1 font-display text-sm font-extrabold text-violet-200">
+                            <Smartphone className="h-3.5 w-3.5 text-violet-400" />
+                            7-Day Free Trial
+                          </span>
+                          <span className="rounded-full bg-violet-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                            NO ADS · APP ONLY
+                          </span>
+                        </div>
+                        <p className="text-[11.5px] text-slate-300 leading-relaxed">
+                          7 days 100% Ad-Free classes &amp; offline downloads inside the official Learnix Android App (1 time per mobile device).
+                        </p>
+                      </div>
+                      <span className="font-display text-base font-extrabold text-violet-400 shrink-0">
+                        ৳0
                       </span>
                     </div>
-                    <p className="text-[11.5px] text-slate-300 leading-relaxed">
-                      Enjoy 7 days of 100% Ad-Free classes &amp; offline downloads exclusively in the official Learnix Android App (1 time per mobile device).
-                    </p>
                     <Link
                       to="/download-app"
-                      className="inline-flex items-center gap-1.5 text-xs font-extrabold text-sky-400 hover:text-sky-300 hover:underline"
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 py-2 text-xs font-extrabold text-white transition-colors"
                     >
-                      <span>Get the Learnix Android App →</span>
+                      <span>Claim 7-Day Trial in Android App →</span>
                     </Link>
                   </div>
                 )}

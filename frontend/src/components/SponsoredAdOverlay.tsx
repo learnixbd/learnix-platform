@@ -77,7 +77,7 @@ export const SponsoredAdOverlay: React.FC<SponsoredAdOverlayProps> = ({
 
   if (mode === 'preroll') {
     return (
-      <div className="dark-hero relative aspect-video w-full overflow-hidden bg-[#070b1d] text-white select-none">
+      <div data-lx-ad-overlay="1" className="dark-hero relative aspect-video w-full overflow-hidden bg-[#070b1d] text-white select-none">
         {/* Ambient background gradient */}
         <div
           className="absolute inset-0"

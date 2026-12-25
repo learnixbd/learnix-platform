@@ -31,6 +31,68 @@ function bytesToHex(buf: ArrayBuffer | Uint8Array): string {
   return out;
 }
 
+export function hexToBytes(hex: string): Uint8Array<ArrayBuffer> {
+  const clean = hex.trim();
+  const buf = new ArrayBuffer(clean.length / 2);
+  const out = new Uint8Array(buf);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+/**
+ * Unwraps an `LXDRM1.<ivHex>.<cipherHex>.<macHex>` AES-256-CTR + Encrypt-then-HMAC-SHA256
+ * DRM envelope in WebCrypto RAM so raw stream paths & HLS manifests never appear in plaintext over the wire.
+ */
+export async function unsealDrmEnvelope(envelope: string, proofSeed: string): Promise<string> {
+  if (!envelope.startsWith('LXDRM1.')) {
+    throw new Error('Invalid DRM envelope');
+  }
+  const parts = envelope.split('.');
+  if (parts.length !== 4) {
+    throw new Error('Malformed DRM envelope');
+  }
+  const [, ivHex, cipherHex, macHex] = parts;
+  const enc = new TextEncoder();
+
+  const [encHashBuf, macHashBuf] = await Promise.all([
+    crypto.subtle.digest('SHA-256', enc.encode(`lxdrm1-enc:${proofSeed}`)),
+    crypto.subtle.digest('SHA-256', enc.encode(`lxdrm1-mac:${proofSeed}`)),
+  ]);
+
+  const macKey = await crypto.subtle.importKey(
+    'raw',
+    macHashBuf,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['verify']
+  );
+  const macValid = await crypto.subtle.verify(
+    'HMAC',
+    macKey,
+    hexToBytes(macHex),
+    enc.encode(`LXDRM1.${ivHex}.${cipherHex}`)
+  );
+  if (!macValid) {
+    throw new Error('DRM envelope integrity verification failed');
+  }
+
+  const aesKey = await crypto.subtle.importKey(
+    'raw',
+    encHashBuf,
+    { name: 'AES-CTR' },
+    false,
+    ['decrypt']
+  );
+  const plainBuf = await crypto.subtle.decrypt(
+    { name: 'AES-CTR', counter: hexToBytes(ivHex), length: 64 },
+    aesKey,
+    hexToBytes(cipherHex)
+  );
+  return new TextDecoder().decode(plainBuf);
+}
+
 /**
  * Generates short-lived single-use cryptographic BSA proof headers:
  *   X-Learnix-Ts: unix ms timestamp

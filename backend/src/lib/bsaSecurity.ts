@@ -44,6 +44,8 @@ export interface BsaTicket {
   adIssuedAtMs: number;
   adMinWaitMs: number;
   adGateToken: string;
+  adHeartbeatAtMs: number;
+  adBlockedFlag: boolean;
   expiresAt: number;
   revoked: boolean;
   chunkRequests: number;
@@ -279,6 +281,8 @@ export function issueBsaTicket(params: {
     adIssuedAtMs: now,
     adMinWaitMs,
     adGateToken,
+    adHeartbeatAtMs: 0,
+    adBlockedFlag: false,
     expiresAt: now + ttlMs,
     revoked: false,
     chunkRequests: 0,
@@ -460,15 +464,87 @@ export function validateBsaTicketForRequest(
 }
 
 /**
+ * Seals any stream payload (unlock JSON or rewritten HLS .m3u8 manifest) inside an
+ * authenticated AES-256-CTR + Encrypt-then-HMAC-SHA256 envelope keyed by the session's `proofSeed`.
+ * Network inspectors, IDM, yt-dlp, and packet sniffers only ever see opaque ciphertext (`LXDRM1...`).
+ */
+export function sealDrmEnvelope(proofSeed: string, plaintextUtf8: string): string {
+  const encKey = crypto.createHash('sha256').update(`lxdrm1-enc:${proofSeed}`, 'utf8').digest();
+  const macKey = crypto.createHash('sha256').update(`lxdrm1-mac:${proofSeed}`, 'utf8').digest();
+  const iv = crypto.randomBytes(16);
+  const cipher = crypto.createCipheriv('aes-256-ctr', encKey, iv);
+  const encrypted = Buffer.concat([cipher.update(plaintextUtf8, 'utf8'), cipher.final()]);
+  const ivHex = iv.toString('hex');
+  const cipherHex = encrypted.toString('hex');
+  const macHex = crypto
+    .createHmac('sha256', macKey)
+    .update(`LXDRM1.${ivHex}.${cipherHex}`, 'utf8')
+    .digest('hex');
+  return `LXDRM1.${ivHex}.${cipherHex}.${macHex}`;
+}
+
+/**
+ * Records an active foreground ad-rendering heartbeat and blocks AdBlock DOM hiding attempts.
+ */
+export function recordBsaAdHeartbeat(
+  req: Request,
+  bsaHash: string,
+  adGateToken: string,
+  adVisible: boolean,
+  authUserId?: string
+):
+  | { ok: true; serverTimeMs: number }
+  | { ok: false; status: number; code: string; reason: string } {
+  const tid = bsaTicketsByHash.get(bsaHash);
+  if (!tid) {
+    return { ok: false, status: 403, code: 'BSA_HASH_INVALID', reason: 'Invalid stream session.' };
+  }
+  const now = Date.now();
+  const ticket = bsaTicketsById.get(tid);
+  if (!ticket || ticket.revoked || ticket.expiresAt < now) {
+    return { ok: false, status: 403, code: 'BSA_SESSION_EXPIRED', reason: 'Stream session expired.' };
+  }
+  if (!isNativeAndroidClient(req)) {
+    const cookieTicketId = verifyBsaCookieValue(req.cookies?.[BSA_COOKIE_NAME]);
+    const userMatches = Boolean(authUserId && authUserId === ticket.userId);
+    if (cookieTicketId !== ticket.ticketId && !userMatches) {
+      return { ok: false, status: 403, code: 'BSA_SESSION_MISMATCH', reason: 'Session mismatch.' };
+    }
+  }
+  if (!adGateToken || !ticket.adGateToken) {
+    return { ok: false, status: 403, code: 'AD_TOKEN_MISSING', reason: 'Missing ad token.' };
+  }
+  const a = Buffer.from(adGateToken, 'utf8');
+  const b = Buffer.from(ticket.adGateToken, 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return { ok: false, status: 403, code: 'AD_TOKEN_INVALID', reason: 'Invalid ad token.' };
+  }
+  if (!adVisible) {
+    ticket.adBlockedFlag = true;
+    return {
+      ok: false,
+      status: 403,
+      code: 'ADBLOCK_DETECTED',
+      reason: 'Ad blocker detected. Disable ad blocking or upgrade to Ad-Free Pass to unlock video.',
+    };
+  }
+  ticket.adBlockedFlag = false;
+  ticket.adHeartbeatAtMs = now;
+  return { ok: true, serverTimeMs: now };
+}
+
+/**
  * Authoritative Server-Side Ad Gate Completion Verifier.
- * Confirms the server-issued `adGateToken` HMAC AND verifies against the server's physical wall clock
- * that the required ad countdown (`adMinWaitMs`) genuinely elapsed before flipping `ticket.adLocked = false`.
+ * Confirms the server-issued `adGateToken` HMAC, blocks AdBlock DOM suppression, AND verifies against
+ * the server's physical wall clock that the required ad countdown (`adMinWaitMs`) genuinely elapsed
+ * before flipping `ticket.adLocked = false`.
  */
 export function verifyAndCompleteBsaAdGate(
   req: Request,
   bsaHash: string,
   adGateToken: string,
-  authUserId?: string
+  authUserId?: string,
+  adVisible = true
 ):
   | { ok: true; serverTimeMs: number }
   | { ok: false; status: number; code: string; reason: string; remainingMs?: number } {
@@ -543,6 +619,27 @@ export function verifyAndCompleteBsaAdGate(
       status: 403,
       code: 'AD_TOKEN_INVALID',
       reason: 'Invalid server ad verification token.',
+    };
+  }
+
+  if (ticket.adBlockedFlag || adVisible === false) {
+    ticket.adBlockedFlag = true;
+    return {
+      ok: false,
+      status: 403,
+      code: 'ADBLOCK_DETECTED',
+      reason: 'Ad blocker detected. Please disable ad blocking or upgrade to Ad-Free Pass to watch.',
+    };
+  }
+
+  // On Web browsers, require at least one genuine mid-roll visibility heartbeat so raw curl/scripted
+  // calls cannot simply sleep 5 seconds and call /ads/complete without rendering the ad UI.
+  if (!isNativeAndroidClient(req) && ticket.adHeartbeatAtMs <= 0) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'AD_HEARTBEAT_MISSING',
+      reason: 'Ad playback verification incomplete. Disable any ad blocker and let the ad play.',
     };
   }
 

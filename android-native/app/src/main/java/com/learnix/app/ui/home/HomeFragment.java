@@ -2,9 +2,14 @@ package com.learnix.app.ui.home;
 
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -28,6 +33,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
 import com.learnix.app.core.UiInsets;
@@ -36,7 +42,9 @@ import com.learnix.app.ui.course.CourseDetailActivity;
 import com.learnix.app.ui.notifications.NotificationsActivity;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 public class HomeFragment extends Fragment {
     private SwipeRefreshLayout swipeRefresh;
@@ -52,7 +60,8 @@ public class HomeFragment extends Fragment {
 
     private FrameLayout heroCard;
     private ImageView ivHeroCover;
-    private TextView tvHeroBadge, tvHeroTitle, tvHeroMeta;
+    private TextView tvHeroDiscount, tvHeroBadge, tvHeroTitle, tvHeroMeta, tvHeroPrice, tvHeroOrigPrice, tvHeroFreeHint;
+    private LinearLayout heroDotsContainer;
 
     private LinearLayout sectionRecentlyAdded, platformSectionsContainer, sectionContinue, sectionPopular;
     private CourseCardAdapter recentlyAddedAdapter, continueAdapter, popularAdapter, searchAdapter;
@@ -60,6 +69,32 @@ public class HomeFragment extends Fragment {
 
     private String currentBatch = "";
     private String currentQuery = "";
+
+    private static class HeroSlide {
+        final Models.CourseCard course;
+        final String badgeLabel;
+
+        HeroSlide(Models.CourseCard course, String badgeLabel) {
+            this.course = course;
+            this.badgeLabel = badgeLabel;
+        }
+    }
+
+    private final List<HeroSlide> heroSlides = new ArrayList<>();
+    private int heroIndex = 0;
+    private boolean heroInitialized = false;
+    private final Handler heroHandler = new Handler(Looper.getMainLooper());
+    private final Runnable heroRotateTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!isAdded() || heroSlides.size() <= 1 || heroCard == null || heroCard.getVisibility() != View.VISIBLE) {
+                return;
+            }
+            heroIndex = (heroIndex + 1) % heroSlides.size();
+            renderActiveHeroSlide(true);
+            heroHandler.postDelayed(this, 5200);
+        }
+    };
 
     private static final String[] HOME_BATCH_PILLS = new String[]{
             "Admission", "HSC 28", "HSC 27", "SSC 27", "SSC 28",
@@ -76,7 +111,6 @@ public class HomeFragment extends Fragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
 
-        // Apply exact status bar + display cutout safe area to top bar
         UiInsets.applyTopInset(view.findViewById(R.id.homeTopBar));
 
         swipeRefresh = view.findViewById(R.id.homeSwipeRefresh);
@@ -93,9 +127,14 @@ public class HomeFragment extends Fragment {
 
         heroCard = view.findViewById(R.id.heroCard);
         ivHeroCover = view.findViewById(R.id.ivHeroCover);
+        tvHeroDiscount = view.findViewById(R.id.tvHeroDiscount);
         tvHeroBadge = view.findViewById(R.id.tvHeroBadge);
         tvHeroTitle = view.findViewById(R.id.tvHeroTitle);
         tvHeroMeta = view.findViewById(R.id.tvHeroMeta);
+        tvHeroPrice = view.findViewById(R.id.tvHeroPrice);
+        tvHeroOrigPrice = view.findViewById(R.id.tvHeroOrigPrice);
+        tvHeroFreeHint = view.findViewById(R.id.tvHeroFreeHint);
+        heroDotsContainer = view.findViewById(R.id.heroDotsContainer);
 
         sectionRecentlyAdded = view.findViewById(R.id.sectionRecentlyAdded);
         platformSectionsContainer = view.findViewById(R.id.platformSectionsContainer);
@@ -109,7 +148,7 @@ public class HomeFragment extends Fragment {
             if (currentQuery.isEmpty()) {
                 sectionSearch.setVisibility(View.GONE);
                 feedContainer.setVisibility(View.VISIBLE);
-                loadHome();
+                loadHome(true);
             } else {
                 runSearch();
             }
@@ -125,14 +164,15 @@ public class HomeFragment extends Fragment {
         }
         categoryAdapter.setCategories(batchChips);
 
-        recentlyAddedAdapter = setupHorizontalList(view.findViewById(R.id.rvRecentlyAdded));
-        continueAdapter = setupHorizontalList(view.findViewById(R.id.rvContinue));
-        popularAdapter = setupHorizontalList(view.findViewById(R.id.rvPopular));
+        // Recently Added uses compact smaller cards & smaller title; all other rows use large wide cards
+        recentlyAddedAdapter = setupHorizontalList(view.findViewById(R.id.rvRecentlyAdded), true);
+        continueAdapter = setupHorizontalList(view.findViewById(R.id.rvContinue), false);
+        popularAdapter = setupHorizontalList(view.findViewById(R.id.rvPopular), false);
 
         RecyclerView rvSearch = view.findViewById(R.id.rvSearchResults);
         rvSearch.setLayoutManager(new LinearLayoutManager(requireContext()));
         rvSearch.setNestedScrollingEnabled(false);
-        searchAdapter = new CourseCardAdapter(true, this::openCourse);
+        searchAdapter = new CourseCardAdapter(true, false, this::openCourse);
         rvSearch.setAdapter(searchAdapter);
 
         etSearch.setOnEditorActionListener((v, actionId, event) -> {
@@ -141,7 +181,8 @@ public class HomeFragment extends Fragment {
                 if (currentQuery.isEmpty()) {
                     sectionSearch.setVisibility(View.GONE);
                     feedContainer.setVisibility(View.VISIBLE);
-                    loadHome();
+                    if (!heroSlides.isEmpty()) heroCard.setVisibility(View.VISIBLE);
+                    loadHome(true);
                 } else {
                     runSearch();
                 }
@@ -166,10 +207,35 @@ public class HomeFragment extends Fragment {
             btnCloseSearch.setOnClickListener(v -> closeSearchBar());
         }
 
-        btnRetry.setOnClickListener(v -> loadHome());
-        swipeRefresh.setOnRefreshListener(this::loadHome);
+        btnRetry.setOnClickListener(v -> loadHome(false));
+        swipeRefresh.setOnRefreshListener(() -> loadHome(false));
 
-        loadHome();
+        loadHome(false);
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        scheduleHeroRotation();
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        heroHandler.removeCallbacks(heroRotateTask);
+    }
+
+    @Override
+    public void onDestroyView() {
+        heroHandler.removeCallbacks(heroRotateTask);
+        super.onDestroyView();
+    }
+
+    private void scheduleHeroRotation() {
+        heroHandler.removeCallbacks(heroRotateTask);
+        if (heroSlides.size() > 1 && heroCard != null && heroCard.getVisibility() == View.VISIBLE) {
+            heroHandler.postDelayed(heroRotateTask, 5200);
+        }
     }
 
     private void openSearchBar() {
@@ -193,12 +259,16 @@ public class HomeFragment extends Fragment {
         }
         sectionSearch.setVisibility(View.GONE);
         feedContainer.setVisibility(View.VISIBLE);
-        loadHome();
+        if (!heroSlides.isEmpty()) {
+            heroCard.setVisibility(View.VISIBLE);
+            scheduleHeroRotation();
+        }
+        loadHome(true);
     }
 
-    private CourseCardAdapter setupHorizontalList(RecyclerView rv) {
+    private CourseCardAdapter setupHorizontalList(RecyclerView rv, boolean compactRecent) {
         rv.setLayoutManager(new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false));
-        CourseCardAdapter adapter = new CourseCardAdapter(false, this::openCourse);
+        CourseCardAdapter adapter = new CourseCardAdapter(false, compactRecent, this::openCourse);
         rv.setAdapter(adapter);
         return adapter;
     }
@@ -210,8 +280,8 @@ public class HomeFragment extends Fragment {
         startActivity(i);
     }
 
-    private void loadHome() {
-        if (!swipeRefresh.isRefreshing()) {
+    private void loadHome(final boolean preserveHeroBanner) {
+        if (!swipeRefresh.isRefreshing() && !preserveHeroBanner) {
             progressBar.setVisibility(View.VISIBLE);
         }
         errorBox.setVisibility(View.GONE);
@@ -228,7 +298,9 @@ public class HomeFragment extends Fragment {
                 swipeRefresh.setRefreshing(false);
                 if (data == null) return;
 
-                bindHero(data.featured);
+                if (!preserveHeroBanner || !heroInitialized) {
+                    buildAndBindHeroSlides(data);
+                }
                 bindSection(sectionRecentlyAdded, recentlyAddedAdapter, data.recentlyAdded);
                 bindPlatformSections(data);
                 bindSection(sectionContinue, continueAdapter, data.continueLearning);
@@ -246,22 +318,135 @@ public class HomeFragment extends Fragment {
         });
     }
 
-    private void bindHero(List<Models.CourseCard> featured) {
-        if (featured == null || featured.isEmpty()) {
+    private void appendHeroGroup(List<Models.CourseCard> src, String badge, Set<String> seen) {
+        if (src == null) return;
+        for (Models.CourseCard c : src) {
+            if (c == null || c.id == null || seen.contains(c.id)) continue;
+            seen.add(c.id);
+            heroSlides.add(new HeroSlide(c, badge));
+            if (heroSlides.size() >= 8) break;
+        }
+    }
+
+    private void buildAndBindHeroSlides(Models.HomeResponse data) {
+        heroSlides.clear();
+        Set<String> seen = new HashSet<>();
+        appendHeroGroup(data.popular, "MOST PURCHASED", seen);
+        appendHeroGroup(data.recentlyAdded, "RECENTLY ADDED", seen);
+        appendHeroGroup(data.featured, "FEATURED COURSE", seen);
+        appendHeroGroup(data.premium, "POPULAR TRACK", seen);
+
+        if (heroSlides.isEmpty()) {
             heroCard.setVisibility(View.GONE);
+            heroHandler.removeCallbacks(heroRotateTask);
             return;
         }
-        Models.CourseCard hero = featured.get(0);
+
+        heroInitialized = true;
+        heroIndex = 0;
         heroCard.setVisibility(View.VISIBLE);
-        tvHeroBadge.setText(hero.isPremium ? "FEATURED PREMIUM" : "FEATURED FREE");
+        renderActiveHeroSlide(false);
+        scheduleHeroRotation();
+    }
+
+    private void renderActiveHeroSlide(boolean animateFade) {
+        if (!isAdded() || heroSlides.isEmpty()) return;
+        int safeIdx = heroIndex % heroSlides.size();
+        final HeroSlide slide = heroSlides.get(safeIdx);
+        final Models.CourseCard hero = slide.course;
+
+        if (animateFade) {
+            heroCard.animate().alpha(0.72f).setDuration(140).withEndAction(() -> {
+                if (!isAdded()) return;
+                applyHeroViews(slide, hero, safeIdx);
+                heroCard.animate().alpha(1f).setDuration(220).start();
+            }).start();
+        } else {
+            applyHeroViews(slide, hero, safeIdx);
+        }
+    }
+
+    private void applyHeroViews(HeroSlide slide, Models.CourseCard hero, int activeIdx) {
+        String catSuffix = (hero.category != null && hero.category.name != null && !hero.category.name.isEmpty())
+                ? (" · " + hero.category.name.toUpperCase())
+                : "";
+        tvHeroBadge.setText(slide.badgeLabel + catSuffix);
         tvHeroTitle.setText(hero.title);
-        tvHeroMeta.setText(hero.instructorName + " · " + hero.totalLessons + " lessons · " + Models.formatPrice(hero.priceCents));
+        String batchPart = (hero.batchName != null && !hero.batchName.isEmpty()) ? (hero.batchName + " · ") : "";
+        tvHeroMeta.setText(batchPart + hero.instructorName + " · " + hero.totalLessons + " HD Lessons");
+
+        int paidCents = Models.resolvePaidCents(hero.paidPriceCents, hero.priceCents, hero.originalCents);
+        int origCents = Models.resolveOriginalCents(hero.originalCents, paidCents);
+        int discountPct = Models.resolveDiscountPercent(hero.discountPercent, paidCents, origCents);
+
+        if (hero.isEnrolled) {
+            tvHeroDiscount.setVisibility(View.GONE);
+            tvHeroOrigPrice.setVisibility(View.GONE);
+            tvHeroFreeHint.setVisibility(View.GONE);
+            tvHeroPrice.setText(hero.trialActive ? "7-Day Trial Active" : (hero.adsEnabled ? "Continue (Free Plan)" : "Continue (Ad-Free)"));
+            tvHeroPrice.setTextColor(Color.parseColor("#34D399"));
+        } else {
+            tvHeroPrice.setText(Models.formatPrice(paidCents));
+            tvHeroPrice.setTextColor(Color.WHITE);
+
+            tvHeroOrigPrice.setVisibility(View.VISIBLE);
+            tvHeroOrigPrice.setText(Models.formatPrice(origCents));
+            tvHeroOrigPrice.setPaintFlags(tvHeroOrigPrice.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
+
+            tvHeroFreeHint.setVisibility(View.VISIBLE);
+
+            if (discountPct > 0) {
+                tvHeroDiscount.setVisibility(View.VISIBLE);
+                tvHeroDiscount.setText(discountPct + "% OFF");
+                GradientDrawable discBg = new GradientDrawable(
+                        GradientDrawable.Orientation.LEFT_RIGHT,
+                        new int[]{Color.parseColor("#E11D48"), Color.parseColor("#F97316")}
+                );
+                discBg.setCornerRadius(999f);
+                tvHeroDiscount.setBackground(discBg);
+            } else {
+                tvHeroDiscount.setVisibility(View.GONE);
+            }
+        }
+
         Glide.with(this)
                 .load(ApiClient.resolveUrl(hero.coverUrl != null ? hero.coverUrl : hero.thumbnailUrl))
+                .diskCacheStrategy(DiskCacheStrategy.ALL)
                 .centerCrop()
                 .placeholder(R.color.bg_surface_elevated)
                 .into(ivHeroCover);
+
         heroCard.setOnClickListener(v -> openCourse(hero));
+        renderHeroDots(activeIdx);
+    }
+
+    private void renderHeroDots(int activeIdx) {
+        if (heroDotsContainer == null || getContext() == null) return;
+        heroDotsContainer.removeAllViews();
+        if (heroSlides.size() <= 1) return;
+
+        Context ctx = requireContext();
+        for (int i = 0; i < heroSlides.size(); i++) {
+            final int targetIdx = i;
+            View dot = new View(ctx);
+            boolean active = (i == activeIdx);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    dp(active ? 18 : 6),
+                    dp(6)
+            );
+            if (i > 0) lp.setMarginStart(dp(4));
+            dot.setLayoutParams(lp);
+            GradientDrawable gd = new GradientDrawable();
+            gd.setCornerRadius(dp(4));
+            gd.setColor(active ? Color.parseColor("#A78BFA") : Color.parseColor("#55FFFFFF"));
+            dot.setBackground(gd);
+            dot.setOnClickListener(v -> {
+                heroIndex = targetIdx;
+                renderActiveHeroSlide(true);
+                scheduleHeroRotation();
+            });
+            heroDotsContainer.addView(dot);
+        }
     }
 
     private void bindSection(LinearLayout section, CourseCardAdapter adapter, List<Models.CourseCard> list) {
@@ -297,7 +482,7 @@ public class HomeFragment extends Fragment {
             TextView titleView = new TextView(ctx);
             titleView.setText(sec.title != null ? sec.title : "");
             titleView.setTextColor(ContextCompat.getColor(ctx, R.color.text_primary));
-            titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+            titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
             titleView.setTypeface(Typeface.DEFAULT_BOLD);
             titleView.setPadding(padH, padTop, padH, 0);
             block.addView(titleView);
@@ -310,7 +495,8 @@ public class HomeFragment extends Fragment {
                 rv.setClipToPadding(false);
                 rv.setPadding(padH, padListTop, padH, 0);
                 rv.setNestedScrollingEnabled(false);
-                CourseCardAdapter adapter = setupHorizontalList(rv);
+                // All platform sections use wide large cards (compactRecent = false)
+                CourseCardAdapter adapter = setupHorizontalList(rv, false);
                 adapter.setItems(sec.courses);
                 block.addView(rv);
             } else {
@@ -365,6 +551,7 @@ public class HomeFragment extends Fragment {
         }
 
         progressBar.setVisibility(View.VISIBLE);
+        heroCard.setVisibility(View.GONE);
         ApiClient.get(ep.toString(), Models.CoursesSearchResponse.class, new ApiClient.Callback<Models.CoursesSearchResponse>() {
             @Override
             public void onSuccess(Models.CoursesSearchResponse data) {

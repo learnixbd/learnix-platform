@@ -45,6 +45,9 @@ const OnboardingPage = lazy(() =>
 const NotificationsPage = lazy(() =>
   import('./pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage }))
 );
+const LegalInfoPage = lazy(() =>
+  import('./pages/LegalInfoPage').then((m) => ({ default: m.LegalInfoPage }))
+);
 
 const RouteFallback: React.FC<{ light?: boolean }> = ({ light }) => (
   <div
@@ -63,7 +66,14 @@ const AppShell: React.FC = () => {
   const isDark = theme === 'dark';
   const isAuthPage = location.pathname === '/auth';
   const isOnboardingPage = location.pathname === '/onboarding';
-  const isPublicDownloadPage = location.pathname === '/download-app';
+  const isPublicLegalPage =
+    location.pathname === '/help' ||
+    location.pathname === '/contact' ||
+    location.pathname === '/terms' ||
+    location.pathname === '/privacy' ||
+    location.pathname === '/cookies' ||
+    location.pathname === '/dmca';
+  const isPublicDownloadPage = location.pathname === '/download-app' || isPublicLegalPage;
   const isDistractionFreeExam =
     /\/exams\/[^/]+\/take/.test(location.pathname) || /\/exams\/attempt\/[^/]+/.test(location.pathname);
   const isNotificationsPage = location.pathname === '/notifications';
@@ -116,6 +126,12 @@ const AppShell: React.FC = () => {
             <Route path="/enroll/:slug" element={<CourseEnrollPage />} />
             <Route path="/watch/:lessonId" element={<WatchPage />} />
             <Route path="/download-app" element={<DownloadAppPage />} />
+            <Route path="/help" element={<LegalInfoPage page="help" />} />
+            <Route path="/contact" element={<LegalInfoPage page="contact" />} />
+            <Route path="/terms" element={<LegalInfoPage page="terms" />} />
+            <Route path="/privacy" element={<LegalInfoPage page="privacy" />} />
+            <Route path="/cookies" element={<LegalInfoPage page="cookies" />} />
+            <Route path="/dmca" element={<LegalInfoPage page="dmca" />} />
             <Route path="/downloads" element={<Navigate to="/" replace />} />
             <Route path="/exams" element={<ExamsPage />} />
             <Route path="/exams/:examId/study" element={<QuestionBankStudyPage />} />

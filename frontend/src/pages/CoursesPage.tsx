@@ -172,38 +172,45 @@ export const CoursesPage: React.FC = () => {
         </div>
       ) : (
         <div className="space-y-8">
-          {/* Section 1: Student's Enrolled / Active Courses */}
+          {/* Section 1: Student's Enrolled / Active Courses — Prominent & Eye-Catching */}
           {enrolledCourses.length > 0 && (
-            <section className="space-y-3.5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                  <h2 className="font-display text-lg sm:text-xl font-bold text-white">
-                    My Enrolled Courses
-                  </h2>
-                  <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white">
-                    {enrolledCourses.length}
-                  </span>
+            <section className="relative overflow-hidden rounded-3xl border border-emerald-500/30 bg-gradient-to-br from-emerald-500/10 via-indigo-500/5 to-transparent p-4 sm:p-6 space-y-4 shadow-lg">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-md shadow-emerald-600/25">
+                    <CheckCircle2 className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h2 className="font-display text-2xl sm:text-3xl font-black tracking-tight text-white">
+                      My Enrolled Courses
+                    </h2>
+                    <p className="text-xs font-semibold text-emerald-400">
+                      Jump straight back into your active classes &amp; notes
+                    </p>
+                  </div>
                 </div>
+                <span className="rounded-full bg-emerald-600 px-3.5 py-1 text-xs font-extrabold text-white shadow-sm">
+                  {enrolledCourses.length} Active
+                </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 sm:gap-4">
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
                 {enrolledCourses.map((course) => (
-                  <CourseCard key={`enrolled-${course.id}`} course={course} mini />
+                  <CourseCard key={`enrolled-${course.id}`} course={course} />
                 ))}
               </div>
             </section>
           )}
 
-          {/* Section 2: Premium Courses strictly for the Student's Profile Class/Batch */}
-          <section className="space-y-3.5">
+          {/* Section 2: Premium Courses strictly for the Student's Profile Class/Batch (Wide Cards) */}
+          <section className="space-y-4">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-violet-500" />
-                <h2 className="font-display text-lg sm:text-xl font-bold text-white">
+              <div className="flex items-center gap-2.5">
+                <Sparkles className="h-5 w-5 text-violet-500" />
+                <h2 className="font-display text-xl sm:text-2xl font-extrabold text-white">
                   Premium Courses · {studentBatch}
                 </h2>
-                <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-[11px] font-bold text-white">
+                <span className="rounded-full bg-indigo-600 px-2.5 py-0.5 text-xs font-bold text-white">
                   {batchCourses.length}
                 </span>
               </div>
@@ -220,9 +227,9 @@ export const CoursesPage: React.FC = () => {
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 sm:gap-4">
+              <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
                 {batchCourses.map((course) => (
-                  <CourseCard key={course.id} course={course} mini />
+                  <CourseCard key={course.id} course={course} />
                 ))}
               </div>
             )}

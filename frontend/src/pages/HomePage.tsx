@@ -53,7 +53,8 @@ const CourseRow: React.FC<{
   subtitle?: string;
   courses: CourseCardData[];
   showWhenEmpty?: boolean;
-}> = ({ title, subtitle, courses, showWhenEmpty = false }) => {
+  smallTitle?: boolean;
+}> = ({ title, subtitle, courses, showWhenEmpty = false, smallTitle = false }) => {
   const rowRef = useRef<HTMLDivElement>(null);
   if ((!courses || courses.length === 0) && !showWhenEmpty) return null;
 
@@ -83,7 +84,7 @@ const CourseRow: React.FC<{
           <div ref={rowRef} className="no-scrollbar flex gap-5 overflow-x-auto pb-2 snap-x">
             {courses.map((course) => (
               <div key={course.id} className="snap-start">
-                <CourseCard course={course} compact />
+                <CourseCard course={course} compact smallTitle={smallTitle} />
               </div>
             ))}
           </div>
@@ -168,8 +169,8 @@ export const HomePage: React.FC = () => {
       if (heroCourses.length >= 8) break;
     }
   };
+  pushHeroGroup(home?.popular, 'Most Purchased');
   pushHeroGroup(home?.recentlyAdded, 'Recently Added');
-  pushHeroGroup(home?.popular, 'Most Popular');
   pushHeroGroup(home?.featured, 'Featured Original');
 
   // Auto-rotate hero carousel across recent & popular courses
@@ -512,6 +513,7 @@ export const HomePage: React.FC = () => {
             }
             courses={catalogHome.recentlyAdded}
             showWhenEmpty={Boolean(activeBatch)}
+            smallTitle
           />
 
           {(catalogHome.platformSections && catalogHome.platformSections.length > 0
@@ -571,8 +573,8 @@ export const HomePage: React.FC = () => {
           />
 
           <CourseRow
-            title="Popular on Learnix"
-            subtitle="Top-rated tracks engineered by industry leaders"
+            title="Most Purchased"
+            subtitle="Top-enrolled student favorites across Learnix"
             courses={catalogHome.popular}
           />
 

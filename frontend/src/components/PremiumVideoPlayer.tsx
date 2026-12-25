@@ -18,7 +18,7 @@ import {
 import { apiFetch, resolveApiUrl } from '../lib/api';
 import { syncServerClock } from '../lib/deviceCrypto';
 import { isNativeMobile } from '../lib/nativeSecurity';
-import { buildBsaProofHeaders, onTamperDetected, secureFetch } from '../lib/webShield';
+import { buildBsaProofHeaders, onTamperDetected, secureFetch, unsealDrmEnvelope } from '../lib/webShield';
 
 const SPEED_OPTIONS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
 
@@ -179,9 +179,10 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
         const attemptUnlock = async () => {
           const unlockHeaders = await buildBsaProofHeaders('POST', unlockPath, proofSeed);
           return apiFetch<{
-            deliveryMode?: 'CDN_EDGE' | 'BSA_PROXY';
+            deliveryMode?: 'DRM_SEALED' | 'CDN_EDGE' | 'BSA_PROXY';
+            drmEnvelope?: string;
             cdnStreamUrl?: string;
-            gatewayPath: string;
+            gatewayPath?: string;
             streamType: 'HLS' | 'MP4';
           }>('/video/bsa/unlock', {
             method: 'POST',
@@ -205,9 +206,22 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
 
         if (cancelled) return;
 
+        let resolvedGatewayPath = unlocked.gatewayPath || '';
+        let resolvedStreamType = unlocked.streamType || streamType;
+        if (unlocked.drmEnvelope) {
+          const unsealed = JSON.parse(await unsealDrmEnvelope(unlocked.drmEnvelope, proofSeed)) as {
+            gatewayPath: string;
+            streamType?: 'HLS' | 'MP4';
+          };
+          resolvedGatewayPath = unsealed.gatewayPath;
+          if (unsealed.streamType) resolvedStreamType = unsealed.streamType;
+        }
+
+        if (cancelled) return;
+
         const isCdnEdge = unlocked.deliveryMode === 'CDN_EDGE' && Boolean(unlocked.cdnStreamUrl);
-        const gatewayUrl = isCdnEdge ? unlocked.cdnStreamUrl! : resolveApiUrl(unlocked.gatewayPath);
-        const isHls = unlocked.streamType === 'HLS' || streamType === 'HLS';
+        const gatewayUrl = isCdnEdge ? unlocked.cdnStreamUrl! : resolveApiUrl(resolvedGatewayPath);
+        const isHls = resolvedStreamType === 'HLS';
 
         if (isHls && Hls.isSupported()) {
           const BaseLoader = Hls.DefaultConfig.loader;
@@ -215,9 +229,11 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             load(context: any, config: any, callbacks: any) {
               const targetUrl = resolveApiUrl(context.url);
+              const isManifestReq = context.responseType !== 'arraybuffer';
               buildBsaProofHeaders('GET', targetUrl, proofSeed)
                 .then((proofHeaders) => {
                   const hdrs: Record<string, string> = { ...proofHeaders };
+                  if (isManifestReq) hdrs['X-Learnix-Drm'] = 'LXDRM1';
                   if (isNativeMobile()) hdrs['X-Learnix-Client'] = 'android-native';
                   if (context.rangeStart !== undefined && context.rangeEnd !== undefined) {
                     hdrs.Range = `bytes=${context.rangeStart}-${context.rangeEnd - 1}`;
@@ -236,10 +252,15 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
                       );
                       return;
                     }
-                    const data =
-                      context.responseType === 'arraybuffer'
-                        ? await resp.arrayBuffer()
-                        : await resp.text();
+                    let data: ArrayBuffer | string;
+                    if (context.responseType === 'arraybuffer') {
+                      data = await resp.arrayBuffer();
+                    } else {
+                      const rawText = await resp.text();
+                      data = rawText.startsWith('LXDRM1.')
+                        ? await unsealDrmEnvelope(rawText, proofSeed)
+                        : rawText;
+                    }
                     const loaded =
                       data instanceof ArrayBuffer ? data.byteLength : new Blob([data]).size;
                     const now = performance.now();

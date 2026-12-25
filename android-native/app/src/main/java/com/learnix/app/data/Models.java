@@ -115,6 +115,8 @@ public final class Models {
         public int paidPriceCents;
         public boolean allowFreeEnrollment;
         public Integer originalCents;
+        public int discountPercent;
+        public int enrollmentCount;
         public boolean isPremium;
         public boolean isFeatured;
         public boolean isPopular;
@@ -181,6 +183,8 @@ public final class Models {
         public int paidPriceCents;
         public boolean allowFreeEnrollment;
         public Integer originalCents;
+        public int discountPercent;
+        public int enrollmentCount;
         public boolean isPremium;
         public int totalDurationSec;
         public int totalLessons;
@@ -397,7 +401,8 @@ public final class Models {
     }
 
     public static class BsaUnlockResponse {
-        public String deliveryMode; // CDN_EDGE | BSA_PROXY
+        public String deliveryMode; // DRM_SEALED | CDN_EDGE | BSA_PROXY
+        public String drmEnvelope;
         public String cdnStreamUrl;
         public String gatewayPath;
         public String streamType;
@@ -663,6 +668,28 @@ public final class Models {
         public String examId;
         public String attemptId;
         public String title;
+    }
+
+    public static int resolvePaidCents(int paidPriceCents, int priceCents, Integer originalCents) {
+        if (paidPriceCents > 0) return paidPriceCents;
+        if (priceCents > 0) return priceCents;
+        if (originalCents != null && originalCents > 0) return originalCents;
+        return 49900;
+    }
+
+    public static int resolveOriginalCents(Integer originalCents, int paidCents) {
+        int realPaid = paidCents > 0 ? paidCents : 49900;
+        if (originalCents != null && originalCents > realPaid) {
+            return originalCents;
+        }
+        int computed = ((int) Math.ceil((realPaid * 1.65) / 5000.0)) * 5000;
+        return Math.max(realPaid + 10000, computed);
+    }
+
+    public static int resolveDiscountPercent(int serverDiscountPct, int paidCents, int origCents) {
+        if (serverDiscountPct > 0) return serverDiscountPct;
+        if (origCents <= 0 || paidCents >= origCents) return 0;
+        return Math.max(1, Math.min(95, (int) Math.round(((origCents - paidCents) * 100.0) / origCents)));
     }
 
     public static String formatPrice(int cents) {

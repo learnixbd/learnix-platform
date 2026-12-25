@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 30;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.29';
-const LATEST_DEFAULT_SIZE_MB = 5.48;
+const LATEST_DEFAULT_VERSION_CODE = 31;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.30';
+const LATEST_DEFAULT_SIZE_MB = 5.12;
+
+const DEFAULT_V1_0_30_NOTES = [
+  '- New featured banner showcase across Recent & Most Purchased courses with discount pricing',
+  '- Upgraded 3-tier enrollment experience (7-Day Free Trial, Ad-Free TK Pass & Free with Ads)',
+  '- Stronger encrypted stream protection and smoother playback performance',
+].join('\n');
 
 const DEFAULT_V1_0_29_NOTES = [
   '- 7-Day Ad-Free Free Trial exclusively on the mobile app (1 time per device)',
@@ -227,7 +233,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_29_NOTES,
+        releaseNotes: DEFAULT_V1_0_30_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -263,7 +269,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_29_NOTES,
+                releaseNotes: DEFAULT_V1_0_30_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
@@ -273,7 +279,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 forceUpdate: true,
               }
             : {}),
-          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_29_NOTES } : {}),
+          ...(needsNotesCleanup ? { releaseNotes: DEFAULT_V1_0_30_NOTES } : {}),
           ...(needsUrlFix
             ? {
                 websiteDownloadUrl: defaultWebsiteUrl,

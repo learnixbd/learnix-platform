@@ -12,7 +12,9 @@ import {
   EffectiveEnrollmentState,
   EnrollmentTier,
   FREE_TRIAL_DURATION_DAYS,
+  resolveDiscountPercent,
   resolveEffectiveEnrollmentState,
+  resolveOriginalPriceCents,
   resolvePaidPriceCents,
 } from '../lib/courseAds';
 import { optionalAuth, requireAuth, AuthRequest } from '../middleware/auth';
@@ -43,6 +45,7 @@ function formatCourseCard(
     tagsJson: string;
     category: { id: string; name: string; slug: string; icon: string | null };
     chapters: Array<{ lessons: Array<{ id: string; isDemo: boolean }> }>;
+    _count?: { enrollments?: number };
   },
   enrollmentMap?: Map<
     string,
@@ -56,6 +59,9 @@ function formatCourseCard(
   );
   const enrollment = enrollmentMap?.get(course.id);
   const paidPriceCents = resolvePaidPriceCents(course);
+  const originalCents = resolveOriginalPriceCents(course, paidPriceCents);
+  const discountPercent = resolveDiscountPercent(paidPriceCents, originalCents);
+  const enrollmentCount = course._count?.enrollments ?? 0;
   const enrollmentTier: EnrollmentTier | null = enrollment ? enrollment.state.effectiveTier : null;
   const adsEnabled = Boolean(enrollment && enrollment.state.adsEnabled);
   const canUpgradeAdFree = Boolean(enrollment && enrollment.state.canUpgradeAdFree);
@@ -75,7 +81,9 @@ function formatCourseCard(
     priceCents: paidPriceCents,
     paidPriceCents,
     allowFreeEnrollment: true,
-    originalCents: course.originalCents,
+    originalCents,
+    discountPercent,
+    enrollmentCount,
     isPremium: true,
     isFeatured: course.isFeatured,
     isPopular: course.isPopular,
@@ -265,6 +273,7 @@ router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
         include: {
           category: true,
           chapters: { select: { lessons: { select: { id: true, isDemo: true } } } },
+          _count: { select: { enrollments: true } },
         },
         orderBy: { createdAt: 'desc' },
       }),
@@ -358,11 +367,23 @@ router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
       };
     });
 
+    const mostPurchasedList = [...formatted]
+      .sort((a, b) => {
+        if (b.enrollmentCount !== a.enrollmentCount) {
+          return b.enrollmentCount - a.enrollmentCount;
+        }
+        if (a.isPopular !== b.isPopular) {
+          return a.isPopular ? -1 : 1;
+        }
+        return b.ratingAvg - a.ratingAvg;
+      })
+      .slice(0, 8);
+
     return res.json({
       categories,
       featured: formatted.filter((c) => c.isFeatured),
       continueLearning,
-      popular: formatted.filter((c) => c.isPopular),
+      popular: mostPurchasedList,
       recentlyAdded: formatted.slice(0, 8),
       recommended: [...formatted].sort((a, b) => b.ratingAvg - a.ratingAvg).slice(0, 6),
       freeDemo: freeDemoList,
@@ -409,6 +430,7 @@ router.get('/', optionalAuth, async (req: AuthRequest, res, next) => {
       include: {
         category: true,
         chapters: { select: { lessons: { select: { id: true, isDemo: true } } } },
+        _count: { select: { enrollments: true } },
       },
       orderBy: [{ isFeatured: 'desc' }, { ratingAvg: 'desc' }],
     });
@@ -632,6 +654,8 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
 
     const totalLessons = course.chapters.reduce((sum, ch) => sum + ch.lessons.length, 0);
     const paidPriceCents = resolvePaidPriceCents(course);
+    const resolvedOrigCents = resolveOriginalPriceCents(course, paidPriceCents);
+    const discountPercent = resolveDiscountPercent(paidPriceCents, resolvedOrigCents);
     const enrollmentTier: EnrollmentTier | null = enrollmentState ? enrollmentState.effectiveTier : null;
     const adsEnabled = Boolean(isEnrolled && enrollmentState?.adsEnabled);
     const canUpgradeAdFree = Boolean(isEnrolled && enrollmentState?.canUpgradeAdFree);
@@ -667,7 +691,8 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
         priceCents: paidPriceCents,
         paidPriceCents,
         allowFreeEnrollment: true,
-        originalCents: course.originalCents,
+        originalCents: resolvedOrigCents,
+        discountPercent,
         isPremium: true,
         totalDurationSec: course.totalDurationSec,
         totalLessons,

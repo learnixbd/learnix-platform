@@ -1273,14 +1273,29 @@ public class CourseDetailActivity extends AppCompatActivity {
 
         tvDetailDesc.setText(course.description != null ? course.description : course.subtitle);
         int paidPrice = resolveCoursePaidPriceCents();
+        int origPrice = Models.resolveOriginalCents(course.originalCents, paidPrice);
+        int discPct = Models.resolveDiscountPercent(0, paidPrice, origPrice);
         String priceLabel = Models.formatPrice(paidPrice);
-        if (!course.userHasUsedTrial) {
-            tvDetailPrice.setText("7-Day Free Trial (No Ads)  ·  " + priceLabel);
-            btnEnroll.setText("Start 7-Day Free Trial / Enroll");
-        } else {
-            tvDetailPrice.setText(priceLabel + "  (or ৳0 Free w/ Ads)");
-            btnEnroll.setText("Enroll Free / Buy Ad-Free (" + priceLabel + ")");
+        String origLabel = Models.formatPrice(origPrice);
+
+        android.text.SpannableStringBuilder ssb = new android.text.SpannableStringBuilder();
+        ssb.append(priceLabel).append("  ");
+        int strikeStart = ssb.length();
+        ssb.append(origLabel);
+        int strikeEnd = ssb.length();
+        ssb.setSpan(new android.text.style.StrikethroughSpan(), strikeStart, strikeEnd, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        ssb.setSpan(new android.text.style.ForegroundColorSpan(Color.parseColor("#94A3B8")), strikeStart, strikeEnd, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (discPct > 0) {
+            ssb.append("  (").append(String.valueOf(discPct)).append("% OFF)");
         }
+        if (!course.userHasUsedTrial) {
+            ssb.append("  ·  7-Day Free Trial");
+            btnEnroll.setText("7-Day Free Trial / Enroll (" + priceLabel + " or ৳0)");
+        } else {
+            ssb.append("  ·  or ৳0 Free w/ Ads");
+            btnEnroll.setText("Enroll Free (৳0) / Buy Ad-Free (" + priceLabel + ")");
+        }
+        tvDetailPrice.setText(ssb);
 
         Glide.with(this)
                 .load(ApiClient.resolveUrl(course.coverUrl != null ? course.coverUrl : course.thumbnailUrl))

@@ -90,6 +90,7 @@ app.use(
       'X-Learnix-Native-State',
       'X-Learnix-Native-Sig',
       'X-Learnix-Ad-Token',
+      'X-Learnix-Drm',
       'X-Learnix-Upload-Secret',
     ],
     exposedHeaders: ['Content-Range', 'X-Server-Time', 'Date'],
@@ -151,8 +152,8 @@ app.use('/api/auth/google', authLimiter);
 app.use('/api/auth/forgot-password', authLimiter);
 
 app.get('/api/health', async (_req, res) => {
-  let version = '1.0.29';
-  let versionCode = 30;
+  let version = '1.0.30';
+  let versionCode = 31;
   try {
     const rel = await getAndroidReleaseConfig();
     version = rel.latestVersionName;

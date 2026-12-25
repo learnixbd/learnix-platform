@@ -2,6 +2,7 @@ package com.learnix.app.ui.course;
 
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
@@ -54,6 +55,8 @@ public class CourseEnrollActivity extends AppCompatActivity {
 
     private String appliedCouponCode = null;
     private int basePaidPriceCents = 49900;
+    private int regularOrigPriceCents = 85000;
+    private int baseDiscountPercent = 41;
     private int discountedPaidPriceCents = 49900;
     private int discountCents = 0;
 
@@ -64,7 +67,7 @@ public class CourseEnrollActivity extends AppCompatActivity {
     private TextView tvEnrollPlatformBadge, tvEnrollCourseTitle, tvEnrollInstructor, tvEnrollStats;
 
     private TextView tvPlanSelectorHeader, tvPlanTrialTitle, tvPlanTrialSub, tvPlanTrialPrice;
-    private TextView tvPlanPaidTitle, tvPlanPaidPrice;
+    private TextView tvPlanPaidTitle, tvPlanPaidPrice, tvPlanPaidOrigPrice, tvPlanPaidDiscountBadge;
     private LinearLayout cardPlanTrial, cardPlanPaid, cardPlanFree;
 
     private LinearLayout layoutCouponSection, layoutCouponInputBox, rowSummaryDiscount;
@@ -130,6 +133,8 @@ public class CourseEnrollActivity extends AppCompatActivity {
 
         tvPlanPaidTitle = findViewById(R.id.tvPlanPaidTitle);
         tvPlanPaidPrice = findViewById(R.id.tvPlanPaidPrice);
+        tvPlanPaidOrigPrice = findViewById(R.id.tvPlanPaidOrigPrice);
+        tvPlanPaidDiscountBadge = findViewById(R.id.tvPlanPaidDiscountBadge);
         cardPlanPaid = findViewById(R.id.cardPlanPaid);
         cardPlanFree = findViewById(R.id.cardPlanFree);
 
@@ -247,6 +252,8 @@ public class CourseEnrollActivity extends AppCompatActivity {
 
     private void bindCourseData() {
         basePaidPriceCents = resolveBasePaidCents();
+        regularOrigPriceCents = Models.resolveOriginalCents(course != null ? course.originalCents : null, basePaidPriceCents);
+        baseDiscountPercent = Models.resolveDiscountPercent(0, basePaidPriceCents, regularOrigPriceCents);
         discountedPaidPriceCents = basePaidPriceCents;
         discountCents = 0;
 
@@ -291,6 +298,24 @@ public class CourseEnrollActivity extends AppCompatActivity {
                 .into(ivEnrollCover);
 
         tvPlanPaidPrice.setText(Models.formatPrice(basePaidPriceCents));
+        if (tvPlanPaidOrigPrice != null) {
+            tvPlanPaidOrigPrice.setText(Models.formatPrice(regularOrigPriceCents));
+            tvPlanPaidOrigPrice.setPaintFlags(tvPlanPaidOrigPrice.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
+        }
+        if (tvPlanPaidDiscountBadge != null) {
+            if (baseDiscountPercent > 0) {
+                tvPlanPaidDiscountBadge.setVisibility(View.VISIBLE);
+                tvPlanPaidDiscountBadge.setText(baseDiscountPercent + "% OFF");
+                GradientDrawable discBg = new GradientDrawable(
+                        GradientDrawable.Orientation.LEFT_RIGHT,
+                        new int[]{Color.parseColor("#059669"), Color.parseColor("#10B981")}
+                );
+                discBg.setCornerRadius(999f);
+                tvPlanPaidDiscountBadge.setBackground(discBg);
+            } else {
+                tvPlanPaidDiscountBadge.setVisibility(View.GONE);
+            }
+        }
 
         if (trialEligible) {
             cardPlanTrial.setVisibility(View.VISIBLE);
@@ -366,15 +391,20 @@ public class CourseEnrollActivity extends AppCompatActivity {
             btnConfirmEnroll.setText("Start 7-Day Free Trial (No Ads) · ৳0");
         } else if (paidSelected) {
             layoutCouponSection.setVisibility(View.VISIBLE);
-            String origLabel = Models.formatPrice(basePaidPriceCents);
+            String origLabel = Models.formatPrice(regularOrigPriceCents) + " → " + Models.formatPrice(basePaidPriceCents);
             String finLabel = discountedPaidPriceCents <= 0 ? "৳0" : Models.formatPrice(discountedPaidPriceCents);
             tvSummaryOrigPrice.setText(origLabel);
             tvSummaryFinalPrice.setText(finLabel);
 
+            int catalogSavings = Math.max(0, regularOrigPriceCents - basePaidPriceCents);
             if (discountCents > 0 && appliedCouponCode != null) {
                 rowSummaryDiscount.setVisibility(View.VISIBLE);
-                tvSummaryDiscountLabel.setText("Discount (" + appliedCouponCode + ")");
-                tvSummaryDiscountVal.setText("-" + Models.formatPrice(discountCents));
+                tvSummaryDiscountLabel.setText("Total Savings (Offer + " + appliedCouponCode + ")");
+                tvSummaryDiscountVal.setText("-" + Models.formatPrice(catalogSavings + discountCents));
+            } else if (catalogSavings > 0) {
+                rowSummaryDiscount.setVisibility(View.VISIBLE);
+                tvSummaryDiscountLabel.setText("Offer Discount (" + baseDiscountPercent + "% OFF)");
+                tvSummaryDiscountVal.setText("-" + Models.formatPrice(catalogSavings));
             } else {
                 rowSummaryDiscount.setVisibility(View.GONE);
             }

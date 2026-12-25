@@ -98,6 +98,7 @@ interface CourseDetail {
   paidPriceCents?: number;
   allowFreeEnrollment?: boolean;
   originalCents: number | null;
+  discountPercent?: number;
   isPremium: boolean;
   totalDurationSec: number;
   totalLessons: number;
@@ -302,6 +303,17 @@ export const CourseDetailsPage: React.FC = () => {
   // Strict enrollment lock: non-demo videos & notes ALWAYS stay locked until explicit enrollment
   const hasFullCourseAccess = Boolean(course.isEnrolled);
   const resolvedPaidPriceCents = course.paidPriceCents || course.priceCents || 49900;
+  const resolvedOrigPriceCents =
+    course.originalCents && course.originalCents > resolvedPaidPriceCents
+      ? course.originalCents
+      : Math.max(resolvedPaidPriceCents + 10000, Math.ceil((resolvedPaidPriceCents * 1.65) / 5000) * 5000);
+  const resolvedDiscountPct =
+    course.discountPercent && course.discountPercent > 0
+      ? course.discountPercent
+      : Math.max(
+          1,
+          Math.min(95, Math.round(((resolvedOrigPriceCents - resolvedPaidPriceCents) / resolvedOrigPriceCents) * 100))
+        );
   const dismissEntryAd = () => {
     try {
       sessionStorage.setItem(`lnx_entry_ad_seen_${course.slug}`, '1');
@@ -997,12 +1009,15 @@ export const CourseDetailsPage: React.FC = () => {
           <div className="rounded-2xl border border-white/15 bg-slate-950/80 backdrop-blur-md p-6 flex flex-col justify-between space-y-5">
             <div>
               <div className="flex items-baseline justify-between gap-2 flex-wrap">
-                <div className="flex items-baseline gap-2.5">
+                <div className="flex items-baseline gap-2 flex-wrap">
                   <span className="font-display text-3xl font-extrabold text-white">
                     {formatPrice(resolvedPaidPriceCents)}
                   </span>
-                  <span className="rounded-full bg-[#1570EF]/25 border border-sky-400/30 px-2.5 py-0.5 text-[10.5px] font-bold text-sky-200">
-                    Ad-Free Pass
+                  <span className="text-sm font-semibold text-slate-400 line-through">
+                    {formatPrice(resolvedOrigPriceCents)}
+                  </span>
+                  <span className="rounded-full bg-rose-500 px-2.5 py-0.5 text-[10.5px] font-extrabold text-white shadow">
+                    {resolvedDiscountPct}% OFF
                   </span>
                 </div>
                 <span className="rounded-full bg-emerald-500/20 border border-emerald-400/30 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">

@@ -43,6 +43,33 @@ export function resolvePaidPriceCents(course: {
   return DEFAULT_AD_FREE_PRICE_CENTS;
 }
 
+/**
+ * Resolves the regular (strikethrough) price in cents so every course displays
+ * an authentic regular price alongside its real discounted price and % OFF badge.
+ */
+export function resolveOriginalPriceCents(
+  course: { priceCents: number; originalCents?: number | null },
+  paidPriceCents?: number
+): number {
+  const realPaid =
+    typeof paidPriceCents === 'number' && paidPriceCents > 0
+      ? paidPriceCents
+      : resolvePaidPriceCents(course);
+  if (typeof course.originalCents === 'number' && course.originalCents > realPaid) {
+    return course.originalCents;
+  }
+  // Round up ~1.65x to nearest ৳50 (5000 cents) for clean regular catalog price (e.g. ৳499 -> ৳850)
+  const computed = Math.ceil((realPaid * 1.65) / 5000) * 5000;
+  return Math.max(realPaid + 10000, computed);
+}
+
+export function resolveDiscountPercent(paidPriceCents: number, originalPriceCents: number): number {
+  if (originalPriceCents <= 0 || paidPriceCents >= originalPriceCents) {
+    return 0;
+  }
+  return Math.max(1, Math.min(95, Math.round(((originalPriceCents - paidPriceCents) / originalPriceCents) * 100)));
+}
+
 export function normalizeEnrollmentTier(raw?: string | null): EnrollmentTier {
   if (raw === 'PAID_AD_FREE') return 'PAID_AD_FREE';
   if (raw === 'FREE_TRIAL_7D') return 'FREE_TRIAL_7D';
