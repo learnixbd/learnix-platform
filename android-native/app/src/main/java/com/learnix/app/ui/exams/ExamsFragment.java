@@ -43,16 +43,14 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Full Chorcha-style Question Bank & Custom Mock Exam Hub for Learnix Native Android.
- * Mirrors web ExamsPage.tsx:
- * - প্রশ্নব্যাংক: User stats, search, colorful 2-column Subject grid, Format filter (MCQ/CQ/ক/খ), Study mode
- * - পরীক্ষা: Mock Exam / Quick Practice Builder (Subject -> Chapters -> Count/Duration -> custom-attempt) + Model Tests
+ * Redesigned Premium Question Bank & Custom Mock Exam Studio for Learnix Native Android.
+ * Synchronized with web ExamsPage.tsx (clean unified showcase without redundant filter pills).
  */
 public class ExamsFragment extends Fragment {
     private SwipeRefreshLayout swipeRefresh;
     private ProgressBar progressBar;
     private TextView tvEmpty;
-    private TextView tabQuestionBank, tabExamMode, tvHeaderSub;
+    private TextView tabQuestionBank, tabExamMode, tvHeaderTitle, tvHeaderSub;
     private LinearLayout contentContainer;
 
     private Models.QuestionBankResponse qbData;
@@ -61,7 +59,7 @@ public class ExamsFragment extends Fragment {
     // Question Bank state
     private String searchQuery = "";
     private String selectedQbSubjectName = null;
-    private String selectedQbFormat = "ALL";
+    private String selectedQbFormat = null;
 
     // Exam Builder state
     private String examMode = "MOCK"; // MOCK | QUICK_PRACTICE
@@ -69,7 +67,7 @@ public class ExamsFragment extends Fragment {
     private final Map<String, Set<String>> selectedChaptersBySubject = new HashMap<>();
     private int questionCount = 25;
     private int durationMinutes = 25;
-    private String questionType = "MCQ"; // MCQ | CQ
+    private String questionType = "MCQ"; // MCQ | CQ | WRITTEN
     private boolean startingCustomExam = false;
 
     @Nullable
@@ -88,6 +86,7 @@ public class ExamsFragment extends Fragment {
         tvEmpty = view.findViewById(R.id.tvExamsEmpty);
         tabQuestionBank = view.findViewById(R.id.tabQuestionBank);
         tabExamMode = view.findViewById(R.id.tabExamMode);
+        tvHeaderTitle = view.findViewById(R.id.tvExamsHeaderTitle);
         tvHeaderSub = view.findViewById(R.id.tvExamsHeaderSub);
         contentContainer = view.findViewById(R.id.examsContentContainer);
 
@@ -108,20 +107,44 @@ public class ExamsFragment extends Fragment {
         isQuestionBankMode = questionBank;
         int inactiveColor = ContextCompat.getColor(requireContext(), R.color.text_secondary);
 
-        tabQuestionBank.setBackgroundResource(questionBank ? R.drawable.bg_nav_active_pill : 0);
-        tabQuestionBank.setTextColor(questionBank ? Color.WHITE : inactiveColor);
-        tabQuestionBank.setTypeface(null, questionBank ? Typeface.BOLD : Typeface.NORMAL);
+        if (questionBank) {
+            tabQuestionBank.setBackgroundResource(R.drawable.bg_nav_active_pill);
+            tabQuestionBank.setTextColor(Color.WHITE);
+            tabQuestionBank.setTypeface(null, Typeface.BOLD);
 
-        tabExamMode.setBackgroundResource(questionBank ? 0 : R.drawable.bg_nav_active_pill);
-        tabExamMode.setTextColor(questionBank ? inactiveColor : Color.WHITE);
-        tabExamMode.setTypeface(null, questionBank ? Typeface.NORMAL : Typeface.BOLD);
+            tabExamMode.setBackgroundResource(0);
+            tabExamMode.setTextColor(inactiveColor);
+            tabExamMode.setTypeface(null, Typeface.NORMAL);
+        } else {
+            tabQuestionBank.setBackgroundResource(0);
+            tabQuestionBank.setTextColor(inactiveColor);
+            tabQuestionBank.setTypeface(null, Typeface.NORMAL);
 
-        if (tvHeaderSub != null) {
-            tvHeaderSub.setText(questionBank
-                    ? "প্রশ্নব্যাংক — বিষয় ও অধ্যায়ভিত্তিক প্রশ্ন ও আদর্শ উত্তর পড়ো"
-                    : "পরীক্ষা — কাস্টম মক টেস্ট অথবা লাইভ মডেল টেস্ট দাও");
+            GradientDrawable emeraldPill = new GradientDrawable();
+            emeraldPill.setColor(Color.parseColor("#059669"));
+            emeraldPill.setCornerRadius(dp(999));
+            tabExamMode.setBackground(emeraldPill);
+            tabExamMode.setTextColor(Color.WHITE);
+            tabExamMode.setTypeface(null, Typeface.BOLD);
         }
+
+        updateHeaderLabels();
         renderUI();
+    }
+
+    private void updateHeaderLabels() {
+        if (tvHeaderTitle != null) {
+            if (isQuestionBankMode) {
+                tvHeaderTitle.setText(selectedQbSubjectName != null ? selectedQbSubjectName : "প্রশ্নব্যাংক ও আর্কাইভ");
+            } else {
+                tvHeaderTitle.setText("MOCK".equals(examMode) ? "কাস্টম মক পরীক্ষা স্টুডিও" : "দ্রুত প্র্যাকটিস স্টুডিও");
+            }
+        }
+        if (tvHeaderSub != null) {
+            tvHeaderSub.setText(isQuestionBankMode
+                    ? "বিষয় ও অধ্যায়ভিত্তিক বোর্ড প্রশ্ন ও ব্যাখ্যাসহ উত্তরপত্র"
+                    : "পছন্দের বিষয় ও অধ্যায় বেছে নিজের সময়মতো লাইভ পরীক্ষা দাও");
+        }
     }
 
     private void loadQuestionBank() {
@@ -169,6 +192,7 @@ public class ExamsFragment extends Fragment {
 
     private void renderUI() {
         if (!isAdded() || contentContainer == null) return;
+        updateHeaderLabels();
         contentContainer.removeAllViews();
         tvEmpty.setVisibility(View.GONE);
 
@@ -196,7 +220,7 @@ public class ExamsFragment extends Fragment {
         card.setPadding(dp(24), dp(32), dp(24), dp(32));
 
         TextView title = new TextView(requireContext());
-        title.setText("প্রশ্নব্যাংক ও পরীক্ষা দেখতে লগইন করো");
+        title.setText("প্রশ্নব্যাংক ও পরীক্ষা দেখতে লগইন করুন");
         title.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_primary));
         title.setTextSize(17f);
         title.setTypeface(null, Typeface.BOLD);
@@ -204,7 +228,7 @@ public class ExamsFragment extends Fragment {
         card.addView(title);
 
         TextView sub = new TextView(requireContext());
-        sub.setText("তোমার ব্যাচ অনুযায়ী বিষয়ভিত্তিক প্রশ্নব্যাংক, মক টেস্ট ও প্রোগ্রেস ট্র্যাক করতে সাইন ইন করো।");
+        sub.setText("আপনার ব্যাচ অনুযায়ী বিষয়ভিত্তিক প্রশ্নব্যাংক, মক টেস্ট ও প্রোগ্রেস ট্র্যাক করতে সাইন ইন করুন।");
         sub.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_secondary));
         sub.setTextSize(13f);
         sub.setGravity(Gravity.CENTER);
@@ -216,7 +240,7 @@ public class ExamsFragment extends Fragment {
         btn.setAllCaps(false);
         btn.setTextColor(Color.WHITE);
         btn.setTypeface(null, Typeface.BOLD);
-        btn.setBackgroundResource(R.drawable.bg_gradient_primary);
+        btn.setBackgroundResource(R.drawable.bg_nav_active_pill);
         btn.setPadding(dp(24), dp(10), dp(24), dp(10));
         btn.setOnClickListener(v -> startActivity(new Intent(requireContext(), AuthActivity.class)));
         card.addView(btn);
@@ -234,12 +258,17 @@ public class ExamsFragment extends Fragment {
             String bch = qbData.classification.batchName != null ? qbData.classification.batchName : "SSC 27";
 
             TextView badge = new TextView(requireContext());
-            badge.setText(cls + "  •  " + grp + "  •  " + bch);
-            badge.setTextSize(12f);
+            badge.setText(cls + "  ·  " + grp + "  ·  " + bch);
+            badge.setTextSize(11.5f);
             badge.setTypeface(null, Typeface.BOLD);
-            badge.setTextColor(ContextCompat.getColor(requireContext(), R.color.brand_indigo));
-            badge.setPadding(dp(14), dp(7), dp(14), dp(7));
-            badge.setBackgroundResource(R.drawable.bg_badge_premium);
+            badge.setTextColor(Color.parseColor("#1570EF"));
+            badge.setPadding(dp(14), dp(6), dp(14), dp(6));
+
+            GradientDrawable badgeBg = new GradientDrawable();
+            badgeBg.setColor(Color.parseColor("#1A1570EF"));
+            badgeBg.setCornerRadius(dp(999));
+            badgeBg.setStroke(dp(1), Color.parseColor("#381570EF"));
+            badge.setBackground(badgeBg);
 
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -255,29 +284,26 @@ public class ExamsFragment extends Fragment {
         rlp.bottomMargin = dp(14);
         row.setLayoutParams(rlp);
 
-        row.addView(buildStatChip("সমাধান", String.valueOf(s.totalSolved),
-                ContextCompat.getColor(requireContext(), R.color.brand_indigo)));
-        row.addView(buildStatChip("পয়েন্ট", String.valueOf(s.points),
-                ContextCompat.getColor(requireContext(), R.color.accent_emerald)));
-        row.addView(buildStatChip("স্ট্রিক", s.streakDays + " দিন",
-                ContextCompat.getColor(requireContext(), R.color.accent_amber)));
+        row.addView(buildStatChip("সমাধান", String.valueOf(s.totalSolved), Color.parseColor("#10B981"), true));
+        row.addView(buildStatChip("স্ট্রিক", s.streakDays + " দিন", Color.parseColor("#F97316"), true));
+        row.addView(buildStatChip("পয়েন্ট", String.valueOf(s.points), Color.parseColor("#F59E0B"), false));
         contentContainer.addView(row);
     }
 
-    private View buildStatChip(String label, String val, int accentColor) {
+    private View buildStatChip(String label, String val, int accentColor, boolean endMargin) {
         LinearLayout box = new LinearLayout(requireContext());
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
         box.setBackgroundResource(R.drawable.bg_card_surface);
-        box.setPadding(dp(8), dp(10), dp(8), dp(10));
+        box.setPadding(dp(8), dp(11), dp(8), dp(11));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        lp.setMarginEnd(dp(8));
+        if (endMargin) lp.setMarginEnd(dp(8));
         box.setLayoutParams(lp);
 
         TextView tvVal = new TextView(requireContext());
         tvVal.setText(val);
         tvVal.setTextColor(accentColor);
-        tvVal.setTextSize(16f);
+        tvVal.setTextSize(15.5f);
         tvVal.setTypeface(null, Typeface.BOLD);
         box.addView(tvVal);
 
@@ -290,11 +316,10 @@ public class ExamsFragment extends Fragment {
     }
 
     private void renderQuestionBankHub() {
-        renderStatsRow();
-
         List<Models.QbSubjectNode> subjects = qbData.subjects != null ? qbData.subjects : new ArrayList<>();
+        List<Models.QbModelTestItem> modelTests = qbData.modelTests != null ? qbData.modelTests : new ArrayList<>();
 
-        // Subject Detail View if user tapped a subject
+        // Subject Detail View
         if (selectedQbSubjectName != null) {
             Models.QbSubjectNode target = null;
             for (Models.QbSubjectNode s : subjects) {
@@ -304,25 +329,33 @@ public class ExamsFragment extends Fragment {
                 }
             }
             if (target != null) {
-                renderSubjectDetail(target);
+                if (selectedQbFormat == null) {
+                    renderSubjectFormatGrid(target);
+                } else {
+                    renderSubjectExamsList(target);
+                }
                 return;
             }
             selectedQbSubjectName = null;
+            selectedQbFormat = null;
         }
 
-        // Search input
+        renderStatsRow();
+
+        // Clean full-width Search input (no redundant filter pills)
         EditText etSearch = new EditText(requireContext());
-        etSearch.setHint("বিষয় বা অধ্যায় খুঁজো...");
+        etSearch.setHint("বিষয়, অধ্যায় বা প্রশ্নসেট খুঁজুন...");
         etSearch.setText(searchQuery);
         etSearch.setSelection(searchQuery.length());
         etSearch.setBackgroundResource(R.drawable.bg_input_field);
         etSearch.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_primary));
         etSearch.setHintTextColor(ContextCompat.getColor(requireContext(), R.color.text_muted));
         etSearch.setTextSize(13.5f);
-        etSearch.setPadding(dp(14), dp(11), dp(14), dp(11));
+        etSearch.setSingleLine(true);
+        etSearch.setPadding(dp(16), dp(12), dp(16), dp(12));
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        slp.bottomMargin = dp(14);
+        slp.bottomMargin = dp(16);
         etSearch.setLayoutParams(slp);
         etSearch.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -337,27 +370,38 @@ public class ExamsFragment extends Fragment {
         });
         contentContainer.addView(etSearch);
 
-        // Section Header: Subjects
-        TextView secTitle = new TextView(requireContext());
-        secTitle.setText("বিষয়ভিত্তিক প্রশ্নব্যাংক");
-        secTitle.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_primary));
-        secTitle.setTextSize(16f);
-        secTitle.setTypeface(null, Typeface.BOLD);
-        secTitle.setPadding(0, 0, 0, dp(10));
-        contentContainer.addView(secTitle);
-
-        List<Models.QbSubjectNode> filtered = new ArrayList<>();
         String q = searchQuery.trim().toLowerCase(Locale.ROOT);
+
+        // Featured Model Tests Showcase (when available)
+        List<Models.QbModelTestItem> filteredModels = new ArrayList<>();
+        for (Models.QbModelTestItem mt : modelTests) {
+            if (q.isEmpty()
+                    || (mt.title != null && mt.title.toLowerCase(Locale.ROOT).contains(q))
+                    || (mt.subject != null && mt.subject.toLowerCase(Locale.ROOT).contains(q))) {
+                filteredModels.add(mt);
+            }
+        }
+
+        if (!filteredModels.isEmpty()) {
+            addSectionHeader("পূর্ণাঙ্গ মডেল টেস্ট", filteredModels.size() + " টি সেট");
+            for (Models.QbModelTestItem mt : filteredModels) {
+                contentContainer.addView(buildModelTestBannerCard(mt, true));
+            }
+        }
+
+        // Subjects Grid Showcase
+        List<Models.QbSubjectNode> filtered = new ArrayList<>();
         for (Models.QbSubjectNode s : subjects) {
             if (q.isEmpty() || (s.name != null && s.name.toLowerCase(Locale.ROOT).contains(q))) {
                 filtered.add(s);
             }
         }
 
+        addSectionHeader("বিষয়ভিত্তিক প্রশ্নব্যাংক", filtered.size() + " টি বিষয়");
+
         if (filtered.isEmpty()) {
             addEmptyText("কোনো বিষয় পাওয়া যায়নি।");
         } else {
-            // 2-column colorful subject cards matching web ExamsPage.tsx
             for (int i = 0; i < filtered.size(); i += 2) {
                 LinearLayout row = new LinearLayout(requireContext());
                 row.setOrientation(LinearLayout.HORIZONTAL);
@@ -379,80 +423,328 @@ public class ExamsFragment extends Fragment {
         }
     }
 
-    private View buildSubjectCard(Models.QbSubjectNode sub, int index, boolean hasEndMargin) {
-        int[] colors = getSubjectGradientColors(sub.name, index);
-        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
+    private void addSectionHeader(String titleText, String countText) {
+        LinearLayout head = new LinearLayout(requireContext());
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(0, dp(4), 0, dp(10));
+
+        TextView tvTitle = new TextView(requireContext());
+        tvTitle.setText(titleText);
+        tvTitle.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_primary));
+        tvTitle.setTextSize(16f);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        tvTitle.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(tvTitle);
+
+        if (countText != null && !countText.isEmpty()) {
+            TextView tvCount = new TextView(requireContext());
+            tvCount.setText(countText);
+            tvCount.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_secondary));
+            tvCount.setTextSize(12f);
+            tvCount.setTypeface(null, Typeface.BOLD);
+            head.addView(tvCount);
+        }
+
+        contentContainer.addView(head);
+    }
+
+    private View buildModelTestBannerCard(Models.QbModelTestItem mt, boolean studyMode) {
+        GradientDrawable bg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.parseColor("#881337"), Color.parseColor("#3B0617")}
+        );
         bg.setCornerRadius(dp(16));
+        bg.setStroke(dp(1), Color.parseColor("#33FB7185"));
 
         LinearLayout card = new LinearLayout(requireContext());
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(bg);
-        card.setPadding(dp(14), dp(14), dp(14), dp(14));
+        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(10);
+        card.setLayoutParams(lp);
+
+        LinearLayout topRow = new LinearLayout(requireContext());
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView tvSubj = new TextView(requireContext());
+        tvSubj.setText(mt.subject != null ? mt.subject : "Model Test");
+        tvSubj.setTextColor(Color.WHITE);
+        tvSubj.setTextSize(11f);
+        tvSubj.setTypeface(null, Typeface.BOLD);
+        GradientDrawable pillBg = new GradientDrawable();
+        pillBg.setColor(Color.parseColor("#28FFFFFF"));
+        pillBg.setCornerRadius(dp(999));
+        tvSubj.setBackground(pillBg);
+        tvSubj.setPadding(dp(10), dp(4), dp(10), dp(4));
+        topRow.addView(tvSubj);
+
+        View spacer = new View(requireContext());
+        spacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
+        topRow.addView(spacer);
+
+        if (mt.isLive) {
+            TextView tvLive = new TextView(requireContext());
+            tvLive.setText("LIVE");
+            tvLive.setTextColor(Color.WHITE);
+            tvLive.setTextSize(10.5f);
+            tvLive.setTypeface(null, Typeface.BOLD);
+            GradientDrawable liveBg = new GradientDrawable();
+            liveBg.setColor(Color.parseColor("#E11D48"));
+            liveBg.setCornerRadius(dp(999));
+            tvLive.setBackground(liveBg);
+            tvLive.setPadding(dp(9), dp(3), dp(9), dp(3));
+            topRow.addView(tvLive);
+        }
+        card.addView(topRow);
+
+        TextView tvTitle = new TextView(requireContext());
+        tvTitle.setText(mt.title);
+        tvTitle.setTextColor(Color.WHITE);
+        tvTitle.setTextSize(15.5f);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        tvTitle.setPadding(0, dp(10), 0, dp(8));
+        card.addView(tvTitle);
+
+        LinearLayout foot = new LinearLayout(requireContext());
+        foot.setOrientation(LinearLayout.HORIZONTAL);
+        foot.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView tvMeta = new TextView(requireContext());
+        tvMeta.setText(mt.durationMinutes + " মি.  ·  " + mt.questionCount + " প্রশ্ন");
+        tvMeta.setTextColor(Color.parseColor("#FECDD3"));
+        tvMeta.setTextSize(12f);
+        tvMeta.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        foot.addView(tvMeta);
+
+        TextView tvCta = new TextView(requireContext());
+        tvCta.setText(studyMode ? "পড়ুন →" : "শুরু করুন →");
+        tvCta.setTextColor(Color.WHITE);
+        tvCta.setTextSize(12.5f);
+        tvCta.setTypeface(null, Typeface.BOLD);
+        foot.addView(tvCta);
+
+        card.addView(foot);
+
+        card.setOnClickListener(v -> {
+            Intent i = new Intent(requireContext(), studyMode ? QuestionBankStudyActivity.class : TakeExamActivity.class);
+            i.putExtra("examId", mt.id);
+            i.putExtra("examTitle", mt.title);
+            startActivity(i);
+        });
+        return card;
+    }
+
+    private View buildSubjectCard(Models.QbSubjectNode sub, int index, boolean hasEndMargin) {
+        int[] colors = getSubjectGradientColors(sub.name, index);
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
+        bg.setCornerRadius(dp(18));
+        bg.setStroke(dp(1), Color.parseColor("#22FFFFFF"));
+
+        LinearLayout card = new LinearLayout(requireContext());
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(bg);
+        card.setPadding(dp(15), dp(15), dp(15), dp(15));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         if (hasEndMargin) lp.setMarginEnd(dp(10));
         card.setLayoutParams(lp);
 
-        TextView glyph = new TextView(requireContext());
-        glyph.setText(getSubjectGlyph(sub.name));
-        glyph.setTextColor(Color.WHITE);
-        glyph.setTextSize(22f);
-        glyph.setTypeface(null, Typeface.BOLD);
-        card.addView(glyph);
+        LinearLayout top = new LinearLayout(requireContext());
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.TOP);
 
         TextView title = new TextView(requireContext());
         title.setText(sub.name);
         title.setTextColor(Color.WHITE);
-        title.setTextSize(14f);
+        title.setTextSize(15f);
         title.setTypeface(null, Typeface.BOLD);
         title.setMaxLines(2);
-        title.setPadding(0, dp(8), 0, dp(4));
-        card.addView(title);
+        title.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        top.addView(title);
+
+        TextView glyph = new TextView(requireContext());
+        glyph.setText(getSubjectGlyph(sub.name));
+        glyph.setTextColor(Color.parseColor("#55FFFFFF"));
+        glyph.setTextSize(20f);
+        glyph.setTypeface(null, Typeface.BOLD);
+        top.addView(glyph);
+        card.addView(top);
 
         int chapterCount = sub.chapters != null ? sub.chapters.size() : 0;
         TextView meta = new TextView(requireContext());
         meta.setText(sub.totalQuestions + " প্রশ্ন · " + chapterCount + " অধ্যায়");
-        meta.setTextColor(Color.parseColor("#E2E8F0"));
-        meta.setTextSize(11.5f);
+        meta.setTextColor(Color.WHITE);
+        meta.setTextSize(11f);
+        meta.setTypeface(null, Typeface.BOLD);
+        GradientDrawable chipBg = new GradientDrawable();
+        chipBg.setColor(Color.parseColor("#38000000"));
+        chipBg.setCornerRadius(dp(999));
+        meta.setBackground(chipBg);
+        meta.setPadding(dp(10), dp(4), dp(10), dp(4));
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        mlp.topMargin = dp(22);
+        meta.setLayoutParams(mlp);
         card.addView(meta);
 
         card.setOnClickListener(v -> {
             selectedQbSubjectName = sub.name;
-            selectedQbFormat = "ALL";
+            selectedQbFormat = null;
             renderUI();
         });
         return card;
     }
 
-    private void renderSubjectDetail(Models.QbSubjectNode sub) {
-        // Back bar
+    private void renderSubjectFormatGrid(Models.QbSubjectNode sub) {
+        LinearLayout backRow = new LinearLayout(requireContext());
+        backRow.setOrientation(LinearLayout.HORIZONTAL);
+        backRow.setGravity(Gravity.CENTER_VERTICAL);
+        backRow.setPadding(0, 0, 0, dp(14));
+
+        TextView btnBack = new TextView(requireContext());
+        btnBack.setText("← সব বিষয়");
+        btnBack.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_primary));
+        btnBack.setTextSize(13f);
+        btnBack.setTypeface(null, Typeface.BOLD);
+        btnBack.setPadding(dp(14), dp(8), dp(14), dp(8));
+        btnBack.setBackgroundResource(R.drawable.bg_card_surface);
+        btnBack.setOnClickListener(v -> {
+            selectedQbSubjectName = null;
+            selectedQbFormat = null;
+            renderUI();
+        });
+        backRow.addView(btnBack);
+
+        View sp = new View(requireContext());
+        sp.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
+        backRow.addView(sp);
+
+        TextView btnCustom = new TextView(requireContext());
+        btnCustom.setText("কাস্টম পরীক্ষা →");
+        btnCustom.setTextColor(Color.WHITE);
+        btnCustom.setTextSize(12.5f);
+        btnCustom.setTypeface(null, Typeface.BOLD);
+        btnCustom.setBackgroundResource(R.drawable.bg_nav_active_pill);
+        btnCustom.setPadding(dp(14), dp(8), dp(14), dp(8));
+        btnCustom.setOnClickListener(v -> {
+            if (qbData != null && qbData.subjects != null) {
+                for (int i = 0; i < qbData.subjects.size(); i++) {
+                    if (sub.name.equals(qbData.subjects.get(i).name)) {
+                        selectedExamSubjectIdx = i;
+                        break;
+                    }
+                }
+            }
+            switchMode(false);
+        });
+        backRow.addView(btnCustom);
+        contentContainer.addView(backRow);
+
+        String[][] cards = new String[][]{
+                {"MCQ", "MCQ", "বহুনির্বাচনী প্রশ্ন", "#2563EB", "#1E3A8A"},
+                {"CQ", "CQ", "সৃজনশীল প্রশ্ন", "#D97706", "#78350F"},
+                {"KA_VANDAR", "ক ভাণ্ডার", "জ্ঞানমূলক প্রশ্ন", "#4F46E5", "#1E1B4B"},
+                {"KHA_VANDAR", "খ ভাণ্ডার", "অনুধাবনমূলক প্রশ্ন", "#059669", "#064E3B"},
+        };
+
+        for (int i = 0; i < cards.length; i += 2) {
+            LinearLayout row = new LinearLayout(requireContext());
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rlp.bottomMargin = dp(10);
+            row.setLayoutParams(rlp);
+
+            row.addView(buildFormatCard(sub, cards[i], true));
+            row.addView(buildFormatCard(sub, cards[i + 1], false));
+            contentContainer.addView(row);
+        }
+    }
+
+    private View buildFormatCard(Models.QbSubjectNode sub, String[] spec, boolean endMargin) {
+        final String key = spec[0];
+        GradientDrawable bg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.parseColor(spec[3]), Color.parseColor(spec[4])}
+        );
+        bg.setCornerRadius(dp(18));
+        bg.setStroke(dp(1), Color.parseColor("#24FFFFFF"));
+
+        LinearLayout card = new LinearLayout(requireContext());
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(bg);
+        card.setPadding(dp(16), dp(16), dp(16), dp(16));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        if (endMargin) lp.setMarginEnd(dp(10));
+        card.setLayoutParams(lp);
+
+        TextView tvTitle = new TextView(requireContext());
+        tvTitle.setText(spec[1]);
+        tvTitle.setTextColor(Color.WHITE);
+        tvTitle.setTextSize(19f);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        card.addView(tvTitle);
+
+        TextView tvSub = new TextView(requireContext());
+        tvSub.setText(spec[2]);
+        tvSub.setTextColor(Color.parseColor("#D9FFFFFF"));
+        tvSub.setTextSize(11.5f);
+        tvSub.setPadding(0, dp(3), 0, dp(18));
+        card.addView(tvSub);
+
+        int count = 0;
+        if (sub.exams != null) {
+            for (Models.ExamSummary ex : sub.exams) {
+                if (ex.questionFormat != null && ex.questionFormat.equalsIgnoreCase(key)) count++;
+            }
+        }
+
+        TextView tvBadge = new TextView(requireContext());
+        tvBadge.setText(count + " টি প্রশ্নসেট");
+        tvBadge.setTextColor(Color.WHITE);
+        tvBadge.setTextSize(11f);
+        tvBadge.setTypeface(null, Typeface.BOLD);
+        GradientDrawable pill = new GradientDrawable();
+        pill.setColor(Color.parseColor("#38000000"));
+        pill.setCornerRadius(dp(999));
+        tvBadge.setBackground(pill);
+        tvBadge.setPadding(dp(10), dp(4), dp(10), dp(4));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        tvBadge.setLayoutParams(blp);
+        card.addView(tvBadge);
+
+        card.setOnClickListener(v -> {
+            selectedQbFormat = key;
+            renderUI();
+        });
+        return card;
+    }
+
+    private void renderSubjectExamsList(Models.QbSubjectNode sub) {
         LinearLayout backRow = new LinearLayout(requireContext());
         backRow.setOrientation(LinearLayout.HORIZONTAL);
         backRow.setGravity(Gravity.CENTER_VERTICAL);
         backRow.setPadding(0, 0, 0, dp(12));
 
         TextView btnBack = new TextView(requireContext());
-        btnBack.setText("← সব বিষয়");
-        btnBack.setTextColor(ContextCompat.getColor(requireContext(), R.color.brand_indigo));
+        btnBack.setText("← " + sub.name);
+        btnBack.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_primary));
         btnBack.setTextSize(13.5f);
         btnBack.setTypeface(null, Typeface.BOLD);
-        btnBack.setPadding(dp(12), dp(8), dp(14), dp(8));
+        btnBack.setPadding(dp(14), dp(8), dp(14), dp(8));
         btnBack.setBackgroundResource(R.drawable.bg_card_surface);
         btnBack.setOnClickListener(v -> {
-            selectedQbSubjectName = null;
+            selectedQbFormat = null;
             renderUI();
         });
         backRow.addView(btnBack);
-
-        TextView tvSubName = new TextView(requireContext());
-        tvSubName.setText(sub.name);
-        tvSubName.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_primary));
-        tvSubName.setTextSize(16f);
-        tvSubName.setTypeface(null, Typeface.BOLD);
-        tvSubName.setPadding(dp(12), 0, 0, 0);
-        backRow.addView(tvSubName);
         contentContainer.addView(backRow);
 
-        // Format filter chips: ALL | MCQ | CQ | KA_VANDAR | KHA_VANDAR
+        // Format switcher chips
         HorizontalScrollView hsv = new HorizontalScrollView(requireContext());
         hsv.setHorizontalScrollBarEnabled(false);
         LinearLayout chipRow = new LinearLayout(requireContext());
@@ -460,7 +752,7 @@ public class ExamsFragment extends Fragment {
         chipRow.setPadding(0, 0, 0, dp(12));
 
         String[][] formats = new String[][]{
-                {"ALL", "সব"},
+                {"ALL", "সব প্রশ্নসেট"},
                 {"MCQ", "MCQ"},
                 {"CQ", "CQ"},
                 {"KA_VANDAR", "ক ভাণ্ডার"},
@@ -468,37 +760,21 @@ public class ExamsFragment extends Fragment {
         };
         for (String[] f : formats) {
             final String fKey = f[0];
-            TextView chip = new TextView(requireContext());
-            chip.setText(f[1]);
-            chip.setTextSize(12.5f);
-            chip.setTypeface(null, Typeface.BOLD);
-            chip.setPadding(dp(14), dp(8), dp(14), dp(8));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            lp.setMarginEnd(dp(8));
-            chip.setLayoutParams(lp);
-            if (fKey.equals(selectedQbFormat)) {
-                chip.setBackgroundResource(R.drawable.bg_gradient_primary);
-                chip.setTextColor(Color.WHITE);
-            } else {
-                chip.setBackgroundResource(R.drawable.bg_card_surface);
-                chip.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_secondary));
-            }
-            chip.setOnClickListener(v -> {
+            boolean active = fKey.equals(selectedQbFormat);
+            chipRow.addView(buildOptionPill(f[1], active, () -> {
                 selectedQbFormat = fKey;
                 renderUI();
-            });
-            chipRow.addView(chip);
+            }));
         }
         hsv.addView(chipRow);
         contentContainer.addView(hsv);
 
-        // Exams inside this subject
         List<Models.ExamSummary> exams = sub.exams != null ? sub.exams : new ArrayList<>();
         int shown = 0;
         LayoutInflater inflater = LayoutInflater.from(requireContext());
         for (Models.ExamSummary ex : exams) {
-            if (!"ALL".equals(selectedQbFormat) && (ex.questionFormat == null || !ex.questionFormat.equalsIgnoreCase(selectedQbFormat))) {
+            if (!"ALL".equals(selectedQbFormat)
+                    && (ex.questionFormat == null || !ex.questionFormat.equalsIgnoreCase(selectedQbFormat))) {
                 continue;
             }
             shown++;
@@ -509,11 +785,11 @@ public class ExamsFragment extends Fragment {
             TextView tvDesc = card.findViewById(R.id.tvExamDesc);
             Button btnStart = card.findViewById(R.id.btnStartExam);
 
-            tvType.setText(ex.questionFormat != null ? ex.questionFormat : "প্রশ্নব্যাংক");
+            tvType.setText(ex.questionFormat != null ? ex.questionFormat.replace('_', ' ') : "প্রশ্নব্যাংক");
             tvMeta.setText(ex.questionCount + " প্রশ্ন");
             tvTitle.setText(ex.title);
             tvDesc.setText(ex.chapterName != null && !ex.chapterName.isEmpty() ? ex.chapterName : ex.description);
-            btnStart.setText("প্রশ্ন ও উত্তর পড়ো");
+            btnStart.setText("উত্তরসহ পড়ুন");
             btnStart.setOnClickListener(v -> {
                 Intent i = new Intent(requireContext(), QuestionBankStudyActivity.class);
                 i.putExtra("examId", ex.id);
@@ -524,14 +800,14 @@ public class ExamsFragment extends Fragment {
         }
 
         if (shown == 0) {
-            addEmptyText("এই ফরম্যাটে এখনো কোনো প্রশ্ন যুক্ত হয়নি।");
+            addEmptyText("এই ক্যাটাগরিতে এখনো কোনো প্রশ্নসেট যুক্ত হয়নি।");
         }
     }
 
     private void renderExamHub() {
         List<Models.QbSubjectNode> subjects = qbData.subjects != null ? qbData.subjects : new ArrayList<>();
 
-        // Custom Mock Exam / Quick Practice Builder Card
+        // Custom Mock Exam / Quick Practice Studio Card
         LinearLayout builderCard = new LinearLayout(requireContext());
         builderCard.setOrientation(LinearLayout.VERTICAL);
         builderCard.setBackgroundResource(R.drawable.bg_card_surface);
@@ -541,29 +817,21 @@ public class ExamsFragment extends Fragment {
         blp.bottomMargin = dp(18);
         builderCard.setLayoutParams(blp);
 
-        TextView bTitle = new TextView(requireContext());
-        bTitle.setText("নিজের মতো পরীক্ষা তৈরি করো");
-        bTitle.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_primary));
-        bTitle.setTextSize(16.5f);
-        bTitle.setTypeface(null, Typeface.BOLD);
-        builderCard.addView(bTitle);
-
-        TextView bSub = new TextView(requireContext());
-        bSub.setText("বিষয় ও অধ্যায় বেছে নিয়ে এক পেজে সব প্রশ্ন দিয়ে লাইভ মক পরীক্ষা দাও");
-        bSub.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_secondary));
-        bSub.setTextSize(12f);
-        bSub.setPadding(0, dp(3), 0, dp(12));
-        builderCard.addView(bSub);
-
-        // Mode chips: MOCK | QUICK_PRACTICE
+        // Mode segmented bar: মক পরীক্ষা | দ্রুত প্র্যাকটিস
         LinearLayout modeRow = new LinearLayout(requireContext());
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
-        modeRow.setPadding(0, 0, 0, dp(12));
-        modeRow.addView(buildOptionPill("মক পরীক্ষা", "MOCK".equals(examMode), () -> {
+        modeRow.setBackgroundResource(R.drawable.bg_lang_toggle_track);
+        modeRow.setPadding(dp(4), dp(4), dp(4), dp(4));
+        LinearLayout.LayoutParams mrlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(42));
+        mrlp.bottomMargin = dp(14);
+        modeRow.setLayoutParams(mrlp);
+
+        modeRow.addView(buildModeSegment("মক পরীক্ষা", "MOCK".equals(examMode), "#1570EF", () -> {
             examMode = "MOCK";
             renderUI();
         }));
-        modeRow.addView(buildOptionPill("কুইক প্র্যাকটিস", "QUICK_PRACTICE".equals(examMode), () -> {
+        modeRow.addView(buildModeSegment("দ্রুত প্র্যাকটিস", "QUICK_PRACTICE".equals(examMode), "#059669", () -> {
             examMode = "QUICK_PRACTICE";
             renderUI();
         }));
@@ -573,18 +841,18 @@ public class ExamsFragment extends Fragment {
             if (selectedExamSubjectIdx >= subjects.size()) selectedExamSubjectIdx = 0;
 
             TextView lblSub = new TextView(requireContext());
-            lblSub.setText("১. বিষয় নির্বাচন করো");
+            lblSub.setText("১. বিষয় নির্বাচন করুন");
             lblSub.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_primary));
             lblSub.setTextSize(13f);
             lblSub.setTypeface(null, Typeface.BOLD);
-            lblSub.setPadding(0, 0, 0, dp(6));
+            lblSub.setPadding(0, 0, 0, dp(8));
             builderCard.addView(lblSub);
 
             HorizontalScrollView hsvSub = new HorizontalScrollView(requireContext());
             hsvSub.setHorizontalScrollBarEnabled(false);
             LinearLayout subRow = new LinearLayout(requireContext());
             subRow.setOrientation(LinearLayout.HORIZONTAL);
-            subRow.setPadding(0, 0, 0, dp(12));
+            subRow.setPadding(0, 0, 0, dp(14));
             for (int i = 0; i < subjects.size(); i++) {
                 final int idx = i;
                 Models.QbSubjectNode s = subjects.get(i);
@@ -608,7 +876,7 @@ public class ExamsFragment extends Fragment {
             chHead.setPadding(0, 0, 0, dp(6));
 
             TextView lblCh = new TextView(requireContext());
-            lblCh.setText("২. অধ্যায় নির্বাচন করো (" + selectedSet.size() + "/" + chapters.size() + ")");
+            lblCh.setText("২. অধ্যায় নির্বাচন করুন (" + selectedSet.size() + "/" + chapters.size() + ")");
             lblCh.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_primary));
             lblCh.setTextSize(13f);
             lblCh.setTypeface(null, Typeface.BOLD);
@@ -617,8 +885,8 @@ public class ExamsFragment extends Fragment {
 
             TextView btnAll = new TextView(requireContext());
             boolean allSelected = !chapters.isEmpty() && selectedSet.size() == chapters.size();
-            btnAll.setText(allSelected ? "সব বাদ দাও" : "সব সিলেক্ট");
-            btnAll.setTextColor(ContextCompat.getColor(requireContext(), R.color.brand_indigo));
+            btnAll.setText(allSelected ? "সব বাদ দিন" : "সব সিলেক্ট");
+            btnAll.setTextColor(Color.parseColor("#1570EF"));
             btnAll.setTextSize(12f);
             btnAll.setTypeface(null, Typeface.BOLD);
             btnAll.setOnClickListener(v -> {
@@ -638,7 +906,7 @@ public class ExamsFragment extends Fragment {
                 cb.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_primary));
                 CompoundButtonCompat.setButtonTintList(
                         cb,
-                        ColorStateList.valueOf(ContextCompat.getColor(requireContext(), R.color.brand_indigo))
+                        ColorStateList.valueOf(Color.parseColor("#059669"))
                 );
                 cb.setTextSize(13f);
                 cb.setChecked(selectedSet.contains(ch.name));
@@ -649,20 +917,40 @@ public class ExamsFragment extends Fragment {
                 builderCard.addView(cb);
             }
 
-            // Question Count & Duration selectors
+            // Question Type selector
+            TextView lblType = new TextView(requireContext());
+            lblType.setText("৩. প্রশ্নের ধরণ");
+            lblType.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_primary));
+            lblType.setTextSize(13f);
+            lblType.setTypeface(null, Typeface.BOLD);
+            lblType.setPadding(0, dp(12), 0, dp(8));
+            builderCard.addView(lblType);
+
+            LinearLayout typeRow = new LinearLayout(requireContext());
+            typeRow.setOrientation(LinearLayout.HORIZONTAL);
+            typeRow.setPadding(0, 0, 0, dp(10));
+            for (String qt : new String[]{"MCQ", "CQ", "WRITTEN"}) {
+                typeRow.addView(buildOptionPill(qt, qt.equals(questionType), () -> {
+                    questionType = qt;
+                    renderUI();
+                }));
+            }
+            builderCard.addView(typeRow);
+
+            // Question Count & Duration presets
             TextView lblCfg = new TextView(requireContext());
-            lblCfg.setText("৩. প্রশ্ন সংখ্যা ও সময়");
+            lblCfg.setText("৪. প্রশ্ন সংখ্যা ও সময়কাল");
             lblCfg.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_primary));
             lblCfg.setTextSize(13f);
             lblCfg.setTypeface(null, Typeface.BOLD);
-            lblCfg.setPadding(0, dp(10), 0, dp(6));
+            lblCfg.setPadding(0, dp(4), 0, dp(8));
             builderCard.addView(lblCfg);
 
             HorizontalScrollView hsvCnt = new HorizontalScrollView(requireContext());
             hsvCnt.setHorizontalScrollBarEnabled(false);
             LinearLayout cntRow = new LinearLayout(requireContext());
             cntRow.setOrientation(LinearLayout.HORIZONTAL);
-            cntRow.setPadding(0, 0, 0, dp(10));
+            cntRow.setPadding(0, 0, 0, dp(12));
             int[] presets = new int[]{10, 20, 25, 30, 50};
             for (int p : presets) {
                 cntRow.addView(buildOptionPill(p + " প্রশ্ন · " + p + " মি.", questionCount == p, () -> {
@@ -675,15 +963,18 @@ public class ExamsFragment extends Fragment {
             builderCard.addView(hsvCnt);
 
             Button btnStartCustom = new Button(requireContext());
-            btnStartCustom.setText(startingCustomExam ? "পরীক্ষা তৈরি হচ্ছে..." : "পরীক্ষা শুরু করো");
+            btnStartCustom.setText(startingCustomExam ? "পরীক্ষা তৈরি হচ্ছে..." : "পরীক্ষা শুরু করুন");
             btnStartCustom.setEnabled(!startingCustomExam);
             btnStartCustom.setAllCaps(false);
             btnStartCustom.setTextColor(Color.WHITE);
             btnStartCustom.setTypeface(null, Typeface.BOLD);
-            btnStartCustom.setBackgroundResource(R.drawable.bg_gradient_primary);
+            GradientDrawable startBg = new GradientDrawable();
+            startBg.setColor(Color.parseColor("#059669"));
+            startBg.setCornerRadius(dp(12));
+            btnStartCustom.setBackground(startBg);
             LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
-            btnLp.topMargin = dp(6);
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
+            btnLp.topMargin = dp(4);
             btnStartCustom.setLayoutParams(btnLp);
             btnStartCustom.setOnClickListener(v -> startCustomExam());
             builderCard.addView(btnStartCustom);
@@ -691,42 +982,37 @@ public class ExamsFragment extends Fragment {
 
         contentContainer.addView(builderCard);
 
-        // Published Model Tests & Live Exams
-        TextView secModel = new TextView(requireContext());
-        secModel.setText("মডেল টেস্ট ও লাইভ পরীক্ষা");
-        secModel.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_primary));
-        secModel.setTextSize(16f);
-        secModel.setTypeface(null, Typeface.BOLD);
-        secModel.setPadding(0, 0, 0, dp(10));
-        contentContainer.addView(secModel);
-
+        // Live & Full Model Tests
         List<Models.QbModelTestItem> modelTests = qbData.modelTests != null ? qbData.modelTests : new ArrayList<>();
+        addSectionHeader("লাইভ ও পূর্ণাঙ্গ মডেল টেস্ট", modelTests.isEmpty() ? "" : (modelTests.size() + " টি"));
         if (modelTests.isEmpty()) {
             addEmptyText("এখনো কোনো মডেল টেস্ট প্রকাশিত হয়নি।");
         } else {
-            LayoutInflater inflater = LayoutInflater.from(requireContext());
             for (Models.QbModelTestItem mt : modelTests) {
-                View card = inflater.inflate(R.layout.item_exam_card, contentContainer, false);
-                TextView tvType = card.findViewById(R.id.tvExamType);
-                TextView tvMeta = card.findViewById(R.id.tvExamMeta);
-                TextView tvTitle = card.findViewById(R.id.tvExamTitle);
-                TextView tvDesc = card.findViewById(R.id.tvExamDesc);
-                Button btnStart = card.findViewById(R.id.btnStartExam);
-
-                tvType.setText(mt.isLive ? "LIVE MODEL TEST" : (mt.subject != null ? mt.subject : "MODEL TEST"));
-                tvMeta.setText(mt.questionCount + " প্রশ্ন · " + mt.durationMinutes + " মি.");
-                tvTitle.setText(mt.title);
-                tvDesc.setText(mt.description != null ? mt.description : "সময়সীমার মধ্যে পরীক্ষা দাও");
-                btnStart.setText("পরীক্ষা শুরু করো");
-                btnStart.setOnClickListener(v -> {
-                    Intent i = new Intent(requireContext(), TakeExamActivity.class);
-                    i.putExtra("examId", mt.id);
-                    i.putExtra("examTitle", mt.title);
-                    startActivity(i);
-                });
-                contentContainer.addView(card);
+                contentContainer.addView(buildModelTestBannerCard(mt, false));
             }
         }
+    }
+
+    private View buildModeSegment(String label, boolean active, String activeHex, Runnable onClick) {
+        TextView tv = new TextView(requireContext());
+        tv.setText(label);
+        tv.setGravity(Gravity.CENTER);
+        tv.setTextSize(12.5f);
+        tv.setTypeface(null, Typeface.BOLD);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
+        tv.setLayoutParams(lp);
+        if (active) {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor(activeHex));
+            bg.setCornerRadius(dp(10));
+            tv.setBackground(bg);
+            tv.setTextColor(Color.WHITE);
+        } else {
+            tv.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_secondary));
+        }
+        tv.setOnClickListener(v -> onClick.run());
+        return tv;
     }
 
     private void startCustomExam() {
@@ -741,7 +1027,7 @@ public class ExamsFragment extends Fragment {
         }
 
         if (selections.isEmpty()) {
-            Toast.makeText(requireContext(), "অন্তত একটি অধ্যায় নির্বাচন করো", Toast.LENGTH_SHORT).show();
+            Toast.makeText(requireContext(), "অন্তত একটি অধ্যায় নির্বাচন করুন", Toast.LENGTH_SHORT).show();
             return;
         }
 
@@ -788,13 +1074,16 @@ public class ExamsFragment extends Fragment {
         tv.setText(label);
         tv.setTextSize(12f);
         tv.setTypeface(null, Typeface.BOLD);
-        tv.setPadding(dp(12), dp(8), dp(12), dp(8));
+        tv.setPadding(dp(13), dp(8), dp(13), dp(8));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.setMarginEnd(dp(8));
         tv.setLayoutParams(lp);
         if (active) {
-            tv.setBackgroundResource(R.drawable.bg_gradient_primary);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor("#1570EF"));
+            bg.setCornerRadius(dp(11));
+            tv.setBackground(bg);
             tv.setTextColor(Color.WHITE);
         } else {
             tv.setBackgroundResource(R.drawable.bg_input_field);
@@ -816,22 +1105,22 @@ public class ExamsFragment extends Fragment {
 
     private int[] getSubjectGradientColors(String name, int index) {
         String n = name != null ? name.toLowerCase(Locale.ROOT) : "";
-        if (n.contains("বাংলা ১") || n.contains("bangla 1")) return new int[]{Color.parseColor("#9A9614"), Color.parseColor("#68640B")};
-        if (n.contains("বাংলা ২") || n.contains("bangla 2")) return new int[]{Color.parseColor("#E59A0C"), Color.parseColor("#9C5903")};
-        if (n.contains("english 1") || n.contains("ইংরেজি ১")) return new int[]{Color.parseColor("#7F0000"), Color.parseColor("#3F0000")};
-        if (n.contains("english 2") || n.contains("ইংরেজি ২")) return new int[]{Color.parseColor("#D92626"), Color.parseColor("#7C1212")};
-        if (n.contains("higher math") || n.contains("উচ্চতর গণিত")) return new int[]{Color.parseColor("#8C7258"), Color.parseColor("#4A3A2A")};
-        if (n.contains("math") || n.contains("গণিত") || n.contains("গনিত")) return new int[]{Color.parseColor("#945308"), Color.parseColor("#4A2602")};
-        if (n.contains("biology") || n.contains("জীববিজ্ঞান")) return new int[]{Color.parseColor("#5A0869"), Color.parseColor("#2B0233")};
-        if (n.contains("physics") || n.contains("পদার্থ")) return new int[]{Color.parseColor("#062266"), Color.parseColor("#020F30")};
-        if (n.contains("chemistry") || n.contains("রসায়ন") || n.contains("রসায়ন")) return new int[]{Color.parseColor("#4B0A5E"), Color.parseColor("#21032B")};
-        if (n.contains("ict") || n.contains("আইসিটি") || n.contains("তথ্য")) return new int[]{Color.parseColor("#1642B8"), Color.parseColor("#091E59")};
-        if (n.contains("bgs") || n.contains("বাংলাদেশ")) return new int[]{Color.parseColor("#2E7D09"), Color.parseColor("#133803")};
+        if (n.contains("বাংলা ১") || n.contains("bangla 1")) return new int[]{Color.parseColor("#787112"), Color.parseColor("#333006")};
+        if (n.contains("বাংলা ২") || n.contains("bangla 2")) return new int[]{Color.parseColor("#B45309"), Color.parseColor("#451A03")};
+        if (n.contains("english 1") || n.contains("ইংরেজি ১")) return new int[]{Color.parseColor("#881337"), Color.parseColor("#3B0617")};
+        if (n.contains("english 2") || n.contains("ইংরেজি ২")) return new int[]{Color.parseColor("#BE123C"), Color.parseColor("#4C0519")};
+        if (n.contains("higher math") || n.contains("উচ্চতর গণিত")) return new int[]{Color.parseColor("#4338CA"), Color.parseColor("#1E1B4B")};
+        if (n.contains("math") || n.contains("গণিত") || n.contains("গনিত")) return new int[]{Color.parseColor("#9A3412"), Color.parseColor("#431407")};
+        if (n.contains("biology") || n.contains("জীববিজ্ঞান")) return new int[]{Color.parseColor("#6B21A8"), Color.parseColor("#2E1065")};
+        if (n.contains("physics") || n.contains("পদার্থ")) return new int[]{Color.parseColor("#1D4ED8"), Color.parseColor("#0F172A")};
+        if (n.contains("chemistry") || n.contains("রসায়ন") || n.contains("রসায়ন")) return new int[]{Color.parseColor("#7E22CE"), Color.parseColor("#270949")};
+        if (n.contains("ict") || n.contains("আইসিটি") || n.contains("তথ্য")) return new int[]{Color.parseColor("#0369A1"), Color.parseColor("#082F49")};
+        if (n.contains("bgs") || n.contains("বাংলাদেশ")) return new int[]{Color.parseColor("#047857"), Color.parseColor("#022C22")};
         int[][] fallbacks = {
-                {Color.parseColor("#4338CA"), Color.parseColor("#1E1B4B")},
-                {Color.parseColor("#047857"), Color.parseColor("#064E3B")},
-                {Color.parseColor("#6D28D9"), Color.parseColor("#3B0764")},
-                {Color.parseColor("#0369A1"), Color.parseColor("#0C4A6E")},
+                {Color.parseColor("#312E81"), Color.parseColor("#1E1B4B")},
+                {Color.parseColor("#065F46"), Color.parseColor("#022C22")},
+                {Color.parseColor("#5B21B6"), Color.parseColor("#2E1065")},
+                {Color.parseColor("#075985"), Color.parseColor("#082F49")},
         };
         return fallbacks[index % fallbacks.length];
     }
@@ -840,13 +1129,14 @@ public class ExamsFragment extends Fragment {
         String n = name != null ? name.toLowerCase(Locale.ROOT) : "";
         if (n.contains("বাংলা ১") || n.contains("bangla 1")) return "অ";
         if (n.contains("বাংলা ২") || n.contains("bangla 2")) return "আ";
+        if (n.contains("english 2") || n.contains("ইংরেজি ২")) return "Aa";
         if (n.contains("english") || n.contains("ইংরেজি")) return "A";
         if (n.contains("higher math") || n.contains("উচ্চতর গণিত")) return "π";
-        if (n.contains("math") || n.contains("গণিত") || n.contains("গনিত")) return "△";
-        if (n.contains("physics") || n.contains("পদার্থ")) return "⚛";
-        if (n.contains("chemistry") || n.contains("রসায়ন") || n.contains("রসায়ন")) return "⚗";
+        if (n.contains("math") || n.contains("গণিত") || n.contains("গনিত")) return "∑";
+        if (n.contains("physics") || n.contains("পদার্থ")) return "Φ";
+        if (n.contains("chemistry") || n.contains("রসায়ন") || n.contains("রসায়ন")) return "CH";
         if (n.contains("ict") || n.contains("আইসিটি")) return "</>";
-        if (n.contains("biology") || n.contains("জীববিজ্ঞান")) return "B";
+        if (n.contains("biology") || n.contains("জীববিজ্ঞান")) return "BIO";
         return name != null && !name.trim().isEmpty() ? name.trim().substring(0, 1).toUpperCase(Locale.ROOT) : "Q";
     }
 }

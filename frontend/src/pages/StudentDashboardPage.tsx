@@ -2145,7 +2145,7 @@ export const StudentDashboardPage: React.FC = () => {
           {/* Footer Copyright Strip */}
           <footer className="mt-6 px-4 py-5 text-center">
             <p className={`text-[13px] font-medium ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-              Learnix EdTech · v1.0.34 · © 2026 All rights reserved.
+              Learnix EdTech · v1.0.35 · © 2026 All rights reserved.
             </p>
           </footer>
         </div>
@@ -2282,7 +2282,7 @@ export const StudentDashboardPage: React.FC = () => {
               {activeView === 'about' && (
                 <div className={`space-y-2.5 text-sm ${isDark ? 'text-slate-300' : 'text-[#4B5563]'}`}>
                   <p className={`font-extrabold ${isDark ? 'text-white' : 'text-[#111827]'}`}>
-                    Learnix EdTech · v1.0.34
+                    Learnix EdTech · v1.0.35
                   </p>
                   <p>
                     আধুনিক শিক্ষার্থীদের জন্য প্রিমিয়াম ভিডিও লেসন, স্মার্ট প্রশ্নব্যাংক এবং লাইভ মডেল টেস্ট প্ল্যাটফর্ম।

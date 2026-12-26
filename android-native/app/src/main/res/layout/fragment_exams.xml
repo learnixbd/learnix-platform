@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg_navy"
     android:orientation="vertical">
 
-    <!-- Top Header & Main Hub Switcher -->
+    <!-- Premium Studio Header & Segmented Mode Switcher -->
     <LinearLayout
         android:id="@+id/examsTopBar"
         android:layout_width="match_parent"
@@ -13,8 +14,8 @@
         android:background="@color/bg_surface"
         android:orientation="vertical"
         android:paddingHorizontal="16dp"
-        android:paddingTop="14dp"
-        android:paddingBottom="12dp">
+        android:paddingTop="12dp"
+        android:paddingBottom="14dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -22,18 +23,24 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <ImageView
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:background="@drawable/bg_badge_premium"
-                android:contentDescription="Exams"
-                android:padding="7dp"
-                android:src="@drawable/ic_exams" />
+            <androidx.cardview.widget.CardView
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                app:cardCornerRadius="11dp"
+                app:cardElevation="0dp">
+
+                <ImageView
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:contentDescription="@string/app_name"
+                    android:scaleType="centerCrop"
+                    android:src="@drawable/ic_learnix_logo" />
+            </androidx.cardview.widget.CardView>
 
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
+                android:layout_marginStart="11dp"
                 android:layout_weight="1"
                 android:orientation="vertical">
 
@@ -41,23 +48,23 @@
                     android:id="@+id/tvExamsHeaderTitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="প্রশ্নব্যাংক ও পরীক্ষা"
+                    android:text="প্রশ্নব্যাংক ও আর্কাইভ"
                     android:textColor="@color/text_primary"
-                    android:textSize="19sp"
+                    android:textSize="18.5sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/tvExamsHeaderSub"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="বিষয় ও অধ্যায়ভিত্তিক প্রশ্নব্যাংক এবং কাস্টম মক পরীক্ষা"
+                    android:layout_marginTop="1dp"
+                    android:text="বোর্ড ও স্ট্যান্ডার্ড প্রশ্ন এবং কাস্টম মক পরীক্ষা স্টুডিও"
                     android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    android:textSize="11.5sp" />
             </LinearLayout>
         </LinearLayout>
 
-        <!-- 2-Tab Switcher: প্রশ্নব্যাংক | পরীক্ষা -->
+        <!-- Clean Dual Hub Switcher: প্রশ্নব্যাংক | পরীক্ষা -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="44dp"
@@ -75,7 +82,7 @@
                 android:gravity="center"
                 android:text="প্রশ্নব্যাংক"
                 android:textColor="@color/white"
-                android:textSize="14sp"
+                android:textSize="13.5sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -86,7 +93,7 @@
                 android:gravity="center"
                 android:text="পরীক্ষা"
                 android:textColor="@color/text_secondary"
-                android:textSize="14sp"
+                android:textSize="13.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>

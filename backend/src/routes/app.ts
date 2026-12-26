@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 35;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.34';
+const LATEST_DEFAULT_VERSION_CODE = 36;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.35';
 const LATEST_DEFAULT_SIZE_MB = 5.16;
+
+const DEFAULT_V1_0_35_NOTES = [
+  '- Redesigned Premium Question Bank & Custom Mock Exam Studio',
+  '- Stay Connected community hub on first sign-in across web & mobile',
+  '- Creators & Teachers showcase and Refer & Earn ৳50 wallet system',
+].join('\n');
 
 const DEFAULT_V1_0_34_NOTES = [
   '- Stay Connected community hub on first sign-in across web & mobile',
@@ -257,7 +263,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_34_NOTES,
+        releaseNotes: DEFAULT_V1_0_35_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -293,7 +299,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_34_NOTES,
+                releaseNotes: DEFAULT_V1_0_35_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
