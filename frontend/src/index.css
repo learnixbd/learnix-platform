@@ -287,3 +287,232 @@ html:not([data-theme="dark"]) main .dark-hero .glass-panel {
   border-color: rgba(139, 92, 246, 0.25);
   color: #f1f5f9;
 }
+
+/* ==========================================================================
+   1:1 Reference Course Signup Screen (.lx-login-screen)
+   ========================================================================== */
+.lx-login-screen {
+  --gutter: clamp(20px, 6.7vw, 176px);
+  --sys-background: #0f0f0f;
+  --sys-on-background: #f2f2f2;
+  --sys-on-surface: #f2f2f2;
+  --sys-on-surface-variant: #a8a8a8;
+  --shape-medium: 8px;
+  --ease-flow: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-glide: cubic-bezier(0.5, 0, 0.1, 1);
+
+  isolation: isolate;
+  min-height: 100dvh;
+  padding: 120px var(--gutter) 64px;
+  background: var(--sys-background) !important;
+  color: var(--sys-on-background) !important;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  align-items: center;
+  display: grid;
+  position: relative;
+  overflow: hidden;
+}
+
+.lx-login-screen__home {
+  position: absolute;
+  top: 22px;
+  left: var(--gutter);
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+}
+
+.lx-login-screen__cover {
+  position: absolute;
+  inset: 0 0 0 26%;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0), #000 36%);
+  mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0), #000 36%);
+  pointer-events: none;
+}
+
+.lx-login-screen .lx-cover-fill {
+  filter: blur(44px) brightness(0.6) saturate(1.3);
+  backface-visibility: hidden;
+  contain: paint;
+  position: absolute;
+  inset: -8%;
+  transform: translateZ(0);
+}
+
+.lx-login-screen .lx-cover-image {
+  object-fit: cover;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.lx-login-screen__cover .lx-cover-front {
+  position: absolute;
+  inset: 50% var(--gutter) auto auto;
+  width: calc(100% - 2 * var(--gutter) - 12vw);
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  overflow: hidden;
+  translate: 0 -50%;
+}
+
+.lx-login-screen__panel {
+  width: min(100%, 440px);
+  position: relative;
+  z-index: 10;
+}
+
+.lx-login-screen__panel h1 {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-weight: 700;
+  font-size: clamp(2.5rem, 1.6rem + 3.2vw, 4rem);
+  line-height: 1;
+  letter-spacing: -0.04em;
+  text-wrap: balance;
+  margin: 0 0 20px;
+  color: #f2f2f2 !important;
+}
+
+.lx-login-screen__course {
+  margin-bottom: 14px;
+}
+
+.lx-login-screen__course strong {
+  display: block;
+  letter-spacing: -0.02em;
+  font-size: 1.25rem;
+  line-height: 1.25;
+  font-weight: 600;
+  color: #f2f2f2 !important;
+}
+
+.lx-login-screen__course .lx-facts {
+  min-width: 0;
+  color: #a8a8a8 !important;
+  flex-wrap: wrap;
+  font-size: 14px;
+  line-height: 1.45;
+  display: flex;
+  margin-top: 3px;
+}
+
+.lx-login-screen__course .lx-facts > span {
+  color: #a8a8a8 !important;
+}
+
+.lx-login-screen__course .lx-facts > span:not(:last-child)::after {
+  content: "·";
+  opacity: 0.6;
+  margin: 0 7px;
+}
+
+.lx-login-screen__lead {
+  text-wrap: pretty;
+  max-width: 38ch;
+  color: #a8a8a8 !important;
+  margin: 0 0 32px;
+  font-size: 1.0625rem;
+  line-height: 1.5;
+}
+
+.lx-login-screen .lx-sign-in {
+  flex-wrap: wrap;
+  gap: 10px;
+  display: flex;
+}
+
+.lx-login-google-button {
+  border-radius: var(--shape-medium);
+  color: #0f0f0f !important;
+  background: #ffffff !important;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 0 22px 0 18px;
+  font-size: 1rem;
+  font-weight: 600;
+  border: 0;
+  cursor: pointer;
+  display: inline-flex;
+  transition: background-color 0.15s ease, transform 0.35s var(--ease-flow);
+}
+
+.lx-login-google-button * {
+  color: #0f0f0f !important;
+}
+
+.lx-login-google-button:hover {
+  background: #f2f2f2 !important;
+}
+
+.lx-login-google-button:active {
+  transform: scale(0.96);
+}
+
+.lx-login-google-button:disabled {
+  opacity: 0.72;
+  cursor: wait;
+}
+
+.lx-login-google-button__brand {
+  display: grid;
+  flex-shrink: 0;
+}
+
+.lx-login-google-button__brand-svg {
+  width: 22px;
+  height: 22px;
+  display: block;
+}
+
+.lx-login-screen__switch {
+  margin: 28px 0 0;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  color: #a8a8a8 !important;
+}
+
+.lx-login-screen__switch a {
+  color: #f2f2f2 !important;
+  text-underline-offset: 3px;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+@media (max-width: 899px) {
+  .lx-login-screen {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 84px var(--gutter) 48px;
+    gap: 26px;
+  }
+
+  .lx-login-screen__cover {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    overflow: visible;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
+  .lx-login-screen .lx-cover-fill {
+    inset: -24% -12%;
+    border-radius: 32px;
+  }
+
+  .lx-login-screen__cover .lx-cover-front {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    translate: none;
+    border-radius: 12px;
+  }
+}

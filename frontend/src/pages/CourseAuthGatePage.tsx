@@ -1,7 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { ArrowRight } from 'lucide-react';
 import { LearnixLogo, LearnixWordmark } from '../components/LearnixLogo';
 import { CourseCardData } from '../components/CourseCard';
 import { apiFetch, formatDuration, resolveApiUrl } from '../lib/api';
@@ -37,7 +36,11 @@ interface TargetBoxRect {
 
 function GoogleLogoSvg() {
   return (
-    <svg className="h-[21px] w-[21px] shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+    <svg
+      className="lx-login-google-button__brand-svg"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+    >
       <path
         fill="#4285F4"
         d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z"
@@ -58,6 +61,24 @@ function GoogleLogoSvg() {
   );
 }
 
+function MaterialArrowForwardSvg() {
+  return (
+    <svg
+      width="20"
+      height="20"
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <path
+        d="M5 12h13.17l-4.88-4.88a1 1 0 0 1 1.42-1.41l6.59 6.59a1 1 0 0 1 0 1.41l-6.59 6.59a1 1 0 0 1-1.42-1.41L18.17 13H5a1 1 0 1 1 0-2z"
+        fill="#0f0f0f"
+      />
+    </svg>
+  );
+}
+
 export const CourseAuthGatePage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
   const location = useLocation();
@@ -71,11 +92,10 @@ export const CourseAuthGatePage: React.FC = () => {
 
   const passedCourse = (location.state as { course?: CourseCardData } | null)?.course || null;
   const [course, setCourse] = useState<GateCourseDetail | null>(passedCourse);
-  const [loading, setLoading] = useState(!passedCourse);
   const [googleBusy, setGoogleBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const targetPosterRef = useRef<HTMLDivElement>(null);
+  const targetPosterRef = useRef<HTMLSpanElement>(null);
   const [destRect, setDestRect] = useState<TargetBoxRect | null>(null);
   const [isMorphing, setIsMorphing] = useState<boolean>(Boolean(morphOrigin));
   const lastMeasuredRectRef = useRef<{
@@ -106,9 +126,6 @@ export const CourseAuthGatePage: React.FC = () => {
         if (active && !passedCourse) {
           navigate('/', { replace: true });
         }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
       });
 
     return () => {
@@ -116,7 +133,7 @@ export const CourseAuthGatePage: React.FC = () => {
     };
   }, [slug, navigate, passedCourse]);
 
-  // Measure the exact right-column poster slot before first paint for zero-flicker GPU FLIP
+  // Measure the exact `.lx-cover-front` 16:9 card slot before first paint
   useLayoutEffect(() => {
     const el = targetPosterRef.current;
     if (!el) return;
@@ -133,7 +150,7 @@ export const CourseAuthGatePage: React.FC = () => {
             ? prev
             : box
         );
-        lastMeasuredRectRef.current = { ...box, borderRadius: 16 };
+        lastMeasuredRectRef.current = { ...box, borderRadius: 14 };
       }
     };
 
@@ -144,10 +161,10 @@ export const CourseAuthGatePage: React.FC = () => {
       window.removeEventListener('resize', updateRect);
       window.removeEventListener('scroll', updateRect);
     };
-  }, [course, loading]);
+  }, [course]);
 
   const posterSrc =
-    (course ? resolveApiUrl(course.thumbnailUrl || course.coverUrl || '') : '') ||
+    (course ? resolveApiUrl(course.coverUrl || course.thumbnailUrl || '') : '') ||
     morphOrigin?.thumbSrc ||
     '';
 
@@ -237,9 +254,9 @@ export const CourseAuthGatePage: React.FC = () => {
     course && course.totalDurationSec > 0 ? formatDuration(course.totalDurationSec) : null;
 
   const hasSharedFlight = Boolean(morphOrigin && destRect);
-  const copyDelay = morphOrigin ? 0.32 : 0.08;
+  const panelDelay = morphOrigin ? 0.26 : 0.06;
 
-  // Compute GPU transform deltas from clicked card -> right showcase card
+  // GPU FLIP delta from clicked card -> `.lx-cover-front`
   const flightInitial =
     morphOrigin && destRect
       ? {
@@ -250,52 +267,78 @@ export const CourseAuthGatePage: React.FC = () => {
         }
       : null;
 
-  // Compute Ghost Ambient Halo expansion box (matches CourseFlix dual-layer expanding backdrop)
+  // Expanding ghost halo box matching `.lx-login-screen__cover`
   const ghostDest =
     destRect && typeof window !== 'undefined'
       ? {
-          left: Math.max(80, destRect.left - destRect.width * 0.24),
-          top: Math.max(24, destRect.top - destRect.height * 0.22),
-          width: destRect.width * 1.34,
-          height: destRect.height * 1.44,
+          left: Math.max(80, destRect.left - destRect.width * 0.28),
+          top: Math.max(0, destRect.top - destRect.height * 0.35),
+          width: destRect.width * 1.48,
+          height: destRect.height * 1.7,
         }
       : null;
 
   return (
-    <div
-      className="dark-hero relative min-h-screen w-full overflow-hidden flex flex-col justify-between select-none"
-      style={{ backgroundColor: '#0B0C0F', color: '#FFFFFF' }}
-    >
-      {/* Layer 0: Full Rich Blurred Course Image Background (clearly visible across top, right & bottom) */}
-      {posterSrc && (
-        <motion.div
-          initial={{ opacity: morphOrigin ? 0 : 0.25, scale: 1.03 }}
-          animate={{ opacity: 1, scale: 1.12 }}
-          transition={{
-            duration: morphOrigin ? 1.15 : 0.85,
-            delay: morphOrigin ? 0.14 : 0,
-            ease: [0.25, 0.82, 0.25, 1],
-          }}
-          className="pointer-events-none absolute inset-0 overflow-hidden"
-        >
-          {/* Primary full-bleed blurred course image */}
-          <img
-            src={posterSrc}
-            alt=""
-            aria-hidden="true"
-            className="absolute inset-0 h-full w-full object-cover object-right scale-[1.16] blur-[52px] saturate-[1.45] brightness-[0.82] opacity-95 transform-gpu"
-          />
-          {/* Secondary mid-blur course image layer anchored behind right & bottom showcase area for rich texture */}
-          <img
-            src={posterSrc}
-            alt=""
-            aria-hidden="true"
-            className="absolute right-[-4%] top-[-4%] h-[108%] w-[76%] object-cover object-center scale-[1.08] blur-[34px] saturate-[1.35] brightness-[0.86] opacity-70 transform-gpu"
-          />
-        </motion.div>
-      )}
+    <div className="lx-login-screen select-none">
+      {/* Top-Left Brand Home Link (exact `top: 22px; left: var(--gutter); height: 32px`) */}
+      <Link to="/" aria-label="Learnix home" className="lx-login-screen__home group">
+        <LearnixLogo
+          size={32}
+          className="transition-transform duration-200 group-hover:scale-105"
+        />
+        <LearnixWordmark height={19} isDark />
+      </Link>
 
-      {/* Layer 0.5: CourseFlix Dual-Layer Expanding Ghost Poster (expands out of clicked card & melts into blurred bg) */}
+      {/* Right Masked Cover Container (`inset: 0 0 0 26%`, `mask: linear-gradient(90deg, #0000, #000 36%)`) */}
+      <div className="lx-login-screen__cover" aria-hidden="true">
+        {/* Blurred Course Backdrop (`filter: blur(44px) brightness(.6) saturate(1.3); inset: -8%`) */}
+        <motion.span
+          initial={{ opacity: morphOrigin ? 0 : 0.3 }}
+          animate={{ opacity: 1 }}
+          transition={{
+            duration: morphOrigin ? 0.95 : 0.6,
+            delay: morphOrigin ? 0.12 : 0,
+            ease: [0.22, 1, 0.36, 1],
+          }}
+          className="lx-cover-fill"
+        >
+          {posterSrc && (
+            <img
+              src={posterSrc}
+              alt=""
+              className="lx-cover-image"
+              loading="eager"
+              fetchPriority="high"
+              decoding="async"
+              draggable={false}
+            />
+          )}
+        </motion.span>
+
+        {/* Crisp 16:9 Foreground Course Card (`width: calc(100% - 2*var(--gutter) - 12vw)`, `border-radius: 14px`) */}
+        <span
+          ref={targetPosterRef}
+          className="lx-cover-front"
+          style={{ opacity: morphOrigin && isMorphing ? 0 : 1 }}
+        >
+          {posterSrc && (
+            <motion.img
+              initial={morphOrigin ? false : { opacity: 0, scale: 0.97 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+              src={posterSrc}
+              alt=""
+              className="lx-cover-image"
+              loading="eager"
+              fetchPriority="high"
+              decoding="async"
+              draggable={false}
+            />
+          )}
+        </span>
+      </div>
+
+      {/* Dual-Layer Expanding Ghost Poster during shared-element morph */}
       {isMorphing && morphOrigin && ghostDest && posterSrc && (
         <motion.div
           aria-hidden="true"
@@ -304,7 +347,7 @@ export const CourseAuthGatePage: React.FC = () => {
             y: morphOrigin.top - ghostDest.top,
             scaleX: morphOrigin.width / ghostDest.width,
             scaleY: morphOrigin.height / ghostDest.height,
-            opacity: 0.62,
+            opacity: 0.54,
             filter: 'blur(0px)',
           }}
           animate={{
@@ -312,12 +355,12 @@ export const CourseAuthGatePage: React.FC = () => {
             y: 0,
             scaleX: 1,
             scaleY: 1,
-            opacity: [0.58, 0.44, 0],
-            filter: ['blur(0px)', 'blur(10px)', 'blur(38px)'],
+            opacity: [0.54, 0.38, 0],
+            filter: ['blur(0px)', 'blur(10px)', 'blur(40px)'],
           }}
           transition={{
-            duration: 1.06,
-            ease: [0.32, 0.72, 0, 1],
+            duration: 0.92,
+            ease: [0.5, 0, 0.1, 1],
           }}
           style={{
             position: 'fixed',
@@ -326,227 +369,81 @@ export const CourseAuthGatePage: React.FC = () => {
             width: ghostDest.width,
             height: ghostDest.height,
             transformOrigin: '0 0',
-            zIndex: 5,
+            zIndex: 4,
           }}
-          className="pointer-events-none overflow-hidden rounded-2xl will-change-transform"
+          className="pointer-events-none overflow-hidden rounded-[14px] will-change-transform"
         >
           <img
             src={posterSrc}
             alt=""
-            className="h-full w-full object-cover object-center brightness-95 saturate-125"
+            className="lx-cover-image brightness-90 saturate-125"
           />
         </motion.div>
       )}
 
-      {/* Left-Only Readability Gradient (keeps left copy crisp while letting blurred course image shine behind & below the card) */}
-      <div
-        className="pointer-events-none absolute inset-0 z-[6]"
-        style={{
-          background:
-            'linear-gradient(90deg, #0B0C0F 0%, rgba(11,12,15,0.94) 22%, rgba(11,12,15,0.62) 39%, rgba(11,12,15,0.18) 58%, rgba(11,12,15,0.12) 100%)',
+      {/* Left Panel (`width: min(100%, 440px)`, `flow-in` animation) */}
+      <motion.section
+        initial={{ opacity: 0, y: 18 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{
+          duration: 0.62,
+          delay: panelDelay,
+          ease: [0.22, 1, 0.36, 1],
         }}
-      />
-      {/* Subtle Top & Bottom Feather (preserves visible blurred course image at bottom & right) */}
-      <div
-        className="pointer-events-none absolute inset-0 z-[6]"
-        style={{
-          background:
-            'linear-gradient(180deg, rgba(11,12,15,0.42) 0%, rgba(11,12,15,0.04) 20%, rgba(11,12,15,0.04) 78%, rgba(11,12,15,0.38) 100%)',
-        }}
-      />
+        className="lx-login-screen__panel"
+      >
+        <h1>Create your account</h1>
 
-      {/* Top-Left Brand Header — 1:1 Pixel-Aligned with Navbar Logo so it stays anchored during transition */}
-      <header className="relative z-30 w-full border-b border-transparent">
-        <div className="mx-auto flex h-14 md:h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
-          <Link to="/" className="flex items-center gap-2.5 group">
-            <LearnixLogo
-              size={34}
-              className="transition-transform duration-200 group-hover:scale-105"
-            />
-            <LearnixWordmark height={19} isDark />
-          </Link>
-        </div>
-      </header>
-
-      {/* Center Two-Column Showcase */}
-      <div className="relative z-10 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 py-8 lg:py-12 my-auto">
-        {loading && !course && !morphOrigin ? (
-          <div className="grid grid-cols-1 lg:grid-cols-12 items-center gap-10">
-            <div className="lg:col-span-6 space-y-4">
-              <div className="h-16 w-80 rounded-2xl bg-white/10 animate-pulse" />
-              <div className="h-6 w-52 rounded-lg bg-white/10 animate-pulse" />
-              <div className="h-13 w-64 rounded-xl bg-white/10 animate-pulse mt-4" />
-            </div>
-            <div className="lg:col-span-6 flex justify-center lg:justify-end">
-              <div className="aspect-video w-full max-w-[540px] xl:max-w-[565px] rounded-2xl bg-white/10 animate-pulse" />
-            </div>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 items-center gap-10 lg:gap-12">
-            {/* Left Column: Enlarged Copy & CTA, reveals smoothly as clicked card glides out to the right */}
-            <motion.div
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{
-                duration: 0.68,
-                delay: copyDelay,
-                ease: [0.25, 0.85, 0.25, 1],
-              }}
-              className="lg:col-span-6 space-y-6 order-2 lg:order-1"
-            >
-              <motion.h1
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{
-                  duration: 0.68,
-                  delay: copyDelay,
-                  ease: [0.25, 0.85, 0.25, 1],
-                }}
-                className="font-display text-[42px] sm:text-[54px] lg:text-[62px] xl:text-[66px] font-extrabold tracking-[-0.025em] leading-[1.04]"
-                style={{ color: '#FFFFFF' }}
-              >
-                Create your
-                <br />
-                account
-              </motion.h1>
-
-              {course && (
-                <motion.div
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{
-                    duration: 0.64,
-                    delay: copyDelay + 0.08,
-                    ease: [0.25, 0.85, 0.25, 1],
-                  }}
-                  className="space-y-1.5 pt-1"
-                >
-                  <h2
-                    className="font-display text-lg sm:text-[21px] lg:text-[23px] font-bold leading-snug"
-                    style={{ color: '#FFFFFF' }}
-                  >
-                    {course.title}
-                  </h2>
-
-                  <p
-                    className="text-sm sm:text-[15.5px] font-medium flex flex-wrap items-center gap-1.5"
-                    style={{ color: 'rgba(176, 184, 198, 0.94)' }}
-                  >
-                    <span>{platformLabel}</span>
-                    {countLabel && (
-                      <>
-                        <span>·</span>
-                        <span>{countLabel}</span>
-                      </>
-                    )}
-                    {durationLabel && (
-                      <>
-                        <span>·</span>
-                        <span>{durationLabel}</span>
-                      </>
-                    )}
-                  </p>
-                </motion.div>
-              )}
-
-              <motion.p
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{
-                  duration: 0.62,
-                  delay: copyDelay + 0.14,
-                  ease: [0.25, 0.85, 0.25, 1],
-                }}
-                className="text-base sm:text-[17.5px] leading-relaxed"
-                style={{ color: 'rgba(212, 220, 232, 0.9)' }}
-              >
-                Sign up with Google and it opens right away.
-              </motion.p>
-
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{
-                  duration: 0.62,
-                  delay: copyDelay + 0.2,
-                  ease: [0.25, 0.85, 0.25, 1],
-                }}
-                className="pt-1.5 space-y-4.5"
-              >
-                <button
-                  type="button"
-                  disabled={googleBusy}
-                  onClick={handleContinueWithGoogle}
-                  className="group inline-flex items-center justify-center gap-3.5 rounded-xl px-7 py-4 text-[15.5px] sm:text-[16.5px] font-bold shadow-[0_14px_38px_rgba(0,0,0,0.48)] hover:scale-[1.015] active:scale-[0.985] disabled:opacity-70 transition-all duration-200 cursor-pointer"
-                  style={{ backgroundColor: '#FFFFFF', color: '#0F172A' }}
-                >
-                  <GoogleLogoSvg />
-                  <span>{googleBusy ? 'Connecting Google...' : 'Continue with Google'}</span>
-                  <ArrowRight className="h-[18px] w-[18px] stroke-[2.4] transition-transform duration-200 group-hover:translate-x-1" />
-                </button>
-
-                {error && (
-                  <p className="text-sm font-semibold text-rose-400 max-w-sm">{error}</p>
-                )}
-
-                <p className="text-sm sm:text-[15px]" style={{ color: 'rgba(156, 168, 186, 0.94)' }}>
-                  Already have an account?{' '}
-                  <Link
-                    to={`/auth?mode=login&redirect=${encodeURIComponent(targetAfterAuth)}`}
-                    onClick={rememberPostOnboardingTarget}
-                    className="font-bold underline underline-offset-4 hover:opacity-85 transition-opacity"
-                    style={{ color: '#FFFFFF' }}
-                  >
-                    Sign in
-                  </Link>
-                </p>
-              </motion.div>
-            </motion.div>
-
-            {/* Right Column: Slightly Compact Target Poster Card */}
-            <div className="lg:col-span-6 order-1 lg:order-2 flex justify-center lg:justify-end">
-              {morphOrigin ? (
-                <div
-                  ref={targetPosterRef}
-                  style={{ opacity: isMorphing ? 0 : 1 }}
-                  className="relative aspect-video w-full max-w-[535px] xl:max-w-[565px] overflow-hidden rounded-2xl bg-[#12151e] ring-1 ring-white/[0.07] shadow-[0_28px_80px_rgba(0,0,0,0.65)] transition-transform duration-300 hover:scale-[1.01]"
-                >
-                  {posterSrc && (
-                    <img
-                      src={posterSrc}
-                      alt={course?.title || ''}
-                      decoding="sync"
-                      fetchPriority="high"
-                      className="h-full w-full object-cover object-center"
-                    />
-                  )}
-                </div>
-              ) : (
-                <motion.div
-                  ref={targetPosterRef}
-                  initial={{ opacity: 0, x: 32, scale: 0.96 }}
-                  animate={{ opacity: 1, x: 0, scale: 1 }}
-                  transition={{ duration: 0.85, ease: [0.32, 0.72, 0, 1] }}
-                  whileHover={{ scale: 1.01 }}
-                  className="relative aspect-video w-full max-w-[535px] xl:max-w-[565px] overflow-hidden rounded-2xl bg-[#12151e] ring-1 ring-white/[0.07] shadow-[0_28px_80px_rgba(0,0,0,0.65)]"
-                >
-                  {posterSrc && (
-                    <img
-                      src={posterSrc}
-                      alt={course?.title || ''}
-                      decoding="sync"
-                      fetchPriority="high"
-                      className="h-full w-full object-cover object-center"
-                    />
-                  )}
-                </motion.div>
-              )}
-            </div>
+        {course && (
+          <div className="lx-login-screen__course">
+            <strong>{course.title}</strong>
+            <span className="lx-facts">
+              <span>{platformLabel}</span>
+              {countLabel && <span>{countLabel}</span>}
+              {durationLabel && <span>{durationLabel}</span>}
+            </span>
           </div>
         )}
-      </div>
 
-      {/* Layer 2 Fallback on Frame 0 before destRect layout measure */}
+        <p className="lx-login-screen__lead">
+          Sign up with Google and it opens right away.
+        </p>
+
+        <div className="lx-sign-in">
+          <button
+            type="button"
+            disabled={googleBusy}
+            onClick={handleContinueWithGoogle}
+            className="lx-login-google-button"
+          >
+            <span className="lx-login-google-button__brand" aria-hidden="true">
+              <GoogleLogoSvg />
+            </span>
+            <span className="lx-login-google-button__copy">
+              <span className="lx-login-google-button__title">
+                {googleBusy ? 'Connecting Google...' : 'Continue with Google'}
+              </span>
+            </span>
+            <MaterialArrowForwardSvg />
+          </button>
+        </div>
+
+        {error && (
+          <p className="mt-3 text-sm font-medium text-rose-400">{error}</p>
+        )}
+
+        <p className="lx-login-screen__switch">
+          Already have an account?{' '}
+          <Link
+            to={`/auth?mode=login&redirect=${encodeURIComponent(targetAfterAuth)}`}
+            onClick={rememberPostOnboardingTarget}
+          >
+            Sign in
+          </Link>
+        </p>
+      </motion.section>
+
+      {/* Frame-0 Fallback before destRect measures */}
       {isMorphing && morphOrigin && !destRect && posterSrc && (
         <div
           style={{
@@ -557,18 +454,18 @@ export const CourseAuthGatePage: React.FC = () => {
             height: morphOrigin.height,
             zIndex: 25,
           }}
-          className="pointer-events-none overflow-hidden rounded-xl border border-white/15 bg-[#12151e] shadow-2xl"
+          className="pointer-events-none overflow-hidden rounded-[14px] bg-[#0f0f0f]"
         >
           <img
             src={posterSrc}
-            alt={course?.title || ''}
+            alt=""
             decoding="sync"
-            className="h-full w-full object-cover object-center"
+            className="lx-cover-image"
           />
         </div>
       )}
 
-      {/* Layer 2: Foreground Crisp Shared-Element Flight Card (GPU FLIP from exact clicked thumbnail rect -> target slot) */}
+      {/* Foreground Crisp Shared-Element Flight Card (`--ease-glide: cubic-bezier(.5, 0, .1, 1)`) */}
       {isMorphing && hasSharedFlight && flightInitial && destRect && posterSrc && (
         <motion.div
           initial={{
@@ -584,8 +481,8 @@ export const CourseAuthGatePage: React.FC = () => {
             scaleY: 1,
           }}
           transition={{
-            duration: 0.92,
-            ease: [0.32, 0.72, 0, 1],
+            duration: 0.84,
+            ease: [0.5, 0, 0.1, 1],
           }}
           onAnimationComplete={() => setIsMorphing(false)}
           style={{
@@ -597,20 +494,20 @@ export const CourseAuthGatePage: React.FC = () => {
             transformOrigin: '0 0',
             zIndex: 25,
           }}
-          className="pointer-events-none overflow-hidden rounded-2xl bg-[#12151e] ring-1 ring-white/[0.07] shadow-[0_28px_80px_rgba(0,0,0,0.65)] will-change-transform"
+          className="pointer-events-none overflow-hidden rounded-[14px] bg-[#0f0f0f] will-change-transform"
         >
           <img
             src={posterSrc}
-            alt={course?.title || ''}
+            alt=""
             decoding="sync"
             fetchPriority="high"
-            className="h-full w-full object-cover object-center"
+            className="lx-cover-image"
           />
           {morphOrigin?.badgeText && (
             <motion.span
               initial={{ opacity: 1 }}
               animate={{ opacity: 0 }}
-              transition={{ duration: 0.35, ease: 'easeOut' }}
+              transition={{ duration: 0.32, ease: 'easeOut' }}
               className="absolute bottom-2.5 left-1/2 -translate-x-1/2 rounded-md px-2.5 py-0.5 text-[11px] font-bold shadow-md"
               style={{ backgroundColor: '#14B8A6', color: '#042F2E' }}
             >
@@ -619,9 +516,6 @@ export const CourseAuthGatePage: React.FC = () => {
           )}
         </motion.div>
       )}
-
-      {/* Subtle bottom spacer for vertical balance */}
-      <div className="h-4 sm:h-6" />
     </div>
   );
 };
