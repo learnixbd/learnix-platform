@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { Clock, BookOpen, Star, Play, Sparkles, CheckCircle2 } from 'lucide-react';
 import { formatDuration, resolveApiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+import { captureCourseMorphOrigin } from '../lib/courseGateTransition';
 
 export interface CourseCardData {
   id: string;
@@ -50,6 +51,7 @@ export const CourseCard: React.FC<{
   minimalTile = false,
 }) => {
   const { user } = useAuth();
+  const thumbRef = useRef<HTMLDivElement>(null);
   const thumbSrc = resolveApiUrl(course.thumbnailUrl || course.coverUrl || '');
   // Unauthenticated website visitors animate smoothly into the dedicated Create Account showcase for this course
   const targetHref = !user
@@ -59,15 +61,26 @@ export const CourseCard: React.FC<{
       : `/enroll/${course.slug}`;
   const linkState = !user ? { course } : undefined;
 
+  const handleCardClick = () => {
+    if (!user) {
+      captureCourseMorphOrigin(course.slug, thumbRef.current, thumbSrc);
+    }
+  };
+
   // 1. Minimal Batch Tile (Courses Page bottom grid: compact card with JUST image + short title, zero prices/clutter)
   if (minimalTile) {
     return (
       <Link
         to={targetHref}
         state={linkState}
+        onClick={handleCardClick}
         className="group flex flex-col transition-transform duration-200 hover:-translate-y-0.5"
       >
-        <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-slate-900 shadow-sm">
+        <div
+          ref={thumbRef}
+          data-course-morph-slug={course.slug}
+          className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-slate-900 shadow-sm"
+        >
           <img
             src={thumbSrc}
             alt={course.title}
@@ -139,8 +152,12 @@ export const CourseCard: React.FC<{
   if (mini) {
     return (
       <div className="group glass-card relative flex flex-col overflow-hidden rounded-2xl transform-gpu transition-transform duration-200 hover:-translate-y-1">
-        <Link to={targetHref} state={linkState} className="flex flex-col flex-1">
-          <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-900">
+        <Link to={targetHref} state={linkState} onClick={handleCardClick} className="flex flex-col flex-1">
+          <div
+            ref={thumbRef}
+            data-course-morph-slug={course.slug}
+            className="relative aspect-[16/10] w-full overflow-hidden bg-slate-900"
+          >
             <img
               src={thumbSrc}
               alt={course.title}
@@ -174,8 +191,12 @@ export const CourseCard: React.FC<{
           smallTitle ? 'w-[235px] sm:w-[265px] lg:w-[285px]' : 'w-[300px] sm:w-[390px] lg:w-[440px]'
         }`}
       >
-        <Link to={targetHref} state={linkState} className="flex flex-col flex-1">
-          <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-white/10 bg-slate-900 shadow-lg">
+        <Link to={targetHref} state={linkState} onClick={handleCardClick} className="flex flex-col flex-1">
+          <div
+            ref={thumbRef}
+            data-course-morph-slug={course.slug}
+            className="relative aspect-video w-full overflow-hidden rounded-2xl border border-white/10 bg-slate-900 shadow-lg"
+          >
             <img
               src={thumbSrc}
               alt={course.title}
@@ -228,8 +249,12 @@ export const CourseCard: React.FC<{
   // 5. Standard Full Card (Search results — zero price shown)
   return (
     <div className="group glass-card relative flex w-full flex-col overflow-hidden rounded-2xl transform-gpu transition-transform duration-200 hover:-translate-y-1">
-      <Link to={targetHref} state={linkState} className="flex flex-col flex-1">
-        <div className="relative aspect-video w-full overflow-hidden bg-slate-900">
+      <Link to={targetHref} state={linkState} onClick={handleCardClick} className="flex flex-col flex-1">
+        <div
+          ref={thumbRef}
+          data-course-morph-slug={course.slug}
+          className="relative aspect-video w-full overflow-hidden bg-slate-900"
+        >
           <img
             src={thumbSrc}
             alt={course.title}

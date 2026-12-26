@@ -8,6 +8,8 @@ import { MobileBottomNav } from './components/MobileBottomNav';
 import { Footer } from './components/Footer';
 import { ForceUpdateModal, MandatoryUpdateInfo } from './components/ForceUpdateModal';
 import { CommunityJoinModal } from './components/CommunityJoinModal';
+import { CourseMorphReturnOverlay } from './components/CourseMorphReturnOverlay';
+import { CourseAuthGatePage } from './pages/CourseAuthGatePage';
 import { getNativeAppVersion, initNativeSecurity, isNativeMobile } from './lib/nativeSecurity';
 import { initWebShield } from './lib/webShield';
 import { apiFetch } from './lib/api';
@@ -23,9 +25,6 @@ const CourseDetailsPage = lazy(() =>
 );
 const CourseEnrollPage = lazy(() =>
   import('./pages/CourseEnrollPage').then((m) => ({ default: m.CourseEnrollPage }))
-);
-const CourseAuthGatePage = lazy(() =>
-  import('./pages/CourseAuthGatePage').then((m) => ({ default: m.CourseAuthGatePage }))
 );
 const WatchPage = lazy(() => import('./pages/WatchPage').then((m) => ({ default: m.WatchPage })));
 const DownloadAppPage = lazy(() =>
@@ -189,6 +188,7 @@ const AppShell: React.FC = () => {
           </Routes>
         </Suspense>
       </main>
+      <CourseMorphReturnOverlay />
       {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && <CommunityJoinModal />}
       {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isLightFullScreen && !isJoinGatePage && <Footer />}
       {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && <MobileBottomNav />}

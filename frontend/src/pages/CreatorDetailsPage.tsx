@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { Share2, CheckCircle2 } from 'lucide-react';
 import { apiFetch, formatDuration, resolveApiUrl } from '../lib/api';
 import { CourseCardData } from '../components/CourseCard';
+import { captureCourseMorphOrigin } from '../lib/courseGateTransition';
 import { CreatorAvatarGraphic } from '../components/CreatorsSection';
 import { useAuth } from '../context/AuthContext';
 import { useLearnixTheme } from '../lib/theme';
@@ -229,9 +230,25 @@ export const CreatorDetailsPage: React.FC = () => {
                 key={course.id}
                 to={targetHref}
                 state={!user ? { course } : undefined}
+                onClick={(e) => {
+                  if (!user) {
+                    const box = e.currentTarget.querySelector<HTMLElement>(
+                      '[data-course-morph-slug]'
+                    );
+                    captureCourseMorphOrigin(
+                      course.slug,
+                      box,
+                      thumbSrc,
+                      course.isEnrolled ? undefined : 'Updated'
+                    );
+                  }
+                }}
                 className="group flex flex-col transition-transform duration-200 hover:-translate-y-0.5"
               >
-                <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-slate-900 shadow-sm">
+                <div
+                  data-course-morph-slug={course.slug}
+                  className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-slate-900 shadow-sm"
+                >
                   <img
                     src={thumbSrc}
                     alt={course.title}

@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { apiFetch, formatDuration, resolveApiUrl } from '../lib/api';
 import { CourseCard, CourseCardData } from '../components/CourseCard';
+import { captureCourseMorphOrigin } from '../lib/courseGateTransition';
 import { CreatorsSection } from '../components/CreatorsSection';
 import { HoverScrollRow } from '../components/HoverScrollRow';
 import { COURSE_BATCH_PILLS } from './CoursesPage';
@@ -291,6 +292,7 @@ export const HomePage: React.FC = () => {
 
               {/* Copy 2 (Desktop): Ultra-crisp 4K supersampled 16:9 poster anchored right, zero dark haze over subjects */}
               <div
+                id="learnix-hero-desktop-img"
                 className="pointer-events-none hidden md:flex absolute inset-y-0 right-0 lg:right-[max(0px,calc((100vw-1380px)/2))] md:w-[60%] lg:w-[57%] max-w-[820px] items-center justify-end overflow-hidden"
                 style={{
                   WebkitMaskImage:
@@ -416,6 +418,15 @@ export const HomePage: React.FC = () => {
                       <Link
                         to={heroTargetHref}
                         state={!user && heroCourse ? { course: heroCourse } : undefined}
+                        onClick={() => {
+                          if (!user && heroCourse) {
+                            const heroBox =
+                              window.innerWidth < 768
+                                ? document.getElementById('learnix-hero-mobile-img')
+                                : document.getElementById('learnix-hero-desktop-img');
+                            captureCourseMorphOrigin(heroCourse.slug, heroBox, heroImgSrc);
+                          }
+                        }}
                         className="inline-flex items-center gap-2 rounded-lg px-4.5 py-2 sm:px-5 sm:py-2.5 text-xs sm:text-sm font-bold shadow-[0_8px_22px_rgba(0,0,0,0.3)] hover:opacity-92 active:scale-[0.98] transition-all"
                         style={{ backgroundColor: '#FFFFFF', color: '#090D16' }}
                       >
