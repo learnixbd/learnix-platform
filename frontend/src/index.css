@@ -23,6 +23,19 @@
     overflow-x: hidden;
   }
 
+  #root {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  input,
+  textarea,
+  [contenteditable="true"],
+  [data-lx-selectable="true"] {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
   html[data-theme="dark"] body {
     background-color: #060918;
     color: #f1f5f9;

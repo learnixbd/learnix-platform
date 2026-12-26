@@ -43,6 +43,7 @@ app.use(
         mediaSrc: ["'self'", 'blob:', 'https:'],
         connectSrc: ["'self'", 'https:', 'http://localhost:*', 'capacitor://localhost'],
         frameSrc: ["'self'", 'https://accounts.google.com'],
+        workerSrc: ["'self'", 'blob:'],
         frameAncestors: ["'self'"],
         objectSrc: ["'none'"],
       },
@@ -213,9 +214,9 @@ if (fs.existsSync(frontendDist)) {
       })
     );
   }
-  app.get('/shield-boot.js', (_req, res) => {
+  app.get(['/shield-boot.js', '/app-runtime-init.js', '/ui-frame-worker.js'], (req, res) => {
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-    res.sendFile(path.join(frontendDist, 'shield-boot.js'));
+    res.sendFile(path.join(frontendDist, path.basename(req.path)));
   });
   app.use(
     express.static(frontendDist, {
