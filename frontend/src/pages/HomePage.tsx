@@ -278,7 +278,11 @@ export const HomePage: React.FC = () => {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0.35 }}
               transition={{ duration: 0.42, ease: 'easeOut' }}
-              className="relative w-full md:h-[360px] lg:h-[396px] md:flex md:items-center"
+              className={`relative w-full md:flex md:items-center ${
+                isDark
+                  ? 'md:h-[360px] lg:h-[396px]'
+                  : 'md:h-[392px] lg:h-[428px]'
+              }`}
             >
               {/* Copy 1: Full-banner deep blurred ambient color copy */}
               <div className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -350,18 +354,42 @@ export const HomePage: React.FC = () => {
                 }}
               />
 
-              {/* Subtle bottom edge blend */}
-              <div
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-20 md:h-24"
-                style={{
-                  background: isDark
-                    ? 'linear-gradient(to top, #060918 0%, rgba(6,9,24,0.72) 42%, transparent 100%)'
-                    : 'linear-gradient(to top, rgba(6,8,16,0.88) 0%, rgba(6,8,16,0.38) 48%, transparent 100%)',
-                }}
-              />
+              {/* Seamless Bottom Edge Blend: Dark Mode melts into #060918; Light Mode smoothly feathers dark hero into pure #FFFFFF without a harsh cut */}
+              {isDark ? (
+                <div
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-20 md:h-24"
+                  style={{
+                    background:
+                      'linear-gradient(to top, #060918 0%, rgba(6,9,24,0.72) 42%, transparent 100%)',
+                  }}
+                />
+              ) : (
+                <>
+                  {/* Pre-soften the bottom edge of the 4K image & blur before transitioning to white */}
+                  <div
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-28 md:h-36"
+                    style={{
+                      background:
+                        'linear-gradient(to top, rgba(12,15,24,0.55) 28%, rgba(12,15,24,0.18) 62%, rgba(12,15,24,0) 100%)',
+                    }}
+                  />
+                  {/* 9-stop cosine-eased pure white melt (eliminates Mach-band crease & harsh black-to-white cut) */}
+                  <div
+                    className="pointer-events-none absolute inset-x-0 -bottom-px h-16 md:h-[76px]"
+                    style={{
+                      background:
+                        'linear-gradient(to top, #ffffff 0%, rgba(255,255,255,0.985) 11%, rgba(255,255,255,0.93) 23%, rgba(255,255,255,0.82) 36%, rgba(255,255,255,0.64) 50%, rgba(255,255,255,0.43) 64%, rgba(255,255,255,0.23) 77%, rgba(255,255,255,0.08) 89%, rgba(255,255,255,0) 100%)',
+                    }}
+                  />
+                </>
+              )}
 
               {/* Course Info (Mobile: directly below image; Desktop: vertically lifted on left) */}
-              <div className="relative z-10 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 pt-1 pb-6 md:pt-11 md:pb-4">
+              <div
+                className={`relative z-10 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 pt-1 md:pt-9 ${
+                  isDark ? 'pb-6 md:pb-4' : 'pb-14 md:pb-12'
+                }`}
+              >
                 <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
                   <div className="max-w-xl space-y-2.5 md:space-y-3">
                     <h1
@@ -550,7 +578,11 @@ export const HomePage: React.FC = () => {
         </div>
       )}
 
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 pt-6 space-y-10">
+      <div
+        className={`relative z-20 mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 space-y-10 ${
+          !isDark && heroCourse && !isFiltering ? 'pt-2 sm:pt-3' : 'pt-6'
+        }`}
+      >
 
       {/* All Courses Batch / Class Pills + Filter Bar */}
       <section className="space-y-4">
@@ -559,12 +591,6 @@ export const HomePage: React.FC = () => {
             <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
               All Courses
             </h2>
-            <Link
-              to="/courses"
-              className="text-xs font-semibold text-[#5CB4FF] hover:text-[#8FD0FF] transition-colors"
-            >
-              View All →
-            </Link>
           </div>
           <div className="no-scrollbar flex items-center gap-2.5 overflow-x-auto pb-1">
             {COURSE_BATCH_PILLS.map((pill) => {
