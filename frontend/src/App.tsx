@@ -23,6 +23,9 @@ const CourseDetailsPage = lazy(() =>
 const CourseEnrollPage = lazy(() =>
   import('./pages/CourseEnrollPage').then((m) => ({ default: m.CourseEnrollPage }))
 );
+const CourseAuthGatePage = lazy(() =>
+  import('./pages/CourseAuthGatePage').then((m) => ({ default: m.CourseAuthGatePage }))
+);
 const WatchPage = lazy(() => import('./pages/WatchPage').then((m) => ({ default: m.WatchPage })));
 const DownloadAppPage = lazy(() =>
   import('./pages/DownloadAppPage').then((m) => ({ default: m.DownloadAppPage }))
@@ -68,6 +71,7 @@ const AppShell: React.FC = () => {
   const [theme] = useLearnixTheme();
   const isDark = theme === 'dark';
   const isAuthPage = location.pathname === '/auth';
+  const isJoinGatePage = location.pathname.startsWith('/join/');
   const isOnboardingPage = location.pathname === '/onboarding';
   const isPublicLegalPage =
     location.pathname === '/help' ||
@@ -108,6 +112,10 @@ const AppShell: React.FC = () => {
     if (nativeApp) {
       return <Navigate to="/auth" replace />;
     }
+    const directCourseMatch = location.pathname.match(/^\/(?:courses|enroll)\/([^/]+)$/);
+    if (directCourseMatch?.[1]) {
+      return <Navigate to={`/join/${directCourseMatch[1]}`} replace />;
+    }
     if (isProtectedWebRoute) {
       const returnTo = `${location.pathname}${location.search}`;
       return <Navigate to={`/auth?redirect=${encodeURIComponent(returnTo)}`} replace />;
@@ -131,19 +139,30 @@ const AppShell: React.FC = () => {
   }
 
   if (user && !needsOnboarding && isOnboardingPage) {
-    return <Navigate to={user.role === 'ADMIN' ? '/admin' : '/'} replace />;
+    let postTarget = '';
+    try {
+      const saved = sessionStorage.getItem('learnix_post_onboarding_redirect') || '';
+      if (saved.startsWith('/') && !saved.startsWith('//') && !saved.startsWith('/auth')) {
+        postTarget = saved;
+      }
+      sessionStorage.removeItem('learnix_post_onboarding_redirect');
+    } catch {
+      // ignore storage errors
+    }
+    return <Navigate to={postTarget || (user.role === 'ADMIN' ? '/admin' : '/')} replace />;
   }
 
   return (
-      <div className={`min-h-screen transition-colors ${isDark && !isLightFullScreen ? 'bg-[#060918] text-slate-100' : isDark && isProfilePage ? 'bg-[#0B1120] text-[#F8FAFC]' : 'bg-white text-[#0F172A]'} ${isAuthPage || isOnboardingPage ? '' : 'pb-24 md:pb-0'}`}>
-      {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && <AnnouncementBanner />}
-      {!isDistractionFreeExam && !isLightFullScreen && <Navbar />}
+      <div className={`min-h-screen transition-colors ${(isDark && !isLightFullScreen) || isJoinGatePage ? 'bg-[#060918] text-slate-100' : isDark && isProfilePage ? 'bg-[#0B1120] text-[#F8FAFC]' : 'bg-white text-[#0F172A]'} ${isAuthPage || isOnboardingPage || isJoinGatePage ? '' : 'pb-24 md:pb-0'}`}>
+      {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && <AnnouncementBanner />}
+      {!isDistractionFreeExam && !isLightFullScreen && !isJoinGatePage && <Navbar />}
       <main>
-        <Suspense fallback={<RouteFallback light={!isDark || isLightFullScreen} />}>
+        <Suspense fallback={<RouteFallback light={(!isDark || isLightFullScreen) && !isJoinGatePage} />}>
           <Routes>
             <Route path="/" element={<HomePage />} />
             <Route path="/courses" element={<CoursesPage />} />
             <Route path="/creators/:creatorSlug" element={<CreatorDetailsPage />} />
+            <Route path="/join/:slug" element={<CourseAuthGatePage />} />
             <Route path="/auth" element={<AuthPage />} />
             <Route path="/onboarding" element={<OnboardingPage />} />
             <Route path="/notifications" element={<NotificationsPage />} />
@@ -169,8 +188,8 @@ const AppShell: React.FC = () => {
           </Routes>
         </Suspense>
       </main>
-      {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isLightFullScreen && <Footer />}
-      {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && <MobileBottomNav />}
+      {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isLightFullScreen && !isJoinGatePage && <Footer />}
+      {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && <MobileBottomNav />}
     </div>
   );
 };

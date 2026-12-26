@@ -4,6 +4,7 @@ import { Share2, CheckCircle2 } from 'lucide-react';
 import { apiFetch, formatDuration, resolveApiUrl } from '../lib/api';
 import { CourseCardData } from '../components/CourseCard';
 import { CreatorAvatarGraphic } from '../components/CreatorsSection';
+import { useAuth } from '../context/AuthContext';
 import { useLearnixTheme } from '../lib/theme';
 
 interface CreatorDetailPayload {
@@ -39,6 +40,7 @@ function resolveCardBatchTag(course: CourseCardData): string {
 
 export const CreatorDetailsPage: React.FC = () => {
   const { creatorSlug } = useParams<{ creatorSlug: string }>();
+  const { user } = useAuth();
   const [theme] = useLearnixTheme();
   const isDark = theme === 'dark';
 
@@ -215,15 +217,18 @@ export const CreatorDetailsPage: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
           {filteredCourses.map((course) => {
             const thumbSrc = resolveApiUrl(course.thumbnailUrl || course.coverUrl || '');
-            const targetHref = course.isEnrolled
-              ? `/courses/${course.slug}`
-              : `/enroll/${course.slug}`;
+            const targetHref = !user
+              ? `/join/${course.slug}`
+              : course.isEnrolled
+                ? `/courses/${course.slug}`
+                : `/enroll/${course.slug}`;
             const batchTag = resolveCardBatchTag(course);
 
             return (
               <Link
                 key={course.id}
                 to={targetHref}
+                state={!user ? { course } : undefined}
                 className="group flex flex-col transition-transform duration-200 hover:-translate-y-0.5"
               >
                 <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-slate-900 shadow-sm">

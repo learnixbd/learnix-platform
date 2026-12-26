@@ -316,7 +316,17 @@ export const OnboardingPage: React.FC = () => {
         ...(profile.batch ? { batch: profile.batch } : {}),
         ...(profile.group ? { group: profile.group } : {}),
       });
-      navigate('/', { replace: true });
+      let postTarget = '/';
+      try {
+        const saved = sessionStorage.getItem('learnix_post_onboarding_redirect') || '';
+        if (saved.startsWith('/') && !saved.startsWith('//') && !saved.startsWith('/auth')) {
+          postTarget = saved;
+        }
+        sessionStorage.removeItem('learnix_post_onboarding_redirect');
+      } catch {
+        // ignore storage errors
+      }
+      navigate(postTarget, { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'সেভ করতে সমস্যা হয়েছে, আবার চেষ্টা করুন।');
       setSaving(false);

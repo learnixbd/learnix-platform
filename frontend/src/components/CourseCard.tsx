@@ -2,6 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { Clock, BookOpen, Star, Play, Sparkles, CheckCircle2 } from 'lucide-react';
 import { formatDuration, resolveApiUrl } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
 
 export interface CourseCardData {
   id: string;
@@ -48,15 +49,22 @@ export const CourseCard: React.FC<{
   enrolledBanner = false,
   minimalTile = false,
 }) => {
+  const { user } = useAuth();
   const thumbSrc = resolveApiUrl(course.thumbnailUrl || course.coverUrl || '');
-  // First-time click on an unenrolled course goes directly to the 3-option enrollment screen
-  const targetHref = course.isEnrolled ? `/courses/${course.slug}` : `/enroll/${course.slug}`;
+  // Unauthenticated website visitors animate smoothly into the dedicated Create Account showcase for this course
+  const targetHref = !user
+    ? `/join/${course.slug}`
+    : course.isEnrolled
+      ? `/courses/${course.slug}`
+      : `/enroll/${course.slug}`;
+  const linkState = !user ? { course } : undefined;
 
   // 1. Minimal Batch Tile (Courses Page bottom grid: compact card with JUST image + short title, zero prices/clutter)
   if (minimalTile) {
     return (
       <Link
         to={targetHref}
+        state={linkState}
         className="group flex flex-col transition-transform duration-200 hover:-translate-y-0.5"
       >
         <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-slate-900 shadow-sm">
@@ -131,7 +139,7 @@ export const CourseCard: React.FC<{
   if (mini) {
     return (
       <div className="group glass-card relative flex flex-col overflow-hidden rounded-2xl transform-gpu transition-transform duration-200 hover:-translate-y-1">
-        <Link to={targetHref} className="flex flex-col flex-1">
+        <Link to={targetHref} state={linkState} className="flex flex-col flex-1">
           <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-900">
             <img
               src={thumbSrc}
@@ -166,7 +174,7 @@ export const CourseCard: React.FC<{
           smallTitle ? 'w-[235px] sm:w-[265px] lg:w-[285px]' : 'w-[300px] sm:w-[390px] lg:w-[440px]'
         }`}
       >
-        <Link to={targetHref} className="flex flex-col flex-1">
+        <Link to={targetHref} state={linkState} className="flex flex-col flex-1">
           <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-white/10 bg-slate-900 shadow-lg">
             <img
               src={thumbSrc}
@@ -220,7 +228,7 @@ export const CourseCard: React.FC<{
   // 5. Standard Full Card (Search results — zero price shown)
   return (
     <div className="group glass-card relative flex w-full flex-col overflow-hidden rounded-2xl transform-gpu transition-transform duration-200 hover:-translate-y-1">
-      <Link to={targetHref} className="flex flex-col flex-1">
+      <Link to={targetHref} state={linkState} className="flex flex-col flex-1">
         <div className="relative aspect-video w-full overflow-hidden bg-slate-900">
           <img
             src={thumbSrc}

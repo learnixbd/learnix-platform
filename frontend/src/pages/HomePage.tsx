@@ -249,9 +249,11 @@ export const HomePage: React.FC = () => {
   const heroPlatformName =
     heroCourse?.category?.name || heroCourse?.instructorName || 'Learnix';
   const heroTargetHref = heroCourse
-    ? heroCourse.isEnrolled
-      ? `/courses/${heroCourse.slug}`
-      : `/enroll/${heroCourse.slug}`
+    ? !user
+      ? `/join/${heroCourse.slug}`
+      : heroCourse.isEnrolled
+        ? `/courses/${heroCourse.slug}`
+        : `/enroll/${heroCourse.slug}`
     : '/courses';
   const hasAnyCourses =
     home.featured.length > 0 ||
@@ -413,6 +415,7 @@ export const HomePage: React.FC = () => {
                     <div className="pt-1.5 flex items-center justify-between gap-4">
                       <Link
                         to={heroTargetHref}
+                        state={!user && heroCourse ? { course: heroCourse } : undefined}
                         className="inline-flex items-center gap-2 rounded-lg px-4.5 py-2 sm:px-5 sm:py-2.5 text-xs sm:text-sm font-bold shadow-[0_8px_22px_rgba(0,0,0,0.3)] hover:opacity-92 active:scale-[0.98] transition-all"
                         style={{ backgroundColor: '#FFFFFF', color: '#090D16' }}
                       >
