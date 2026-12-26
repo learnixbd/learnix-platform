@@ -8,7 +8,7 @@
     "dev:frontend": "npm --prefix frontend run dev",
     "build": "npm --prefix backend run build && npm --prefix frontend run build",
     "render:build": "cd backend && npm install --include=dev && npx prisma generate && npm run build && cd ../frontend && npm install --include=dev && npm run build",
-    "render:start": "cd backend && npx prisma db push --skip-generate && node dist/server.js",
+    "render:start": "cd backend && npx prisma db push --skip-generate --accept-data-loss && node dist/server.js",
     "db:push": "npm --prefix backend run db:push",
     "db:bootstrap": "npm --prefix backend run db:seed"
   }
