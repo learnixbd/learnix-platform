@@ -7,7 +7,6 @@ import {
   AppCoursesIcon,
   AppExamsIcon,
   AppDownloadIcon,
-  AppProfileIcon,
 } from './AppNavIcons';
 import { useAuth } from '../context/AuthContext';
 import { isCustomAvatar, LearnixAvatar, parseAvatarConfig } from './LearnixAvatar';
@@ -103,6 +102,8 @@ export const Navbar: React.FC = () => {
   ];
 
   const isProfileActive = location.pathname.startsWith('/dashboard');
+  const isGetAppActive = location.pathname.startsWith('/download-app');
+  const getAppLabel = lang === 'bn' ? 'অ্যাপ নিন' : 'Get App';
   const userInitial = user?.fullName?.trim().charAt(0).toUpperCase() || 'L';
 
   const iconBtnClass = overHero
@@ -158,19 +159,32 @@ export const Navbar: React.FC = () => {
           </form>
         ) : !user ? (
           <>
-            <Link to="/" className="flex items-center gap-2.5 group">
+            <Link to="/" className="flex items-center gap-2 sm:gap-2.5 group shrink-0">
               <LearnixLogo
-                size={34}
+                size={32}
                 className="transition-transform duration-200 group-hover:scale-105"
               />
-              <LearnixWordmark height={19} isDark={useDarkChrome} />
+              <LearnixWordmark height={18} isDark={useDarkChrome} />
             </Link>
 
-            {/* Logged-out header actions: clean Sign in + Sign up buttons (no nav pill or icon bar) */}
-            <div className="flex items-center gap-2">
+            {/* Logged-out header actions (Desktop & Mobile): Get App + Sign in + Sign up */}
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <Link
+                to="/download-app"
+                className={`inline-flex h-8 sm:h-9 items-center justify-center gap-1.5 rounded-[8px] border px-2.5 sm:px-3.5 text-xs sm:text-[13.5px] font-semibold transition-all duration-150 active:scale-[0.97] ${
+                  isGetAppActive
+                    ? 'border-[#1570EF] bg-[#1570EF] text-white'
+                    : useDarkChrome
+                      ? 'border-white/15 bg-white/[0.1] text-white hover:bg-white/[0.17]'
+                      : 'border-slate-300/90 bg-slate-100 text-slate-900 hover:bg-slate-200/80'
+                }`}
+              >
+                <AppDownloadIcon className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+                <span>{getAppLabel}</span>
+              </Link>
               <Link
                 to="/auth?mode=login"
-                className="inline-flex h-9 items-center justify-center rounded-[8px] px-4 text-[13.5px] sm:text-sm font-semibold transition-all duration-150 active:scale-[0.97]"
+                className="inline-flex h-8 sm:h-9 items-center justify-center rounded-[8px] px-2.5 sm:px-4 text-xs sm:text-sm font-semibold transition-all duration-150 active:scale-[0.97]"
                 style={{
                   backgroundColor: useDarkChrome ? 'rgba(38, 38, 38, 0.92)' : '#262626',
                   color: '#F2F2F2',
@@ -180,7 +194,7 @@ export const Navbar: React.FC = () => {
               </Link>
               <Link
                 to="/auth?mode=register"
-                className="inline-flex h-9 items-center justify-center rounded-[8px] px-4 text-[13.5px] sm:text-sm font-semibold transition-all duration-150 hover:brightness-110 active:scale-[0.97]"
+                className="inline-flex h-8 sm:h-9 items-center justify-center rounded-[8px] px-2.5 sm:px-4 text-xs sm:text-sm font-semibold transition-all duration-150 hover:brightness-110 active:scale-[0.97]"
                 style={{
                   backgroundColor: '#E5202C',
                   color: '#FFFFFF',
@@ -241,8 +255,22 @@ export const Navbar: React.FC = () => {
               </nav>
             </div>
 
-            {/* Right icons in exact order: Search -> Notification -> Dark/Light -> Profile (icon only) */}
+            {/* Right actions: Mobile shows [Get App] + Search + Notification + Theme (no duplicate Profile); Desktop shows Search + Notification + Theme + Profile */}
             <div className="flex items-center gap-1.5 sm:gap-2">
+              <Link
+                to="/download-app"
+                aria-label={getAppLabel}
+                title={getAppLabel}
+                className={`flex md:hidden h-9 items-center justify-center gap-1.5 rounded-2xl border px-2.5 text-xs font-semibold transition-colors ${
+                  isGetAppActive
+                    ? 'border-[#1570EF] bg-[#1570EF] text-white shadow-sm'
+                    : iconBtnClass
+                }`}
+              >
+                <AppDownloadIcon className="h-[15px] w-[15px] shrink-0" />
+                <span>{getAppLabel}</span>
+              </Link>
+
               <button
                 type="button"
                 onClick={() => setSearchOpen(true)}
@@ -283,10 +311,10 @@ export const Navbar: React.FC = () => {
               </button>
 
               <Link
-                to={user ? '/dashboard' : '/auth'}
+                to="/dashboard"
                 aria-label="Profile"
-                title={user ? user.fullName || 'Profile' : 'Sign In'}
-                className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-2xl border transition-colors ${
+                title={user.fullName || 'Profile'}
+                className={`hidden md:flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-2xl border transition-colors ${
                   isProfileActive
                     ? useDarkChrome
                       ? 'border-white/20 bg-white/[0.14] text-white'
@@ -294,29 +322,25 @@ export const Navbar: React.FC = () => {
                     : iconBtnClass
                 }`}
               >
-                {user ? (
-                  isCustomAvatar(user.avatarUrl) ? (
-                    <LearnixAvatar config={parseAvatarConfig(user.avatarUrl)} size={24} rounded />
-                  ) : user.avatarUrl ? (
-                    <img
-                      src={user.avatarUrl}
-                      alt={user.fullName}
-                      referrerPolicy="no-referrer"
-                      className="h-6 w-6 rounded-full object-cover"
-                    />
-                  ) : (
-                    <span
-                      className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
-                        isProfileActive
-                          ? 'bg-white text-[#1570EF]'
-                          : 'bg-[#1570EF] text-white'
-                      }`}
-                    >
-                      {userInitial}
-                    </span>
-                  )
+                {isCustomAvatar(user.avatarUrl) ? (
+                  <LearnixAvatar config={parseAvatarConfig(user.avatarUrl)} size={24} rounded />
+                ) : user.avatarUrl ? (
+                  <img
+                    src={user.avatarUrl}
+                    alt={user.fullName}
+                    referrerPolicy="no-referrer"
+                    className="h-6 w-6 rounded-full object-cover"
+                  />
                 ) : (
-                  <AppProfileIcon className="h-[19px] w-[19px]" />
+                  <span
+                    className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
+                      isProfileActive
+                        ? 'bg-white text-[#1570EF]'
+                        : 'bg-[#1570EF] text-white'
+                    }`}
+                  >
+                    {userInitial}
+                  </span>
                 )}
               </Link>
             </div>

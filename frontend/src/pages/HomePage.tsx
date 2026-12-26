@@ -259,133 +259,152 @@ export const HomePage: React.FC = () => {
 
   return (
     <div className="pb-20">
-      {/* Seamless Dual-Copy Blended Hero Banner (Compact Desktop + Stacked Mobile + 4K Crisp Subject) */}
+      {/* Seamless Dual-Copy Blended Hero Banner (Static edge polish never flickers on slide change) */}
       {heroCourse && !isFiltering && (
         <section
           id="learnix-home-hero"
           className="dark-hero relative -mt-14 md:-mt-16 w-full overflow-hidden bg-[#070a14]"
         >
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={heroCourse.id}
-              initial={{ opacity: 0.35 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0.35 }}
-              transition={{ duration: 0.42, ease: 'easeOut' }}
-              className={`relative w-full md:flex md:items-center ${
-                isDark
-                  ? 'md:h-[360px] lg:h-[396px]'
-                  : 'md:h-[368px] lg:h-[404px]'
-              }`}
-            >
-              {/* Copy 1: Full-banner deep blurred ambient color copy */}
-              <div className="pointer-events-none absolute inset-0 overflow-hidden">
-                <img
-                  src={heroImgSrc}
-                  alt=""
-                  aria-hidden="true"
-                  className="h-full w-full object-cover object-center scale-[1.3] blur-[46px] saturate-[1.55] brightness-[0.52] transform-gpu"
-                />
-              </div>
+          <div
+            className={`relative w-full md:flex md:items-center ${
+              isDark
+                ? 'md:h-[360px] lg:h-[396px]'
+                : 'md:h-[368px] lg:h-[404px]'
+            }`}
+          >
+            {/* Crossfading Image Layers ONLY (overlays & bottom white polish stay 100% static outside AnimatePresence) */}
+            <div className="pointer-events-none absolute inset-0 overflow-hidden">
+              <AnimatePresence initial={false}>
+                <motion.div
+                  key={heroCourse.id}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1, transition: { duration: 0.65, ease: 'easeOut' } }}
+                  exit={{ opacity: 0, transition: { duration: 0.5, delay: 0.22, ease: 'easeIn' } }}
+                  className="absolute inset-0"
+                >
+                  {/* Copy 1: Full-banner deep blurred ambient color copy */}
+                  <div className="absolute inset-0 overflow-hidden">
+                    <img
+                      src={heroImgSrc}
+                      alt=""
+                      aria-hidden="true"
+                      className="h-full w-full object-cover object-center scale-[1.3] blur-[46px] saturate-[1.55] brightness-[0.52] transform-gpu"
+                    />
+                  </div>
 
-              {/* Copy 2 (Desktop): Ultra-crisp 4K supersampled 16:9 poster anchored right, zero dark haze over subjects */}
+                  {/* Copy 2 (Desktop): Ultra-crisp 4K supersampled 16:9 poster anchored right */}
+                  <div
+                    id="learnix-hero-desktop-img"
+                    className="hidden md:flex absolute inset-y-0 right-0 lg:right-[max(0px,calc((100vw-1380px)/2))] md:w-[60%] lg:w-[57%] max-w-[820px] items-center justify-end overflow-hidden"
+                    style={{
+                      WebkitMaskImage:
+                        'linear-gradient(to right, transparent 0%, rgba(0,0,0,0.22) 8%, rgba(0,0,0,0.82) 20%, #000000 31%, #000000 95%, rgba(0,0,0,0.55) 100%)',
+                      maskImage:
+                        'linear-gradient(to right, transparent 0%, rgba(0,0,0,0.22) 8%, rgba(0,0,0,0.82) 20%, #000000 31%, #000000 95%, rgba(0,0,0,0.55) 100%)',
+                    }}
+                  >
+                    <img
+                      src={heroImgSrc}
+                      alt={heroCourse.title}
+                      decoding="sync"
+                      fetchPriority="high"
+                      className="h-full w-full object-cover object-center contrast-[1.04] saturate-[1.05]"
+                    />
+                  </div>
+                </motion.div>
+              </AnimatePresence>
+            </div>
+
+            {/* Copy 2 (Mobile Browser): Fixed 16:9 frame on top with smooth inner crossfade */}
+            <div
+              id="learnix-hero-mobile-img"
+              className="relative z-10 w-full pt-12 md:hidden"
+            >
               <div
-                id="learnix-hero-desktop-img"
-                className="pointer-events-none hidden md:flex absolute inset-y-0 right-0 lg:right-[max(0px,calc((100vw-1380px)/2))] md:w-[60%] lg:w-[57%] max-w-[820px] items-center justify-end overflow-hidden"
+                className="relative w-full aspect-video overflow-hidden"
                 style={{
                   WebkitMaskImage:
-                    'linear-gradient(to right, transparent 0%, rgba(0,0,0,0.22) 8%, rgba(0,0,0,0.82) 20%, #000000 31%, #000000 95%, rgba(0,0,0,0.55) 100%)',
+                    'linear-gradient(to bottom, rgba(0,0,0,0.72) 0%, #000000 10%, #000000 84%, transparent 100%)',
                   maskImage:
-                    'linear-gradient(to right, transparent 0%, rgba(0,0,0,0.22) 8%, rgba(0,0,0,0.82) 20%, #000000 31%, #000000 95%, rgba(0,0,0,0.55) 100%)',
+                    'linear-gradient(to bottom, rgba(0,0,0,0.72) 0%, #000000 10%, #000000 84%, transparent 100%)',
                 }}
               >
-                <img
-                  src={heroImgSrc}
-                  alt={heroCourse.title}
-                  decoding="sync"
-                  fetchPriority="high"
-                  className="h-full w-full object-cover object-center contrast-[1.04] saturate-[1.05]"
-                />
-              </div>
-
-              {/* Copy 2 (Mobile Browser): Full crisp 16:9 image on top, text sits directly underneath (4th reference image) */}
-              <div
-                id="learnix-hero-mobile-img"
-                className="relative z-10 w-full pt-12 md:hidden"
-              >
-                <div
-                  className="w-full aspect-video overflow-hidden"
-                  style={{
-                    WebkitMaskImage:
-                      'linear-gradient(to bottom, rgba(0,0,0,0.72) 0%, #000000 10%, #000000 84%, transparent 100%)',
-                    maskImage:
-                      'linear-gradient(to bottom, rgba(0,0,0,0.72) 0%, #000000 10%, #000000 84%, transparent 100%)',
-                  }}
-                >
-                  <img
+                <AnimatePresence initial={false}>
+                  <motion.img
+                    key={heroCourse.id}
                     src={heroImgSrc}
                     alt={heroCourse.title}
                     decoding="sync"
                     fetchPriority="high"
-                    className="h-full w-full object-cover object-center contrast-[1.04] saturate-[1.05]"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1, transition: { duration: 0.65, ease: 'easeOut' } }}
+                    exit={{ opacity: 0, transition: { duration: 0.5, delay: 0.22, ease: 'easeIn' } }}
+                    className="absolute inset-0 h-full w-full object-cover object-center contrast-[1.04] saturate-[1.05]"
                   />
-                </div>
+                </AnimatePresence>
               </div>
+            </div>
 
-              {/* Left text readability gradient ONLY on the left text zone (leaves right 4K image untouched) */}
+            {/* STATIC Readability & Edge Polish Overlays (Never animate or flicker during slide transitions) */}
+            <div
+              className="pointer-events-none hidden md:block absolute inset-0 z-[14]"
+              style={{
+                background:
+                  'linear-gradient(90deg, rgba(6,8,16,0.68) 0%, rgba(6,8,16,0.42) 34%, rgba(6,8,16,0) 52%)',
+              }}
+            />
+            <div
+              className="pointer-events-none absolute inset-x-0 top-0 h-16 z-[14]"
+              style={{
+                background:
+                  'linear-gradient(180deg, rgba(4,6,14,0.42) 0%, rgba(4,6,14,0) 100%)',
+              }}
+            />
+
+            {/* STATIC Seamless Bottom Edge Blend: stays 100% locked even while slides change */}
+            {isDark ? (
               <div
-                className="pointer-events-none hidden md:block absolute inset-0"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-20 md:h-24 z-[15]"
                 style={{
                   background:
-                    'linear-gradient(90deg, rgba(6,8,16,0.68) 0%, rgba(6,8,16,0.42) 34%, rgba(6,8,16,0) 52%)',
+                    'linear-gradient(to top, #060918 0%, rgba(6,9,24,0.72) 42%, transparent 100%)',
                 }}
               />
-              <div
-                className="pointer-events-none absolute inset-x-0 top-0 h-16"
-                style={{
-                  background:
-                    'linear-gradient(180deg, rgba(4,6,14,0.42) 0%, rgba(4,6,14,0) 100%)',
-                }}
-              />
-
-              {/* Seamless Bottom Edge Blend: Dark Mode melts into #060918; Light Mode uses a low, compact, silky feather right at the bottom edge */}
-              {isDark ? (
+            ) : (
+              <>
                 <div
-                  className="pointer-events-none absolute inset-x-0 bottom-0 h-20 md:h-24"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-16 md:h-20 z-[15]"
                   style={{
                     background:
-                      'linear-gradient(to top, #060918 0%, rgba(6,9,24,0.72) 42%, transparent 100%)',
+                      'linear-gradient(to top, rgba(10,13,22,0.42) 18%, rgba(10,13,22,0.14) 58%, rgba(10,13,22,0) 100%)',
                   }}
                 />
-              ) : (
-                <>
-                  {/* Low subtle dark grounding so subjects & Open course button stay crisp */}
-                  <div
-                    className="pointer-events-none absolute inset-x-0 bottom-0 h-16 md:h-20"
-                    style={{
-                      background:
-                        'linear-gradient(to top, rgba(10,13,22,0.42) 18%, rgba(10,13,22,0.14) 58%, rgba(10,13,22,0) 100%)',
-                    }}
-                  />
-                  {/* Compact low-profile cosine white melt (only bottom 28-36px so it never climbs up over portraits) */}
-                  <div
-                    className="pointer-events-none absolute inset-x-0 -bottom-px h-7 md:h-9"
-                    style={{
-                      background:
-                        'linear-gradient(to top, #ffffff 0%, rgba(255,255,255,0.96) 14%, rgba(255,255,255,0.84) 29%, rgba(255,255,255,0.64) 46%, rgba(255,255,255,0.41) 63%, rgba(255,255,255,0.2) 79%, rgba(255,255,255,0.06) 91%, rgba(255,255,255,0) 100%)',
-                    }}
-                  />
-                </>
-              )}
+                <div
+                  className="pointer-events-none absolute inset-x-0 -bottom-px h-7 md:h-9 z-[15]"
+                  style={{
+                    background:
+                      'linear-gradient(to top, #ffffff 0%, rgba(255,255,255,0.96) 14%, rgba(255,255,255,0.84) 29%, rgba(255,255,255,0.64) 46%, rgba(255,255,255,0.41) 63%, rgba(255,255,255,0.2) 79%, rgba(255,255,255,0.06) 91%, rgba(255,255,255,0) 100%)',
+                  }}
+                />
+              </>
+            )}
 
-              {/* Course Info (Mobile: directly below image; Desktop: vertically lifted on left) */}
-              <div
-                className={`relative z-10 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 pt-1 md:pt-10 ${
-                  isDark ? 'pb-6 md:pb-4' : 'pb-8 md:pb-7'
-                }`}
-              >
-                <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
-                  <div className="max-w-xl space-y-2.5 md:space-y-3">
+            {/* Course Info (Mobile: directly below image; Desktop: vertically lifted on left) */}
+            <div
+              className={`relative z-20 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 pt-1 md:pt-10 ${
+                isDark ? 'pb-6 md:pb-4' : 'pb-8 md:pb-7'
+              }`}
+            >
+              <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.div
+                    key={heroCourse.id}
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.24, ease: 'easeOut' }}
+                    className="max-w-xl space-y-2.5 md:space-y-3"
+                  >
                     <h1
                       className="font-display text-[24px] sm:text-3xl lg:text-[40px] font-extrabold tracking-tight leading-[1.13] drop-shadow-[0_2px_16px_rgba(0,0,0,0.38)]"
                       style={{ color: '#FFFFFF' }}
@@ -485,40 +504,40 @@ export const HomePage: React.FC = () => {
                         </div>
                       )}
                     </div>
-                  </div>
+                  </motion.div>
+                </AnimatePresence>
 
-                  {/* Desktop Segmented Slide Bars (Bottom Right, zero pause button) */}
-                  {heroCourses.length > 1 && (
-                    <div className="hidden md:flex items-center gap-1.5 self-end pb-1">
-                      {heroCourses.map((item, idx) => {
-                        const isCurrent = idx === safeHeroIndex;
-                        return (
-                          <button
-                            key={item.course.id}
-                            type="button"
-                            onClick={() => setHeroIndex(idx)}
-                            aria-label={`Slide ${idx + 1}`}
-                            className="py-2 cursor-pointer group"
-                          >
-                            <span
-                              className={`block h-[3px] rounded-full transition-all duration-300 ${
-                                isCurrent ? 'w-7' : 'w-3 group-hover:opacity-80'
-                              }`}
-                              style={{
-                                backgroundColor: isCurrent
-                                  ? '#FFFFFF'
-                                  : 'rgba(255,255,255,0.36)',
-                              }}
-                            />
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+                {/* Desktop Segmented Slide Bars (Bottom Right, zero pause button) */}
+                {heroCourses.length > 1 && (
+                  <div className="hidden md:flex items-center gap-1.5 self-end pb-1">
+                    {heroCourses.map((item, idx) => {
+                      const isCurrent = idx === safeHeroIndex;
+                      return (
+                        <button
+                          key={item.course.id}
+                          type="button"
+                          onClick={() => setHeroIndex(idx)}
+                          aria-label={`Slide ${idx + 1}`}
+                          className="py-2 cursor-pointer group"
+                        >
+                          <span
+                            className={`block h-[3px] rounded-full transition-all duration-300 ${
+                              isCurrent ? 'w-7' : 'w-3 group-hover:opacity-80'
+                            }`}
+                            style={{
+                              backgroundColor: isCurrent
+                                ? '#FFFFFF'
+                                : 'rgba(255,255,255,0.36)',
+                            }}
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            </motion.div>
-          </AnimatePresence>
+            </div>
+          </div>
         </section>
       )}
 

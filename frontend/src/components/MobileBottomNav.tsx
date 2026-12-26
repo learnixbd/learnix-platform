@@ -4,7 +4,6 @@ import {
   AppHomeIcon,
   AppCoursesIcon,
   AppExamsIcon,
-  AppDownloadIcon,
   AppProfileIcon,
 } from './AppNavIcons';
 import { useAuth } from '../context/AuthContext';
@@ -29,7 +28,6 @@ export const MobileBottomNav: React.FC = () => {
       extraMatch: (p: string) => p.startsWith('/enroll/') || p.startsWith('/watch/'),
     },
     { to: '/exams', label: lang === 'bn' ? 'পরীক্ষা' : 'Exams', icon: AppExamsIcon, exact: false },
-    { to: '/download-app', label: lang === 'bn' ? 'অ্যাপ নিন' : 'Get App', icon: AppDownloadIcon, exact: false },
   ];
 
   const profileTarget = user ? (user.role === 'ADMIN' ? '/admin' : '/dashboard') : '/auth';
@@ -41,7 +39,7 @@ export const MobileBottomNav: React.FC = () => {
   return (
     <nav className="fixed bottom-3 inset-x-3 z-40 md:hidden">
       <div
-        className={`grid grid-cols-5 h-[68px] items-center rounded-[34px] border p-1.5 backdrop-blur-xl transition-colors ${
+        className={`grid grid-cols-4 h-[68px] items-center rounded-[34px] border p-1.5 backdrop-blur-xl transition-colors ${
           isDark
             ? 'border-sky-500/20 bg-[#0d152c]/96 shadow-[0_14px_34px_rgba(2,6,23,0.65)]'
             : 'border-sky-100 bg-white/98 shadow-[0_12px_32px_rgba(21,112,239,0.14)]'
