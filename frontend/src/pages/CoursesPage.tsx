@@ -6,7 +6,7 @@ import {
   GraduationCap,
   CheckCircle2,
 } from 'lucide-react';
-import { apiFetch } from '../lib/api';
+import { fetchWithClientEdgeCache, peekClientEdgeCache } from '../lib/edgeCache';
 import { CourseCard, CourseCardData } from '../components/CourseCard';
 import { CreatorsSection } from '../components/CreatorsSection';
 import { HoverScrollRow } from '../components/HoverScrollRow';
@@ -112,9 +112,31 @@ export const CoursesPage: React.FC = () => {
   const [guestBatch, setGuestBatch] = useState<string>('');
   const effectiveBatch = user ? profileBatch : guestBatch;
 
-  const [enrolledCourses, setEnrolledCourses] = useState<CourseCardData[]>([]);
-  const [batchCourses, setBatchCourses] = useState<CourseCardData[]>([]);
-  const [loading, setLoading] = useState(true);
+  const userScope = user?.id || 'guest';
+  const defaultBatchEndpoint = useMemo(() => {
+    const p = new URLSearchParams();
+    if (effectiveBatch) p.set('batch', effectiveBatch);
+    if (urlQuery.trim()) p.set('q', urlQuery.trim());
+    return `/courses?${p.toString()}`;
+  }, [effectiveBatch, urlQuery]);
+
+  const [enrolledCourses, setEnrolledCourses] = useState<CourseCardData[]>(
+    () =>
+      (user
+        ? peekClientEdgeCache<{ courses: CourseCardData[] }>(
+            '/courses?enrolled=true',
+            userScope
+          )?.courses
+        : []) || []
+  );
+  const [batchCourses, setBatchCourses] = useState<CourseCardData[]>(
+    () =>
+      peekClientEdgeCache<{ courses: CourseCardData[] }>(defaultBatchEndpoint, userScope)
+        ?.courses || []
+  );
+  const [loading, setLoading] = useState<boolean>(
+    () => !peekClientEdgeCache<{ courses: CourseCardData[] }>(defaultBatchEndpoint, userScope)
+  );
   const [query, setQuery] = useState(urlQuery);
 
   useEffect(() => {
@@ -123,26 +145,45 @@ export const CoursesPage: React.FC = () => {
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
 
     const batchParams = new URLSearchParams();
     if (effectiveBatch) batchParams.set('batch', effectiveBatch);
     if (query.trim()) batchParams.set('q', query.trim());
+    const batchEp = `/courses?${batchParams.toString()}`;
+
+    const cachedBatch = peekClientEdgeCache<{ courses: CourseCardData[] }>(batchEp, userScope);
+    if (cachedBatch) {
+      setBatchCourses(cachedBatch.courses || []);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
 
     const enrolledPromise = user
       ? (() => {
           const enrolledParams = new URLSearchParams();
           enrolledParams.set('enrolled', 'true');
           if (query.trim()) enrolledParams.set('q', query.trim());
-          return apiFetch<{ courses: CourseCardData[] }>(`/courses?${enrolledParams.toString()}`).catch(
-            () => ({ courses: [] })
-          );
+          const enrolledEp = `/courses?${enrolledParams.toString()}`;
+          return fetchWithClientEdgeCache<{ courses: CourseCardData[] }>(enrolledEp, {
+            scope: userScope,
+            ttlMs: 30_000,
+            onRevalidated: (fresh) => {
+              if (active) setEnrolledCourses(fresh.courses || []);
+            },
+          }).catch(() => ({ courses: [] }));
         })()
       : Promise.resolve({ courses: [] as CourseCardData[] });
 
     Promise.all([
       enrolledPromise,
-      apiFetch<{ courses: CourseCardData[] }>(`/courses?${batchParams.toString()}`).catch(() => ({
+      fetchWithClientEdgeCache<{ courses: CourseCardData[] }>(batchEp, {
+        scope: userScope,
+        ttlMs: 35_000,
+        onRevalidated: (fresh) => {
+          if (active) setBatchCourses(fresh.courses || []);
+        },
+      }).catch(() => ({
         courses: [],
       })),
     ])
@@ -158,7 +199,7 @@ export const CoursesPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [user, effectiveBatch, query]);
+  }, [user, userScope, effectiveBatch, query]);
 
   const handleQueryChange = (val: string) => {
     setQuery(val);

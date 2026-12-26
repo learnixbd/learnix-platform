@@ -94,7 +94,15 @@ app.use(
       'X-Learnix-Drm',
       'X-Learnix-Upload-Secret',
     ],
-    exposedHeaders: ['Content-Range', 'X-Server-Time', 'Date'],
+    exposedHeaders: [
+      'Content-Range',
+      'X-Server-Time',
+      'Date',
+      'ETag',
+      'X-Learnix-Edge-Rev',
+      'X-Learnix-Origin-Cache',
+      'X-Learnix-Edge-Cache',
+    ],
   })
 );
 
@@ -211,12 +219,19 @@ if (fs.existsSync(frontendDist)) {
   });
   app.use(
     express.static(frontendDist, {
-      maxAge: '1h',
+      maxAge: '7d',
       index: false,
+      etag: true,
       setHeaders: (res, filePath) => {
         const lower = filePath.toLowerCase();
-        if (lower.endsWith('.png') || lower.endsWith('.ico') || lower.endsWith('.html')) {
+        if (lower.endsWith('.html')) {
           res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+        } else if (lower.endsWith('.png') || lower.endsWith('.jpg') || lower.endsWith('.webp') || lower.endsWith('.svg')) {
+          res.setHeader(
+            'Cache-Control',
+            'public, max-age=604800, s-maxage=2592000, stale-while-revalidate=86400'
+          );
+          res.setHeader('CDN-Cache-Control', 'public, max-age=2592000, stale-while-revalidate=86400');
         }
       },
     })

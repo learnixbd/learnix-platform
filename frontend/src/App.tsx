@@ -233,7 +233,17 @@ export const App: React.FC = () => {
         // Running in web browser or offline
       });
 
+    // Warm core route JS bundles during idle browser time for 0ms tab navigation
+    const warmTimer = window.setTimeout(() => {
+      void import('./pages/HomePage');
+      void import('./pages/CoursesPage');
+      void import('./pages/CreatorDetailsPage');
+      void import('./pages/ExamsPage');
+      void import('./pages/CourseDetailsPage');
+    }, 900);
+
     return () => {
+      window.clearTimeout(warmTimer);
       window.removeEventListener('learnix:force-update', onForceUpdate);
     };
   }, []);

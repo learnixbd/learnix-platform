@@ -262,6 +262,69 @@ export default {
       );
     }
 
+    // Public immutable edge route strictly for Creator avatars, Teacher avatars & Course thumbnails
+    if (url.pathname.startsWith('/public/')) {
+      const pubKey = decodeURIComponent(url.pathname.slice('/public/'.length)).replace(/^\/+/, '');
+      const lowerPub = pubKey.toLowerCase();
+      const isAllowedPublicAsset =
+        pubKey &&
+        !pubKey.includes('..') &&
+        !pubKey.includes('\\') &&
+        !lowerPub.includes('/videos/') &&
+        !lowerPub.startsWith('releases/') &&
+        !lowerPub.startsWith('system/') &&
+        !/\.(mp4|m3u8|ts|m4s|cmfv|cmfa|key|apk)$/i.test(lowerPub) &&
+        (pubKey.startsWith('creators/') ||
+          pubKey.startsWith('teachers/') ||
+          (pubKey.startsWith('courses/') &&
+            (pubKey.includes('/thumbnails/') || pubKey.includes('/covers/'))));
+
+      if (!isAllowedPublicAsset) {
+        return new Response(JSON.stringify({ error: 'Public asset path forbidden' }), {
+          status: 403,
+          headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+        });
+      }
+
+      const pubCacheKey = new Request(`https://${url.hostname}/__pubcache/${pubKey}`, {
+        method: 'GET',
+      });
+      const cachedPub = await caches.default.match(pubCacheKey);
+      if (cachedPub) {
+        const h = new Headers(cachedPub.headers);
+        Object.entries(cors).forEach(([k, v]) => h.set(k, v));
+        h.set('X-Learnix-Cache', 'HIT');
+        h.set('X-Learnix-Edge-Colo', colo);
+        return new Response(request.method === 'HEAD' ? null : cachedPub.body, {
+          status: 200,
+          headers: h,
+        });
+      }
+
+      const r2Obj = await env.LEARNIX_MEDIA.get(pubKey);
+      if (!r2Obj) {
+        return new Response('Not Found', {
+          status: 404,
+          headers: { ...cors, 'Cache-Control': 'no-store' },
+        });
+      }
+
+      const pubHeaders = new Headers(cors);
+      pubHeaders.set(
+        'Content-Type',
+        r2Obj.httpMetadata?.contentType || getMimeType(pubKey)
+      );
+      pubHeaders.set('Content-Length', String(r2Obj.size));
+      pubHeaders.set('ETag', r2Obj.httpEtag);
+      pubHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
+      pubHeaders.set('X-Learnix-Cache', 'MISS');
+      pubHeaders.set('X-Learnix-Edge-Colo', colo);
+
+      const resp = new Response(r2Obj.body, { status: 200, headers: pubHeaders });
+      ctx.waitUntil(caches.default.put(pubCacheKey, resp.clone()));
+      return request.method === 'HEAD' ? new Response(null, { status: 200, headers: pubHeaders }) : resp;
+    }
+
     // Basic anti-ripper UA filter on edge (before touching cache or R2)
     const ua = request.headers.get('User-Agent') || '';
     if (BLOCKED_BOT_UA_RE.test(ua)) {

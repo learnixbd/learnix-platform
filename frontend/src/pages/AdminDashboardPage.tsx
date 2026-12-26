@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   LayoutDashboard,
@@ -34,11 +34,20 @@ import {
   Activity,
   CreditCard,
   RotateCcw,
+  Sparkles,
+  GraduationCap,
+  Camera,
+  ExternalLink,
+  Zap,
+  Copy,
+  UserPlus,
 } from 'lucide-react';
-import { apiFetch, formatPrice, resolveApiUrl } from '../lib/api';
+import { apiFetch, apiUploadSmallAsset, formatPrice, resolveApiUrl } from '../lib/api';
+import { invalidateClientEdgeCache } from '../lib/edgeCache';
 import { useAuth } from '../context/AuthContext';
 import { useLearnixTheme } from '../lib/theme';
 import { AdminCommunitySettingsCard } from '../components/CommunityJoinModal';
+import { CreatorAvatarGraphic, resetCreatorsMemoryCache } from '../components/CreatorsSection';
 
 interface AdminAnalytics {
   storageMode: string;
@@ -136,6 +145,7 @@ interface AdminCourse {
   coverUrl?: string;
   instructorName?: string;
   instructorTitle?: string;
+  instructorAvatar?: string | null;
   categoryId?: string;
   level?: 'Beginner' | 'Intermediate' | 'Advanced' | string;
   priceCents: number;
@@ -143,7 +153,7 @@ interface AdminCourse {
   isFeatured?: boolean;
   isPopular?: boolean;
   isPublished: boolean;
-  category: { id?: string; name: string };
+  category: { id?: string; name: string; slug?: string };
   subjects?: AdminSubject[];
   chapters: AdminChapter[];
   notes?: AdminNote[];
@@ -163,12 +173,14 @@ interface AdminCourse {
 interface AdminCoupon {
   id: string;
   code: string;
+  description?: string | null;
   discountType: string;
   discountValue: number;
   usedCount: number;
   maxUses: number | null;
   isActive: boolean;
   expiresAt: string | null;
+  course?: { id: string; title: string } | null;
 }
 
 interface AdminStudent {
@@ -176,7 +188,7 @@ interface AdminStudent {
   fullName: string;
   email: string;
   role: string;
-  enrollments: Array<{ id: string; course: { title: string } }>;
+  enrollments: Array<{ id: string; course: { id: string; title: string } }>;
   examCount: number;
   deviceLock?: {
     locked: boolean;
@@ -188,19 +200,97 @@ interface AdminStudent {
   };
 }
 
+interface AdminExamItem {
+  id: string;
+  title: string;
+  description: string;
+  examType: string;
+  subject: string;
+  className: string;
+  groupName: string;
+  batchName: string;
+  chapterName?: string | null;
+  questionFormat: string;
+  sourceTag: string;
+  isLive: boolean;
+  durationMinutes: number;
+  totalMarks: number;
+  negativeMarking: number;
+  course?: { id: string; title: string } | null;
+  _count?: { questions: number; attempts: number };
+}
+
+interface AdminCreatorEntry {
+  id: string;
+  kind: 'CREATOR' | 'TEACHER';
+  name: string;
+  slug: string;
+  subtitle: string | null;
+  bio: string | null;
+  avatarUrl: string | null;
+  badgeBg: string;
+  accentColor: string;
+  keywords: string[];
+  courseIds: string[];
+  categoryId: string | null;
+  showOnHome: boolean;
+  isActive: boolean;
+  sortOrder: number;
+  storageKey: string | null;
+  courseCount: number;
+  totalLessons: number;
+  matchedCourseIds?: string[];
+}
+
+interface EdgeCacheStats {
+  revision: number;
+  lastInvalidatedAt: number;
+  jsonEntries: number;
+  jsonHits: number;
+  jsonMisses: number;
+  mediaEntries: number;
+  mediaBytes: number;
+  mediaHits: number;
+  mediaMisses: number;
+}
+
 type AdminTabId =
   | 'analytics'
   | 'courses'
+  | 'creators'
   | 'r2-upload'
   | 'exams'
   | 'coupons'
   | 'students'
   | 'app-updates';
 
+const ACCENT_SWATCHES = [
+  '#1570EF',
+  '#0284C7',
+  '#059669',
+  '#E11D48',
+  '#7C3AED',
+  '#D97706',
+  '#1E3A8A',
+  '#0F172A',
+];
+
+const TEACHER_BG_SWATCHES = [
+  '#E2E8F0',
+  '#E0F2FE',
+  '#FEF08A',
+  '#FED7AA',
+  '#DBEAFE',
+  '#DCFCE7',
+  '#FCE7F3',
+  '#1E3A8A',
+];
+
 function formatBytesShort(bytes?: number | null): string {
   if (!bytes || bytes <= 0) return '0 MB';
   if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
 function formatDurationShort(sec?: number | null): string {
@@ -278,18 +368,70 @@ export const AdminDashboardPage: React.FC = () => {
   const [tab, setTab] = useState<AdminTabId>('analytics');
   const [analytics, setAnalytics] = useState<AdminAnalytics | null>(null);
   const [courses, setCourses] = useState<AdminCourse[]>([]);
-  const [categories, setCategories] = useState<Array<{ id: string; name: string }>>([]);
+  const [categories, setCategories] = useState<Array<{ id: string; name: string; slug?: string }>>([]);
+  const [creatorEntries, setCreatorEntries] = useState<AdminCreatorEntry[]>([]);
+  const [teacherEntries, setTeacherEntries] = useState<AdminCreatorEntry[]>([]);
+  const [edgeCacheStats, setEdgeCacheStats] = useState<EdgeCacheStats | null>(null);
+  const [adminExams, setAdminExams] = useState<AdminExamItem[]>([]);
   const [coupons, setCoupons] = useState<AdminCoupon[]>([]);
   const [students, setStudents] = useState<AdminStudent[]>([]);
   const [feedback, setFeedback] = useState('');
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [purgingCache, setPurgingCache] = useState(false);
 
   // UI Filter & Drawer States
   const [showCreateCourse, setShowCreateCourse] = useState(false);
   const [courseQuery, setCourseQuery] = useState('');
+  const [courseCategoryFilter, setCourseCategoryFilter] = useState('ALL');
   const [courseStatusFilter, setCourseStatusFilter] = useState<'all' | 'published' | 'draft'>('all');
   const [studentQuery, setStudentQuery] = useState('');
+  const [studentFilter, setStudentFilter] = useState<'all' | 'enrolled' | 'active'>('all');
+  const [grantCourseByStudent, setGrantCourseByStudent] = useState<Record<string, string>>({});
+  const [examQuery, setExamQuery] = useState('');
+  const [addingQuestionExamId, setAddingQuestionExamId] = useState<string | null>(null);
+  const [questionDraft, setQuestionDraft] = useState({
+    prompt: '',
+    optA: '',
+    optB: '',
+    optC: '',
+    optD: '',
+    correctOption: 'a' as 'a' | 'b' | 'c' | 'd',
+    explanation: '',
+    marks: 1,
+  });
   const videoFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Creators & Teachers Studio States
+  const [directoryKind, setDirectoryKind] = useState<'CREATOR' | 'TEACHER'>('CREATOR');
+  const [directoryQuery, setDirectoryQuery] = useState('');
+  const [showCreateProfile, setShowCreateProfile] = useState(false);
+  const [profileUploadingId, setProfileUploadingId] = useState<string | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [editingProfileId, setEditingProfileId] = useState<string | null>(null);
+  const [newProfileForm, setNewProfileForm] = useState({
+    name: '',
+    subtitle: '',
+    bio: '',
+    avatarUrl: '',
+    badgeBg: '#FFFFFF',
+    accentColor: '#1570EF',
+    keywordsText: '',
+    courseIds: [] as string[],
+    showOnHome: true,
+    isActive: true,
+  });
+  const [editProfileForm, setEditProfileForm] = useState({
+    name: '',
+    subtitle: '',
+    bio: '',
+    avatarUrl: '',
+    badgeBg: '#FFFFFF',
+    accentColor: '#1570EF',
+    keywordsText: '',
+    courseIds: [] as string[],
+    showOnHome: true,
+    isActive: true,
+  });
 
   // New Course Form
   const [newCourse, setNewCourse] = useState({
@@ -301,8 +443,9 @@ export const AdminDashboardPage: React.FC = () => {
     description: '',
     thumbnailUrl: 'https://images.unsplash.com/photo-1555949963-aa79dcee981c?auto=format&fit=crop&w=900&q=80',
     instructorName: 'Learnix Academic Team',
+    instructorTitle: 'Senior Instructor',
     categoryId: '',
-    priceDollars: '99',
+    priceDollars: '499',
     isPremium: true,
     subjects: ['পদার্থবিজ্ঞান', 'রসায়ন', 'উচ্চতর গণিত'] as string[],
   });
@@ -401,6 +544,7 @@ export const AdminDashboardPage: React.FC = () => {
     discountType: 'PERCENTAGE' as 'PERCENTAGE' | 'FIXED',
     discountValue: 20,
     maxUses: 100,
+    courseId: '',
   });
 
   // New Exam Form
@@ -436,7 +580,7 @@ export const AdminDashboardPage: React.FC = () => {
   const [storageUsage, setStorageUsage] = useState<{
     provider: 'R2' | 'LOCAL';
     bucketName: string;
-    activePoolId?: 'primary' | 'overflow';
+    activePoolId?: string;
     usedBytes: number;
     limitBytes: number;
     remainingBytes: number;
@@ -447,7 +591,7 @@ export const AdminDashboardPage: React.FC = () => {
     objectCount: number;
     maxSingleFileRemainingBytes?: number;
     buckets?: Array<{
-      poolId: 'primary' | 'overflow';
+      poolId: string;
       label: string;
       provider: 'R2' | 'LOCAL';
       bucketName: string;
@@ -480,12 +624,18 @@ export const AdminDashboardPage: React.FC = () => {
   const loadAdminData = async (manual = false) => {
     if (manual) setIsRefreshing(true);
     try {
-      const [an, co, cat, cp, st, rel, stg] = await Promise.all([
+      const [an, co, cat, cp, st, dir, exList, rel, stg] = await Promise.all([
         apiFetch<AdminAnalytics>('/admin/analytics'),
         apiFetch<{ courses: AdminCourse[] }>('/admin/courses'),
-        apiFetch<{ categories: Array<{ id: string; name: string }> }>('/admin/categories'),
+        apiFetch<{ categories: Array<{ id: string; name: string; slug?: string }> }>('/admin/categories'),
         apiFetch<{ coupons: AdminCoupon[] }>('/admin/coupons'),
         apiFetch<{ students: AdminStudent[] }>('/admin/students'),
+        apiFetch<{
+          creators: AdminCreatorEntry[];
+          teachers: AdminCreatorEntry[];
+          edgeCache?: EdgeCacheStats;
+        }>('/admin/creators-directory').catch(() => null),
+        apiFetch<{ exams: AdminExamItem[] }>('/admin/exams').catch(() => null),
         apiFetch<{
           release: {
             latestVersionCode: number;
@@ -522,9 +672,27 @@ export const AdminDashboardPage: React.FC = () => {
             remainingGb: number;
             usedPercent: number;
             objectCount: number;
+            maxSingleFileRemainingBytes?: number;
+            buckets?: Array<{
+              poolId: string;
+              label: string;
+              provider: 'R2' | 'LOCAL';
+              bucketName: string;
+              usedBytes: number;
+              limitBytes: number;
+              remainingBytes: number;
+              usedGb: number;
+              limitGb: number;
+              remainingGb: number;
+              usedPercent: number;
+              objectCount: number;
+              isFull: boolean;
+              isActiveTarget: boolean;
+            }>;
           };
         }>('/admin/storage-usage').catch(() => null),
       ]);
+
       setAnalytics(an);
       setCourses(co.courses);
       if (co.courses.length === 0) {
@@ -533,6 +701,14 @@ export const AdminDashboardPage: React.FC = () => {
       setCategories(cat.categories);
       setCoupons(cp.coupons);
       setStudents(st.students);
+      if (dir) {
+        setCreatorEntries(dir.creators || []);
+        setTeacherEntries(dir.teachers || []);
+        if (dir.edgeCache) setEdgeCacheStats(dir.edgeCache);
+      }
+      if (exList?.exams) {
+        setAdminExams(exList.exams);
+      }
       if (stg?.usage) {
         setStorageUsage(stg.usage);
       }
@@ -588,51 +764,32 @@ export const AdminDashboardPage: React.FC = () => {
     loadAdminData();
   }, [user, navigate]);
 
-  // Upload a thumbnail image or note PDF and return its media URL
-  const uploadAssetToR2 = async (
-    file: File,
-    assetType: 'thumbnail' | 'resource',
-    courseId: string
-  ): Promise<string> => {
-    const presigned = await apiFetch<{
-      provider: 'R2' | 'LOCAL';
-      uploadUrl: string;
-      objectKey: string;
-      publicMediaUrl?: string;
-    }>('/admin/uploads/presign', {
-      method: 'POST',
-      body: JSON.stringify({
-        fileName: file.name,
-        contentType: file.type || (assetType === 'thumbnail' ? 'image/jpeg' : 'application/pdf'),
-        assetType,
-        courseId: courseId || 'general',
-        fileSizeBytes: file.size,
-      }),
-    });
-
-    const targetUrl =
-      presigned.provider === 'R2' ? presigned.uploadUrl : resolveApiUrl(presigned.uploadUrl);
-
-    await new Promise<void>((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('PUT', targetUrl, true);
-      xhr.setRequestHeader(
-        'Content-Type',
-        file.type || (assetType === 'thumbnail' ? 'image/jpeg' : 'application/pdf')
+  const handlePurgeEdgeCache = async () => {
+    setPurgingCache(true);
+    try {
+      const res = await apiFetch<{ message: string; edgeCache?: EdgeCacheStats }>(
+        '/admin/edge-cache/purge',
+        { method: 'POST' }
       );
-      if (presigned.provider === 'LOCAL') {
-        const token = localStorage.getItem('learnix_access_token');
-        if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-      }
-      xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) resolve();
-        else reject(new Error(`Upload rejected (${xhr.status})`));
-      };
-      xhr.onerror = () => reject(new Error('Network error during file upload'));
-      xhr.send(file);
-    });
+      invalidateClientEdgeCache();
+      resetCreatorsMemoryCache();
+      if (res.edgeCache) setEdgeCacheStats(res.edgeCache);
+      setFeedback('Edge cache refreshed for instant storefront delivery.');
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to refresh cache');
+    } finally {
+      setPurgingCache(false);
+    }
+  };
 
-    return presigned.publicMediaUrl || `/api/courses/media?key=${encodeURIComponent(presigned.objectKey)}`;
+  // First-fit storage scanner small file upload helper (scans Storage Pool 1 -> Pool N automatically)
+  const uploadSmallAssetFirstFit = async (
+    file: File,
+    scope: 'creator' | 'teacher' | 'thumbnail' | 'cover' | 'resource',
+    targetId = 'general'
+  ): Promise<{ url: string; poolIndex: number }> => {
+    const res = await apiUploadSmallAsset(file, scope, targetId);
+    return { url: res.publicMediaUrl, poolIndex: res.poolIndex };
   };
 
   const handleCourseThumbnailFile = async (file: File | null) => {
@@ -640,9 +797,9 @@ export const AdminDashboardPage: React.FC = () => {
     setCourseThumbUploading(true);
     setFeedback('');
     try {
-      const url = await uploadAssetToR2(file, 'thumbnail', 'general');
+      const { url, poolIndex } = await uploadSmallAssetFirstFit(file, 'thumbnail', 'general');
       setNewCourse((p) => ({ ...p, thumbnailUrl: url }));
-      setFeedback('Course thumbnail uploaded.');
+      setFeedback(`Course thumbnail stored in Storage Pool #${poolIndex}.`);
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : 'Thumbnail upload failed');
     } finally {
@@ -655,11 +812,15 @@ export const AdminDashboardPage: React.FC = () => {
     setVideoThumbUploading(true);
     setFeedback('');
     try {
-      const url = await uploadAssetToR2(file, 'thumbnail', selectedCourseId || 'general');
+      const { url, poolIndex } = await uploadSmallAssetFirstFit(
+        file,
+        'thumbnail',
+        selectedCourseId || 'general'
+      );
       setVideoThumbnailUrl(url);
-      setFeedback('Video thumbnail uploaded.');
+      setFeedback(`Lecture thumbnail stored in Storage Pool #${poolIndex}.`);
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : 'Video thumbnail upload failed');
+      setFeedback(err instanceof Error ? err.message : 'Lecture thumbnail upload failed');
     } finally {
       setVideoThumbUploading(false);
     }
@@ -670,9 +831,13 @@ export const AdminDashboardPage: React.FC = () => {
     setNoteFileUploading(true);
     setFeedback('');
     try {
-      const url = await uploadAssetToR2(file, 'resource', courseId);
-      setNewNoteForm((p) => ({ ...p, fileUrl: url, title: p.title || file.name.replace(/\.[^.]+$/, '') }));
-      setFeedback('Note file uploaded.');
+      const { url, poolIndex } = await uploadSmallAssetFirstFit(file, 'resource', courseId);
+      setNewNoteForm((p) => ({
+        ...p,
+        fileUrl: url,
+        title: p.title || file.name.replace(/\.[^.]+$/, ''),
+      }));
+      setFeedback(`Note file stored in Storage Pool #${poolIndex}.`);
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : 'Note upload failed');
     } finally {
@@ -680,6 +845,212 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
+  // --- Creators & Teachers Studio Handlers ---
+  const resetNewProfileDraft = (kind: 'CREATOR' | 'TEACHER') => {
+    setNewProfileForm({
+      name: '',
+      subtitle: '',
+      bio: '',
+      avatarUrl: '',
+      badgeBg: kind === 'CREATOR' ? '#FFFFFF' : '#E2E8F0',
+      accentColor: kind === 'CREATOR' ? '#1570EF' : '#1E3A8A',
+      keywordsText: '',
+      courseIds: [],
+      showOnHome: kind === 'CREATOR',
+      isActive: true,
+    });
+  };
+
+  const handleUploadNewProfilePhoto = async (file: File | null) => {
+    if (!file) return;
+    setProfileUploadingId('__new__');
+    setFeedback('');
+    try {
+      const scope = directoryKind === 'CREATOR' ? 'creator' : 'teacher';
+      const { url, poolIndex } = await uploadSmallAssetFirstFit(file, scope, 'directory');
+      setNewProfileForm((p) => ({ ...p, avatarUrl: url }));
+      setFeedback(`Photo uploaded to Storage Pool #${poolIndex}.`);
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Photo upload failed');
+    } finally {
+      setProfileUploadingId(null);
+    }
+  };
+
+  const handleUploadEditProfilePhoto = async (file: File | null, entryId: string, kind: 'CREATOR' | 'TEACHER') => {
+    if (!file) return;
+    setProfileUploadingId(entryId);
+    setFeedback('');
+    try {
+      const scope = kind === 'CREATOR' ? 'creator' : 'teacher';
+      const { url, poolIndex } = await uploadSmallAssetFirstFit(file, scope, entryId);
+      if (editingProfileId === entryId) {
+        setEditProfileForm((p) => ({ ...p, avatarUrl: url }));
+        setFeedback(`Photo uploaded to Storage Pool #${poolIndex}. Click "Save Changes" to apply.`);
+      } else {
+        await apiFetch(`/admin/creators-directory/${entryId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ avatarUrl: url }),
+        });
+        invalidateClientEdgeCache();
+        resetCreatorsMemoryCache();
+        setFeedback(`Photo updated and stored in Storage Pool #${poolIndex}.`);
+        await loadAdminData();
+      }
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Photo upload failed');
+    } finally {
+      setProfileUploadingId(null);
+    }
+  };
+
+  const handleCreateDirectoryProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newProfileForm.name.trim()) return;
+    setSavingProfile(true);
+    setFeedback('');
+    try {
+      const keywords = newProfileForm.keywordsText
+        .split(',')
+        .map((k) => k.trim())
+        .filter(Boolean);
+      const res = await apiFetch<{ storageSync?: { poolIndex: number | null } }>(
+        '/admin/creators-directory',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            kind: directoryKind,
+            name: newProfileForm.name.trim(),
+            subtitle: newProfileForm.subtitle.trim() || null,
+            bio: newProfileForm.bio.trim() || null,
+            avatarUrl: newProfileForm.avatarUrl.trim() || null,
+            badgeBg: newProfileForm.badgeBg,
+            accentColor: newProfileForm.accentColor,
+            keywords,
+            courseIds: newProfileForm.courseIds,
+            showOnHome: directoryKind === 'CREATOR' ? newProfileForm.showOnHome : false,
+            isActive: newProfileForm.isActive,
+          }),
+        }
+      );
+      invalidateClientEdgeCache();
+      resetCreatorsMemoryCache();
+      resetNewProfileDraft(directoryKind);
+      setShowCreateProfile(false);
+      const poolNote = res.storageSync?.poolIndex
+        ? ` (Synced to Storage Pool #${res.storageSync.poolIndex})`
+        : '';
+      setFeedback(
+        `${directoryKind === 'CREATOR' ? 'Creator Platform' : 'Teacher'} added${poolNote}.`
+      );
+      await loadAdminData();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to add profile');
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const startEditDirectoryProfile = (entry: AdminCreatorEntry) => {
+    setEditingProfileId(entry.id);
+    setEditProfileForm({
+      name: entry.name,
+      subtitle: entry.subtitle || '',
+      bio: entry.bio || '',
+      avatarUrl: entry.avatarUrl || '',
+      badgeBg: entry.badgeBg || (entry.kind === 'CREATOR' ? '#FFFFFF' : '#E2E8F0'),
+      accentColor: entry.accentColor || '#1570EF',
+      keywordsText: (entry.keywords || []).join(', '),
+      courseIds: entry.courseIds || [],
+      showOnHome: entry.showOnHome,
+      isActive: entry.isActive,
+    });
+  };
+
+  const handleSaveDirectoryProfileEdit = async (entry: AdminCreatorEntry) => {
+    if (!editProfileForm.name.trim()) return;
+    setSavingProfile(true);
+    setFeedback('');
+    try {
+      const keywords = editProfileForm.keywordsText
+        .split(',')
+        .map((k) => k.trim())
+        .filter(Boolean);
+      const res = await apiFetch<{ storageSync?: { poolIndex: number | null } }>(
+        `/admin/creators-directory/${entry.id}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({
+            name: editProfileForm.name.trim(),
+            subtitle: editProfileForm.subtitle.trim() || null,
+            bio: editProfileForm.bio.trim() || null,
+            avatarUrl: editProfileForm.avatarUrl.trim() || null,
+            badgeBg: editProfileForm.badgeBg,
+            accentColor: editProfileForm.accentColor,
+            keywords,
+            courseIds: editProfileForm.courseIds,
+            showOnHome: entry.kind === 'CREATOR' ? editProfileForm.showOnHome : false,
+            isActive: editProfileForm.isActive,
+          }),
+        }
+      );
+      invalidateClientEdgeCache();
+      resetCreatorsMemoryCache();
+      setEditingProfileId(null);
+      const poolNote = res.storageSync?.poolIndex
+        ? ` (Synced to Storage Pool #${res.storageSync.poolIndex})`
+        : '';
+      setFeedback(`"${editProfileForm.name.trim()}" updated${poolNote}.`);
+      await loadAdminData();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to update profile');
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleMoveDirectoryProfile = async (
+    kind: 'CREATOR' | 'TEACHER',
+    list: AdminCreatorEntry[],
+    idx: number,
+    dir: -1 | 1
+  ) => {
+    const items = [...list];
+    const target = idx + dir;
+    if (target < 0 || target >= items.length) return;
+    [items[idx], items[target]] = [items[target], items[idx]];
+    await apiFetch('/admin/creators-directory/reorder', {
+      method: 'POST',
+      body: JSON.stringify({
+        kind,
+        orderedIds: items.map((i) => i.id),
+      }),
+    });
+    invalidateClientEdgeCache();
+    resetCreatorsMemoryCache();
+    setFeedback(`${kind === 'CREATOR' ? 'Creator platform' : 'Teacher'} order updated.`);
+    await loadAdminData();
+  };
+
+  const handleDeleteDirectoryProfile = async (entry: AdminCreatorEntry) => {
+    const warnMsg =
+      entry.kind === 'CREATOR' && entry.courseCount > 0
+        ? `Delete creator platform "${entry.name}"? Its ${entry.courseCount} course(s) will be safely moved to the Academic category.`
+        : `Delete ${entry.kind === 'CREATOR' ? 'creator platform' : 'teacher'} "${entry.name}"?`;
+    if (!window.confirm(warnMsg)) return;
+    try {
+      await apiFetch(`/admin/creators-directory/${entry.id}`, { method: 'DELETE' });
+      invalidateClientEdgeCache();
+      resetCreatorsMemoryCache();
+      if (editingProfileId === entry.id) setEditingProfileId(null);
+      setFeedback(`"${entry.name}" deleted.`);
+      await loadAdminData();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to delete profile');
+    }
+  };
+
+  // --- Courses CRUD Handlers ---
   const handleCreateCourse = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback('');
@@ -698,9 +1069,12 @@ export const AdminDashboardPage: React.FC = () => {
           subtitle:
             newCourse.subtitle.trim() ||
             [newCourse.className, newCourse.batchName].filter(Boolean).join(' · '),
-          description: newCourse.description || `${newCourse.title} — ${newCourse.className} (${newCourse.batchName})`,
+          description:
+            newCourse.description ||
+            `${newCourse.title} — ${newCourse.className} (${newCourse.batchName})`,
           thumbnailUrl: newCourse.thumbnailUrl,
           instructorName: newCourse.instructorName,
+          instructorTitle: newCourse.instructorTitle,
           categoryId: newCourse.categoryId || undefined,
           priceCents,
           isPremium: priceCents > 0,
@@ -814,7 +1188,7 @@ export const AdminDashboardPage: React.FC = () => {
     setEditCourseThumbUploading(true);
     setFeedback('');
     try {
-      const url = await uploadAssetToR2(file, 'thumbnail', courseId);
+      const { url, poolIndex } = await uploadSmallAssetFirstFit(file, 'thumbnail', courseId);
       setEditCourseForm((p) => {
         const shouldSyncCover = !p.coverUrl.trim() || p.coverUrl.trim() === p.thumbnailUrl.trim();
         return {
@@ -823,7 +1197,7 @@ export const AdminDashboardPage: React.FC = () => {
           coverUrl: shouldSyncCover ? url : p.coverUrl,
         };
       });
-      setFeedback('Course thumbnail uploaded. Click "Save Changes" to apply.');
+      setFeedback(`Thumbnail uploaded to Storage Pool #${poolIndex}. Click "Save Changes" to apply.`);
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : 'Thumbnail upload failed');
     } finally {
@@ -836,9 +1210,9 @@ export const AdminDashboardPage: React.FC = () => {
     setEditCourseCoverUploading(true);
     setFeedback('');
     try {
-      const url = await uploadAssetToR2(file, 'thumbnail', courseId);
+      const { url, poolIndex } = await uploadSmallAssetFirstFit(file, 'cover', courseId);
       setEditCourseForm((p) => ({ ...p, coverUrl: url }));
-      setFeedback('Course cover uploaded. Click "Save Changes" to apply.');
+      setFeedback(`Cover banner uploaded to Storage Pool #${poolIndex}. Click "Save Changes" to apply.`);
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : 'Cover upload failed');
     } finally {
@@ -873,6 +1247,9 @@ export const AdminDashboardPage: React.FC = () => {
       const priceCents = Math.max(0, Math.round(Number(editCourseForm.priceDollars || 0) * 100));
       const thumb = editCourseForm.thumbnailUrl.trim();
       const cover = editCourseForm.coverUrl.trim() || thumb;
+      const matchedTeacher = teacherEntries.find(
+        (t) => t.name.toLowerCase() === editCourseForm.instructorName.trim().toLowerCase()
+      );
       await apiFetch(`/admin/courses/${courseId}`, {
         method: 'PATCH',
         body: JSON.stringify({
@@ -884,6 +1261,7 @@ export const AdminDashboardPage: React.FC = () => {
           categoryId: editCourseForm.categoryId || undefined,
           instructorName: editCourseForm.instructorName.trim() || undefined,
           instructorTitle: editCourseForm.instructorTitle.trim() || undefined,
+          ...(matchedTeacher?.avatarUrl ? { instructorAvatar: matchedTeacher.avatarUrl } : {}),
           level: editCourseForm.level,
           isPremium: priceCents > 0 ? true : editCourseForm.isPremium,
           isFeatured: editCourseForm.isFeatured,
@@ -1052,6 +1430,43 @@ export const AdminDashboardPage: React.FC = () => {
     await apiFetch(`/admin/exams/${examId}`, { method: 'DELETE' });
     setFeedback(`Exam "${title}" deleted.`);
     await loadAdminData();
+  };
+
+  const handleAddQuestionToExam = async (e: React.FormEvent, examId: string) => {
+    e.preventDefault();
+    if (!questionDraft.prompt.trim()) return;
+    try {
+      await apiFetch(`/admin/exams/${examId}/questions`, {
+        method: 'POST',
+        body: JSON.stringify({
+          prompt: questionDraft.prompt.trim(),
+          options: [
+            { id: 'a', text: questionDraft.optA.trim() },
+            { id: 'b', text: questionDraft.optB.trim() },
+            { id: 'c', text: questionDraft.optC.trim() },
+            { id: 'd', text: questionDraft.optD.trim() },
+          ],
+          correctOption: questionDraft.correctOption,
+          explanation: questionDraft.explanation.trim() || 'Correct answer explanation.',
+          marks: Math.max(0.5, Number(questionDraft.marks) || 1),
+        }),
+      });
+      setQuestionDraft({
+        prompt: '',
+        optA: '',
+        optB: '',
+        optC: '',
+        optD: '',
+        correctOption: 'a',
+        explanation: '',
+        marks: 1,
+      });
+      setAddingQuestionExamId(null);
+      setFeedback('Question added to exam.');
+      await loadAdminData();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to add question');
+    }
   };
 
   const handlePickUploadFiles = async (files: FileList | File[] | null) => {
@@ -1264,7 +1679,7 @@ export const AdminDashboardPage: React.FC = () => {
       }
     }
 
-    onProgress(0, file.size, 'Preparing upload...');
+    onProgress(0, file.size, 'Scanning first available storage pool...');
     const presigned = await apiFetch<{
       provider: 'R2' | 'LOCAL';
       uploadUrl: string;
@@ -1443,9 +1858,17 @@ export const AdminDashboardPage: React.FC = () => {
             ? Number(newCoupon.discountValue) * 100
             : Number(newCoupon.discountValue),
         maxUses: Number(newCoupon.maxUses) || null,
+        courseId: newCoupon.courseId || null,
       }),
     });
-    setNewCoupon({ code: '', description: '', discountType: 'PERCENTAGE', discountValue: 20, maxUses: 100 });
+    setNewCoupon({
+      code: '',
+      description: '',
+      discountType: 'PERCENTAGE',
+      discountValue: 20,
+      maxUses: 100,
+      courseId: '',
+    });
     setFeedback('Coupon created.');
     await loadAdminData();
   };
@@ -1455,6 +1878,13 @@ export const AdminDashboardPage: React.FC = () => {
       method: 'PATCH',
       body: JSON.stringify({ isActive: !coupon.isActive }),
     });
+    await loadAdminData();
+  };
+
+  const handleDeleteCoupon = async (coupon: AdminCoupon) => {
+    if (!window.confirm(`Delete promo coupon "${coupon.code}"?`)) return;
+    await apiFetch(`/admin/coupons/${coupon.id}`, { method: 'DELETE' });
+    setFeedback(`Coupon "${coupon.code}" deleted.`);
     await loadAdminData();
   };
 
@@ -1512,52 +1942,108 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
+  const handleGrantStudentEnrollment = async (userId: string, courseId: string) => {
+    if (!courseId) return;
+    try {
+      await apiFetch('/admin/enrollments', {
+        method: 'POST',
+        body: JSON.stringify({ userId, courseId }),
+      });
+      setGrantCourseByStudent((p) => ({ ...p, [userId]: '' }));
+      setFeedback('Course enrollment granted.');
+      await loadAdminData();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to grant enrollment');
+    }
+  };
+
+  const handleRevokeStudentEnrollment = async (enrollmentId: string, courseTitle: string) => {
+    if (!window.confirm(`Remove enrollment for "${courseTitle}"?`)) return;
+    try {
+      await apiFetch(`/admin/enrollments/${enrollmentId}`, { method: 'DELETE' });
+      setFeedback('Enrollment removed.');
+      await loadAdminData();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to remove enrollment');
+    }
+  };
+
   const filteredCourses = useMemo(() => {
     const q = courseQuery.trim().toLowerCase();
     return courses.filter((c) => {
       if (courseStatusFilter === 'published' && !c.isPublished) return false;
       if (courseStatusFilter === 'draft' && c.isPublished) return false;
+      if (courseCategoryFilter !== 'ALL' && (c.categoryId || c.category?.id) !== courseCategoryFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         c.title.toLowerCase().includes(q) ||
         (c.className || '').toLowerCase().includes(q) ||
         (c.batchName || '').toLowerCase().includes(q) ||
+        (c.instructorName || '').toLowerCase().includes(q) ||
         (c.category?.name || '').toLowerCase().includes(q)
       );
     });
-  }, [courses, courseQuery, courseStatusFilter]);
+  }, [courses, courseQuery, courseCategoryFilter, courseStatusFilter]);
+
+  const filteredDirectoryList = useMemo(() => {
+    const base = directoryKind === 'CREATOR' ? creatorEntries : teacherEntries;
+    const q = directoryQuery.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(
+      (item) =>
+        item.name.toLowerCase().includes(q) ||
+        item.slug.toLowerCase().includes(q) ||
+        (item.subtitle || '').toLowerCase().includes(q)
+    );
+  }, [directoryKind, creatorEntries, teacherEntries, directoryQuery]);
+
+  const filteredExams = useMemo(() => {
+    const q = examQuery.trim().toLowerCase();
+    if (!q) return adminExams;
+    return adminExams.filter(
+      (ex) =>
+        ex.title.toLowerCase().includes(q) ||
+        ex.subject.toLowerCase().includes(q) ||
+        ex.batchName.toLowerCase().includes(q)
+    );
+  }, [adminExams, examQuery]);
 
   const filteredStudents = useMemo(() => {
     const q = studentQuery.trim().toLowerCase();
-    if (!q) return students;
-    return students.filter(
-      (s) =>
+    return students.filter((s) => {
+      if (studentFilter === 'enrolled' && s.enrollments.length === 0) return false;
+      if (studentFilter === 'active' && !s.deviceLock?.locked) return false;
+      if (!q) return true;
+      return (
         s.fullName.toLowerCase().includes(q) ||
         s.email.toLowerCase().includes(q) ||
         s.role.toLowerCase().includes(q)
-    );
-  }, [students, studentQuery]);
+      );
+    });
+  }, [students, studentQuery, studentFilter]);
 
-  // Cohesive Dark & Light Theme Tokens
-  const pageBg = isDark ? 'bg-[#070B14] text-slate-100' : 'bg-[#F6F8FC] text-slate-900';
+  // Cohesive Flagship Dark & Light Theme Tokens
+  const pageBg = isDark ? 'bg-[#060A13] text-slate-100' : 'bg-[#F5F8FC] text-slate-900';
   const cardSurface = isDark
-    ? 'bg-[#0D1322] border-white/[0.08] shadow-[0_12px_36px_rgba(0,0,0,0.4)]'
-    : 'bg-white border-slate-200/90 shadow-[0_1px_3px_rgba(15,23,42,0.03),0_8px_24px_rgba(15,23,42,0.04)]';
+    ? 'bg-[#0C1221] border-white/[0.08] shadow-[0_14px_38px_rgba(0,0,0,0.45)]'
+    : 'bg-white border-slate-200/90 shadow-[0_1px_3px_rgba(15,23,42,0.03),0_10px_28px_rgba(15,23,42,0.04)]';
   const subtleSurface = isDark
-    ? 'bg-[#080D19] border-white/[0.07]'
+    ? 'bg-[#080D18] border-white/[0.07]'
     : 'bg-slate-50/90 border-slate-200/80';
   const nestedSurface = isDark
     ? 'bg-[#10182B] border-white/[0.08]'
     : 'bg-white border-slate-200/85';
   const inputClass = isDark
-    ? 'bg-[#080D19] border-white/[0.1] text-slate-100 placeholder-slate-500 focus:border-[#1570EF]'
-    : 'bg-slate-50/75 border-slate-200 text-slate-900 placeholder-slate-400 focus:bg-white focus:border-[#1570EF]';
+    ? 'bg-[#080D18] border-white/[0.11] text-slate-100 placeholder-slate-500 focus:border-[#1570EF]'
+    : 'bg-slate-50/80 border-slate-200 text-slate-900 placeholder-slate-400 focus:bg-white focus:border-[#1570EF]';
   const headingText = isDark ? 'text-slate-100' : 'text-slate-900';
   const bodyText = isDark ? 'text-slate-300' : 'text-slate-600';
   const mutedText = isDark ? 'text-slate-400' : 'text-slate-500';
   const labelText = isDark ? 'text-slate-300' : 'text-slate-700';
   const secondaryBtn = isDark
-    ? 'border-white/[0.1] bg-[#131C31] text-slate-200 hover:bg-[#19243E]'
+    ? 'border-white/[0.1] bg-[#131C31] text-slate-200 hover:bg-[#1A2642]'
     : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50';
   const dividerBorder = isDark ? 'border-white/[0.07]' : 'border-slate-200/80';
 
@@ -1570,7 +2056,7 @@ export const AdminDashboardPage: React.FC = () => {
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 space-y-6">
           <div
             className={`h-24 rounded-2xl border animate-pulse ${
-              isDark ? 'bg-[#0D1322] border-white/[0.07]' : 'bg-white border-slate-200/80'
+              isDark ? 'bg-[#0C1221] border-white/[0.07]' : 'bg-white border-slate-200/80'
             }`}
           />
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1578,14 +2064,14 @@ export const AdminDashboardPage: React.FC = () => {
               <div
                 key={k}
                 className={`h-28 rounded-2xl border animate-pulse ${
-                  isDark ? 'bg-[#0D1322] border-white/[0.07]' : 'bg-white border-slate-200/80'
+                  isDark ? 'bg-[#0C1221] border-white/[0.07]' : 'bg-white border-slate-200/80'
                 }`}
               />
             ))}
           </div>
           <div
             className={`h-96 rounded-2xl border animate-pulse ${
-              isDark ? 'bg-[#0D1322] border-white/[0.07]' : 'bg-white border-slate-200/80'
+              isDark ? 'bg-[#0C1221] border-white/[0.07]' : 'bg-white border-slate-200/80'
             }`}
           />
         </div>
@@ -1612,16 +2098,30 @@ export const AdminDashboardPage: React.FC = () => {
   const navItems: Array<{
     id: AdminTabId;
     label: string;
+    group: 'workspace' | 'growth';
     icon: React.FC<{ className?: string }>;
     count?: number;
   }> = [
-    { id: 'analytics', label: 'Overview', icon: LayoutDashboard },
-    { id: 'courses', label: 'Courses', icon: BookOpen, count: courses.length },
-    { id: 'r2-upload', label: 'Video Upload', icon: UploadCloud },
-    { id: 'exams', label: 'Exams', icon: ClipboardList, count: analytics.metrics.totalExams },
-    { id: 'coupons', label: 'Coupons', icon: Tag, count: coupons.length },
-    { id: 'students', label: 'Students', icon: Users, count: students.length },
-    { id: 'app-updates', label: 'App & Links', icon: Smartphone },
+    { id: 'analytics', label: 'Overview', group: 'workspace', icon: LayoutDashboard },
+    { id: 'courses', label: 'Courses', group: 'workspace', icon: BookOpen, count: courses.length },
+    {
+      id: 'creators',
+      label: 'Creators & Teachers',
+      group: 'workspace',
+      icon: Sparkles,
+      count: creatorEntries.length + teacherEntries.length,
+    },
+    { id: 'r2-upload', label: 'Video Upload', group: 'workspace', icon: UploadCloud },
+    {
+      id: 'exams',
+      label: 'Exams',
+      group: 'growth',
+      icon: ClipboardList,
+      count: adminExams.length || analytics.metrics.totalExams,
+    },
+    { id: 'coupons', label: 'Coupons', group: 'growth', icon: Tag, count: coupons.length },
+    { id: 'students', label: 'Students', group: 'growth', icon: Users, count: students.length },
+    { id: 'app-updates', label: 'App & Links', group: 'growth', icon: Smartphone },
   ];
 
   return (
@@ -1630,61 +2130,89 @@ export const AdminDashboardPage: React.FC = () => {
       className={`min-h-[calc(100vh-4rem)] transition-colors ${pageBg}`}
     >
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-6 sm:py-8 pb-24 space-y-6">
-        {/* Top Admin Header */}
-        <div
-          className={`rounded-2xl border px-5 py-4 sm:px-6 sm:py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${cardSurface}`}
-        >
-          <div className="flex items-center gap-3.5">
-            <div
-              style={{ color: '#FFFFFF' }}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#1570EF] to-indigo-600 shadow-sm"
-            >
-              <LayoutDashboard className="h-5 w-5" />
+        {/* Top Admin Header with Accent Top Strip & Edge Cache Controls */}
+        <div className={`relative overflow-hidden rounded-2xl border ${cardSurface}`}>
+          <div className="h-1 w-full bg-gradient-to-r from-[#1570EF] via-indigo-500 to-emerald-500" />
+          <div className="px-5 py-4 sm:px-6 sm:py-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <div
+                style={{ color: '#FFFFFF' }}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#1570EF] to-indigo-600 shadow-sm"
+              >
+                <LayoutDashboard className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h1
+                    className={`font-display text-xl sm:text-2xl font-extrabold tracking-tight ${headingText}`}
+                  >
+                    Admin Panel
+                  </h1>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                      isDark
+                        ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300'
+                        : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                    }`}
+                  >
+                    <Zap className="h-3 w-3" />
+                    <span>Edge Cache Active</span>
+                  </span>
+                </div>
+                <p className={`text-xs sm:text-[13px] mt-0.5 ${mutedText}`}>
+                  Manage courses, creators, teachers, lectures, exams, students, and app updates.
+                </p>
+              </div>
             </div>
-            <div>
-              <h1 className={`font-display text-xl sm:text-2xl font-extrabold tracking-tight ${headingText}`}>
-                Admin Panel
-              </h1>
-              <p className={`text-xs sm:text-[13px] mt-0.5 ${mutedText}`}>
-                Manage courses, lectures, exams, coupons, students, and app updates.
-              </p>
-            </div>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
-            <button
-              type="button"
-              onClick={() => loadAdminData(true)}
-              disabled={isRefreshing}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${secondaryBtn}`}
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-              <span>Refresh</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setTab('courses');
-                setShowCreateCourse(true);
-              }}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${secondaryBtn}`}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>New Course</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('r2-upload')}
-              style={{ color: '#FFFFFF' }}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#1570EF] hover:bg-[#175CD3] px-4 py-2 text-xs font-semibold text-white shadow-sm transition-colors cursor-pointer"
-            >
-              <UploadCloud className="h-3.5 w-3.5" />
-              <span>Upload Video</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handlePurgeEdgeCache}
+                disabled={purgingCache}
+                title="Refresh storefront edge cache immediately"
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${secondaryBtn}`}
+              >
+                <Zap className={`h-3.5 w-3.5 text-amber-500 ${purgingCache ? 'animate-pulse' : ''}`} />
+                <span>{purgingCache ? 'Purging...' : 'Refresh Cache'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => loadAdminData(true)}
+                disabled={isRefreshing}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${secondaryBtn}`}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+                <span>Sync</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setTab('creators');
+                  setShowCreateProfile(true);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${secondaryBtn}`}
+              >
+                <Sparkles className="h-3.5 w-3.5 text-[#1570EF]" />
+                <span>Creators &amp; Teachers</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTab('r2-upload')}
+                style={{ color: '#FFFFFF' }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#1570EF] hover:bg-[#175CD3] px-4 py-2 text-xs font-semibold text-white shadow-sm transition-colors cursor-pointer"
+              >
+                <UploadCloud className="h-3.5 w-3.5" />
+                <span>Upload Video</span>
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* Mobile & Tablet Horizontal Navigation Pill Bar */}
+        {/* Mobile & Tablet Horizontal Segmented Tab Bar */}
         <div className="lg:hidden">
           <div
             className={`no-scrollbar flex items-center gap-1.5 overflow-x-auto rounded-2xl border p-1.5 ${cardSurface}`}
@@ -1711,7 +2239,7 @@ export const AdminDashboardPage: React.FC = () => {
                   {typeof item.count === 'number' && (
                     <span
                       style={active ? { color: '#FFFFFF' } : undefined}
-                      className={`ml-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                      className={`ml-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
                         active
                           ? 'bg-white/20'
                           : isDark
@@ -1762,88 +2290,124 @@ export const AdminDashboardPage: React.FC = () => {
         </AnimatePresence>
 
         {/* Main Workspace: Desktop Sticky Left Sidebar + Right Content Area */}
-        <div className="lg:grid lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-6 items-start">
-          {/* Desktop Sidebar Navigation */}
-          <aside className={`hidden lg:block sticky top-20 rounded-2xl border p-3 space-y-4 ${cardSurface}`}>
-            <nav className="space-y-1">
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                const active = tab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setTab(item.id)}
-                    style={active ? { color: '#FFFFFF' } : undefined}
-                    className={`w-full flex items-center justify-between rounded-xl px-3.5 py-2.5 text-[13px] font-semibold transition-all cursor-pointer ${
-                      active
-                        ? 'bg-[#1570EF] text-white shadow-sm'
-                        : isDark
-                          ? 'text-slate-300 hover:bg-white/[0.05] hover:text-slate-100'
-                          : 'text-slate-600 hover:bg-slate-100/90 hover:text-slate-900'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Icon className="h-4 w-4 shrink-0" />
-                      <span>{item.label}</span>
-                    </span>
-                    {typeof item.count === 'number' && (
-                      <span
+        <div className="lg:grid lg:grid-cols-[252px_minmax(0,1fr)] lg:gap-6 items-start">
+          {/* Desktop Categorized Sidebar Navigation */}
+          <aside className={`hidden lg:block sticky top-20 rounded-2xl border p-3.5 space-y-4 ${cardSurface}`}>
+            {(['workspace', 'growth'] as const).map((groupKey) => (
+              <div key={groupKey} className="space-y-1">
+                <div className={`px-3 pb-1 text-[10px] font-bold uppercase tracking-wider ${mutedText}`}>
+                  {groupKey === 'workspace' ? 'Catalog & Media' : 'Assessment & Operations'}
+                </div>
+                {navItems
+                  .filter((i) => i.group === groupKey)
+                  .map((item) => {
+                    const Icon = item.icon;
+                    const active = tab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setTab(item.id)}
                         style={active ? { color: '#FFFFFF' } : undefined}
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                        className={`w-full flex items-center justify-between rounded-xl px-3 py-2.5 text-[13px] font-semibold transition-all cursor-pointer ${
                           active
-                            ? 'bg-white/20'
+                            ? 'bg-[#1570EF] text-white shadow-sm'
                             : isDark
-                              ? 'bg-white/[0.07] text-slate-300'
-                              : 'bg-slate-100 text-slate-600'
+                              ? 'text-slate-300 hover:bg-white/[0.05] hover:text-slate-100'
+                              : 'text-slate-600 hover:bg-slate-100/90 hover:text-slate-900'
                         }`}
                       >
-                        {item.count}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
-
-            <div className={`rounded-xl border p-3.5 space-y-2.5 ${subtleSurface}`}>
-              <div className={`text-[11px] font-bold uppercase tracking-wider ${mutedText}`}>
-                Quick Summary
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <Icon className="h-4 w-4 shrink-0" />
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        {typeof item.count === 'number' && (
+                          <span
+                            style={active ? { color: '#FFFFFF' } : undefined}
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums ${
+                              active
+                                ? 'bg-white/20'
+                                : isDark
+                                  ? 'bg-white/[0.07] text-slate-300'
+                                  : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {item.count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
               </div>
-              <div className="space-y-1.5 text-xs">
+            ))}
+
+            {/* Sidebar Storage & Cache Health Mini-Card */}
+            <div className={`rounded-xl border p-3.5 space-y-2.5 ${subtleSurface}`}>
+              <div className="flex items-center justify-between">
+                <span className={`text-[11px] font-bold uppercase tracking-wider ${mutedText}`}>
+                  System Status
+                </span>
+                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              </div>
+
+              {storageUsage && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className={mutedText}>Storage Used</span>
+                    <span className={`font-bold tabular-nums ${headingText}`}>
+                      {storageUsage.usedGb.toFixed(2)} / {storageUsage.limitGb.toFixed(1)} GB
+                    </span>
+                  </div>
+                  <div
+                    className={`h-1.5 w-full rounded-full overflow-hidden ${
+                      isDark ? 'bg-slate-800' : 'bg-slate-200'
+                    }`}
+                  >
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#1570EF] to-emerald-500"
+                      style={{ width: `${Math.min(100, storageUsage.usedPercent)}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1 pt-1 text-xs">
                 <div className="flex items-center justify-between">
-                  <span className={mutedText}>Revenue</span>
-                  <span className={`font-bold ${headingText}`}>
-                    {formatPrice(analytics.metrics.totalRevenueCents)}
+                  <span className={mutedText}>Creators / Teachers</span>
+                  <span className={`font-bold tabular-nums ${headingText}`}>
+                    {creatorEntries.length} / {teacherEntries.length}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className={mutedText}>Enrollments</span>
-                  <span className={`font-bold ${headingText}`}>
-                    {analytics.metrics.totalEnrollments}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className={mutedText}>App Build</span>
-                  <span className={`font-bold ${headingText}`}>
+                  <span className={mutedText}>App Release</span>
+                  <span className={`font-bold tabular-nums ${headingText}`}>
                     v{appRelease.latestVersionName}
                   </span>
                 </div>
+                {edgeCacheStats && (
+                  <div className="flex items-center justify-between">
+                    <span className={mutedText}>Edge Revision</span>
+                    <span className={`font-bold tabular-nums ${headingText}`}>
+                      #{edgeCacheStats.revision}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
           </aside>
 
           {/* Right Dynamic Tab Content */}
           <div className="min-w-0 space-y-6">
-            {/* KPI Metric Cards Row */}
+            {/* Top KPI Metric Cards Row */}
             <div className="grid grid-cols-2 xl:grid-cols-4 gap-3.5 sm:gap-4">
               {[
                 {
                   label: 'Total Revenue',
                   val: formatPrice(analytics.metrics.totalRevenueCents),
-                  sub: `${analytics.metrics.totalTransactions} transactions`,
+                  sub: `${analytics.metrics.totalTransactions} paid orders`,
                   icon: DollarSign,
                   targetTab: 'analytics' as AdminTabId,
+                  accentBar: 'from-emerald-500 to-teal-400',
                   iconBox: isDark
                     ? 'bg-emerald-500/12 border-emerald-500/25 text-emerald-400'
                     : 'bg-emerald-50 border-emerald-200/80 text-emerald-600',
@@ -1851,9 +2415,10 @@ export const AdminDashboardPage: React.FC = () => {
                 {
                   label: 'Students',
                   val: analytics.metrics.totalStudents,
-                  sub: 'Registered accounts',
+                  sub: `${students.filter((s) => s.deviceLock?.locked).length} active sessions`,
                   icon: Users,
                   targetTab: 'students' as AdminTabId,
+                  accentBar: 'from-[#1570EF] to-sky-400',
                   iconBox: isDark
                     ? 'bg-sky-500/12 border-sky-500/25 text-sky-400'
                     : 'bg-sky-50 border-sky-200/80 text-[#1570EF]',
@@ -1861,9 +2426,10 @@ export const AdminDashboardPage: React.FC = () => {
                 {
                   label: 'Courses',
                   val: analytics.metrics.totalCourses,
-                  sub: `${courses.filter((c) => c.isPublished).length} published`,
+                  sub: `${creatorEntries.length} platforms · ${teacherEntries.length} teachers`,
                   icon: BookOpen,
                   targetTab: 'courses' as AdminTabId,
+                  accentBar: 'from-indigo-500 to-violet-500',
                   iconBox: isDark
                     ? 'bg-indigo-500/12 border-indigo-500/25 text-indigo-400'
                     : 'bg-indigo-50 border-indigo-200/80 text-indigo-600',
@@ -1871,9 +2437,10 @@ export const AdminDashboardPage: React.FC = () => {
                 {
                   label: 'Enrollments',
                   val: analytics.metrics.totalEnrollments,
-                  sub: `${analytics.metrics.totalExams} exams live`,
+                  sub: `${adminExams.length || analytics.metrics.totalExams} published exams`,
                   icon: FileCheck2,
                   targetTab: 'exams' as AdminTabId,
+                  accentBar: 'from-amber-500 to-orange-400',
                   iconBox: isDark
                     ? 'bg-amber-500/12 border-amber-500/25 text-amber-400'
                     : 'bg-amber-50 border-amber-200/80 text-amber-600',
@@ -1885,8 +2452,11 @@ export const AdminDashboardPage: React.FC = () => {
                     key={m.label}
                     type="button"
                     onClick={() => setTab(m.targetTab)}
-                    className={`text-left rounded-2xl border p-4 sm:p-5 transition-all hover:-translate-y-0.5 cursor-pointer ${cardSurface}`}
+                    className={`group relative overflow-hidden text-left rounded-2xl border p-4 sm:p-5 transition-all hover:-translate-y-0.5 cursor-pointer ${cardSurface}`}
                   >
+                    <div
+                      className={`absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r opacity-75 group-hover:opacity-100 transition-opacity ${m.accentBar}`}
+                    />
                     <div className="flex items-start justify-between gap-2">
                       <span className={`text-xs font-semibold ${mutedText}`}>{m.label}</span>
                       <span
@@ -1895,7 +2465,9 @@ export const AdminDashboardPage: React.FC = () => {
                         <Icon className="h-4 w-4" />
                       </span>
                     </div>
-                    <div className={`font-display text-xl sm:text-2xl font-extrabold mt-2 ${headingText}`}>
+                    <div
+                      className={`font-display text-xl sm:text-2xl font-extrabold mt-2 tabular-nums ${headingText}`}
+                    >
                       {m.val}
                     </div>
                     <div className={`text-[11px] mt-1 truncate ${mutedText}`}>{m.sub}</div>
@@ -1914,97 +2486,10 @@ export const AdminDashboardPage: React.FC = () => {
               >
                 {/* TAB 1: OVERVIEW */}
                 {tab === 'analytics' && (
-                  <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
-                    {/* Recent Transactions */}
+                  <div className="space-y-5">
+                    {/* Creator Platforms & Teachers Quick Strip */}
                     <div className={`rounded-2xl border p-5 sm:p-6 space-y-4 ${cardSurface}`}>
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2.5">
-                          <div
-                            className={`flex h-9 w-9 items-center justify-center rounded-xl border ${
-                              isDark
-                                ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
-                                : 'bg-emerald-50 border-emerald-200/80 text-emerald-600'
-                            }`}
-                          >
-                            <CreditCard className="h-4 w-4" />
-                          </div>
-                          <div>
-                            <h2 className={`font-display text-base font-bold ${headingText}`}>
-                              Recent Transactions
-                            </h2>
-                            <p className={`text-xs ${mutedText}`}>Latest course enrollments and payments</p>
-                          </div>
-                        </div>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${subtleSurface} ${mutedText}`}
-                        >
-                          {analytics.recentPayments.length}
-                        </span>
-                      </div>
-
-                      {analytics.recentPayments.length === 0 ? (
-                        <div
-                          className={`rounded-xl border p-8 text-center text-xs ${subtleSurface} ${mutedText}`}
-                        >
-                          No paid transactions recorded yet.
-                        </div>
-                      ) : (
-                        <div className="space-y-2.5 max-h-96 overflow-y-auto pr-1">
-                          {analytics.recentPayments.map((p) => (
-                            <div
-                              key={p.id}
-                              className={`flex items-center justify-between gap-3 rounded-xl border p-3.5 text-xs ${subtleSurface}`}
-                            >
-                              <div className="flex items-center gap-3 min-w-0">
-                                <div
-                                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-bold text-xs ${
-                                    isDark
-                                      ? 'bg-[#1570EF]/20 text-sky-300'
-                                      : 'bg-sky-100 text-[#1570EF]'
-                                  }`}
-                                >
-                                  {(p.user.fullName || p.user.email || 'S').charAt(0).toUpperCase()}
-                                </div>
-                                <div className="min-w-0">
-                                  <div className={`font-semibold truncate ${headingText}`}>
-                                    {p.course.title}
-                                  </div>
-                                  <div className={`truncate mt-0.5 ${mutedText}`}>{p.user.email}</div>
-                                </div>
-                              </div>
-                              <div className="text-right shrink-0">
-                                <div
-                                  className={`font-bold text-sm ${
-                                    isDark ? 'text-emerald-400' : 'text-emerald-600'
-                                  }`}
-                                >
-                                  {formatPrice(p.finalCents)}
-                                </div>
-                                {p.coupon ? (
-                                  <span
-                                    className={`inline-block mt-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
-                                      isDark
-                                        ? 'bg-indigo-500/15 text-indigo-300'
-                                        : 'bg-indigo-50 text-indigo-700'
-                                    }`}
-                                  >
-                                    {p.coupon.code}
-                                  </span>
-                                ) : (
-                                  <div className={`text-[10px] mt-0.5 ${mutedText}`}>
-                                    {new Date(p.createdAt).toLocaleDateString()}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Recent Activity */}
-                    <div className={`rounded-2xl border p-5 sm:p-6 space-y-4 ${cardSurface}`}>
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-2.5">
                           <div
                             className={`flex h-9 w-9 items-center justify-center rounded-xl border ${
@@ -2013,64 +2498,221 @@ export const AdminDashboardPage: React.FC = () => {
                                 : 'bg-sky-50 border-sky-200/80 text-[#1570EF]'
                             }`}
                           >
-                            <Activity className="h-4 w-4" />
+                            <Sparkles className="h-4 w-4" />
                           </div>
                           <div>
                             <h2 className={`font-display text-base font-bold ${headingText}`}>
-                              Recent Activity
+                              Creator Platforms &amp; Faculty
                             </h2>
-                            <p className={`text-xs ${mutedText}`}>Latest lecture playback requests</p>
+                            <p className={`text-xs ${mutedText}`}>
+                              Live course distribution across your platforms and teachers
+                            </p>
                           </div>
                         </div>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${subtleSurface} ${mutedText}`}
+
+                        <button
+                          type="button"
+                          onClick={() => setTab('creators')}
+                          className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${secondaryBtn}`}
                         >
-                          {analytics.recentAccessLogs.length}
-                        </span>
+                          <Pencil className="h-3.5 w-3.5" />
+                          <span>Manage Creators &amp; Teachers</span>
+                        </button>
                       </div>
 
-                      {analytics.recentAccessLogs.length === 0 ? (
-                        <div
-                          className={`rounded-xl border p-8 text-center text-xs ${subtleSurface} ${mutedText}`}
-                        >
-                          No lecture playback activity yet.
-                        </div>
-                      ) : (
-                        <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
-                          {analytics.recentAccessLogs.map((log) => (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                        {creatorEntries.slice(0, 8).map((cp) => (
+                          <button
+                            key={cp.id}
+                            type="button"
+                            onClick={() => {
+                              setDirectoryKind('CREATOR');
+                              setTab('creators');
+                            }}
+                            className={`group flex items-center gap-3 rounded-xl border p-3 text-left transition-colors cursor-pointer ${subtleSurface}`}
+                          >
+                            <CreatorAvatarGraphic
+                              slug={cp.slug}
+                              name={cp.name}
+                              kind="CREATOR"
+                              avatarUrl={cp.avatarUrl}
+                              badgeBg={cp.badgeBg}
+                              accentColor={cp.accentColor}
+                              sizeClass="h-10 w-10 shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <div className={`text-xs font-bold truncate ${headingText}`}>
+                                {cp.name}
+                              </div>
+                              <div className={`text-[11px] tabular-nums ${mutedText}`}>
+                                {cp.courseCount} courses · {cp.totalLessons} lessons
+                              </div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+                      {/* Recent Transactions */}
+                      <div className={`rounded-2xl border p-5 sm:p-6 space-y-4 ${cardSurface}`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5">
                             <div
-                              key={log.id}
-                              className={`flex items-center justify-between gap-3 rounded-xl border p-3.5 text-xs ${subtleSurface}`}
+                              className={`flex h-9 w-9 items-center justify-center rounded-xl border ${
+                                isDark
+                                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
+                                  : 'bg-emerald-50 border-emerald-200/80 text-emerald-600'
+                              }`}
                             >
-                              <div className="min-w-0">
-                                <div className={`font-semibold truncate ${headingText}`}>
-                                  {log.lesson.title}
+                              <CreditCard className="h-4 w-4" />
+                            </div>
+                            <div>
+                              <h2 className={`font-display text-base font-bold ${headingText}`}>
+                                Recent Transactions
+                              </h2>
+                              <p className={`text-xs ${mutedText}`}>
+                                Latest course enrollments and payments
+                              </p>
+                            </div>
+                          </div>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold border tabular-nums ${subtleSurface} ${mutedText}`}
+                          >
+                            {analytics.recentPayments.length}
+                          </span>
+                        </div>
+
+                        {analytics.recentPayments.length === 0 ? (
+                          <div
+                            className={`rounded-xl border p-8 text-center text-xs ${subtleSurface} ${mutedText}`}
+                          >
+                            No paid transactions recorded yet.
+                          </div>
+                        ) : (
+                          <div className="space-y-2.5 max-h-96 overflow-y-auto pr-1">
+                            {analytics.recentPayments.map((p) => (
+                              <div
+                                key={p.id}
+                                className={`flex items-center justify-between gap-3 rounded-xl border p-3.5 text-xs ${subtleSurface}`}
+                              >
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <div
+                                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-bold text-xs ${
+                                      isDark
+                                        ? 'bg-[#1570EF]/20 text-sky-300'
+                                        : 'bg-sky-100 text-[#1570EF]'
+                                    }`}
+                                  >
+                                    {(p.user.fullName || p.user.email || 'S').charAt(0).toUpperCase()}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className={`font-semibold truncate ${headingText}`}>
+                                      {p.course.title}
+                                    </div>
+                                    <div className={`truncate mt-0.5 ${mutedText}`}>{p.user.email}</div>
+                                  </div>
                                 </div>
-                                <div className={`truncate mt-0.5 ${mutedText}`}>
-                                  {log.user?.email || 'Guest'} ·{' '}
-                                  {new Date(log.createdAt).toLocaleTimeString([], {
-                                    hour: '2-digit',
-                                    minute: '2-digit',
-                                  })}
+                                <div className="text-right shrink-0">
+                                  <div
+                                    className={`font-bold text-sm tabular-nums ${
+                                      isDark ? 'text-emerald-400' : 'text-emerald-600'
+                                    }`}
+                                  >
+                                    {formatPrice(p.finalCents)}
+                                  </div>
+                                  {p.coupon ? (
+                                    <span
+                                      className={`inline-block mt-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                                        isDark
+                                          ? 'bg-indigo-500/15 text-indigo-300'
+                                          : 'bg-indigo-50 text-indigo-700'
+                                      }`}
+                                    >
+                                      {p.coupon.code}
+                                    </span>
+                                  ) : (
+                                    <div className={`text-[10px] mt-0.5 ${mutedText}`}>
+                                      {new Date(p.createdAt).toLocaleDateString()}
+                                    </div>
+                                  )}
                                 </div>
                               </div>
-                              <span
-                                className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                                  log.granted
-                                    ? isDark
-                                      ? 'bg-emerald-500/15 text-emerald-300'
-                                      : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                    : isDark
-                                      ? 'bg-rose-500/15 text-rose-300'
-                                      : 'bg-rose-50 text-rose-700 border border-rose-200'
-                                }`}
-                              >
-                                {log.granted ? 'Allowed' : 'Restricted'}
-                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Recent Activity */}
+                      <div className={`rounded-2xl border p-5 sm:p-6 space-y-4 ${cardSurface}`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5">
+                            <div
+                              className={`flex h-9 w-9 items-center justify-center rounded-xl border ${
+                                isDark
+                                  ? 'bg-sky-500/10 border-sky-500/25 text-sky-400'
+                                  : 'bg-sky-50 border-sky-200/80 text-[#1570EF]'
+                              }`}
+                            >
+                              <Activity className="h-4 w-4" />
                             </div>
-                          ))}
+                            <div>
+                              <h2 className={`font-display text-base font-bold ${headingText}`}>
+                                Recent Activity
+                              </h2>
+                              <p className={`text-xs ${mutedText}`}>Latest lecture playback sessions</p>
+                            </div>
+                          </div>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold border tabular-nums ${subtleSurface} ${mutedText}`}
+                          >
+                            {analytics.recentAccessLogs.length}
+                          </span>
                         </div>
-                      )}
+
+                        {analytics.recentAccessLogs.length === 0 ? (
+                          <div
+                            className={`rounded-xl border p-8 text-center text-xs ${subtleSurface} ${mutedText}`}
+                          >
+                            No lecture playback activity yet.
+                          </div>
+                        ) : (
+                          <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                            {analytics.recentAccessLogs.map((log) => (
+                              <div
+                                key={log.id}
+                                className={`flex items-center justify-between gap-3 rounded-xl border p-3.5 text-xs ${subtleSurface}`}
+                              >
+                                <div className="min-w-0">
+                                  <div className={`font-semibold truncate ${headingText}`}>
+                                    {log.lesson.title}
+                                  </div>
+                                  <div className={`truncate mt-0.5 ${mutedText}`}>
+                                    {log.user?.email || 'Guest'} ·{' '}
+                                    {new Date(log.createdAt).toLocaleTimeString([], {
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                    })}
+                                  </div>
+                                </div>
+                                <span
+                                  className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                                    log.granted
+                                      ? isDark
+                                        ? 'bg-emerald-500/15 text-emerald-300'
+                                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                      : isDark
+                                        ? 'bg-rose-500/15 text-rose-300'
+                                        : 'bg-rose-50 text-rose-700 border border-rose-200'
+                                  }`}
+                                >
+                                  {log.granted ? 'Allowed' : 'Restricted'}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -2078,9 +2720,9 @@ export const AdminDashboardPage: React.FC = () => {
                 {/* TAB 2: COURSES */}
                 {tab === 'courses' && (
                   <div className="space-y-5">
-                    {/* Courses Toolbar: Search + Filter + Create Toggle */}
+                    {/* Courses Toolbar: Search + Platform Filter + Status Filter + Create Toggle */}
                     <div
-                      className={`rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${cardSurface}`}
+                      className={`rounded-2xl border p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3 ${cardSurface}`}
                     >
                       <div className="flex flex-1 flex-col sm:flex-row sm:items-center gap-2.5">
                         <div className="relative flex-1 max-w-md">
@@ -2090,10 +2732,23 @@ export const AdminDashboardPage: React.FC = () => {
                           <input
                             value={courseQuery}
                             onChange={(e) => setCourseQuery(e.target.value)}
-                            placeholder="Search courses by title, class, or batch..."
+                            placeholder="Search courses by title, class, batch, or teacher..."
                             className={`w-full rounded-xl border py-2 pl-9 pr-3.5 text-xs sm:text-sm outline-none transition-colors ${inputClass}`}
                           />
                         </div>
+
+                        <select
+                          value={courseCategoryFilter}
+                          onChange={(e) => setCourseCategoryFilter(e.target.value)}
+                          className={`rounded-xl border px-3 py-2 text-xs font-semibold outline-none ${inputClass}`}
+                        >
+                          <option value="ALL">All Platforms</option>
+                          {categories.map((cat) => (
+                            <option key={cat.id} value={cat.id}>
+                              {cat.name}
+                            </option>
+                          ))}
+                        </select>
 
                         <div
                           className={`inline-flex self-start sm:self-auto items-center rounded-xl border p-1 ${subtleSurface}`}
@@ -2158,7 +2813,7 @@ export const AdminDashboardPage: React.FC = () => {
                                 Create New Course
                               </h2>
                               <p className={`text-xs mt-0.5 ${mutedText}`}>
-                                Set up course details, academic target, thumbnail, and subjects.
+                                Choose creator platform, teacher, academic batch, thumbnail, and subjects.
                               </p>
                             </div>
                             <button
@@ -2186,6 +2841,53 @@ export const AdminDashboardPage: React.FC = () => {
                               </div>
 
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                  <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
+                                    Creator Platform
+                                  </label>
+                                  <select
+                                    value={newCourse.categoryId}
+                                    onChange={(e) => setNewCourse({ ...newCourse, categoryId: e.target.value })}
+                                    className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none transition-colors ${inputClass}`}
+                                  >
+                                    {categories.map((cat) => (
+                                      <option key={cat.id} value={cat.id}>
+                                        {cat.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+
+                                <div>
+                                  <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
+                                    Lead Teacher / Instructor
+                                  </label>
+                                  <input
+                                    list="learnix-teachers-datalist"
+                                    placeholder="Select or type teacher name"
+                                    value={newCourse.instructorName}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      const matched = teacherEntries.find(
+                                        (t) => t.name.toLowerCase() === val.trim().toLowerCase()
+                                      );
+                                      setNewCourse((p) => ({
+                                        ...p,
+                                        instructorName: val,
+                                        instructorTitle: matched?.subtitle || p.instructorTitle,
+                                      }));
+                                    }}
+                                    className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none transition-colors ${inputClass}`}
+                                  />
+                                  <datalist id="learnix-teachers-datalist">
+                                    {teacherEntries.map((t) => (
+                                      <option key={t.id} value={t.name} />
+                                    ))}
+                                  </datalist>
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                                 <div>
                                   <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
                                     Class
@@ -2222,9 +2924,7 @@ export const AdminDashboardPage: React.FC = () => {
                                     className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none transition-colors ${inputClass}`}
                                   />
                                 </div>
-                              </div>
 
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div>
                                   <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
                                     Price (৳ BDT)
@@ -2237,23 +2937,6 @@ export const AdminDashboardPage: React.FC = () => {
                                     onChange={(e) => setNewCourse({ ...newCourse, priceDollars: e.target.value })}
                                     className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none transition-colors ${inputClass}`}
                                   />
-                                </div>
-
-                                <div>
-                                  <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
-                                    Category / Creator
-                                  </label>
-                                  <select
-                                    value={newCourse.categoryId}
-                                    onChange={(e) => setNewCourse({ ...newCourse, categoryId: e.target.value })}
-                                    className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none transition-colors ${inputClass}`}
-                                  >
-                                    {categories.map((cat) => (
-                                      <option key={cat.id} value={cat.id}>
-                                        {cat.name}
-                                      </option>
-                                    ))}
-                                  </select>
                                 </div>
                               </div>
 
@@ -2473,6 +3156,15 @@ export const AdminDashboardPage: React.FC = () => {
                                     </div>
 
                                     <div className="flex flex-wrap items-center gap-1.5">
+                                      <span
+                                        className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                                          isDark
+                                            ? 'bg-white/[0.07] text-slate-200'
+                                            : 'bg-slate-100 text-slate-700 border border-slate-200'
+                                        }`}
+                                      >
+                                        {c.category?.name || 'General'}
+                                      </span>
                                       {c.className && (
                                         <span
                                           className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
@@ -2496,7 +3188,7 @@ export const AdminDashboardPage: React.FC = () => {
                                         </span>
                                       )}
                                       <span
-                                        className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                                        className={`rounded-md px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
                                           isDark
                                             ? 'bg-emerald-500/12 text-emerald-300'
                                             : 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
@@ -2510,10 +3202,10 @@ export const AdminDashboardPage: React.FC = () => {
                                     </div>
 
                                     <div className={`text-xs ${mutedText}`}>
-                                      <span className={`font-semibold ${headingText}`}>
+                                      <span className={`font-semibold tabular-nums ${headingText}`}>
                                         {formatPrice(c.priceCents)}
                                       </span>{' '}
-                                      · {c.category?.name || 'General'} · {courseStats.totalSubjects} subjects ·{' '}
+                                      · {c.instructorName || 'Learnix Faculty'} · {courseStats.totalSubjects} subjects ·{' '}
                                       {courseStats.totalChapters} chapters · {c._count.enrollments} enrolled
                                     </div>
                                   </div>
@@ -2650,7 +3342,7 @@ export const AdminDashboardPage: React.FC = () => {
 
                                     <div>
                                       <label className={`block text-[11px] font-semibold mb-1 ${labelText}`}>
-                                        Category / Creator
+                                        Creator Platform
                                       </label>
                                       <select
                                         value={editCourseForm.categoryId}
@@ -2695,13 +3387,22 @@ export const AdminDashboardPage: React.FC = () => {
 
                                     <div>
                                       <label className={`block text-[11px] font-semibold mb-1 ${labelText}`}>
-                                        Instructor Name
+                                        Teacher / Instructor Name
                                       </label>
                                       <input
+                                        list="learnix-teachers-datalist"
                                         value={editCourseForm.instructorName}
-                                        onChange={(e) =>
-                                          setEditCourseForm((p) => ({ ...p, instructorName: e.target.value }))
-                                        }
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          const matched = teacherEntries.find(
+                                            (t) => t.name.toLowerCase() === val.trim().toLowerCase()
+                                          );
+                                          setEditCourseForm((p) => ({
+                                            ...p,
+                                            instructorName: val,
+                                            instructorTitle: matched?.subtitle || p.instructorTitle,
+                                          }));
+                                        }}
                                         className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
                                       />
                                     </div>
@@ -2879,10 +3580,9 @@ export const AdminDashboardPage: React.FC = () => {
                                 </form>
                               )}
 
-                              {/* Expanded Curriculum Manager (Subjects -> Chapters/Lectures, Notes, Exams) */}
+                              {/* Expanded Curriculum Manager */}
                               {isExpanded && (
                                 <div className={`pt-4 border-t space-y-4 ${dividerBorder}`}>
-                                  {/* Subject Pills + Reorder + Add Subject */}
                                   <div className="flex flex-wrap items-center gap-2">
                                     {subjects.map((sub, subIdx) => {
                                       const isSubActive = activeSubId === sub.id;
@@ -3007,7 +3707,6 @@ export const AdminDashboardPage: React.FC = () => {
 
                                   {activeSubject ? (
                                     <div className={`rounded-2xl border p-4 space-y-4 ${subtleSurface}`}>
-                                      {/* Sub-navigation: Lectures | Notes | Exams */}
                                       <div className={`flex flex-wrap items-center gap-1.5 border-b pb-3 ${dividerBorder}`}>
                                         {[
                                           {
@@ -3043,7 +3742,6 @@ export const AdminDashboardPage: React.FC = () => {
                                         })}
                                       </div>
 
-                                      {/* SECTION A: CHAPTERS & LECTURES */}
                                       {activeSec === 'class' && (
                                         <div className="space-y-3">
                                           <div className="flex flex-col sm:flex-row gap-2">
@@ -3129,7 +3827,7 @@ export const AdminDashboardPage: React.FC = () => {
                                                           {ch.title}
                                                         </span>
                                                         <span
-                                                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
                                                             isDark
                                                               ? 'bg-emerald-500/12 text-emerald-300'
                                                               : 'bg-emerald-50 text-emerald-700'
@@ -3250,7 +3948,7 @@ export const AdminDashboardPage: React.FC = () => {
                                                                 </div>
 
                                                                 <span
-                                                                  className={`rounded-md px-2 py-0.5 text-[11px] font-bold shrink-0 ${
+                                                                  className={`rounded-md px-2 py-0.5 text-[11px] font-bold shrink-0 tabular-nums ${
                                                                     isDark
                                                                       ? 'bg-sky-500/15 text-sky-300'
                                                                       : 'bg-sky-100 text-[#1570EF]'
@@ -3280,7 +3978,7 @@ export const AdminDashboardPage: React.FC = () => {
 
                                                               <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                                                                 <span
-                                                                  className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ${
+                                                                  className={`rounded-md px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
                                                                     l.videoAsset
                                                                       ? isDark
                                                                         ? 'bg-emerald-500/15 text-emerald-300'
@@ -3501,7 +4199,6 @@ export const AdminDashboardPage: React.FC = () => {
                                         </div>
                                       )}
 
-                                      {/* SECTION B: STUDY NOTES */}
                                       {activeSec === 'note' && (
                                         <div className="space-y-3">
                                           <form
@@ -3621,7 +4318,6 @@ export const AdminDashboardPage: React.FC = () => {
                                         </div>
                                       )}
 
-                                      {/* SECTION C: SUBJECT EXAMS */}
                                       {activeSec === 'exam' && (
                                         <div className="space-y-3">
                                           <form
@@ -3707,10 +4403,881 @@ export const AdminDashboardPage: React.FC = () => {
                   </div>
                 )}
 
-                {/* TAB 3: VIDEO UPLOAD */}
+                {/* TAB 3: CREATORS & TEACHERS STUDIO */}
+                {tab === 'creators' && (
+                  <div className="space-y-5">
+                    {/* Studio Header & Segmented Switcher */}
+                    <div
+                      className={`rounded-2xl border p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${cardSurface}`}
+                    >
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <div className={`inline-flex items-center rounded-xl border p-1 ${subtleSurface}`}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDirectoryKind('CREATOR');
+                              setEditingProfileId(null);
+                              resetNewProfileDraft('CREATOR');
+                            }}
+                            style={directoryKind === 'CREATOR' ? { color: '#FFFFFF' } : undefined}
+                            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition-all cursor-pointer ${
+                              directoryKind === 'CREATOR'
+                                ? 'bg-[#1570EF] text-white shadow-sm'
+                                : isDark
+                                  ? 'text-slate-300 hover:text-white'
+                                  : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            <span>Creator Platforms</span>
+                            <span
+                              style={directoryKind === 'CREATOR' ? { color: '#FFFFFF' } : undefined}
+                              className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                                directoryKind === 'CREATOR'
+                                  ? 'bg-white/20'
+                                  : isDark
+                                    ? 'bg-white/[0.08] text-slate-300'
+                                    : 'bg-slate-200/80 text-slate-700'
+                              }`}
+                            >
+                              {creatorEntries.length}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDirectoryKind('TEACHER');
+                              setEditingProfileId(null);
+                              resetNewProfileDraft('TEACHER');
+                            }}
+                            style={directoryKind === 'TEACHER' ? { color: '#FFFFFF' } : undefined}
+                            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition-all cursor-pointer ${
+                              directoryKind === 'TEACHER'
+                                ? 'bg-[#1570EF] text-white shadow-sm'
+                                : isDark
+                                  ? 'text-slate-300 hover:text-white'
+                                  : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            <GraduationCap className="h-3.5 w-3.5" />
+                            <span>Teachers</span>
+                            <span
+                              style={directoryKind === 'TEACHER' ? { color: '#FFFFFF' } : undefined}
+                              className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                                directoryKind === 'TEACHER'
+                                  ? 'bg-white/20'
+                                  : isDark
+                                    ? 'bg-white/[0.08] text-slate-300'
+                                    : 'bg-slate-200/80 text-slate-700'
+                              }`}
+                            >
+                              {teacherEntries.length}
+                            </span>
+                          </button>
+                        </div>
+
+                        <div className="relative flex-1 min-w-[200px] sm:w-64">
+                          <Search
+                            className={`pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 ${mutedText}`}
+                          />
+                          <input
+                            value={directoryQuery}
+                            onChange={(e) => setDirectoryQuery(e.target.value)}
+                            placeholder={`Search ${
+                              directoryKind === 'CREATOR' ? 'creator platforms' : 'teachers'
+                            }...`}
+                            className={`w-full rounded-xl border py-2 pl-9 pr-3.5 text-xs sm:text-sm outline-none ${inputClass}`}
+                          />
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          resetNewProfileDraft(directoryKind);
+                          setShowCreateProfile((prev) => !prev);
+                        }}
+                        style={{ color: '#FFFFFF' }}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1570EF] hover:bg-[#175CD3] px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition-colors cursor-pointer"
+                      >
+                        {showCreateProfile ? (
+                          <>
+                            <ChevronUp className="h-4 w-4" />
+                            <span>Close Form</span>
+                          </>
+                        ) : (
+                          <>
+                            <Plus className="h-4 w-4" />
+                            <span>
+                              {directoryKind === 'CREATOR'
+                                ? 'Add Creator Platform'
+                                : 'Add New Teacher'}
+                            </span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    {/* Add Creator Platform OR Add Teacher Form */}
+                    <AnimatePresence initial={false}>
+                      {showCreateProfile && (
+                        <motion.form
+                          initial={{ opacity: 0, y: -8 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -8 }}
+                          transition={{ duration: 0.18 }}
+                          onSubmit={handleCreateDirectoryProfile}
+                          className={`rounded-2xl border p-5 sm:p-6 space-y-5 ${cardSurface}`}
+                        >
+                          <div className="flex items-center justify-between gap-3">
+                            <div>
+                              <h3 className={`font-display text-base sm:text-lg font-bold ${headingText}`}>
+                                {directoryKind === 'CREATOR'
+                                  ? 'Add Creator Platform'
+                                  : 'Add Teacher Profile'}
+                              </h3>
+                              <p className={`text-xs mt-0.5 ${mutedText}`}>
+                                {directoryKind === 'CREATOR'
+                                  ? 'Creates a new creator badge, dedicated creator page, and course category.'
+                                  : 'Adds a teacher profile to the Teachers showcase with photo, bio, and assigned courses.'}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setShowCreateProfile(false)}
+                              className={`rounded-xl border p-2 cursor-pointer ${secondaryBtn}`}
+                            >
+                              <X className="h-4 w-4" />
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                            {/* Left: Live Circular Photo Preview & Uploader */}
+                            <div className="lg:col-span-4">
+                              <div
+                                className={`rounded-2xl border p-5 flex flex-col items-center text-center space-y-3.5 ${subtleSurface}`}
+                              >
+                                <div className="group">
+                                  <CreatorAvatarGraphic
+                                    slug={newProfileForm.name.trim().toLowerCase().replace(/\s+/g, '-') || 'new'}
+                                    name={newProfileForm.name.trim() || (directoryKind === 'CREATOR' ? 'Platform' : 'Teacher')}
+                                    kind={directoryKind}
+                                    avatarUrl={newProfileForm.avatarUrl || null}
+                                    badgeBg={newProfileForm.badgeBg}
+                                    accentColor={newProfileForm.accentColor}
+                                    sizeClass="h-24 w-24 sm:h-28 sm:w-28"
+                                  />
+                                </div>
+
+                                <div>
+                                  <div className={`text-sm font-bold ${headingText}`}>
+                                    {newProfileForm.name.trim() ||
+                                      (directoryKind === 'CREATOR' ? 'Platform Name' : 'Teacher Name')}
+                                  </div>
+                                  <div className={`text-[11px] mt-0.5 ${mutedText}`}>
+                                    {newProfileForm.subtitle.trim() ||
+                                      (directoryKind === 'CREATOR' ? 'Platform tagline' : 'Designation / Subject')}
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center justify-center gap-2 w-full">
+                                  <label
+                                    style={{ color: '#FFFFFF' }}
+                                    className="cursor-pointer inline-flex items-center gap-1.5 rounded-xl bg-[#1570EF] hover:bg-[#175CD3] px-3.5 py-2 text-xs font-semibold text-white shadow-sm"
+                                  >
+                                    <Camera className="h-3.5 w-3.5" />
+                                    <span>
+                                      {profileUploadingId === '__new__' ? 'Uploading...' : 'Upload Photo'}
+                                    </span>
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      className="hidden"
+                                      onChange={(e) =>
+                                        handleUploadNewProfilePhoto(e.target.files?.[0] || null)
+                                      }
+                                    />
+                                  </label>
+
+                                  {newProfileForm.avatarUrl && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setNewProfileForm((p) => ({ ...p, avatarUrl: '' }))
+                                      }
+                                      className={`rounded-xl border px-3 py-2 text-xs font-semibold cursor-pointer ${secondaryBtn}`}
+                                    >
+                                      Reset Avatar
+                                    </button>
+                                  )}
+                                </div>
+
+                                <input
+                                  placeholder="or paste image URL"
+                                  value={newProfileForm.avatarUrl}
+                                  onChange={(e) =>
+                                    setNewProfileForm((p) => ({ ...p, avatarUrl: e.target.value }))
+                                  }
+                                  className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
+                                />
+
+                                {/* Color Swatches for fallback avatar ring/portrait */}
+                                <div className="w-full pt-1 space-y-2 text-left">
+                                  <div className={`text-[11px] font-semibold ${mutedText}`}>
+                                    Accent Color
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {ACCENT_SWATCHES.map((hex) => (
+                                      <button
+                                        key={hex}
+                                        type="button"
+                                        onClick={() =>
+                                          setNewProfileForm((p) => ({ ...p, accentColor: hex }))
+                                        }
+                                        className={`h-6 w-6 rounded-full border-2 transition-transform cursor-pointer ${
+                                          newProfileForm.accentColor === hex
+                                            ? 'scale-110 border-white ring-2 ring-[#1570EF]'
+                                            : 'border-black/10'
+                                        }`}
+                                        style={{ backgroundColor: hex }}
+                                      />
+                                    ))}
+                                  </div>
+
+                                  {directoryKind === 'TEACHER' && (
+                                    <>
+                                      <div className={`text-[11px] font-semibold pt-1 ${mutedText}`}>
+                                        Avatar Background
+                                      </div>
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        {TEACHER_BG_SWATCHES.map((hex) => (
+                                          <button
+                                            key={hex}
+                                            type="button"
+                                            onClick={() =>
+                                              setNewProfileForm((p) => ({ ...p, badgeBg: hex }))
+                                            }
+                                            className={`h-6 w-6 rounded-full border-2 transition-transform cursor-pointer ${
+                                              newProfileForm.badgeBg === hex
+                                                ? 'scale-110 border-white ring-2 ring-[#1570EF]'
+                                                : 'border-black/15'
+                                            }`}
+                                            style={{ backgroundColor: hex }}
+                                          />
+                                        ))}
+                                      </div>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Right: Profile Fields & Course Assignment */}
+                            <div className="lg:col-span-8 space-y-4">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                <div>
+                                  <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
+                                    {directoryKind === 'CREATOR' ? 'Platform Name' : 'Teacher Full Name'}
+                                  </label>
+                                  <input
+                                    required
+                                    placeholder={
+                                      directoryKind === 'CREATOR'
+                                        ? 'e.g. ACS Future School'
+                                        : 'e.g. Abhi Datta Tushar'
+                                    }
+                                    value={newProfileForm.name}
+                                    onChange={(e) =>
+                                      setNewProfileForm((p) => ({ ...p, name: e.target.value }))
+                                    }
+                                    className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none ${inputClass}`}
+                                  />
+                                </div>
+
+                                <div>
+                                  <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
+                                    {directoryKind === 'CREATOR'
+                                      ? 'Subtitle / Section Tagline'
+                                      : 'Designation / Subject'}
+                                  </label>
+                                  <input
+                                    placeholder={
+                                      directoryKind === 'CREATOR'
+                                        ? 'e.g. Board & Admission Mastery Programs'
+                                        : 'e.g. Physics Instructor · BUET'
+                                    }
+                                    value={newProfileForm.subtitle}
+                                    onChange={(e) =>
+                                      setNewProfileForm((p) => ({ ...p, subtitle: e.target.value }))
+                                    }
+                                    className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none ${inputClass}`}
+                                  />
+                                </div>
+                              </div>
+
+                              <div>
+                                <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
+                                  Bio / Description (Optional)
+                                </label>
+                                <textarea
+                                  rows={2}
+                                  placeholder="Short profile description shown on their dedicated page..."
+                                  value={newProfileForm.bio}
+                                  onChange={(e) =>
+                                    setNewProfileForm((p) => ({ ...p, bio: e.target.value }))
+                                  }
+                                  className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none ${inputClass}`}
+                                />
+                              </div>
+
+                              {directoryKind === 'TEACHER' && (
+                                <div className={`rounded-xl border p-3.5 space-y-2.5 ${subtleSurface}`}>
+                                  <div className="flex items-center justify-between">
+                                    <label className={`text-xs font-semibold ${labelText}`}>
+                                      Assign Courses ({newProfileForm.courseIds.length} selected)
+                                    </label>
+                                    <span className={`text-[11px] ${mutedText}`}>
+                                      Tap courses taught by this teacher
+                                    </span>
+                                  </div>
+
+                                  {courses.length === 0 ? (
+                                    <p className={`text-xs ${mutedText}`}>No courses created yet.</p>
+                                  ) : (
+                                    <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto pr-1">
+                                      {courses.map((c) => {
+                                        const selected = newProfileForm.courseIds.includes(c.id);
+                                        return (
+                                          <button
+                                            key={c.id}
+                                            type="button"
+                                            onClick={() =>
+                                              setNewProfileForm((p) => ({
+                                                ...p,
+                                                courseIds: selected
+                                                  ? p.courseIds.filter((id) => id !== c.id)
+                                                  : [...p.courseIds, c.id],
+                                              }))
+                                            }
+                                            style={selected ? { color: '#FFFFFF' } : undefined}
+                                            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                                              selected
+                                                ? 'bg-[#1570EF] text-white'
+                                                : `border ${secondaryBtn}`
+                                            }`}
+                                          >
+                                            {selected && <Check className="h-3 w-3" />}
+                                            <span>{c.title}</span>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+
+                              <div>
+                                <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
+                                  Matching Keywords (Optional, comma-separated)
+                                </label>
+                                <input
+                                  placeholder="e.g. physics, vector, tushar"
+                                  value={newProfileForm.keywordsText}
+                                  onChange={(e) =>
+                                    setNewProfileForm((p) => ({ ...p, keywordsText: e.target.value }))
+                                  }
+                                  className={`w-full rounded-xl border px-3.5 py-2 text-xs outline-none ${inputClass}`}
+                                />
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-5 pt-1">
+                                {directoryKind === 'CREATOR' && (
+                                  <SwitchToggle
+                                    isDark={isDark}
+                                    checked={newProfileForm.showOnHome}
+                                    onChange={(v) =>
+                                      setNewProfileForm((p) => ({ ...p, showOnHome: v }))
+                                    }
+                                    label="Show Section Row on Home Page"
+                                  />
+                                )}
+                                <SwitchToggle
+                                  isDark={isDark}
+                                  accent="emerald"
+                                  checked={newProfileForm.isActive}
+                                  onChange={(v) =>
+                                    setNewProfileForm((p) => ({ ...p, isActive: v }))
+                                  }
+                                  label="Visible on Storefront"
+                                />
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className={`flex items-center justify-end gap-2.5 pt-3 border-t ${dividerBorder}`}>
+                            <button
+                              type="button"
+                              onClick={() => setShowCreateProfile(false)}
+                              className={`rounded-xl border px-4 py-2.5 text-xs font-semibold cursor-pointer ${secondaryBtn}`}
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={savingProfile || profileUploadingId === '__new__'}
+                              style={{ color: '#FFFFFF' }}
+                              className="rounded-xl bg-[#1570EF] hover:bg-[#175CD3] px-5 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm disabled:opacity-50 cursor-pointer"
+                            >
+                              {savingProfile
+                                ? 'Saving...'
+                                : directoryKind === 'CREATOR'
+                                  ? 'Save Creator Platform'
+                                  : 'Save Teacher Profile'}
+                            </button>
+                          </div>
+                        </motion.form>
+                      )}
+                    </AnimatePresence>
+
+                    {/* Directory Cards Grid */}
+                    {filteredDirectoryList.length === 0 ? (
+                      <div className={`rounded-2xl border p-10 text-center text-xs sm:text-sm ${cardSurface} ${mutedText}`}>
+                        No {directoryKind === 'CREATOR' ? 'creator platforms' : 'teachers'} found.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {filteredDirectoryList.map((entry) => {
+                          const fullList =
+                            entry.kind === 'CREATOR' ? creatorEntries : teacherEntries;
+                          const realIdx = fullList.findIndex((i) => i.id === entry.id);
+                          const isEditing = editingProfileId === entry.id;
+                          const isPhotoUploading = profileUploadingId === entry.id;
+
+                          return (
+                            <div
+                              key={entry.id}
+                              className={`rounded-2xl border p-4 sm:p-5 space-y-4 transition-colors ${cardSurface}`}
+                            >
+                              <div className="flex items-start justify-between gap-3.5">
+                                <div className="flex items-center gap-3.5 min-w-0">
+                                  <div className="relative group shrink-0">
+                                    <CreatorAvatarGraphic
+                                      slug={entry.slug}
+                                      name={entry.name}
+                                      kind={entry.kind}
+                                      avatarUrl={entry.avatarUrl}
+                                      badgeBg={entry.badgeBg}
+                                      accentColor={entry.accentColor}
+                                      sizeClass="h-16 w-16 sm:h-18 sm:w-18"
+                                    />
+                                    <label
+                                      title="Change Photo"
+                                      style={{ color: '#FFFFFF' }}
+                                      className="cursor-pointer absolute -bottom-1 -right-1 flex h-7 w-7 items-center justify-center rounded-full bg-[#1570EF] hover:bg-[#175CD3] text-white shadow-md ring-2 ring-white/80 dark:ring-[#0C1221]"
+                                    >
+                                      <Camera className="h-3.5 w-3.5" />
+                                      <input
+                                        type="file"
+                                        accept="image/*"
+                                        className="hidden"
+                                        onChange={(e) =>
+                                          handleUploadEditProfilePhoto(
+                                            e.target.files?.[0] || null,
+                                            entry.id,
+                                            entry.kind
+                                          )
+                                        }
+                                      />
+                                    </label>
+                                  </div>
+
+                                  <div className="min-w-0 space-y-1">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <h3 className={`font-display text-base font-bold truncate ${headingText}`}>
+                                        {entry.name}
+                                      </h3>
+                                      {!entry.isActive && (
+                                        <span
+                                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                            isDark
+                                              ? 'bg-slate-800 text-slate-400'
+                                              : 'bg-slate-100 text-slate-600'
+                                          }`}
+                                        >
+                                          Hidden
+                                        </span>
+                                      )}
+                                      {entry.kind === 'CREATOR' && entry.showOnHome && (
+                                        <span
+                                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                            isDark
+                                              ? 'bg-emerald-500/15 text-emerald-300'
+                                              : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                          }`}
+                                        >
+                                          Home Row
+                                        </span>
+                                      )}
+                                    </div>
+
+                                    {entry.subtitle && (
+                                      <p className={`text-xs truncate ${bodyText}`}>{entry.subtitle}</p>
+                                    )}
+
+                                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                                      <span
+                                        className={`rounded-md px-2 py-0.5 font-semibold tabular-nums ${
+                                          isDark
+                                            ? 'bg-sky-500/12 text-sky-300'
+                                            : 'bg-sky-50 text-[#1570EF]'
+                                        }`}
+                                      >
+                                        {entry.courseCount} courses · {entry.totalLessons} lessons
+                                      </span>
+                                      {isPhotoUploading && (
+                                        <span className="text-[#1570EF] font-semibold">
+                                          Uploading photo...
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    disabled={realIdx <= 0}
+                                    onClick={() =>
+                                      handleMoveDirectoryProfile(entry.kind, fullList, realIdx, -1)
+                                    }
+                                    title="Move earlier"
+                                    className={`rounded-lg border p-1.5 disabled:opacity-30 cursor-pointer ${secondaryBtn}`}
+                                  >
+                                    <ArrowUp className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={realIdx < 0 || realIdx >= fullList.length - 1}
+                                    onClick={() =>
+                                      handleMoveDirectoryProfile(entry.kind, fullList, realIdx, 1)
+                                    }
+                                    title="Move later"
+                                    className={`rounded-lg border p-1.5 disabled:opacity-30 cursor-pointer ${secondaryBtn}`}
+                                  >
+                                    <ArrowDown className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Card Action Toolbar */}
+                              <div className={`flex flex-wrap items-center justify-between gap-2 pt-3 border-t ${dividerBorder}`}>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      isEditing
+                                        ? setEditingProfileId(null)
+                                        : startEditDirectoryProfile(entry)
+                                    }
+                                    style={isEditing ? { color: '#FFFFFF' } : undefined}
+                                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                                      isEditing
+                                        ? 'bg-[#1570EF] text-white'
+                                        : `border ${secondaryBtn}`
+                                    }`}
+                                  >
+                                    <Pencil className="h-3 w-3" />
+                                    <span>{isEditing ? 'Editing' : 'Edit Profile'}</span>
+                                  </button>
+
+                                  <Link
+                                    to={`/creators/${entry.slug}`}
+                                    className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${secondaryBtn}`}
+                                  >
+                                    <span>View Page</span>
+                                    <ExternalLink className="h-3 w-3" />
+                                  </Link>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteDirectoryProfile(entry)}
+                                  title="Delete"
+                                  className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                                    isDark
+                                      ? 'border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20'
+                                      : 'border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100'
+                                  }`}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                  <span>Delete</span>
+                                </button>
+                              </div>
+
+                              {/* Inline Deep Profile Editor */}
+                              {isEditing && (
+                                <form
+                                  onSubmit={(e) => {
+                                    e.preventDefault();
+                                    handleSaveDirectoryProfileEdit(entry);
+                                  }}
+                                  className={`rounded-xl border p-4 space-y-3.5 ${subtleSurface}`}
+                                >
+                                  <div className="flex items-center gap-3">
+                                    <CreatorAvatarGraphic
+                                      slug={entry.slug}
+                                      name={editProfileForm.name || entry.name}
+                                      kind={entry.kind}
+                                      avatarUrl={editProfileForm.avatarUrl || null}
+                                      badgeBg={editProfileForm.badgeBg}
+                                      accentColor={editProfileForm.accentColor}
+                                      sizeClass="h-14 w-14 shrink-0"
+                                    />
+                                    <div className="flex-1 min-w-0 space-y-1.5">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <label
+                                          className={`cursor-pointer inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${secondaryBtn}`}
+                                        >
+                                          <Camera className="h-3.5 w-3.5 text-[#1570EF]" />
+                                          <span>{isPhotoUploading ? 'Uploading...' : 'Upload New Photo'}</span>
+                                          <input
+                                            type="file"
+                                            accept="image/*"
+                                            className="hidden"
+                                            onChange={(e) =>
+                                              handleUploadEditProfilePhoto(
+                                                e.target.files?.[0] || null,
+                                                entry.id,
+                                                entry.kind
+                                              )
+                                            }
+                                          />
+                                        </label>
+                                        {editProfileForm.avatarUrl && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setEditProfileForm((p) => ({ ...p, avatarUrl: '' }))
+                                            }
+                                            className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer ${secondaryBtn}`}
+                                          >
+                                            Remove Photo
+                                          </button>
+                                        )}
+                                      </div>
+                                      <input
+                                        placeholder="Photo URL (or upload above)"
+                                        value={editProfileForm.avatarUrl}
+                                        onChange={(e) =>
+                                          setEditProfileForm((p) => ({ ...p, avatarUrl: e.target.value }))
+                                        }
+                                        className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                      />
+                                    </div>
+                                  </div>
+
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                    <div>
+                                      <label className={`block text-[11px] font-semibold mb-1 ${labelText}`}>
+                                        {entry.kind === 'CREATOR' ? 'Platform Name' : 'Teacher Name'}
+                                      </label>
+                                      <input
+                                        required
+                                        value={editProfileForm.name}
+                                        onChange={(e) =>
+                                          setEditProfileForm((p) => ({ ...p, name: e.target.value }))
+                                        }
+                                        className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
+                                      />
+                                    </div>
+
+                                    <div>
+                                      <label className={`block text-[11px] font-semibold mb-1 ${labelText}`}>
+                                        {entry.kind === 'CREATOR' ? 'Tagline / Subtitle' : 'Designation / Subject'}
+                                      </label>
+                                      <input
+                                        value={editProfileForm.subtitle}
+                                        onChange={(e) =>
+                                          setEditProfileForm((p) => ({ ...p, subtitle: e.target.value }))
+                                        }
+                                        className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
+                                      />
+                                    </div>
+                                  </div>
+
+                                  <div>
+                                    <label className={`block text-[11px] font-semibold mb-1 ${labelText}`}>
+                                      Bio / Description
+                                    </label>
+                                    <textarea
+                                      rows={2}
+                                      value={editProfileForm.bio}
+                                      onChange={(e) =>
+                                        setEditProfileForm((p) => ({ ...p, bio: e.target.value }))
+                                      }
+                                      className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
+                                    />
+                                  </div>
+
+                                  {/* Color Swatches */}
+                                  <div className="flex flex-wrap items-center justify-between gap-3">
+                                    <div className="space-y-1">
+                                      <span className={`text-[11px] font-semibold ${mutedText}`}>
+                                        Accent Color
+                                      </span>
+                                      <div className="flex items-center gap-1.5">
+                                        {ACCENT_SWATCHES.map((hex) => (
+                                          <button
+                                            key={hex}
+                                            type="button"
+                                            onClick={() =>
+                                              setEditProfileForm((p) => ({ ...p, accentColor: hex }))
+                                            }
+                                            className={`h-5 w-5 rounded-full border cursor-pointer ${
+                                              editProfileForm.accentColor === hex
+                                                ? 'ring-2 ring-[#1570EF] scale-110'
+                                                : 'border-black/15'
+                                            }`}
+                                            style={{ backgroundColor: hex }}
+                                          />
+                                        ))}
+                                      </div>
+                                    </div>
+
+                                    {entry.kind === 'TEACHER' && (
+                                      <div className="space-y-1">
+                                        <span className={`text-[11px] font-semibold ${mutedText}`}>
+                                          Avatar Ring / Bg
+                                        </span>
+                                        <div className="flex items-center gap-1.5">
+                                          {TEACHER_BG_SWATCHES.map((hex) => (
+                                            <button
+                                              key={hex}
+                                              type="button"
+                                              onClick={() =>
+                                                setEditProfileForm((p) => ({ ...p, badgeBg: hex }))
+                                              }
+                                              className={`h-5 w-5 rounded-full border cursor-pointer ${
+                                                editProfileForm.badgeBg === hex
+                                                  ? 'ring-2 ring-[#1570EF] scale-110'
+                                                  : 'border-black/15'
+                                              }`}
+                                              style={{ backgroundColor: hex }}
+                                            />
+                                          ))}
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  {entry.kind === 'TEACHER' && courses.length > 0 && (
+                                    <div className="space-y-1.5">
+                                      <label className={`block text-[11px] font-semibold ${labelText}`}>
+                                        Assigned Courses ({editProfileForm.courseIds.length})
+                                      </label>
+                                      <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto pr-1">
+                                        {courses.map((c) => {
+                                          const active = editProfileForm.courseIds.includes(c.id);
+                                          return (
+                                            <button
+                                              key={c.id}
+                                              type="button"
+                                              onClick={() =>
+                                                setEditProfileForm((p) => ({
+                                                  ...p,
+                                                  courseIds: active
+                                                    ? p.courseIds.filter((id) => id !== c.id)
+                                                    : [...p.courseIds, c.id],
+                                                }))
+                                              }
+                                              style={active ? { color: '#FFFFFF' } : undefined}
+                                              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                                                active
+                                                  ? 'bg-[#1570EF] text-white'
+                                                  : `border ${secondaryBtn}`
+                                              }`}
+                                            >
+                                              {active && <Check className="h-3 w-3" />}
+                                              <span className="truncate max-w-[180px]">{c.title}</span>
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  <div>
+                                    <label className={`block text-[11px] font-semibold mb-1 ${labelText}`}>
+                                      Matching Keywords (comma-separated)
+                                    </label>
+                                    <input
+                                      value={editProfileForm.keywordsText}
+                                      onChange={(e) =>
+                                        setEditProfileForm((p) => ({
+                                          ...p,
+                                          keywordsText: e.target.value,
+                                        }))
+                                      }
+                                      className={`w-full rounded-xl border px-3 py-1.5 text-xs outline-none ${inputClass}`}
+                                    />
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                                    <div className="flex flex-wrap items-center gap-4">
+                                      {entry.kind === 'CREATOR' && (
+                                        <SwitchToggle
+                                          isDark={isDark}
+                                          checked={editProfileForm.showOnHome}
+                                          onChange={(v) =>
+                                            setEditProfileForm((p) => ({ ...p, showOnHome: v }))
+                                          }
+                                          label="Home Row"
+                                        />
+                                      )}
+                                      <SwitchToggle
+                                        isDark={isDark}
+                                        accent="emerald"
+                                        checked={editProfileForm.isActive}
+                                        onChange={(v) =>
+                                          setEditProfileForm((p) => ({ ...p, isActive: v }))
+                                        }
+                                        label="Visible"
+                                      />
+                                    </div>
+
+                                    <div className="flex items-center gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingProfileId(null)}
+                                        className={`rounded-xl border px-3 py-1.5 text-xs font-semibold cursor-pointer ${secondaryBtn}`}
+                                      >
+                                        Cancel
+                                      </button>
+                                      <button
+                                        type="submit"
+                                        disabled={savingProfile || isPhotoUploading}
+                                        style={{ color: '#FFFFFF' }}
+                                        className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-white disabled:opacity-50 cursor-pointer"
+                                      >
+                                        <Check className="h-3.5 w-3.5" />
+                                        <span>Save Changes</span>
+                                      </button>
+                                    </div>
+                                  </div>
+                                </form>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 4: VIDEO UPLOAD */}
                 {tab === 'r2-upload' && (
                   <div className="space-y-5">
-                    {/* Clean Storage Capacity Card */}
                     {storageUsage && (
                       <div className={`rounded-2xl border p-5 space-y-3.5 ${cardSurface}`}>
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3725,14 +5292,16 @@ export const AdminDashboardPage: React.FC = () => {
                               <HardDrive className="h-4 w-4" />
                             </div>
                             <div>
-                              <h3 className={`text-sm font-bold ${headingText}`}>Storage Capacity</h3>
+                              <h3 className={`text-sm font-bold ${headingText}`}>
+                                Multi-Pool Storage Capacity
+                              </h3>
                               <p className={`text-[11px] ${mutedText}`}>
-                                {storageUsage.objectCount} media files stored
+                                Scans from Storage Pool #1 onward and stores into the first pool with space ({storageUsage.objectCount} files)
                               </p>
                             </div>
                           </div>
 
-                          <div className={`text-xs font-semibold ${bodyText}`}>
+                          <div className={`text-xs font-semibold tabular-nums ${bodyText}`}>
                             {storageUsage.usedGb.toFixed(2)} GB used ·{' '}
                             <span className={isDark ? 'text-emerald-400' : 'text-emerald-600'}>
                               {storageUsage.remainingGb.toFixed(2)} GB available
@@ -3758,7 +5327,7 @@ export const AdminDashboardPage: React.FC = () => {
                         </div>
 
                         {storageUsage.buckets && storageUsage.buckets.length > 1 && (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
                             {storageUsage.buckets.map((b, idx) => (
                               <div
                                 key={b.poolId}
@@ -3766,7 +5335,7 @@ export const AdminDashboardPage: React.FC = () => {
                               >
                                 <div className="flex items-center justify-between gap-2 text-xs">
                                   <span className={`font-semibold ${headingText}`}>
-                                    Storage Pool {idx + 1}
+                                    Storage Pool #{idx + 1}
                                   </span>
                                   <span
                                     className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
@@ -3783,10 +5352,10 @@ export const AdminDashboardPage: React.FC = () => {
                                             : 'bg-slate-200/80 text-slate-600'
                                     }`}
                                   >
-                                    {b.isFull ? 'Full' : b.isActiveTarget ? 'Active' : 'Standby'}
+                                    {b.isFull ? 'Full' : b.isActiveTarget ? 'First-Fit Active' : 'Standby'}
                                   </span>
                                 </div>
-                                <div className={`flex items-center justify-between text-[11px] ${mutedText}`}>
+                                <div className={`flex items-center justify-between text-[11px] tabular-nums ${mutedText}`}>
                                   <span>{b.objectCount} files</span>
                                   <span>
                                     {b.usedGb.toFixed(2)} / {b.limitGb.toFixed(2)} GB
@@ -3840,7 +5409,7 @@ export const AdminDashboardPage: React.FC = () => {
 
                         {selectedCourseObj && (
                           <div
-                            className={`inline-flex self-start sm:self-auto items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold ${subtleSurface}`}
+                            className={`inline-flex self-start sm:self-auto items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold tabular-nums ${subtleSurface}`}
                           >
                             <Video className="h-3.5 w-3.5 text-[#1570EF]" />
                             <span className={headingText}>
@@ -3874,7 +5443,6 @@ export const AdminDashboardPage: React.FC = () => {
                         </div>
                       )}
 
-                      {/* Step 1: Course / Subject / Chapter Destination */}
                       <div className={`rounded-xl border p-4 space-y-4 ${subtleSurface}`}>
                         <div className={`text-xs font-bold uppercase tracking-wider ${mutedText}`}>
                           1. Target Destination
@@ -4026,7 +5594,6 @@ export const AdminDashboardPage: React.FC = () => {
                         </div>
                       </div>
 
-                      {/* Step 2: Lecture Details & Thumbnail */}
                       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                         <div className="lg:col-span-7 space-y-3.5">
                           <div>
@@ -4126,7 +5693,6 @@ export const AdminDashboardPage: React.FC = () => {
                         </div>
                       </div>
 
-                      {/* Step 3: Drag & Drop Video Dropzone */}
                       <div
                         onDragOver={(e) => {
                           e.preventDefault();
@@ -4142,7 +5708,7 @@ export const AdminDashboardPage: React.FC = () => {
                           isDraggingFile
                             ? 'border-[#1570EF] bg-[#1570EF]/10'
                             : isDark
-                              ? 'border-white/[0.12] bg-[#080D19]'
+                              ? 'border-white/[0.12] bg-[#080D18]'
                               : 'border-slate-300 bg-slate-50/80'
                         }`}
                       >
@@ -4193,7 +5759,7 @@ export const AdminDashboardPage: React.FC = () => {
                               >
                                 <div className="flex items-center gap-2 min-w-0">
                                   <span
-                                    className={`rounded-md px-2 py-0.5 text-[10px] font-bold shrink-0 ${
+                                    className={`rounded-md px-2 py-0.5 text-[10px] font-bold shrink-0 tabular-nums ${
                                       isDark
                                         ? 'bg-sky-500/15 text-sky-300'
                                         : 'bg-sky-50 text-[#1570EF]'
@@ -4202,7 +5768,7 @@ export const AdminDashboardPage: React.FC = () => {
                                     L-{videoLectureNumber + qIdx}
                                   </span>
                                   <span className={`font-medium truncate ${headingText}`}>{qf.name}</span>
-                                  <span className={`shrink-0 ${mutedText}`}>
+                                  <span className={`shrink-0 tabular-nums ${mutedText}`}>
                                     ({formatBytesShort(qf.size)})
                                   </span>
                                 </div>
@@ -4223,7 +5789,6 @@ export const AdminDashboardPage: React.FC = () => {
                         )}
                       </div>
 
-                      {/* Upload Progress Bar */}
                       {uploadStatus === 'uploading' && (
                         <div className={`rounded-2xl border p-4 space-y-2.5 ${subtleSurface}`}>
                           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -4255,7 +5820,7 @@ export const AdminDashboardPage: React.FC = () => {
                           </div>
 
                           <div className={`flex items-center justify-between text-[11px] ${mutedText}`}>
-                            <span>
+                            <span className="tabular-nums">
                               {formatBytesShort(uploadLoadedBytes)}
                               {uploadFile ? ` / ${formatBytesShort(uploadFile.size)}` : ''}
                             </span>
@@ -4330,242 +5895,430 @@ export const AdminDashboardPage: React.FC = () => {
                   </div>
                 )}
 
-                {/* TAB 4: EXAMS */}
+                {/* TAB 5: EXAMS (Create Exam + Published Exams Directory & Quick MCQ Builder) */}
                 {tab === 'exams' && (
-                  <form
-                    onSubmit={handleCreateExam}
-                    className={`rounded-2xl border p-5 sm:p-6 space-y-5 max-w-3xl ${cardSurface}`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <div
-                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
-                          isDark
-                            ? 'bg-indigo-500/10 border-indigo-500/25 text-indigo-400'
-                            : 'bg-indigo-50 border-indigo-200/80 text-indigo-600'
-                        }`}
-                      >
-                        <ClipboardList className="h-5 w-5" />
-                      </div>
-                      <div>
-                        <h2 className={`font-display text-base sm:text-lg font-bold ${headingText}`}>
-                          Create Exam &amp; Question Set
-                        </h2>
-                        <p className={`text-xs mt-0.5 ${mutedText}`}>
-                          Publish chapter tests, board sets, or live model exams for students.
-                        </p>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
-                        Exam Title
-                      </label>
-                      <input
-                        required
-                        placeholder="e.g. ঢাকা বোর্ড ২০২৬ / অধ্যায় ৩: বল"
-                        value={newExam.title}
-                        onChange={(e) => setNewExam({ ...newExam, title: e.target.value })}
-                        className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none ${inputClass}`}
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                      <div>
-                        <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>Class</label>
-                        <input
-                          required
-                          placeholder="e.g. Class 10"
-                          value={newExam.className}
-                          onChange={(e) => setNewExam({ ...newExam, className: e.target.value })}
-                          className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none ${inputClass}`}
-                        />
-                      </div>
-                      <div>
-                        <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
-                          Group / Section
-                        </label>
-                        <input
-                          required
-                          placeholder="e.g. Science"
-                          value={newExam.groupName}
-                          onChange={(e) => setNewExam({ ...newExam, groupName: e.target.value })}
-                          className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none ${inputClass}`}
-                        />
-                      </div>
-                      <div>
-                        <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>Batch</label>
-                        <input
-                          required
-                          placeholder="e.g. SSC 27"
-                          value={newExam.batchName}
-                          onChange={(e) => setNewExam({ ...newExam, batchName: e.target.value })}
-                          className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none ${inputClass}`}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                      <div>
-                        <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>Subject</label>
-                        <input
-                          required
-                          placeholder="e.g. Physics, Biology, Chemistry"
-                          value={newExam.subject}
-                          onChange={(e) => setNewExam({ ...newExam, subject: e.target.value })}
-                          className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none ${inputClass}`}
-                        />
-                      </div>
-                      <div>
-                        <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
-                          Chapter / Topic (Optional)
-                        </label>
-                        <input
-                          placeholder="e.g. Chapter 3"
-                          value={newExam.chapterName}
-                          onChange={(e) => setNewExam({ ...newExam, chapterName: e.target.value })}
-                          className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none ${inputClass}`}
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
-                        Instructions &amp; Description
-                      </label>
-                      <textarea
-                        required
-                        rows={2}
-                        placeholder="Exam guidelines, syllabus scope, and instructions..."
-                        value={newExam.description}
-                        onChange={(e) => setNewExam({ ...newExam, description: e.target.value })}
-                        className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none ${inputClass}`}
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                      <div>
-                        <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
-                          Exam Type
-                        </label>
-                        <select
-                          value={newExam.examType}
-                          onChange={(e) =>
-                            setNewExam({
-                              ...newExam,
-                              examType: e.target.value as typeof newExam.examType,
-                            })
-                          }
-                          className={`w-full rounded-xl border px-3 py-2.5 text-xs outline-none ${inputClass}`}
+                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+                    <form
+                      onSubmit={handleCreateExam}
+                      className={`xl:col-span-6 rounded-2xl border p-5 sm:p-6 space-y-4 ${cardSurface}`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <div
+                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
+                            isDark
+                              ? 'bg-indigo-500/10 border-indigo-500/25 text-indigo-400'
+                              : 'bg-indigo-50 border-indigo-200/80 text-indigo-600'
+                          }`}
                         >
-                          <option value="CHAPTER">Chapter-wise</option>
-                          <option value="MODEL">Model Test</option>
-                          <option value="SUBJECT">Subject-wise</option>
-                          <option value="PRACTICE">Practice</option>
-                          <option value="FULL_LENGTH">Full-Length</option>
-                        </select>
+                          <ClipboardList className="h-5 w-5" />
+                        </div>
+                        <div>
+                          <h2 className={`font-display text-base sm:text-lg font-bold ${headingText}`}>
+                            Create Exam &amp; Question Set
+                          </h2>
+                          <p className={`text-xs mt-0.5 ${mutedText}`}>
+                            Publish chapter tests, board sets, or live model exams.
+                          </p>
+                        </div>
                       </div>
 
                       <div>
                         <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
-                          Question Format
-                        </label>
-                        <select
-                          value={newExam.questionFormat}
-                          onChange={(e) =>
-                            setNewExam({
-                              ...newExam,
-                              questionFormat: e.target.value as typeof newExam.questionFormat,
-                            })
-                          }
-                          className={`w-full rounded-xl border px-3 py-2.5 text-xs outline-none ${inputClass}`}
-                        >
-                          <option value="MCQ">MCQ</option>
-                          <option value="CQ">CQ</option>
-                          <option value="KA_VANDAR">ক ভাণ্ডার</option>
-                          <option value="KHA_VANDAR">খ ভাণ্ডার</option>
-                          <option value="WRITTEN">Written</option>
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
-                          Source Tag
-                        </label>
-                        <select
-                          value={newExam.sourceTag}
-                          onChange={(e) =>
-                            setNewExam({
-                              ...newExam,
-                              sourceTag: e.target.value as typeof newExam.sourceTag,
-                            })
-                          }
-                          className={`w-full rounded-xl border px-3 py-2.5 text-xs outline-none ${inputClass}`}
-                        >
-                          <option value="BOARD">বোর্ড (Board)</option>
-                          <option value="SCHOOL">স্কুল (School)</option>
-                          <option value="MADRASA">মাদ্রাসা (Madrasa)</option>
-                          <option value="TEST_PAPER">টেস্ট পেপার (Test Paper)</option>
-                          <option value="MODEL">মডেল টেস্ট (Model)</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 items-end">
-                      <div>
-                        <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
-                          Duration (Minutes)
+                          Exam Title
                         </label>
                         <input
-                          type="number"
-                          min={1}
-                          value={newExam.durationMinutes}
-                          onChange={(e) =>
-                            setNewExam({ ...newExam, durationMinutes: Number(e.target.value) })
-                          }
-                          className={`w-full rounded-xl border px-3 py-2.5 text-xs outline-none ${inputClass}`}
+                          required
+                          placeholder="e.g. ঢাকা বোর্ড ২০২৬ / অধ্যায় ৩: বল"
+                          value={newExam.title}
+                          onChange={(e) => setNewExam({ ...newExam, title: e.target.value })}
+                          className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none ${inputClass}`}
                         />
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>Class</label>
+                          <input
+                            required
+                            placeholder="Class 10"
+                            value={newExam.className}
+                            onChange={(e) => setNewExam({ ...newExam, className: e.target.value })}
+                            className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
+                          />
+                        </div>
+                        <div>
+                          <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
+                            Group
+                          </label>
+                          <input
+                            required
+                            placeholder="Science"
+                            value={newExam.groupName}
+                            onChange={(e) => setNewExam({ ...newExam, groupName: e.target.value })}
+                            className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
+                          />
+                        </div>
+                        <div>
+                          <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>Batch</label>
+                          <input
+                            required
+                            placeholder="SSC 27"
+                            value={newExam.batchName}
+                            onChange={(e) => setNewExam({ ...newExam, batchName: e.target.value })}
+                            className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>Subject</label>
+                          <input
+                            required
+                            placeholder="Physics, Biology, Chemistry"
+                            value={newExam.subject}
+                            onChange={(e) => setNewExam({ ...newExam, subject: e.target.value })}
+                            className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
+                          />
+                        </div>
+                        <div>
+                          <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
+                            Chapter (Optional)
+                          </label>
+                          <input
+                            placeholder="Chapter 3"
+                            value={newExam.chapterName}
+                            onChange={(e) => setNewExam({ ...newExam, chapterName: e.target.value })}
+                            className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
+                          />
+                        </div>
                       </div>
 
                       <div>
                         <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
-                          Negative Marking
+                          Instructions &amp; Description
                         </label>
-                        <input
-                          type="number"
-                          step={0.25}
-                          min={0}
-                          value={newExam.negativeMarking}
-                          onChange={(e) =>
-                            setNewExam({ ...newExam, negativeMarking: Number(e.target.value) })
-                          }
-                          className={`w-full rounded-xl border px-3 py-2.5 text-xs outline-none ${inputClass}`}
+                        <textarea
+                          required
+                          rows={2}
+                          placeholder="Exam guidelines, syllabus scope, and instructions..."
+                          value={newExam.description}
+                          onChange={(e) => setNewExam({ ...newExam, description: e.target.value })}
+                          className={`w-full rounded-xl border px-3.5 py-2 text-xs outline-none ${inputClass}`}
                         />
                       </div>
 
-                      <div className="pb-2">
-                        <SwitchToggle
-                          isDark={isDark}
-                          accent="rose"
-                          checked={newExam.isLive}
-                          onChange={(v) => setNewExam({ ...newExam, isLive: v })}
-                          label="Live Model Test"
-                        />
-                      </div>
-                    </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
+                            Exam Type
+                          </label>
+                          <select
+                            value={newExam.examType}
+                            onChange={(e) =>
+                              setNewExam({
+                                ...newExam,
+                                examType: e.target.value as typeof newExam.examType,
+                              })
+                            }
+                            className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
+                          >
+                            <option value="CHAPTER">Chapter-wise</option>
+                            <option value="MODEL">Model Test</option>
+                            <option value="SUBJECT">Subject-wise</option>
+                            <option value="PRACTICE">Practice</option>
+                            <option value="FULL_LENGTH">Full-Length</option>
+                          </select>
+                        </div>
 
-                    <div className={`pt-3 border-t flex justify-end ${dividerBorder}`}>
-                      <button
-                        type="submit"
-                        style={{ color: '#FFFFFF' }}
-                        className="w-full sm:w-auto rounded-xl bg-[#1570EF] hover:bg-[#175CD3] px-6 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm transition-colors cursor-pointer"
-                      >
-                        Create &amp; Publish Exam
-                      </button>
+                        <div>
+                          <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
+                            Format
+                          </label>
+                          <select
+                            value={newExam.questionFormat}
+                            onChange={(e) =>
+                              setNewExam({
+                                ...newExam,
+                                questionFormat: e.target.value as typeof newExam.questionFormat,
+                              })
+                            }
+                            className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
+                          >
+                            <option value="MCQ">MCQ</option>
+                            <option value="CQ">CQ</option>
+                            <option value="KA_VANDAR">ক ভাণ্ডার</option>
+                            <option value="KHA_VANDAR">খ ভাণ্ডার</option>
+                            <option value="WRITTEN">Written</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
+                            Source
+                          </label>
+                          <select
+                            value={newExam.sourceTag}
+                            onChange={(e) =>
+                              setNewExam({
+                                ...newExam,
+                                sourceTag: e.target.value as typeof newExam.sourceTag,
+                              })
+                            }
+                            className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
+                          >
+                            <option value="BOARD">বোর্ড (Board)</option>
+                            <option value="SCHOOL">স্কুল (School)</option>
+                            <option value="MADRASA">মাদ্রাসা (Madrasa)</option>
+                            <option value="TEST_PAPER">টেস্ট পেপার</option>
+                            <option value="MODEL">মডেল টেস্ট</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                        <div>
+                          <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
+                            Duration (Min)
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={newExam.durationMinutes}
+                            onChange={(e) =>
+                              setNewExam({ ...newExam, durationMinutes: Number(e.target.value) })
+                            }
+                            className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
+                          />
+                        </div>
+
+                        <div>
+                          <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
+                            Negative Mark
+                          </label>
+                          <input
+                            type="number"
+                            step={0.25}
+                            min={0}
+                            value={newExam.negativeMarking}
+                            onChange={(e) =>
+                              setNewExam({ ...newExam, negativeMarking: Number(e.target.value) })
+                            }
+                            className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
+                          />
+                        </div>
+
+                        <div className="pb-2">
+                          <SwitchToggle
+                            isDark={isDark}
+                            accent="rose"
+                            checked={newExam.isLive}
+                            onChange={(v) => setNewExam({ ...newExam, isLive: v })}
+                            label="Live Exam"
+                          />
+                        </div>
+                      </div>
+
+                      <div className={`pt-3 border-t flex justify-end ${dividerBorder}`}>
+                        <button
+                          type="submit"
+                          style={{ color: '#FFFFFF' }}
+                          className="w-full sm:w-auto rounded-xl bg-[#1570EF] hover:bg-[#175CD3] px-6 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm transition-colors cursor-pointer"
+                        >
+                          Create &amp; Publish Exam
+                        </button>
+                      </div>
+                    </form>
+
+                    {/* Published Exams Directory */}
+                    <div className={`xl:col-span-6 rounded-2xl border p-5 sm:p-6 space-y-4 ${cardSurface}`}>
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                          <h3 className={`font-display text-base font-bold ${headingText}`}>
+                            Published Exams ({filteredExams.length})
+                          </h3>
+                          <p className={`text-xs ${mutedText}`}>
+                            Add questions or manage existing exam sets
+                          </p>
+                        </div>
+
+                        <div className="relative w-full sm:w-56">
+                          <Search
+                            className={`pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 ${mutedText}`}
+                          />
+                          <input
+                            value={examQuery}
+                            onChange={(e) => setExamQuery(e.target.value)}
+                            placeholder="Filter exams..."
+                            className={`w-full rounded-xl border py-1.5 pl-8 pr-3 text-xs outline-none ${inputClass}`}
+                          />
+                        </div>
+                      </div>
+
+                      {filteredExams.length === 0 ? (
+                        <div className={`rounded-xl border p-8 text-center text-xs ${subtleSurface} ${mutedText}`}>
+                          No exams found.
+                        </div>
+                      ) : (
+                        <div className="space-y-3 max-h-[600px] overflow-y-auto pr-1">
+                          {filteredExams.slice(0, 40).map((ex) => {
+                            const isAddingQ = addingQuestionExamId === ex.id;
+                            return (
+                              <div
+                                key={ex.id}
+                                className={`rounded-xl border p-3.5 space-y-2.5 ${subtleSurface}`}
+                              >
+                                <div className="flex items-start justify-between gap-2.5">
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <h4 className={`text-xs sm:text-sm font-bold truncate ${headingText}`}>
+                                        {ex.title}
+                                      </h4>
+                                      {ex.isLive && (
+                                        <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-400">
+                                          LIVE
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className={`text-[11px] mt-1 ${mutedText}`}>
+                                      {ex.subject} · {ex.batchName} · {ex.questionFormat} · {ex.durationMinutes}m ·{' '}
+                                      <strong className={headingText}>{ex._count?.questions ?? 0} Qs</strong>
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setAddingQuestionExamId(isAddingQ ? null : ex.id)
+                                      }
+                                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${secondaryBtn}`}
+                                    >
+                                      <Plus className="h-3 w-3" />
+                                      <span>Question</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteSubjectExam(ex.id, ex.title)}
+                                      className={`rounded-lg border p-1.5 cursor-pointer ${
+                                        isDark
+                                          ? 'border-rose-500/25 bg-rose-500/10 text-rose-300'
+                                          : 'border-rose-200 bg-rose-50 text-rose-600'
+                                      }`}
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+
+                                {isAddingQ && (
+                                  <form
+                                    onSubmit={(e) => handleAddQuestionToExam(e, ex.id)}
+                                    className={`rounded-xl border p-3 space-y-2.5 ${nestedSurface}`}
+                                  >
+                                    <input
+                                      required
+                                      placeholder="Question prompt..."
+                                      value={questionDraft.prompt}
+                                      onChange={(e) =>
+                                        setQuestionDraft((p) => ({ ...p, prompt: e.target.value }))
+                                      }
+                                      className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                    />
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                      <input
+                                        required
+                                        placeholder="Option A"
+                                        value={questionDraft.optA}
+                                        onChange={(e) =>
+                                          setQuestionDraft((p) => ({ ...p, optA: e.target.value }))
+                                        }
+                                        className={`rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                      />
+                                      <input
+                                        required
+                                        placeholder="Option B"
+                                        value={questionDraft.optB}
+                                        onChange={(e) =>
+                                          setQuestionDraft((p) => ({ ...p, optB: e.target.value }))
+                                        }
+                                        className={`rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                      />
+                                      <input
+                                        required
+                                        placeholder="Option C"
+                                        value={questionDraft.optC}
+                                        onChange={(e) =>
+                                          setQuestionDraft((p) => ({ ...p, optC: e.target.value }))
+                                        }
+                                        className={`rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                      />
+                                      <input
+                                        required
+                                        placeholder="Option D"
+                                        value={questionDraft.optD}
+                                        onChange={(e) =>
+                                          setQuestionDraft((p) => ({ ...p, optD: e.target.value }))
+                                        }
+                                        className={`rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                      />
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-2">
+                                      <select
+                                        value={questionDraft.correctOption}
+                                        onChange={(e) =>
+                                          setQuestionDraft((p) => ({
+                                            ...p,
+                                            correctOption: e.target.value as 'a' | 'b' | 'c' | 'd',
+                                          }))
+                                        }
+                                        className={`rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                      >
+                                        <option value="a">Correct: Option A</option>
+                                        <option value="b">Correct: Option B</option>
+                                        <option value="c">Correct: Option C</option>
+                                        <option value="d">Correct: Option D</option>
+                                      </select>
+                                      <input
+                                        placeholder="Explanation"
+                                        value={questionDraft.explanation}
+                                        onChange={(e) =>
+                                          setQuestionDraft((p) => ({
+                                            ...p,
+                                            explanation: e.target.value,
+                                          }))
+                                        }
+                                        className={`rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                      />
+                                    </div>
+                                    <div className="flex items-center justify-end gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => setAddingQuestionExamId(null)}
+                                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${secondaryBtn}`}
+                                      >
+                                        Cancel
+                                      </button>
+                                      <button
+                                        type="submit"
+                                        style={{ color: '#FFFFFF' }}
+                                        className="rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                                      >
+                                        Save Question
+                                      </button>
+                                    </div>
+                                  </form>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
-                  </form>
+                  </div>
                 )}
 
-                {/* TAB 5: COUPONS */}
+                {/* TAB 6: COUPONS */}
                 {tab === 'coupons' && (
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                     <form
@@ -4586,7 +6339,7 @@ export const AdminDashboardPage: React.FC = () => {
                           <h2 className={`font-display text-base font-bold ${headingText}`}>
                             Create Promo Coupon
                           </h2>
-                          <p className={`text-xs ${mutedText}`}>Set discount code and usage cap</p>
+                          <p className={`text-xs ${mutedText}`}>Set discount code, scope, and usage cap</p>
                         </div>
                       </div>
 
@@ -4607,16 +6360,20 @@ export const AdminDashboardPage: React.FC = () => {
 
                       <div>
                         <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
-                          Description (Optional)
+                          Applies To
                         </label>
-                        <input
-                          placeholder="Special batch discount"
-                          value={newCoupon.description}
-                          onChange={(e) =>
-                            setNewCoupon({ ...newCoupon, description: e.target.value })
-                          }
-                          className={`w-full rounded-xl border px-3.5 py-2.5 text-xs outline-none ${inputClass}`}
-                        />
+                        <select
+                          value={newCoupon.courseId}
+                          onChange={(e) => setNewCoupon({ ...newCoupon, courseId: e.target.value })}
+                          className={`w-full rounded-xl border px-3 py-2.5 text-xs outline-none ${inputClass}`}
+                        >
+                          <option value="">All Courses</option>
+                          {courses.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.title}
+                            </option>
+                          ))}
+                        </select>
                       </div>
 
                       <div className="grid grid-cols-2 gap-3">
@@ -4700,41 +6457,72 @@ export const AdminDashboardPage: React.FC = () => {
                             >
                               <div className="flex items-start justify-between gap-2">
                                 <div>
-                                  <span
-                                    className={`inline-block rounded-lg border border-dashed px-2.5 py-1 font-mono text-sm font-bold ${
-                                      isDark
-                                        ? 'border-sky-400/40 bg-sky-500/10 text-sky-300'
-                                        : 'border-sky-300 bg-sky-50 text-[#1570EF]'
-                                    }`}
-                                  >
-                                    {cp.code}
-                                  </span>
+                                  <div className="flex items-center gap-1.5">
+                                    <span
+                                      className={`inline-block rounded-lg border border-dashed px-2.5 py-1 font-mono text-sm font-bold ${
+                                        isDark
+                                          ? 'border-sky-400/40 bg-sky-500/10 text-sky-300'
+                                          : 'border-sky-300 bg-sky-50 text-[#1570EF]'
+                                      }`}
+                                    >
+                                      {cp.code}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      title="Copy Code"
+                                      onClick={() => {
+                                        navigator.clipboard?.writeText(cp.code).catch(() => {});
+                                        setFeedback(`Copied coupon code "${cp.code}".`);
+                                      }}
+                                      className={`rounded-lg border p-1.5 cursor-pointer ${secondaryBtn}`}
+                                    >
+                                      <Copy className="h-3 w-3" />
+                                    </button>
+                                  </div>
                                   <div className={`text-sm font-bold mt-2 ${headingText}`}>
                                     {cp.discountType === 'PERCENTAGE'
                                       ? `${cp.discountValue}% Discount`
                                       : `${formatPrice(cp.discountValue)} Discount`}
                                   </div>
+                                  <div className={`text-[11px] mt-0.5 truncate max-w-[200px] ${mutedText}`}>
+                                    {cp.course?.title || 'Valid on all courses'}
+                                  </div>
                                 </div>
 
-                                <button
-                                  type="button"
-                                  onClick={() => toggleCouponActive(cp)}
-                                  className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                                    cp.isActive
-                                      ? isDark
-                                        ? 'bg-emerald-500/15 text-emerald-300'
-                                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                      : isDark
-                                        ? 'bg-rose-500/15 text-rose-300'
-                                        : 'bg-rose-50 text-rose-700 border border-rose-200'
-                                  }`}
-                                >
-                                  {cp.isActive ? 'Active' : 'Paused'}
-                                </button>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleCouponActive(cp)}
+                                    className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                                      cp.isActive
+                                        ? isDark
+                                          ? 'bg-emerald-500/15 text-emerald-300'
+                                          : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                        : isDark
+                                          ? 'bg-amber-500/15 text-amber-300'
+                                          : 'bg-amber-50 text-amber-700 border border-amber-200'
+                                    }`}
+                                  >
+                                    {cp.isActive ? 'Active' : 'Paused'}
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteCoupon(cp)}
+                                    title="Delete Coupon"
+                                    className={`rounded-xl border p-1.5 cursor-pointer ${
+                                      isDark
+                                        ? 'border-rose-500/25 bg-rose-500/10 text-rose-300'
+                                        : 'border-rose-200 bg-rose-50 text-rose-600'
+                                    }`}
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
                               </div>
 
                               <div className="space-y-1.5">
-                                <div className={`flex items-center justify-between text-[11px] ${mutedText}`}>
+                                <div className={`flex items-center justify-between text-[11px] tabular-nums ${mutedText}`}>
                                   <span>Redemptions</span>
                                   <span className={`font-semibold ${bodyText}`}>
                                     {cp.usedCount} / {cp.maxUses ?? 'Unlimited'}
@@ -4761,29 +6549,60 @@ export const AdminDashboardPage: React.FC = () => {
                   </div>
                 )}
 
-                {/* TAB 6: STUDENTS (Desktop Table + Mobile Responsive Cards) */}
+                {/* TAB 7: STUDENTS (Search + Filter Pills + Grant/Revoke Enrollment + Desktop Table & Mobile Cards) */}
                 {tab === 'students' && (
                   <div className={`rounded-2xl border p-4 sm:p-6 space-y-4 ${cardSurface}`}>
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                       <div>
                         <h2 className={`font-display text-base sm:text-lg font-bold ${headingText}`}>
                           Students Directory
                         </h2>
-                        <p className={`text-xs mt-0.5 ${mutedText}`}>
+                        <p className={`text-xs mt-0.5 tabular-nums ${mutedText}`}>
                           {filteredStudents.length} of {students.length} accounts shown
                         </p>
                       </div>
 
-                      <div className="relative w-full sm:w-72">
-                        <Search
-                          className={`pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 ${mutedText}`}
-                        />
-                        <input
-                          value={studentQuery}
-                          onChange={(e) => setStudentQuery(e.target.value)}
-                          placeholder="Search name or email..."
-                          className={`w-full rounded-xl border py-2 pl-9 pr-3.5 text-xs sm:text-sm outline-none ${inputClass}`}
-                        />
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <div className={`inline-flex items-center rounded-xl border p-1 ${subtleSurface}`}>
+                          {(
+                            [
+                              { id: 'all', label: 'All' },
+                              { id: 'enrolled', label: 'Enrolled' },
+                              { id: 'active', label: 'Active Session' },
+                            ] as const
+                          ).map((f) => {
+                            const active = studentFilter === f.id;
+                            return (
+                              <button
+                                key={f.id}
+                                type="button"
+                                onClick={() => setStudentFilter(f.id)}
+                                style={active ? { color: '#FFFFFF' } : undefined}
+                                className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-[#1570EF] text-white'
+                                    : isDark
+                                      ? 'text-slate-400 hover:text-slate-200'
+                                      : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                {f.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="relative flex-1 min-w-[210px] sm:w-64">
+                          <Search
+                            className={`pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 ${mutedText}`}
+                          />
+                          <input
+                            value={studentQuery}
+                            onChange={(e) => setStudentQuery(e.target.value)}
+                            placeholder="Search name or email..."
+                            className={`w-full rounded-xl border py-2 pl-9 pr-3.5 text-xs sm:text-sm outline-none ${inputClass}`}
+                          />
+                        </div>
                       </div>
                     </div>
 
@@ -4802,52 +6621,125 @@ export const AdminDashboardPage: React.FC = () => {
                               <tr>
                                 <th className="py-3 pr-4 font-semibold">Student</th>
                                 <th className="py-3 pr-4 font-semibold">Role</th>
-                                <th className="py-3 pr-4 font-semibold">Active Session</th>
-                                <th className="py-3 pr-4 font-semibold">Enrollments</th>
-                                <th className="py-3 pr-4 font-semibold">Exams</th>
+                                <th className="py-3 pr-4 font-semibold">Enrolled Courses &amp; Access</th>
+                                <th className="py-3 pr-4 font-semibold">Session</th>
                                 <th className="py-3 text-right font-semibold">Action</th>
                               </tr>
                             </thead>
                             <tbody className={`divide-y ${isDark ? 'divide-white/[0.06]' : 'divide-slate-200/80'}`}>
-                              {filteredStudents.map((s) => (
-                                <tr key={s.id}>
-                                  <td className="py-3.5 pr-4">
-                                    <div className="flex items-center gap-3">
-                                      <div
-                                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-bold text-xs ${
-                                          isDark
-                                            ? 'bg-[#1570EF]/20 text-sky-300'
-                                            : 'bg-sky-100 text-[#1570EF]'
+                              {filteredStudents.map((s) => {
+                                const selectedGrantId = grantCourseByStudent[s.id] || '';
+                                return (
+                                  <tr key={s.id} className="align-top">
+                                    <td className="py-3.5 pr-4">
+                                      <div className="flex items-center gap-3">
+                                        <div
+                                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-bold text-xs ${
+                                            isDark
+                                              ? 'bg-[#1570EF]/20 text-sky-300'
+                                              : 'bg-sky-100 text-[#1570EF]'
+                                          }`}
+                                        >
+                                          {(s.fullName || s.email || 'U').charAt(0).toUpperCase()}
+                                        </div>
+                                        <div className="min-w-0">
+                                          <div className={`font-semibold truncate ${headingText}`}>
+                                            {s.fullName}
+                                          </div>
+                                          <div className={`text-xs truncate ${mutedText}`}>{s.email}</div>
+                                          <div className={`text-[11px] mt-0.5 tabular-nums ${mutedText}`}>
+                                            {s.examCount} exams attempted
+                                          </div>
+                                        </div>
+                                      </div>
+                                    </td>
+                                    <td className="py-3.5 pr-4">
+                                      <span
+                                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                                          s.role === 'ADMIN'
+                                            ? isDark
+                                              ? 'bg-indigo-500/20 text-indigo-300'
+                                              : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                                            : isDark
+                                              ? 'bg-white/[0.07] text-slate-300'
+                                              : 'bg-slate-100 text-slate-700'
                                         }`}
                                       >
-                                        {(s.fullName || s.email || 'U').charAt(0).toUpperCase()}
+                                        {s.role}
+                                      </span>
+                                    </td>
+                                    <td className="py-3.5 pr-4">
+                                      <div className="space-y-2 max-w-sm">
+                                        {s.enrollments.length > 0 && (
+                                          <div className="flex flex-wrap gap-1.5">
+                                            {s.enrollments.map((en) => (
+                                              <span
+                                                key={en.id}
+                                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium ${
+                                                  isDark
+                                                    ? 'border-sky-500/25 bg-sky-500/10 text-sky-200'
+                                                    : 'border-sky-200 bg-sky-50 text-[#1570EF]'
+                                                }`}
+                                              >
+                                                <span className="truncate max-w-[160px]">
+                                                  {en.course.title}
+                                                </span>
+                                                <button
+                                                  type="button"
+                                                  title="Revoke Enrollment"
+                                                  onClick={() =>
+                                                    handleRevokeStudentEnrollment(
+                                                      en.id,
+                                                      en.course.title
+                                                    )
+                                                  }
+                                                  className="opacity-70 hover:opacity-100 cursor-pointer"
+                                                >
+                                                  <X className="h-3 w-3" />
+                                                </button>
+                                              </span>
+                                            ))}
+                                          </div>
+                                        )}
+
+                                        {courses.length > 0 && (
+                                          <div className="flex items-center gap-1.5">
+                                            <select
+                                              value={selectedGrantId}
+                                              onChange={(e) =>
+                                                setGrantCourseByStudent((p) => ({
+                                                  ...p,
+                                                  [s.id]: e.target.value,
+                                                }))
+                                              }
+                                              className={`rounded-lg border px-2 py-1 text-[11px] outline-none max-w-[180px] ${inputClass}`}
+                                            >
+                                              <option value="">+ Grant course...</option>
+                                              {courses.map((c) => (
+                                                <option key={c.id} value={c.id}>
+                                                  {c.title}
+                                                </option>
+                                              ))}
+                                            </select>
+                                            {selectedGrantId && (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  handleGrantStudentEnrollment(s.id, selectedGrantId)
+                                                }
+                                                style={{ color: '#FFFFFF' }}
+                                                className="inline-flex items-center gap-1 rounded-lg bg-[#1570EF] px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                                              >
+                                                <UserPlus className="h-3 w-3" />
+                                                <span>Add</span>
+                                              </button>
+                                            )}
+                                          </div>
+                                        )}
                                       </div>
-                                      <div className="min-w-0">
-                                        <div className={`font-semibold truncate ${headingText}`}>
-                                          {s.fullName}
-                                        </div>
-                                        <div className={`text-xs truncate ${mutedText}`}>{s.email}</div>
-                                      </div>
-                                    </div>
-                                  </td>
-                                  <td className="py-3.5 pr-4">
-                                    <span
-                                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                                        s.role === 'ADMIN'
-                                          ? isDark
-                                            ? 'bg-indigo-500/20 text-indigo-300'
-                                            : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-                                          : isDark
-                                            ? 'bg-white/[0.07] text-slate-300'
-                                            : 'bg-slate-100 text-slate-700'
-                                      }`}
-                                    >
-                                      {s.role}
-                                    </span>
-                                  </td>
-                                  <td className="py-3.5 pr-4">
-                                    {s.deviceLock?.locked ? (
-                                      <div className="space-y-0.5">
+                                    </td>
+                                    <td className="py-3.5 pr-4">
+                                      {s.deviceLock?.locked ? (
                                         <span
                                           className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                                             isDark
@@ -4857,117 +6749,175 @@ export const AdminDashboardPage: React.FC = () => {
                                         >
                                           {s.deviceLock.platform === 'APK' ? 'Mobile App' : 'Web Browser'}
                                         </span>
-                                      </div>
-                                    ) : (
-                                      <span className={`text-xs ${mutedText}`}>Inactive</span>
-                                    )}
-                                  </td>
-                                  <td className={`py-3.5 pr-4 font-semibold ${bodyText}`}>
-                                    {s.enrollments.length}
-                                  </td>
-                                  <td className={`py-3.5 pr-4 font-semibold ${bodyText}`}>{s.examCount}</td>
-                                  <td className="py-3.5 text-right">
-                                    {s.deviceLock?.locked ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => handleResetDeviceLock(s)}
-                                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${secondaryBtn}`}
-                                      >
-                                        <RotateCcw className="h-3 w-3" />
-                                        <span>Reset Session</span>
-                                      </button>
-                                    ) : (
-                                      <span className={`text-xs ${mutedText}`}>—</span>
-                                    )}
-                                  </td>
-                                </tr>
-                              ))}
+                                      ) : (
+                                        <span className={`text-xs ${mutedText}`}>Inactive</span>
+                                      )}
+                                    </td>
+                                    <td className="py-3.5 text-right">
+                                      {s.deviceLock?.locked ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleResetDeviceLock(s)}
+                                          className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${secondaryBtn}`}
+                                        >
+                                          <RotateCcw className="h-3 w-3" />
+                                          <span>Reset Session</span>
+                                        </button>
+                                      ) : (
+                                        <span className={`text-xs ${mutedText}`}>—</span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
                             </tbody>
                           </table>
                         </div>
 
-                        {/* Mobile Card View (Zero Horizontal Overflow) */}
+                        {/* Mobile Card View */}
                         <div className="md:hidden space-y-3">
-                          {filteredStudents.map((s) => (
-                            <div
-                              key={s.id}
-                              className={`rounded-xl border p-3.5 space-y-3 ${subtleSurface}`}
-                            >
-                              <div className="flex items-start justify-between gap-2">
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                  <div
-                                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-bold text-xs ${
-                                      isDark
-                                        ? 'bg-[#1570EF]/20 text-sky-300'
-                                        : 'bg-sky-100 text-[#1570EF]'
-                                    }`}
-                                  >
-                                    {(s.fullName || s.email || 'U').charAt(0).toUpperCase()}
-                                  </div>
-                                  <div className="min-w-0">
-                                    <div className={`text-sm font-bold truncate ${headingText}`}>
-                                      {s.fullName}
-                                    </div>
-                                    <div className={`text-xs truncate ${mutedText}`}>{s.email}</div>
-                                  </div>
-                                </div>
-
-                                <span
-                                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                    s.role === 'ADMIN'
-                                      ? isDark
-                                        ? 'bg-indigo-500/20 text-indigo-300'
-                                        : 'bg-indigo-50 text-indigo-700'
-                                      : isDark
-                                        ? 'bg-white/[0.08] text-slate-300'
-                                        : 'bg-slate-200/80 text-slate-700'
-                                  }`}
-                                >
-                                  {s.role}
-                                </span>
-                              </div>
-
-                              <div className={`flex flex-wrap items-center justify-between gap-2 pt-2 border-t text-xs ${dividerBorder}`}>
-                                <div className="flex items-center gap-3">
-                                  <span className={mutedText}>
-                                    Courses: <strong className={headingText}>{s.enrollments.length}</strong>
-                                  </span>
-                                  <span className={mutedText}>
-                                    Exams: <strong className={headingText}>{s.examCount}</strong>
-                                  </span>
-                                  {s.deviceLock?.locked && (
-                                    <span
-                                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          {filteredStudents.map((s) => {
+                            const selectedGrantId = grantCourseByStudent[s.id] || '';
+                            return (
+                              <div
+                                key={s.id}
+                                className={`rounded-xl border p-3.5 space-y-3 ${subtleSurface}`}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <div
+                                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-bold text-xs ${
                                         isDark
-                                          ? 'bg-emerald-500/15 text-emerald-300'
-                                          : 'bg-emerald-50 text-emerald-700'
+                                          ? 'bg-[#1570EF]/20 text-sky-300'
+                                          : 'bg-sky-100 text-[#1570EF]'
                                       }`}
                                     >
-                                      {s.deviceLock.platform === 'APK' ? 'App' : 'Web'}
-                                    </span>
-                                  )}
+                                      {(s.fullName || s.email || 'U').charAt(0).toUpperCase()}
+                                    </div>
+                                    <div className="min-w-0">
+                                      <div className={`text-sm font-bold truncate ${headingText}`}>
+                                        {s.fullName}
+                                      </div>
+                                      <div className={`text-xs truncate ${mutedText}`}>{s.email}</div>
+                                    </div>
+                                  </div>
+
+                                  <span
+                                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                      s.role === 'ADMIN'
+                                        ? isDark
+                                          ? 'bg-indigo-500/20 text-indigo-300'
+                                          : 'bg-indigo-50 text-indigo-700'
+                                        : isDark
+                                          ? 'bg-white/[0.08] text-slate-300'
+                                          : 'bg-slate-200/80 text-slate-700'
+                                    }`}
+                                  >
+                                    {s.role}
+                                  </span>
                                 </div>
 
-                                {s.deviceLock?.locked && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleResetDeviceLock(s)}
-                                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${secondaryBtn}`}
-                                  >
-                                    <RotateCcw className="h-3 w-3" />
-                                    <span>Reset</span>
-                                  </button>
+                                {s.enrollments.length > 0 && (
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {s.enrollments.map((en) => (
+                                      <span
+                                        key={en.id}
+                                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium ${
+                                          isDark
+                                            ? 'border-sky-500/25 bg-sky-500/10 text-sky-200'
+                                            : 'border-sky-200 bg-sky-50 text-[#1570EF]'
+                                        }`}
+                                      >
+                                        <span className="truncate max-w-[170px]">{en.course.title}</span>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleRevokeStudentEnrollment(en.id, en.course.title)
+                                          }
+                                        >
+                                          <X className="h-3 w-3" />
+                                        </button>
+                                      </span>
+                                    ))}
+                                  </div>
                                 )}
+
+                                {courses.length > 0 && (
+                                  <div className="flex items-center gap-1.5">
+                                    <select
+                                      value={selectedGrantId}
+                                      onChange={(e) =>
+                                        setGrantCourseByStudent((p) => ({
+                                          ...p,
+                                          [s.id]: e.target.value,
+                                        }))
+                                      }
+                                      className={`flex-1 min-w-0 rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                    >
+                                      <option value="">+ Grant course enrollment...</option>
+                                      {courses.map((c) => (
+                                        <option key={c.id} value={c.id}>
+                                          {c.title}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    {selectedGrantId && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleGrantStudentEnrollment(s.id, selectedGrantId)
+                                        }
+                                        style={{ color: '#FFFFFF' }}
+                                        className="rounded-lg bg-[#1570EF] px-3 py-1.5 text-xs font-semibold text-white"
+                                      >
+                                        Grant
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+
+                                <div className={`flex flex-wrap items-center justify-between gap-2 pt-2 border-t text-xs ${dividerBorder}`}>
+                                  <div className="flex items-center gap-3">
+                                    <span className={mutedText}>
+                                      Courses: <strong className={headingText}>{s.enrollments.length}</strong>
+                                    </span>
+                                    <span className={mutedText}>
+                                      Exams: <strong className={headingText}>{s.examCount}</strong>
+                                    </span>
+                                    {s.deviceLock?.locked && (
+                                      <span
+                                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                          isDark
+                                            ? 'bg-emerald-500/15 text-emerald-300'
+                                            : 'bg-emerald-50 text-emerald-700'
+                                        }`}
+                                      >
+                                        {s.deviceLock.platform === 'APK' ? 'App' : 'Web'}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  {s.deviceLock?.locked && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleResetDeviceLock(s)}
+                                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${secondaryBtn}`}
+                                    >
+                                      <RotateCcw className="h-3 w-3" />
+                                      <span>Reset</span>
+                                    </button>
+                                  )}
+                                </div>
                               </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       </>
                     )}
                   </div>
                 )}
 
-                {/* TAB 7: APP & COMMUNITY LINKS */}
+                {/* TAB 8: APP & COMMUNITY LINKS */}
                 {tab === 'app-updates' && (
                   <div className="space-y-5">
                     <AdminCommunitySettingsCard />
@@ -5187,9 +7137,13 @@ export const AdminDashboardPage: React.FC = () => {
                                   >
                                     v{item.versionName}
                                   </span>
-                                  <span className={`text-xs ${mutedText}`}>Build {item.versionCode}</span>
+                                  <span className={`text-xs tabular-nums ${mutedText}`}>
+                                    Build {item.versionCode}
+                                  </span>
                                   {item.fileSizeMb ? (
-                                    <span className={`text-xs ${mutedText}`}>· {item.fileSizeMb} MB</span>
+                                    <span className={`text-xs tabular-nums ${mutedText}`}>
+                                      · {item.fileSizeMb} MB
+                                    </span>
                                   ) : null}
                                 </div>
                                 <span className={`text-xs ${mutedText}`}>

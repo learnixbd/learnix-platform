@@ -227,7 +227,31 @@ export async function apiFetch<T = unknown>(
   if (!res.ok) {
     throw new Error(data.error || `Request failed (${res.status})`);
   }
+  if (method !== 'GET' && method !== 'HEAD') {
+    window.dispatchEvent(new CustomEvent('learnix:cache-invalidate'));
+  }
   return data as T;
+}
+
+export async function apiUploadSmallAsset(
+  file: File,
+  scope: 'creator' | 'teacher' | 'thumbnail' | 'cover' | 'resource',
+  targetId = 'general'
+): Promise<{
+  publicMediaUrl: string;
+  objectKey: string;
+  poolId: string;
+  poolIndex: number;
+  fileSizeBytes: number;
+}> {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('scope', scope);
+  form.append('targetId', targetId);
+  return apiFetch('/admin/uploads/small-asset', {
+    method: 'POST',
+    body: form,
+  });
 }
 
 export function resolveApiUrl(pathOrUrl: string): string {

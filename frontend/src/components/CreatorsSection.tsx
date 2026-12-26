@@ -1,12 +1,21 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { apiFetch, resolveApiUrl } from '../lib/api';
+import { resolveApiUrl } from '../lib/api';
+import {
+  fetchWithClientEdgeCache,
+  peekClientEdgeCache,
+  prefetchClientEdgeCache,
+} from '../lib/edgeCache';
+import { useAuth } from '../context/AuthContext';
 import { useLearnixTheme } from '../lib/theme';
 import { HoverScrollRow } from './HoverScrollRow';
 
 export interface CreatorProfileSummary {
+  id?: string;
   slug: string;
   name: string;
+  subtitle?: string | null;
+  bio?: string | null;
   kind: 'CREATOR' | 'TEACHER';
   avatarUrl?: string | null;
   badgeBg?: string;
@@ -118,11 +127,13 @@ export const CreatorAvatarGraphic: React.FC<{
     return (
       <div
         className={`relative overflow-hidden rounded-full ${sizeClass} ${ringClass} transition-transform duration-200 group-hover:scale-105`}
+        style={{ backgroundColor: badgeBg || '#FFFFFF' }}
       >
         <img
           src={resolveApiUrl(avatarUrl)}
           alt={name}
           loading="lazy"
+          decoding="async"
           className="h-full w-full object-cover"
         />
       </div>
@@ -358,125 +369,186 @@ let cachedDirectory: {
   teachers: CreatorProfileSummary[];
 } | null = null;
 
+export function resetCreatorsMemoryCache(): void {
+  cachedDirectory = null;
+}
+
 export const CreatorsSection: React.FC = () => {
+  const { user } = useAuth();
   const [theme] = useLearnixTheme();
   const isDark = theme === 'dark';
+  const initialEdge =
+    cachedDirectory ||
+    peekClientEdgeCache<{
+      creators: CreatorProfileSummary[];
+      teachers: CreatorProfileSummary[];
+    }>('/courses/creators', 'public');
+
   const [creators, setCreators] = useState<CreatorProfileSummary[]>(
-    cachedDirectory?.creators || DEFAULT_CREATORS
+    initialEdge?.creators || DEFAULT_CREATORS
   );
   const [teachers, setTeachers] = useState<CreatorProfileSummary[]>(
-    cachedDirectory?.teachers || DEFAULT_TEACHERS
+    initialEdge?.teachers || DEFAULT_TEACHERS
   );
 
   useEffect(() => {
     let active = true;
-    apiFetch<{ creators: CreatorProfileSummary[]; teachers: CreatorProfileSummary[] }>(
-      '/courses/creators'
-    )
-      .then((res) => {
-        if (!active) return;
-        if (res.creators?.length) setCreators(res.creators);
-        if (res.teachers?.length) setTeachers(res.teachers);
-        cachedDirectory = {
-          creators: res.creators?.length ? res.creators : DEFAULT_CREATORS,
-          teachers: res.teachers?.length ? res.teachers : DEFAULT_TEACHERS,
-        };
-      })
+    const applyRes = (res: {
+      creators?: CreatorProfileSummary[];
+      teachers?: CreatorProfileSummary[];
+    }) => {
+      if (!active || !res) return;
+      const nextCreators = Array.isArray(res.creators) ? res.creators : DEFAULT_CREATORS;
+      const nextTeachers = Array.isArray(res.teachers) ? res.teachers : DEFAULT_TEACHERS;
+      setCreators(nextCreators);
+      setTeachers(nextTeachers);
+      cachedDirectory = { creators: nextCreators, teachers: nextTeachers };
+    };
+
+    fetchWithClientEdgeCache<{
+      creators: CreatorProfileSummary[];
+      teachers: CreatorProfileSummary[];
+    }>('/courses/creators', {
+      scope: 'public',
+      ttlMs: 45_000,
+      onRevalidated: applyRes,
+    })
+      .then(applyRes)
       .catch(() => {
-        // Keep clean static defaults on offline fallback
+        // Keep clean defaults on offline fallback
       });
+
+    const onInvalidate = () => {
+      cachedDirectory = null;
+    };
+    window.addEventListener('learnix:cache-invalidate', onInvalidate);
     return () => {
       active = false;
+      window.removeEventListener('learnix:cache-invalidate', onInvalidate);
     };
   }, []);
+
+  const userScope = user?.id || 'guest';
+
+  if (creators.length === 0 && teachers.length === 0) {
+    return null;
+  }
 
   return (
     <div className="space-y-8 pt-3">
       {/* Creators Row */}
-      <section className="space-y-4">
-        <h2
-          className={`font-display text-xl sm:text-2xl font-bold ${
-            isDark ? 'text-white' : 'text-slate-900'
-          }`}
-        >
-          Creators
-        </h2>
+      {creators.length > 0 && (
+        <section className="space-y-4">
+          <h2
+            className={`font-display text-xl sm:text-2xl font-bold ${
+              isDark ? 'text-white' : 'text-slate-900'
+            }`}
+          >
+            Creators
+          </h2>
 
-        <HoverScrollRow
-          className="no-scrollbar flex items-start gap-5 sm:gap-7 overflow-x-auto pb-2"
-          scrollStep={360}
-          arrowTopClass="top-[42%]"
-        >
-          {creators.map((creator) => (
-            <Link
-              key={creator.slug}
-              to={`/creators/${creator.slug}`}
-              className="group flex shrink-0 flex-col items-center w-24 sm:w-28"
-            >
-              <CreatorAvatarGraphic
-                slug={creator.slug}
-                name={creator.name}
-                kind="CREATOR"
-                avatarUrl={creator.avatarUrl}
-                badgeBg={creator.badgeBg}
-                accentColor={creator.accentColor}
-              />
-              <span
-                className={`mt-2.5 text-center text-xs sm:text-[13px] font-medium leading-snug transition-colors ${
-                  isDark
-                    ? 'text-slate-300 group-hover:text-white'
-                    : 'text-slate-700 group-hover:text-slate-950'
-                }`}
+          <HoverScrollRow
+            className="no-scrollbar flex items-start gap-5 sm:gap-7 overflow-x-auto pb-2"
+            scrollStep={360}
+            arrowTopClass="top-[42%]"
+          >
+            {creators.map((creator) => (
+              <Link
+                key={creator.slug}
+                to={`/creators/${creator.slug}`}
+                onMouseEnter={() =>
+                  prefetchClientEdgeCache(
+                    `/courses/creators/${encodeURIComponent(creator.slug)}`,
+                    userScope
+                  )
+                }
+                onTouchStart={() =>
+                  prefetchClientEdgeCache(
+                    `/courses/creators/${encodeURIComponent(creator.slug)}`,
+                    userScope
+                  )
+                }
+                className="group flex shrink-0 flex-col items-center w-24 sm:w-28"
               >
-                {creator.name}
-              </span>
-            </Link>
-          ))}
-        </HoverScrollRow>
-      </section>
+                <CreatorAvatarGraphic
+                  slug={creator.slug}
+                  name={creator.name}
+                  kind="CREATOR"
+                  avatarUrl={creator.avatarUrl}
+                  badgeBg={creator.badgeBg}
+                  accentColor={creator.accentColor}
+                />
+                <span
+                  className={`mt-2.5 text-center text-xs sm:text-[13px] font-medium leading-snug transition-colors ${
+                    isDark
+                      ? 'text-slate-300 group-hover:text-white'
+                      : 'text-slate-700 group-hover:text-slate-950'
+                  }`}
+                >
+                  {creator.name}
+                </span>
+              </Link>
+            ))}
+          </HoverScrollRow>
+        </section>
+      )}
 
       {/* Teachers Row */}
-      <section className="space-y-4">
-        <h2
-          className={`font-display text-xl sm:text-2xl font-bold ${
-            isDark ? 'text-white' : 'text-slate-900'
-          }`}
-        >
-          Teachers
-        </h2>
+      {teachers.length > 0 && (
+        <section className="space-y-4">
+          <h2
+            className={`font-display text-xl sm:text-2xl font-bold ${
+              isDark ? 'text-white' : 'text-slate-900'
+            }`}
+          >
+            Teachers
+          </h2>
 
-        <HoverScrollRow
-          className="no-scrollbar flex items-start gap-5 sm:gap-7 overflow-x-auto pb-2"
-          scrollStep={360}
-          arrowTopClass="top-[38%]"
-        >
-          {teachers.map((teacher) => (
-            <Link
-              key={teacher.slug}
-              to={`/creators/${teacher.slug}`}
-              className="group flex shrink-0 flex-col items-center w-24 sm:w-28"
-            >
-              <CreatorAvatarGraphic
-                slug={teacher.slug}
-                name={teacher.name}
-                kind="TEACHER"
-                avatarUrl={teacher.avatarUrl}
-                badgeBg={teacher.badgeBg}
-                accentColor={teacher.accentColor}
-              />
-              <span
-                className={`mt-2.5 text-center text-xs sm:text-[13px] font-medium leading-snug line-clamp-2 transition-colors ${
-                  isDark
-                    ? 'text-slate-300 group-hover:text-white'
-                    : 'text-slate-700 group-hover:text-slate-950'
-                }`}
+          <HoverScrollRow
+            className="no-scrollbar flex items-start gap-5 sm:gap-7 overflow-x-auto pb-2"
+            scrollStep={360}
+            arrowTopClass="top-[38%]"
+          >
+            {teachers.map((teacher) => (
+              <Link
+                key={teacher.slug}
+                to={`/creators/${teacher.slug}`}
+                onMouseEnter={() =>
+                  prefetchClientEdgeCache(
+                    `/courses/creators/${encodeURIComponent(teacher.slug)}`,
+                    userScope
+                  )
+                }
+                onTouchStart={() =>
+                  prefetchClientEdgeCache(
+                    `/courses/creators/${encodeURIComponent(teacher.slug)}`,
+                    userScope
+                  )
+                }
+                className="group flex shrink-0 flex-col items-center w-24 sm:w-28"
               >
-                {teacher.name}
-              </span>
-            </Link>
-          ))}
-        </HoverScrollRow>
-      </section>
+                <CreatorAvatarGraphic
+                  slug={teacher.slug}
+                  name={teacher.name}
+                  kind="TEACHER"
+                  avatarUrl={teacher.avatarUrl}
+                  badgeBg={teacher.badgeBg}
+                  accentColor={teacher.accentColor}
+                />
+                <span
+                  className={`mt-2.5 text-center text-xs sm:text-[13px] font-medium leading-snug line-clamp-2 transition-colors ${
+                    isDark
+                      ? 'text-slate-300 group-hover:text-white'
+                      : 'text-slate-700 group-hover:text-slate-950'
+                  }`}
+                >
+                  {teacher.name}
+                </span>
+              </Link>
+            ))}
+          </HoverScrollRow>
+        </section>
+      )}
     </div>
   );
 };

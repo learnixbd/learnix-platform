@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Share2, CheckCircle2 } from 'lucide-react';
-import { apiFetch, formatDuration, resolveApiUrl } from '../lib/api';
+import { formatDuration, resolveApiUrl } from '../lib/api';
+import { fetchWithClientEdgeCache, peekClientEdgeCache } from '../lib/edgeCache';
 import { CourseCardData } from '../components/CourseCard';
 import { captureCourseMorphOrigin } from '../lib/courseGateTransition';
 import { CreatorAvatarGraphic } from '../components/CreatorsSection';
@@ -12,6 +13,8 @@ interface CreatorDetailPayload {
   creator: {
     slug: string;
     name: string;
+    subtitle?: string | null;
+    bio?: string | null;
     kind: 'CREATOR' | 'TEACHER';
     avatarUrl?: string | null;
     badgeBg?: string;
@@ -45,18 +48,34 @@ export const CreatorDetailsPage: React.FC = () => {
   const [theme] = useLearnixTheme();
   const isDark = theme === 'dark';
 
-  const [data, setData] = useState<CreatorDetailPayload | null>(null);
-  const [loading, setLoading] = useState(true);
+  const userScope = user?.id || 'guest';
+  const endpoint = creatorSlug ? `/courses/creators/${encodeURIComponent(creatorSlug)}` : '';
+  const [data, setData] = useState<CreatorDetailPayload | null>(() =>
+    endpoint ? peekClientEdgeCache<CreatorDetailPayload>(endpoint, userScope) : null
+  );
+  const [loading, setLoading] = useState<boolean>(() => !data);
   const [selectedBatch, setSelectedBatch] = useState<string>('ALL');
   const [copiedNotice, setCopiedNotice] = useState(false);
 
   useEffect(() => {
-    if (!creatorSlug) return;
+    if (!creatorSlug || !endpoint) return;
     let active = true;
-    setLoading(true);
+    const cached = peekClientEdgeCache<CreatorDetailPayload>(endpoint, userScope);
+    if (cached) {
+      setData(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setSelectedBatch('ALL');
 
-    apiFetch<CreatorDetailPayload>(`/courses/creators/${encodeURIComponent(creatorSlug)}`)
+    fetchWithClientEdgeCache<CreatorDetailPayload>(endpoint, {
+      scope: userScope,
+      ttlMs: 35_000,
+      onRevalidated: (fresh) => {
+        if (active) setData(fresh);
+      },
+    })
       .then((res) => {
         if (active) setData(res);
       })
@@ -68,7 +87,7 @@ export const CreatorDetailsPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [creatorSlug]);
+  }, [creatorSlug, endpoint, userScope]);
 
   const filteredCourses = useMemo(() => {
     if (!data?.courses) return [];
@@ -149,11 +168,23 @@ export const CreatorDetailsPage: React.FC = () => {
             {creator.name}
           </h1>
 
+          {creator.subtitle && (
+            <p className={`text-xs sm:text-sm font-semibold ${isDark ? 'text-sky-300' : 'text-[#1570EF]'}`}>
+              {creator.subtitle}
+            </p>
+          )}
+
           <p className={`text-sm font-medium ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
             {creator.courseCount} {creator.courseCount === 1 ? 'course' : 'courses'}
             {' · '}
             {creator.totalLessons} {creator.totalLessons === 1 ? 'lesson' : 'lessons'}
           </p>
+
+          {creator.bio && (
+            <p className={`max-w-xl text-xs sm:text-sm leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+              {creator.bio}
+            </p>
+          )}
 
           <div className="pt-0.5">
             <button

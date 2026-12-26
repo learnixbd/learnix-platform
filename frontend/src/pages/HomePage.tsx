@@ -7,6 +7,11 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { apiFetch, formatDuration, resolveApiUrl } from '../lib/api';
+import {
+  fetchWithClientEdgeCache,
+  peekClientEdgeCache,
+  prefetchClientEdgeCache,
+} from '../lib/edgeCache';
 import { CourseCard, CourseCardData } from '../components/CourseCard';
 import { captureCourseMorphOrigin } from '../lib/courseGateTransition';
 import { CreatorsSection } from '../components/CreatorsSection';
@@ -122,12 +127,15 @@ export const HomePage: React.FC = () => {
   const { user } = useAuth();
   const [theme] = useLearnixTheme();
   const isDark = theme === 'dark';
+  const userScope = user?.id || 'guest';
   const [searchParams, setSearchParams] = useSearchParams();
-  const [home, setHome] = useState<HomePayload | null>(null);
+  const [home, setHome] = useState<HomePayload | null>(() =>
+    peekClientEdgeCache<HomePayload>('/courses/home', userScope)
+  );
   const [batchHome, setBatchHome] = useState<HomePayload | null>(null);
   const [batchLoading, setBatchLoading] = useState(false);
   const [filteredCourses, setFilteredCourses] = useState<CourseCardData[] | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(() => !home);
   const [heroIndex, setHeroIndex] = useState(0);
 
   const activeBatch = searchParams.get('batch') || '';
@@ -136,12 +144,34 @@ export const HomePage: React.FC = () => {
   const activeQuery = searchParams.get('q') || '';
 
   useEffect(() => {
-    setLoading(true);
-    apiFetch<HomePayload>('/courses/home')
-      .then((data) => setHome(data))
+    let active = true;
+    const cached = peekClientEdgeCache<HomePayload>('/courses/home', userScope);
+    if (cached) {
+      setHome(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+
+    fetchWithClientEdgeCache<HomePayload>('/courses/home', {
+      scope: userScope,
+      ttlMs: 35_000,
+      onRevalidated: (fresh) => {
+        if (active) setHome(fresh);
+      },
+    })
+      .then((data) => {
+        if (active) setHome(data);
+      })
       .catch(console.error)
-      .finally(() => setLoading(false));
-  }, []);
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [userScope]);
 
   useEffect(() => {
     if (!activeBatch) {
@@ -150,8 +180,22 @@ export const HomePage: React.FC = () => {
       return;
     }
     let cancelled = false;
-    setBatchLoading(true);
-    apiFetch<HomePayload>(`/courses/home?batch=${encodeURIComponent(activeBatch)}`)
+    const batchEndpoint = `/courses/home?batch=${encodeURIComponent(activeBatch)}`;
+    const cachedBatch = peekClientEdgeCache<HomePayload>(batchEndpoint, userScope);
+    if (cachedBatch) {
+      setBatchHome(cachedBatch);
+      setBatchLoading(false);
+    } else {
+      setBatchLoading(true);
+    }
+
+    fetchWithClientEdgeCache<HomePayload>(batchEndpoint, {
+      scope: userScope,
+      ttlMs: 35_000,
+      onRevalidated: (fresh) => {
+        if (!cancelled) setBatchHome(fresh);
+      },
+    })
       .then((data) => {
         if (!cancelled) setBatchHome(data);
       })
@@ -162,7 +206,7 @@ export const HomePage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [activeBatch]);
+  }, [activeBatch, userScope]);
 
   // Combine Featured + Recently Added + Most Popular courses (deduplicated) for hero auto-rotation
   const heroCourses: Array<{ course: CourseCardData; badge: string }> = [];
@@ -612,6 +656,14 @@ export const HomePage: React.FC = () => {
                 key={pill.label}
                 type="button"
                 onClick={() => updateFilter('batch', pill.key)}
+                onMouseEnter={() => {
+                  if (pill.key) {
+                    prefetchClientEdgeCache(
+                      `/courses/home?batch=${encodeURIComponent(pill.key)}`,
+                      userScope
+                    );
+                  }
+                }}
                 className={`shrink-0 rounded-xl px-5 py-2.5 text-sm font-bold transition-all duration-150 cursor-pointer ${
                   active
                     ? isDark

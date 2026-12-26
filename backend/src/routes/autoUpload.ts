@@ -30,8 +30,20 @@ import {
   getAndroidReleaseHistory,
   invalidateAppReleaseCache,
 } from './app';
+import { invalidateCatalogEdgeCache } from '../lib/edgeCache';
 
 const router = Router();
+
+router.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+    res.on('finish', () => {
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        invalidateCatalogEdgeCache();
+      }
+    });
+  }
+  next();
+});
 
 const uploadTempDir = path.join(os.tmpdir(), 'learnix-auto-uploads');
 fs.mkdirSync(uploadTempDir, { recursive: true });

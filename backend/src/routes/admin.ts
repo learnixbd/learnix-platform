@@ -2,11 +2,28 @@ import { Router } from 'express';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import multer from 'multer';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { invalidateSessionCacheByUserId } from '../lib/deviceGuard';
 import { revokeAllBsaTicketsForUser } from '../lib/bsaSecurity';
+import {
+  evictMediaFromEdgeCache,
+  getEdgeCacheStats,
+  invalidateCatalogEdgeCache,
+  primeMediaEdgeCache,
+} from '../lib/edgeCache';
+import {
+  cleanupMediaUrlIfStored,
+  doesCourseBelongToCreator,
+  doesCourseBelongToTeacher,
+  ensureCreatorDirectoryInitialized,
+  getAllCreatorDirectoryEntries,
+  mapCreatorRow,
+  slugifyCreator,
+  syncCreatorDirectorySnapshotAndPurgeCache,
+} from '../services/creatorDirectory';
 import {
   getAndroidReleaseConfig,
   getAndroidReleaseHistory,
@@ -30,13 +47,33 @@ import {
   invalidateStorageUsageCache,
   selectUploadPool,
   StorageQuotaExceededError,
+  uploadSmallDataFirstFit,
   verifyObjectExists,
 } from '../lib/r2';
 import { env, isR2Configured } from '../config/env';
 
 const router = Router();
 
+const smallAssetUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 25 * 1024 * 1024, // 25 MB max for creator logos, teacher avatars, thumbnails & PDFs
+  },
+});
+
 router.use(requireAuth, requireRole('ADMIN'));
+
+// Automatically invalidate hot catalog edge cache after any Admin write mutation
+router.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+    res.on('finish', () => {
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        invalidateCatalogEdgeCache();
+      }
+    });
+  }
+  next();
+});
 
 // ------------------------------------------------------------
 // 1. Analytics Overview
@@ -104,6 +141,7 @@ router.get('/analytics', async (_req, res, next) => {
 // ------------------------------------------------------------
 router.get('/categories', async (_req, res, next) => {
   try {
+    await ensureCreatorDirectoryInitialized();
     const categories = await prisma.category.findMany({
       orderBy: { sortOrder: 'asc' },
       include: { _count: { select: { courses: true } } },
@@ -352,6 +390,7 @@ router.patch('/courses/:courseId', async (req, res, next) => {
         batchName: z.string().max(80).nullable().optional(),
         instructorName: z.string().min(2).max(120).optional(),
         instructorTitle: z.string().max(120).optional(),
+        instructorAvatar: mediaUrlSchema.nullable().optional(),
         categoryId: z.string().min(1).optional(),
         level: z.enum(['Beginner', 'Intermediate', 'Advanced']).optional(),
         priceCents: z.number().int().min(0).optional(),
@@ -873,6 +912,65 @@ router.get('/auto-upload-info', (_req, res) => {
   });
 });
 
+router.post('/uploads/small-asset', smallAssetUpload.single('file'), async (req, res, next) => {
+  try {
+    if (!req.file || !req.file.buffer || req.file.buffer.length === 0) {
+      return res.status(400).json({ error: 'No file provided for upload' });
+    }
+
+    const scopeRaw = String(req.body?.scope || 'thumbnail').trim().toLowerCase();
+    const scope = ['creator', 'teacher', 'thumbnail', 'cover', 'resource'].includes(scopeRaw)
+      ? scopeRaw
+      : 'thumbnail';
+    const targetId = String(req.body?.targetId || req.body?.courseId || 'general')
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 64) || 'general';
+    const safeName = (req.file.originalname || 'asset.bin')
+      .replace(/[^a-zA-Z0-9._-]/g, '_')
+      .slice(0, 120);
+
+    let rawKey: string;
+    if (scope === 'creator') {
+      rawKey = `creators/avatars/${Date.now()}-${safeName}`;
+    } else if (scope === 'teacher') {
+      rawKey = `teachers/avatars/${Date.now()}-${safeName}`;
+    } else if (scope === 'cover') {
+      rawKey = `courses/${targetId}/covers/${Date.now()}-${safeName}`;
+    } else if (scope === 'resource') {
+      rawKey = `courses/${targetId}/resources/${Date.now()}-${safeName}`;
+    } else {
+      rawKey = `courses/${targetId}/thumbnails/${Date.now()}-${safeName}`;
+    }
+
+    const uploaded = await uploadSmallDataFirstFit({
+      rawKey,
+      buffer: req.file.buffer,
+      contentType: req.file.mimetype || 'application/octet-stream',
+      cacheControl: 'public, max-age=31536000, s-maxage=31536000, immutable',
+    });
+
+    if (uploaded.contentType.startsWith('image/')) {
+      primeMediaEdgeCache(uploaded.objectKey, req.file.buffer, uploaded.contentType);
+    }
+
+    const publicMediaUrl = `/api/courses/media?key=${encodeURIComponent(uploaded.objectKey)}`;
+
+    return res.status(201).json({
+      publicMediaUrl,
+      objectKey: uploaded.objectKey,
+      poolId: uploaded.poolId,
+      poolIndex: uploaded.poolIndex,
+      fileSizeBytes: uploaded.fileSizeBytes,
+      contentType: uploaded.contentType,
+    });
+  } catch (err) {
+    if (err instanceof StorageQuotaExceededError) {
+      return res.status(413).json({ error: err.message, usage: err.usage });
+    }
+    next(err);
+  }
+});
+
 router.post('/uploads/presign', async (req, res, next) => {
   try {
     const data = z
@@ -1232,8 +1330,8 @@ router.post('/enrollments', async (req, res, next) => {
       .parse(req.body);
     const enrollment = await prisma.enrollment.upsert({
       where: { userId_courseId: { userId, courseId } },
-      update: { status: 'ACTIVE' },
-      create: { userId, courseId, status: 'ACTIVE' },
+      update: { status: 'ACTIVE', accessTier: 'PAID_AD_FREE' },
+      create: { userId, courseId, status: 'ACTIVE', accessTier: 'PAID_AD_FREE' },
     });
     return res.status(201).json({ enrollment });
   } catch (err) {
@@ -1655,6 +1753,408 @@ router.put('/community', async (req, res, next) => {
   } catch (err) {
     next(err);
   }
+});
+
+// ------------------------------------------------------------
+// 8. Creators, Platforms & Teachers Studio + Edge Cache Control
+// ------------------------------------------------------------
+router.get('/creators-directory', async (_req, res, next) => {
+  try {
+    const [{ creators, teachers }, courses, storageMeta] = await Promise.all([
+      getAllCreatorDirectoryEntries(true),
+      prisma.course.findMany({
+        include: {
+          category: true,
+          chapters: { select: { lessons: { select: { id: true } } } },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+      prisma.systemMeta.findUnique({ where: { key: 'creator_directory_storage_key' } }),
+    ]);
+
+    const attrCourses = courses.map((c) => ({
+      id: c.id,
+      title: c.title,
+      subtitle: c.subtitle,
+      instructorName: c.instructorName,
+      instructorTitle: c.instructorTitle,
+      tags: (() => {
+        try {
+          return JSON.parse(c.tagsJson || '[]');
+        } catch {
+          return [];
+        }
+      })(),
+      totalLessons: c.chapters.reduce((s, ch) => s + ch.lessons.length, 0),
+      category: c.category,
+    }));
+
+    const enrich = (entry: ReturnType<typeof mapCreatorRow>) => {
+      const matched = attrCourses.filter((c) =>
+        entry.kind === 'CREATOR'
+          ? doesCourseBelongToCreator(c, entry)
+          : doesCourseBelongToTeacher(c, entry)
+      );
+      return {
+        ...entry,
+        courseCount: matched.length,
+        totalLessons: matched.reduce((s, c) => s + (c.totalLessons || 0), 0),
+        matchedCourseIds: matched.map((c) => c.id),
+      };
+    };
+
+    return res.json({
+      creators: creators.map(enrich),
+      teachers: teachers.map(enrich),
+      storageSnapshotKey: storageMeta?.value || null,
+      edgeCache: getEdgeCacheStats(),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/creators-directory', async (req, res, next) => {
+  try {
+    await ensureCreatorDirectoryInitialized();
+    const data = z
+      .object({
+        kind: z.enum(['CREATOR', 'TEACHER']),
+        name: z.string().trim().min(2).max(120),
+        slug: z.string().trim().max(80).optional(),
+        subtitle: z.string().trim().max(240).nullable().optional(),
+        bio: z.string().trim().max(1500).nullable().optional(),
+        avatarUrl: mediaUrlSchema.nullable().optional(),
+        badgeBg: z.string().trim().max(24).default('#FFFFFF'),
+        accentColor: z.string().trim().max(24).default('#1570EF'),
+        keywords: z.array(z.string().trim().max(80)).optional(),
+        courseIds: z.array(z.string().trim()).optional(),
+        showOnHome: z.boolean().optional(),
+        isActive: z.boolean().default(true),
+      })
+      .parse(req.body);
+
+    const baseSlug = slugifyCreator(data.slug || data.name);
+    const existingSlug = await prisma.creatorProfile.findUnique({ where: { slug: baseSlug } });
+    const finalSlug = existingSlug ? `${baseSlug}-${Date.now().toString(36).slice(-4)}` : baseSlug;
+
+    const countForKind = await prisma.creatorProfile.count({ where: { kind: data.kind } });
+
+    let linkedCategoryId: string | null = null;
+    if (data.kind === 'CREATOR') {
+      const existingCat = await prisma.category.findFirst({
+        where: {
+          OR: [
+            { slug: finalSlug },
+            { name: { equals: data.name, mode: 'insensitive' } },
+          ],
+        },
+      });
+      if (existingCat) {
+        const updatedCat = await prisma.category.update({
+          where: { id: existingCat.id },
+          data: {
+            name: data.name,
+            icon: data.avatarUrl || existingCat.icon,
+            description: data.subtitle || existingCat.description,
+          },
+        });
+        linkedCategoryId = updatedCat.id;
+      } else {
+        const catCount = await prisma.category.count();
+        const createdCat = await prisma.category.create({
+          data: {
+            name: data.name,
+            slug: finalSlug,
+            icon: data.avatarUrl || null,
+            description: data.subtitle || `Courses published under ${data.name}`,
+            sortOrder: catCount + 1,
+          },
+        });
+        linkedCategoryId = createdCat.id;
+      }
+    }
+
+    const cleanKeywords = Array.from(
+      new Set(
+        (data.keywords && data.keywords.length > 0
+          ? data.keywords
+          : [data.name.toLowerCase()]
+        )
+          .map((k) => k.trim().toLowerCase())
+          .filter(Boolean)
+      )
+    );
+
+    const cleanCourseIds = Array.from(
+      new Set((data.courseIds || []).map((id) => id.trim()).filter(Boolean))
+    );
+
+    const created = await prisma.creatorProfile.create({
+      data: {
+        kind: data.kind,
+        name: data.name,
+        slug: finalSlug,
+        subtitle: data.subtitle || null,
+        bio: data.bio || null,
+        avatarUrl: data.avatarUrl || null,
+        badgeBg: data.badgeBg || (data.kind === 'CREATOR' ? '#FFFFFF' : '#E2E8F0'),
+        accentColor: data.accentColor || '#1570EF',
+        keywordsJson: JSON.stringify(cleanKeywords),
+        courseIdsJson: JSON.stringify(cleanCourseIds),
+        categoryId: linkedCategoryId,
+        showOnHome: data.showOnHome ?? (data.kind === 'CREATOR'),
+        isActive: data.isActive,
+        sortOrder: countForKind + 1,
+      },
+    });
+
+    const syncRes = await syncCreatorDirectorySnapshotAndPurgeCache();
+    if (syncRes.storageKey) {
+      await prisma.creatorProfile.update({
+        where: { id: created.id },
+        data: { storageKey: syncRes.storageKey },
+      });
+    }
+
+    return res.status(201).json({
+      entry: mapCreatorRow({ ...created, storageKey: syncRes.storageKey || created.storageKey }),
+      storageSync: syncRes,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/creators-directory/:entryId', async (req, res, next) => {
+  try {
+    const entryId = String(req.params.entryId);
+    const existing = await prisma.creatorProfile.findUnique({ where: { id: entryId } });
+    if (!existing) {
+      return res.status(404).json({ error: 'Profile not found' });
+    }
+
+    const data = z
+      .object({
+        name: z.string().trim().min(2).max(120).optional(),
+        subtitle: z.string().trim().max(240).nullable().optional(),
+        bio: z.string().trim().max(1500).nullable().optional(),
+        avatarUrl: mediaUrlSchema.nullable().optional(),
+        badgeBg: z.string().trim().max(24).optional(),
+        accentColor: z.string().trim().max(24).optional(),
+        keywords: z.array(z.string().trim().max(80)).optional(),
+        courseIds: z.array(z.string().trim()).optional(),
+        showOnHome: z.boolean().optional(),
+        isActive: z.boolean().optional(),
+        sortOrder: z.number().int().min(0).optional(),
+      })
+      .parse(req.body);
+
+    const oldAvatarUrl = existing.avatarUrl;
+    const avatarChanged = data.avatarUrl !== undefined && data.avatarUrl !== oldAvatarUrl;
+
+    // If renaming or updating a Creator Platform, keep its linked Category name/icon/description synced
+    if (existing.kind === 'CREATOR' && existing.categoryId) {
+      const catUpdate: { name?: string; icon?: string | null; description?: string | null } = {};
+      if (data.name !== undefined && data.name !== existing.name) {
+        const collision = await prisma.category.findFirst({
+          where: {
+            name: { equals: data.name, mode: 'insensitive' },
+            id: { not: existing.categoryId },
+          },
+        });
+        if (!collision) {
+          catUpdate.name = data.name;
+        }
+      }
+      if (data.avatarUrl !== undefined) {
+        catUpdate.icon = data.avatarUrl;
+      }
+      if (data.subtitle !== undefined) {
+        catUpdate.description = data.subtitle;
+      }
+      if (Object.keys(catUpdate).length > 0) {
+        await prisma.category
+          .update({
+            where: { id: existing.categoryId },
+            data: catUpdate,
+          })
+          .catch(() => {});
+      }
+    }
+
+    // If renaming a Teacher, also update courses where instructorName matched the old teacher name
+    if (
+      existing.kind === 'TEACHER' &&
+      data.name !== undefined &&
+      data.name.trim() !== existing.name.trim()
+    ) {
+      await prisma.course
+        .updateMany({
+          where: { instructorName: existing.name },
+          data: {
+            instructorName: data.name.trim(),
+            ...(data.avatarUrl !== undefined ? { instructorAvatar: data.avatarUrl } : {}),
+          },
+        })
+        .catch(() => {});
+    }
+
+    const updated = await prisma.creatorProfile.update({
+      where: { id: entryId },
+      data: {
+        ...(data.name !== undefined ? { name: data.name } : {}),
+        ...(data.subtitle !== undefined ? { subtitle: data.subtitle } : {}),
+        ...(data.bio !== undefined ? { bio: data.bio } : {}),
+        ...(data.avatarUrl !== undefined ? { avatarUrl: data.avatarUrl } : {}),
+        ...(data.badgeBg !== undefined ? { badgeBg: data.badgeBg } : {}),
+        ...(data.accentColor !== undefined ? { accentColor: data.accentColor } : {}),
+        ...(data.keywords !== undefined
+          ? {
+              keywordsJson: JSON.stringify(
+                Array.from(
+                  new Set(data.keywords.map((k) => k.trim().toLowerCase()).filter(Boolean))
+                )
+              ),
+            }
+          : {}),
+        ...(data.courseIds !== undefined
+          ? {
+              courseIdsJson: JSON.stringify(
+                Array.from(new Set(data.courseIds.map((id) => id.trim()).filter(Boolean)))
+              ),
+            }
+          : {}),
+        ...(data.showOnHome !== undefined ? { showOnHome: data.showOnHome } : {}),
+        ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
+        ...(data.sortOrder !== undefined ? { sortOrder: data.sortOrder } : {}),
+      },
+    });
+
+    if (avatarChanged && oldAvatarUrl) {
+      const oldKey = oldAvatarUrl.includes('/api/courses/media?key=')
+        ? decodeURIComponent(oldAvatarUrl.split('/api/courses/media?key=')[1]?.split('&')[0] || '')
+        : '';
+      if (oldKey) evictMediaFromEdgeCache(oldKey);
+      await cleanupMediaUrlIfStored(oldAvatarUrl);
+    }
+
+    const syncRes = await syncCreatorDirectorySnapshotAndPurgeCache();
+
+    return res.json({
+      entry: mapCreatorRow(updated),
+      storageSync: syncRes,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/creators-directory/reorder', async (req, res, next) => {
+  try {
+    const { kind, orderedIds } = z
+      .object({
+        kind: z.enum(['CREATOR', 'TEACHER']),
+        orderedIds: z.array(z.string().min(1)).min(1),
+      })
+      .parse(req.body);
+
+    const rows = await prisma.creatorProfile.findMany({
+      where: { id: { in: orderedIds }, kind },
+    });
+    const byId = new Map(rows.map((r) => [r.id, r]));
+
+    await prisma.$transaction(
+      orderedIds.map((id, idx) =>
+        prisma.creatorProfile.updateMany({
+          where: { id, kind },
+          data: { sortOrder: idx + 1 },
+        })
+      )
+    );
+
+    if (kind === 'CREATOR') {
+      for (let i = 0; i < orderedIds.length; i++) {
+        const item = byId.get(orderedIds[i]);
+        if (item?.categoryId) {
+          await prisma.category
+            .update({
+              where: { id: item.categoryId },
+              data: { sortOrder: i + 1 },
+            })
+            .catch(() => {});
+        }
+      }
+    }
+
+    const syncRes = await syncCreatorDirectorySnapshotAndPurgeCache();
+    return res.json({ ok: true, count: orderedIds.length, storageSync: syncRes });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/creators-directory/:entryId', async (req, res, next) => {
+  try {
+    const entryId = String(req.params.entryId);
+    const existing = await prisma.creatorProfile.findUnique({ where: { id: entryId } });
+    if (!existing) {
+      return res.status(404).json({ error: 'Profile not found' });
+    }
+
+    // If deleting a Creator Platform whose Category holds courses, safely reassign courses to Academic
+    if (existing.kind === 'CREATOR' && existing.categoryId) {
+      const fallbackCat =
+        (await prisma.category.findFirst({
+          where: { slug: 'academic', id: { not: existing.categoryId } },
+        })) ||
+        (await prisma.category.create({
+          data: {
+            name: 'Academic',
+            slug: `academic-${Date.now().toString(36).slice(-4)}`,
+            description: 'General Academic Courses',
+            sortOrder: 0,
+          },
+        }));
+
+      await prisma.course.updateMany({
+        where: { categoryId: existing.categoryId },
+        data: { categoryId: fallbackCat.id },
+      });
+
+      await prisma.category.delete({ where: { id: existing.categoryId } }).catch(() => {});
+    }
+
+    await prisma.creatorProfile.delete({ where: { id: entryId } });
+
+    if (existing.avatarUrl) {
+      const oldKey = existing.avatarUrl.includes('/api/courses/media?key=')
+        ? decodeURIComponent(
+            existing.avatarUrl.split('/api/courses/media?key=')[1]?.split('&')[0] || ''
+          )
+        : '';
+      if (oldKey) evictMediaFromEdgeCache(oldKey);
+      await cleanupMediaUrlIfStored(existing.avatarUrl);
+    }
+
+    const syncRes = await syncCreatorDirectorySnapshotAndPurgeCache();
+    return res.json({
+      message: `${existing.kind === 'TEACHER' ? 'Teacher' : 'Creator platform'} "${existing.name}" deleted.`,
+      storageSync: syncRes,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/edge-cache/purge', async (_req, res) => {
+  const revision = invalidateCatalogEdgeCache();
+  return res.json({
+    ok: true,
+    revision,
+    edgeCache: getEdgeCacheStats(),
+    message: 'Edge and hot catalog cache purged.',
+  });
 });
 
 export default router;

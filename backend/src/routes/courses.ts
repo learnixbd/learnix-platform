@@ -18,6 +18,21 @@ import {
   resolvePaidPriceCents,
 } from '../lib/courseAds';
 import { optionalAuth, requireAuth, AuthRequest } from '../middleware/auth';
+import {
+  getOrComputeCatalogCache,
+  getMediaFromEdgeCache,
+  primeMediaEdgeCache,
+  sendEdgeCachedJson,
+} from '../lib/edgeCache';
+import { resolveMediaContentType } from '../lib/hlsCdn';
+import {
+  doesCourseBelongToCreator,
+  doesCourseBelongToTeacher,
+  getAllCreatorDirectoryEntries,
+  normalizeCreatorPlatformKey,
+  ParsedCreatorProfile,
+  slugifyCreator,
+} from '../services/creatorDirectory';
 
 const router = Router();
 
@@ -107,162 +122,6 @@ function formatCourseCard(
   };
 }
 
-const PLATFORM_TRACKS = [
-  {
-    key: 'acs',
-    slug: 'acs',
-    title: 'Acs',
-    subtitle: 'Structured academic mastery & HSC/Admission tracks',
-    sortOrder: 1,
-  },
-  {
-    key: 'acs-future-school',
-    slug: 'acs-future-school',
-    title: 'Acs Future School',
-    subtitle: 'SSC & Junior academic excellence programs by ACS Future School',
-    sortOrder: 2,
-  },
-  {
-    key: 'fahads-tutorial',
-    slug: 'fahads-tutorial',
-    title: "Fahad's Tutorial",
-    subtitle: 'Concept-first lessons & academic mastery tracks',
-    sortOrder: 3,
-  },
-  {
-    key: 'redwans-method',
-    slug: 'redwans-method',
-    title: "Redwan's Method",
-    subtitle: 'Focused problem-solving & exam strategy tracks',
-    sortOrder: 4,
-  },
-  {
-    key: 'hulkenstein',
-    slug: 'hulkenistain',
-    title: 'Hulkenistain',
-    subtitle: 'High-impact science, math & admission preparation',
-    sortOrder: 5,
-  },
-  {
-    key: '10ms',
-    slug: '10ms',
-    title: '10MS',
-    subtitle: '10 Minute School academic & skill courses',
-    sortOrder: 6,
-  },
-  {
-    key: 'udvash',
-    slug: 'udvas',
-    title: 'Udvas',
-    subtitle: 'Board & admission preparation programs',
-    sortOrder: 7,
-  },
-];
-
-function normalizeCreatorPlatformKey(slug?: string | null, name?: string | null): string | null {
-  const s = (slug || '').trim().toLowerCase();
-  const n = (name || '').trim().toLowerCase();
-  if (!s && !n) return null;
-  if (s === 'academic' || s === 'general' || n === 'academic' || n === 'general') {
-    return null;
-  }
-  // Check "Acs Future School" BEFORE "Acs" so "acs-future-school*" never collides with "acs"
-  if (
-    s === 'acs-future-school' ||
-    s.startsWith('acs-future-school-') ||
-    n.includes('future school') ||
-    /\bafs\b/.test(n)
-  ) {
-    return 'acs-future-school';
-  }
-  if (s === 'acs' || n === 'acs' || n === 'apars' || n === 'apars classroom') {
-    return 'acs';
-  }
-  if (s === 'fahads-tutorial' || s.startsWith('fahads-tutorial-') || n.includes('fahad')) {
-    return 'fahads-tutorial';
-  }
-  if (s === 'redwans-method' || s.startsWith('redwans-method-') || n.includes('redwan')) {
-    return 'redwans-method';
-  }
-  if (
-    s === 'hulkenistain' ||
-    s === 'hulkenstein' ||
-    s.startsWith('hulken') ||
-    n.includes('hulken')
-  ) {
-    return 'hulkenstein';
-  }
-  if (s === '10ms' || s.startsWith('10ms-') || n.includes('10ms') || n.includes('10 minute') || n.includes('ten minute')) {
-    return '10ms';
-  }
-  if (s === 'udvas' || s === 'udvash' || s.startsWith('udvas') || n.includes('udvas')) {
-    return 'udvash';
-  }
-  return s || slugifyCreatorName(n);
-}
-
-function resolveCourseCreatorKey(c: {
-  category?: { slug?: string | null; name?: string | null } | null;
-  instructorName?: string | null;
-  title?: string | null;
-}): string | null {
-  // 1. Authoritative match: if the course is assigned to a specific Creator/Platform category, honor it exclusively
-  const fromCategory = normalizeCreatorPlatformKey(c.category?.slug, c.category?.name);
-  if (fromCategory) return fromCategory;
-
-  // 2. Fallback only when a course sits under the generic "Academic" category
-  const probe = `${c.instructorName || ''} ${c.title || ''}`.toLowerCase();
-  if (probe.includes('future school') || /\bafs\b/.test(probe)) return 'acs-future-school';
-  if (/\b(acs|apars)\b/.test(probe)) return 'acs';
-  if (/\bfahad'?s?\b/.test(probe)) return 'fahads-tutorial';
-  if (/\bredwan'?s?\b/.test(probe)) return 'redwans-method';
-  if (/\bhulken/.test(probe)) return 'hulkenstein';
-  if (/\b10\s*ms\b|10 minute/.test(probe)) return '10ms';
-  if (/\budvash?\b/.test(probe)) return 'udvash';
-  return null;
-}
-
-let platformCategoriesEnsured = false;
-
-async function ensurePlatformCategories(): Promise<void> {
-  if (platformCategoriesEnsured) return;
-  try {
-    for (const track of PLATFORM_TRACKS) {
-      const existing =
-        track.key === 'acs-future-school'
-          ? await prisma.category.findFirst({
-              where: {
-                OR: [
-                  { slug: track.slug },
-                  { slug: { startsWith: 'acs-future-school-' } },
-                  { name: { equals: track.title, mode: 'insensitive' } },
-                ],
-              },
-            })
-          : await prisma.category.findUnique({ where: { slug: track.slug } });
-
-      if (existing) {
-        await prisma.category.update({
-          where: { id: existing.id },
-          data: { sortOrder: track.sortOrder },
-        });
-      } else {
-        await prisma.category.create({
-          data: {
-            name: track.title,
-            slug: track.slug,
-            description: track.subtitle,
-            sortOrder: track.sortOrder,
-          },
-        });
-      }
-    }
-    platformCategoriesEnsured = true;
-  } catch (err) {
-    console.warn('Could not ensure platform categories:', err);
-  }
-}
-
 function normalizeAcademicText(raw: string): string {
   const bnDigits = '০১২৩৪৫৬৭৮৯';
   let out = raw;
@@ -341,12 +200,10 @@ function matchesBatchFilter(
   return false;
 }
 
-router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
-  try {
-    await ensurePlatformCategories();
-    const batch = (req.query.batch as string)?.trim() || '';
-
-    const [categories, courses, upcomingExams] = await Promise.all([
+async function loadCachedPublishedCatalog() {
+  return getOrComputeCatalogCache('catalog:base-v1', 60_000, async () => {
+    const [directory, categories, courses] = await Promise.all([
+      getAllCreatorDirectoryEntries(false),
       prisma.category.findMany({ orderBy: { sortOrder: 'asc' } }),
       prisma.course.findMany({
         where: { isPublished: true },
@@ -357,6 +214,17 @@ router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
         },
         orderBy: { createdAt: 'desc' },
       }),
+    ]);
+    return { directory, categories, courses };
+  });
+}
+
+router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const batch = (req.query.batch as string)?.trim() || '';
+
+    const [baseCatalog, upcomingExams] = await Promise.all([
+      loadCachedPublishedCatalog(),
       req.user
         ? prisma.exam.findMany({
             where: { isPublished: true },
@@ -367,6 +235,8 @@ router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
         : Promise.resolve([]),
     ]);
 
+    const { directory, categories, courses } = baseCatalog.data;
+
     const enrollmentMap = new Map<
       string,
       { progressPercent: number; completedLessons: number; state: EffectiveEnrollmentState }
@@ -376,10 +246,17 @@ router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
     if (req.user) {
       const isAdminUser = req.user.role === 'ADMIN';
       const nowMs = Date.now();
-      const enrollments = await prisma.enrollment.findMany({
-        where: { userId: req.user.sub, status: 'ACTIVE' },
-        orderBy: { lastAccessedAt: 'desc' },
-      });
+      const [enrollments, recentProgress] = await Promise.all([
+        prisma.enrollment.findMany({
+          where: { userId: req.user.sub, status: 'ACTIVE' },
+          orderBy: { lastAccessedAt: 'desc' },
+        }),
+        prisma.playbackProgress.findMany({
+          where: { userId: req.user.sub },
+          include: { lesson: { include: { chapter: true } } },
+          orderBy: { lastWatchedAt: 'desc' },
+        }),
+      ]);
       for (const e of enrollments) {
         if (!isAdminUser && !isPaidActiveEnrollment(e)) continue;
         enrollmentMap.set(e.courseId, {
@@ -389,11 +266,6 @@ router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
         });
       }
 
-      const recentProgress = await prisma.playbackProgress.findMany({
-        where: { userId: req.user.sub },
-        include: { lesson: { include: { chapter: true } } },
-        orderBy: { lastWatchedAt: 'desc' },
-      });
       const lastLessonByCourse = new Map<string, string>();
       for (const p of recentProgress) {
         const cid = p.lesson.chapter.courseId;
@@ -416,33 +288,49 @@ router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
     const freeDemoList = formatted.filter((c) => !c.isPremium || c.demoLessons > 0);
     const premiumList = formatted.filter((c) => c.isPremium);
 
-    // Build strict, non-overlapping creator platform sections (including any custom creator categories in DB)
-    const sectionTrackList: Array<{ key: string; slug: string; title: string; subtitle: string }> =
-      PLATFORM_TRACKS.map((t) => ({
-        key: t.key,
-        slug: t.slug,
-        title: t.title,
-        subtitle: t.subtitle,
-      }));
-    const knownKeys = new Set(sectionTrackList.map((t) => t.key));
+    // Build dynamic Home Page Creator Platform Sections directly from Admin-managed Creator Profiles
+    const homeCreatorTracks: ParsedCreatorProfile[] = directory.creators.filter((cp) => cp.showOnHome);
+    const coveredCategoryIds = new Set(
+      directory.creators.map((cp) => cp.categoryId).filter((v): v is string => Boolean(v))
+    );
+    const coveredPlatformKeys = new Set(
+      directory.creators
+        .map((cp) => normalizeCreatorPlatformKey(cp.slug, cp.name))
+        .filter((v): v is string => Boolean(v))
+    );
+
+    // Include any newly auto-created non-Academic DB category that doesn't have a CreatorProfile row yet
     for (const cat of categories) {
       const catKey = normalizeCreatorPlatformKey(cat.slug, cat.name);
-      if (catKey && !knownKeys.has(catKey)) {
-        knownKeys.add(catKey);
-        sectionTrackList.push({
-          key: catKey,
+      if (catKey && !coveredCategoryIds.has(cat.id) && !coveredPlatformKeys.has(catKey)) {
+        coveredPlatformKeys.add(catKey);
+        homeCreatorTracks.push({
+          id: cat.id,
+          kind: 'CREATOR',
+          name: cat.name,
           slug: cat.slug,
-          title: cat.name,
           subtitle: cat.description || `Courses published under ${cat.name}`,
+          bio: null,
+          avatarUrl: cat.icon || null,
+          badgeBg: '#FFFFFF',
+          accentColor: '#1570EF',
+          keywords: [cat.name.toLowerCase()],
+          courseIds: [],
+          categoryId: cat.id,
+          showOnHome: true,
+          isActive: true,
+          sortOrder: 999,
+          storageKey: null,
         });
       }
     }
 
-    const platformSections = sectionTrackList.map((track) => ({
+    const platformSections = homeCreatorTracks.map((track) => ({
       slug: track.slug,
-      title: track.title,
-      subtitle: track.subtitle,
-      courses: formatted.filter((c) => resolveCourseCreatorKey(c) === track.key),
+      title: track.name,
+      subtitle: track.subtitle || undefined,
+      avatarUrl: track.avatarUrl || null,
+      courses: formatted.filter((c) => doesCourseBelongToCreator(c, track)),
     }));
 
     const mostPurchasedList = [...formatted]
@@ -457,29 +345,40 @@ router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
       })
       .slice(0, 8);
 
-    return res.json({
-      categories,
-      featured: formatted.filter((c) => c.isFeatured),
-      continueLearning,
-      popular: mostPurchasedList,
-      recentlyAdded: formatted.slice(0, 8),
-      recommended: [...formatted].sort((a, b) => b.ratingAvg - a.ratingAvg).slice(0, 6),
-      freeDemo: freeDemoList,
-      premium: premiumList,
-      platformSections,
-      upcomingExams: upcomingExams.map((ex) => ({
-        id: ex.id,
-        title: ex.title,
-        description: ex.description,
-        examType: ex.examType,
-        subject: ex.subject,
-        durationMinutes: ex.durationMinutes,
-        totalMarks: ex.totalMarks,
-        negativeMarking: ex.negativeMarking,
-        questionCount: ex._count.questions,
-        scheduledStartAt: ex.scheduledStartAt,
-      })),
-    });
+    return sendEdgeCachedJson(
+      req,
+      res,
+      {
+        categories,
+        featured: formatted.filter((c) => c.isFeatured),
+        continueLearning,
+        popular: mostPurchasedList,
+        recentlyAdded: formatted.slice(0, 8),
+        recommended: [...formatted].sort((a, b) => b.ratingAvg - a.ratingAvg).slice(0, 6),
+        freeDemo: freeDemoList,
+        premium: premiumList,
+        platformSections,
+        upcomingExams: upcomingExams.map((ex) => ({
+          id: ex.id,
+          title: ex.title,
+          description: ex.description,
+          examType: ex.examType,
+          subject: ex.subject,
+          durationMinutes: ex.durationMinutes,
+          totalMarks: ex.totalMarks,
+          negativeMarking: ex.negativeMarking,
+          questionCount: ex._count.questions,
+          scheduledStartAt: ex.scheduledStartAt,
+        })),
+      },
+      {
+        isPublic: !req.user,
+        browserMaxAgeSec: 25,
+        edgeMaxAgeSec: 120,
+        swrSec: 600,
+        cacheHit: baseCatalog.hit,
+      }
+    );
   } catch (err) {
     next(err);
   }
@@ -497,21 +396,19 @@ router.get('/', optionalAuth, async (req: AuthRequest, res, next) => {
     const batch = (req.query.batch as string)?.trim() || '';
     const enrolledOnly = String(req.query.enrolled || '').toLowerCase() === 'true';
 
-    const courses = await prisma.course.findMany({
-      where: {
-        isPublished: true,
-        ...(category ? { category: { slug: category } } : {}),
-        ...(tier === 'free' ? { isPremium: false } : {}),
-        ...(tier === 'premium' ? { isPremium: true } : {}),
-        ...(level ? { level } : {}),
-      },
-      include: {
-        category: true,
-        chapters: { select: { lessons: { select: { id: true, isDemo: true } } } },
-        _count: { select: { enrollments: true } },
-      },
-      orderBy: [{ isFeatured: 'desc' }, { ratingAvg: 'desc' }],
-    });
+    const baseCatalog = await loadCachedPublishedCatalog();
+    const sortedCourses = [...baseCatalog.data.courses]
+      .filter((c) => {
+        if (category && c.category?.slug !== category) return false;
+        if (tier === 'free' && c.isPremium) return false;
+        if (tier === 'premium' && !c.isPremium) return false;
+        if (level && c.level !== level) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        if (a.isFeatured !== b.isFeatured) return a.isFeatured ? -1 : 1;
+        return b.ratingAvg - a.ratingAvg;
+      });
 
     const enrollmentMap = new Map<
       string,
@@ -533,7 +430,7 @@ router.get('/', optionalAuth, async (req: AuthRequest, res, next) => {
       }
     }
 
-    let result = courses.map((c) => formatCourseCard(c, enrollmentMap));
+    let result = sortedCourses.map((c) => formatCourseCard(c, enrollmentMap));
 
     if (enrolledOnly) {
       result = result.filter((c) => c.isEnrolled);
@@ -557,144 +454,22 @@ router.get('/', optionalAuth, async (req: AuthRequest, res, next) => {
       );
     }
 
-    return res.json({ courses: result });
+    return sendEdgeCachedJson(
+      req,
+      res,
+      { courses: result },
+      {
+        isPublic: !req.user && !enrolledOnly,
+        browserMaxAgeSec: 25,
+        edgeMaxAgeSec: 120,
+        swrSec: 600,
+        cacheHit: baseCatalog.hit,
+      }
+    );
   } catch (err) {
     next(err);
   }
 });
-
-// Creators & Teachers catalog + dedicated creator detail lookup (shared by Web & Android)
-const CREATOR_PROFILES = [
-  {
-    key: 'acs',
-    slug: 'acs',
-    name: 'ACS',
-    kind: 'CREATOR' as const,
-    keywords: ['acs', 'apars'],
-    badgeBg: '#FFFFFF',
-    accentColor: '#38BDF8',
-  },
-  {
-    key: 'acs-future-school',
-    slug: 'acs-future-school',
-    name: 'ACS Future School',
-    kind: 'CREATOR' as const,
-    keywords: ['acs future school', 'future school'],
-    badgeBg: '#FFFFFF',
-    accentColor: '#0284C7',
-  },
-  {
-    key: 'udvash',
-    slug: 'udvash',
-    name: 'Udvash',
-    kind: 'CREATOR' as const,
-    keywords: ['udvas', 'udvash'],
-    badgeBg: '#FFFFFF',
-    accentColor: '#EF4444',
-  },
-  {
-    key: 'redwans-method',
-    slug: 'redwans-method',
-    name: "Redwan's Method",
-    kind: 'CREATOR' as const,
-    keywords: ['redwan', "redwan's"],
-    badgeBg: '#FFFFFF',
-    accentColor: '#0284C7',
-  },
-  {
-    key: 'fahads-tutorial',
-    slug: 'fahads-tutorial',
-    name: "Fahad's Tutorial",
-    kind: 'CREATOR' as const,
-    keywords: ['fahad', "fahad's"],
-    badgeBg: '#FFFFFF',
-    accentColor: '#059669',
-  },
-  {
-    key: '10ms',
-    slug: '10ms',
-    name: '10MS',
-    kind: 'CREATOR' as const,
-    keywords: ['10ms', '10 minute', 'ten minute'],
-    badgeBg: '#FFFFFF',
-    accentColor: '#E11D48',
-  },
-  {
-    key: 'hulkenstein',
-    slug: 'hulkenstein',
-    name: 'Hulkenstein',
-    kind: 'CREATOR' as const,
-    keywords: ['hulkenistain', 'hulkenstein', 'hulken'],
-    badgeBg: '#FFFFFF',
-    accentColor: '#7C3AED',
-  },
-];
-
-const TEACHER_PROFILES = [
-  {
-    slug: 'abhi-datta-tushar',
-    name: 'Abhi Datta Tushar',
-    kind: 'TEACHER' as const,
-    keywords: ['abhi datta', 'abhi', 'tushar'],
-    badgeBg: '#E2E8F0',
-    accentColor: '#1E3A8A',
-  },
-  {
-    slug: 'kazi-rakibul-hasan',
-    name: 'Kazi Rakibul Hasan',
-    kind: 'TEACHER' as const,
-    keywords: ['kazi rakibul', 'rakibul hasan'],
-    badgeBg: '#F1F5F9',
-    accentColor: '#7F1D1D',
-  },
-  {
-    slug: 'suhaib-sinan-aohin',
-    name: 'Suhaib Sinan Aohin',
-    kind: 'TEACHER' as const,
-    keywords: ['suhaib', 'sinan', 'aohin'],
-    badgeBg: '#E0F2FE',
-    accentColor: '#0369A1',
-  },
-  {
-    slug: 'dipit-saha',
-    name: 'Dipit Saha',
-    kind: 'TEACHER' as const,
-    keywords: ['dipit saha', 'dipit'],
-    badgeBg: '#FEF08A',
-    accentColor: '#854D0E',
-  },
-  {
-    slug: 'dr-fahad-ibna-mahfuz',
-    name: 'Dr. Fahad Ibna Mahfuz',
-    kind: 'TEACHER' as const,
-    keywords: ['fahad ibna', 'mahfuz'],
-    badgeBg: '#FED7AA',
-    accentColor: '#7C2D12',
-  },
-  {
-    slug: 'mottasin-pahlovi',
-    name: 'Mottasin Pahlovi',
-    kind: 'TEACHER' as const,
-    keywords: ['mottasin', 'pahlovi'],
-    badgeBg: '#DBEAFE',
-    accentColor: '#1D4ED8',
-  },
-  {
-    slug: 'al-fahim',
-    name: 'Al Fahim',
-    kind: 'TEACHER' as const,
-    keywords: ['al fahim'],
-    badgeBg: '#1E3A8A',
-    accentColor: '#60A5FA',
-  },
-];
-
-function slugifyCreatorName(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-}
 
 function normalizeDisplayBatch(course: {
   batchName?: string | null;
@@ -716,119 +491,94 @@ function normalizeDisplayBatch(course: {
   return null;
 }
 
-function courseMatchesProfile(
-  c: ReturnType<typeof formatCourseCard>,
-  profile: { key?: string; slug: string; name: string; kind: 'CREATOR' | 'TEACHER'; keywords: string[] }
-): boolean {
-  if (profile.kind === 'CREATOR') {
-    const targetKey = profile.key || normalizeCreatorPlatformKey(profile.slug, profile.name) || profile.slug;
-    return resolveCourseCreatorKey(c) === targetKey;
-  }
-
-  const haystack = [
-    c.instructorName || '',
-    c.instructorTitle || '',
-    c.title || '',
-    c.subtitle || '',
-    ...(Array.isArray(c.tags) ? c.tags : []),
-  ]
-    .join(' ')
-    .toLowerCase();
-  return profile.keywords.some((kw) => haystack.includes(kw.toLowerCase()));
-}
-
-router.get('/creators', optionalAuth, async (_req: AuthRequest, res, next) => {
+router.get('/creators', optionalAuth, async (req: AuthRequest, res, next) => {
   try {
-    const [categories, courses] = await Promise.all([
-      prisma.category.findMany({ orderBy: { sortOrder: 'asc' } }),
-      prisma.course.findMany({
-        where: { isPublished: true },
-        include: {
-          category: true,
-          chapters: { select: { lessons: { select: { id: true, isDemo: true } } } },
-        },
-        orderBy: { createdAt: 'desc' },
-      }),
-    ]);
+    const cached = await getOrComputeCatalogCache('creators:directory-v1', 60_000, async () => {
+      const base = await loadCachedPublishedCatalog();
+      const { directory, categories, courses } = base.data;
+      const formatted = courses.map((c) => formatCourseCard(c));
 
-    const formatted = courses.map((c) => formatCourseCard(c));
+      const creatorProfiles: ParsedCreatorProfile[] = [...directory.creators];
+      const coveredCatIds = new Set(
+        creatorProfiles.map((cp) => cp.categoryId).filter((v): v is string => Boolean(v))
+      );
+      const coveredKeys = new Set(
+        creatorProfiles
+          .map((cp) => normalizeCreatorPlatformKey(cp.slug, cp.name))
+          .filter((v): v is string => Boolean(v))
+      );
 
-    // Include any custom Creator Categories from DB alongside the curated creator list
-    const creatorList = [...CREATOR_PROFILES];
-    const knownCreatorKeys = new Set(creatorList.map((cp) => cp.key));
-    for (const cat of categories) {
-      const catKey = normalizeCreatorPlatformKey(cat.slug, cat.name);
-      if (catKey && !knownCreatorKeys.has(catKey)) {
-        knownCreatorKeys.add(catKey);
-        creatorList.push({
-          key: catKey,
-          slug: cat.slug,
-          name: cat.name,
-          kind: 'CREATOR',
-          keywords: [cat.name.toLowerCase()],
-          badgeBg: '#FFFFFF',
-          accentColor: '#1570EF',
-        });
+      for (const cat of categories) {
+        const catKey = normalizeCreatorPlatformKey(cat.slug, cat.name);
+        if (catKey && !coveredCatIds.has(cat.id) && !coveredKeys.has(catKey)) {
+          coveredKeys.add(catKey);
+          creatorProfiles.push({
+            id: cat.id,
+            kind: 'CREATOR',
+            name: cat.name,
+            slug: cat.slug,
+            subtitle: cat.description || null,
+            bio: null,
+            avatarUrl: cat.icon || null,
+            badgeBg: '#FFFFFF',
+            accentColor: '#1570EF',
+            keywords: [cat.name.toLowerCase()],
+            courseIds: [],
+            categoryId: cat.id,
+            showOnHome: true,
+            isActive: true,
+            sortOrder: 999,
+            storageKey: null,
+          });
+        }
       }
-    }
 
-    // Dynamically include any distinct real course instructors alongside curated teachers
-    const teacherMap = new Map(TEACHER_PROFILES.map((t) => [t.slug, { ...t, avatarUrl: null as string | null }]));
-    for (const rawCourse of courses) {
-      const inst = (rawCourse.instructorName || '').trim();
-      if (
-        !inst ||
-        /learnix|faculty|academic team|editorial|admin/i.test(inst) ||
-        creatorList.some((cp) => cp.name.toLowerCase() === inst.toLowerCase())
-      ) {
-        continue;
-      }
-      const s = slugifyCreatorName(inst);
-      if (s && !teacherMap.has(s)) {
-        teacherMap.set(s, {
-          slug: s,
-          name: inst,
-          kind: 'TEACHER',
-          keywords: [inst.toLowerCase()],
-          badgeBg: '#E2E8F0',
-          accentColor: '#1E293B',
-          avatarUrl: rawCourse.instructorAvatar || null,
-        });
-      } else if (s && teacherMap.has(s) && rawCourse.instructorAvatar) {
-        teacherMap.get(s)!.avatarUrl = rawCourse.instructorAvatar;
-      }
-    }
+      const creators = creatorProfiles.map((cp) => {
+        const matched = formatted.filter((c) => doesCourseBelongToCreator(c, cp));
+        const totalLessons = matched.reduce((sum, c) => sum + c.totalLessons, 0);
+        return {
+          id: cp.id,
+          slug: cp.slug,
+          name: cp.name,
+          subtitle: cp.subtitle,
+          bio: cp.bio,
+          kind: 'CREATOR' as const,
+          avatarUrl: cp.avatarUrl,
+          badgeBg: cp.badgeBg,
+          accentColor: cp.accentColor,
+          courseCount: matched.length,
+          totalLessons,
+        };
+      });
 
-    const creators = creatorList.map((cp) => {
-      const matched = formatted.filter((c) => courseMatchesProfile(c, cp));
-      const totalLessons = matched.reduce((sum, c) => sum + c.totalLessons, 0);
-      return {
-        slug: cp.slug,
-        name: cp.name,
-        kind: cp.kind,
-        badgeBg: cp.badgeBg,
-        accentColor: cp.accentColor,
-        courseCount: matched.length,
-        totalLessons,
-      };
+      const teachers = directory.teachers.map((tp) => {
+        const matched = formatted.filter((c) => doesCourseBelongToTeacher(c, tp));
+        const totalLessons = matched.reduce((sum, c) => sum + c.totalLessons, 0);
+        return {
+          id: tp.id,
+          slug: tp.slug,
+          name: tp.name,
+          subtitle: tp.subtitle,
+          bio: tp.bio,
+          kind: 'TEACHER' as const,
+          avatarUrl: tp.avatarUrl,
+          badgeBg: tp.badgeBg,
+          accentColor: tp.accentColor,
+          courseCount: matched.length,
+          totalLessons,
+        };
+      });
+
+      return { creators, teachers };
     });
 
-    const teachers = Array.from(teacherMap.values()).map((tp) => {
-      const matched = formatted.filter((c) => courseMatchesProfile(c, tp));
-      const totalLessons = matched.reduce((sum, c) => sum + c.totalLessons, 0);
-      return {
-        slug: tp.slug,
-        name: tp.name,
-        kind: tp.kind,
-        avatarUrl: tp.avatarUrl,
-        badgeBg: tp.badgeBg,
-        accentColor: tp.accentColor,
-        courseCount: matched.length,
-        totalLessons,
-      };
+    return sendEdgeCachedJson(req, res, cached.data, {
+      isPublic: true,
+      browserMaxAgeSec: 30,
+      edgeMaxAgeSec: 180,
+      swrSec: 600,
+      cacheHit: cached.hit,
     });
-
-    return res.json({ creators, teachers });
   } catch (err) {
     next(err);
   }
@@ -837,15 +587,8 @@ router.get('/creators', optionalAuth, async (_req: AuthRequest, res, next) => {
 router.get('/creators/:creatorSlug', optionalAuth, async (req: AuthRequest, res, next) => {
   try {
     const rawSlug = String(req.params.creatorSlug || '').trim().toLowerCase();
-    const courses = await prisma.course.findMany({
-      where: { isPublished: true },
-      include: {
-        category: true,
-        chapters: { select: { lessons: { select: { id: true, isDemo: true } } } },
-        _count: { select: { enrollments: true } },
-      },
-      orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
-    });
+    const baseCatalog = await loadCachedPublishedCatalog();
+    const { directory, categories, courses } = baseCatalog.data;
 
     const enrollmentMap = new Map<
       string,
@@ -866,39 +609,49 @@ router.get('/creators/:creatorSlug', optionalAuth, async (req: AuthRequest, res,
       }
     }
 
-    const formatted = courses.map((c) => formatCourseCard(c, enrollmentMap));
+    const sortedRaw = [...courses].sort((a, b) => {
+      if (a.isFeatured !== b.isFeatured) return a.isFeatured ? -1 : 1;
+      return b.createdAt.getTime() - a.createdAt.getTime();
+    });
+    const formatted = sortedRaw.map((c) => formatCourseCard(c, enrollmentMap));
 
     const normalizedSlugKey = normalizeCreatorPlatformKey(rawSlug, null);
 
-    let profile: {
-      key?: string;
-      slug: string;
-      name: string;
-      kind: 'CREATOR' | 'TEACHER';
-      keywords: string[];
-      badgeBg: string;
-      accentColor: string;
-      avatarUrl?: string | null;
-    } | null =
-      CREATOR_PROFILES.find(
-        (cp) => cp.slug === rawSlug || (normalizedSlugKey && cp.key === normalizedSlugKey)
+    let profile: ParsedCreatorProfile | null =
+      directory.creators.find(
+        (cp) =>
+          cp.slug === rawSlug ||
+          (normalizedSlugKey &&
+            normalizeCreatorPlatformKey(cp.slug, cp.name) === normalizedSlugKey)
       ) ||
-      TEACHER_PROFILES.find((tp) => tp.slug === rawSlug) ||
+      directory.teachers.find((tp) => tp.slug === rawSlug) ||
       null;
 
     if (!profile) {
-      const matchingCat = await prisma.category.findFirst({
-        where: { slug: rawSlug },
-      });
+      const matchingCat = categories.find(
+        (cat) =>
+          cat.slug === rawSlug ||
+          (normalizedSlugKey &&
+            normalizeCreatorPlatformKey(cat.slug, cat.name) === normalizedSlugKey)
+      );
       if (matchingCat) {
         profile = {
-          key: normalizeCreatorPlatformKey(matchingCat.slug, matchingCat.name) || matchingCat.slug,
-          slug: matchingCat.slug,
-          name: matchingCat.name,
+          id: matchingCat.id,
           kind: 'CREATOR',
-          keywords: [matchingCat.name.toLowerCase()],
+          name: matchingCat.name,
+          slug: matchingCat.slug,
+          subtitle: matchingCat.description || null,
+          bio: null,
+          avatarUrl: matchingCat.icon || null,
           badgeBg: '#FFFFFF',
           accentColor: '#1570EF',
+          keywords: [matchingCat.name.toLowerCase()],
+          courseIds: [],
+          categoryId: matchingCat.id,
+          showOnHome: true,
+          isActive: true,
+          sortOrder: 0,
+          storageKey: null,
         };
       }
     }
@@ -906,15 +659,24 @@ router.get('/creators/:creatorSlug', optionalAuth, async (req: AuthRequest, res,
     if (!profile) {
       for (const rawCourse of courses) {
         const inst = (rawCourse.instructorName || '').trim();
-        if (inst && slugifyCreatorName(inst) === rawSlug) {
+        if (inst && slugifyCreator(inst) === rawSlug) {
           profile = {
-            slug: rawSlug,
-            name: inst,
+            id: rawSlug,
             kind: 'TEACHER',
-            keywords: [inst.toLowerCase()],
+            name: inst,
+            slug: rawSlug,
+            subtitle: rawCourse.instructorTitle || null,
+            bio: rawCourse.instructorBio || null,
+            avatarUrl: rawCourse.instructorAvatar || null,
             badgeBg: '#E2E8F0',
             accentColor: '#1E293B',
-            avatarUrl: rawCourse.instructorAvatar || null,
+            keywords: [inst.toLowerCase()],
+            courseIds: [],
+            categoryId: null,
+            showOnHome: false,
+            isActive: true,
+            sortOrder: 0,
+            storageKey: null,
           };
           break;
         }
@@ -927,16 +689,31 @@ router.get('/creators/:creatorSlug', optionalAuth, async (req: AuthRequest, res,
         .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
         .join(' ');
       profile = {
-        slug: rawSlug,
-        name: fallbackName || 'Creator',
+        id: rawSlug,
         kind: 'CREATOR',
-        keywords: [rawSlug.replace(/-/g, ' ')],
+        name: fallbackName || 'Creator',
+        slug: rawSlug,
+        subtitle: null,
+        bio: null,
+        avatarUrl: null,
         badgeBg: '#FFFFFF',
         accentColor: '#1570EF',
+        keywords: [rawSlug.replace(/-/g, ' ')],
+        courseIds: [],
+        categoryId: null,
+        showOnHome: false,
+        isActive: true,
+        sortOrder: 0,
+        storageKey: null,
       };
     }
 
-    const matchedCourses = formatted.filter((c) => courseMatchesProfile(c, profile!));
+    const matchedCourses = formatted.filter((c) =>
+      profile!.kind === 'CREATOR'
+        ? doesCourseBelongToCreator(c, profile!)
+        : doesCourseBelongToTeacher(c, profile!)
+    );
+
     const batchSet = new Set<string>();
     for (const c of matchedCourses) {
       const b = normalizeDisplayBatch(c);
@@ -945,56 +722,127 @@ router.get('/creators/:creatorSlug', optionalAuth, async (req: AuthRequest, res,
 
     const totalLessons = matchedCourses.reduce((sum, c) => sum + c.totalLessons, 0);
 
-    return res.json({
-      creator: {
-        slug: profile.slug,
-        name: profile.name,
-        kind: profile.kind,
-        avatarUrl: profile.avatarUrl || null,
-        badgeBg: profile.badgeBg,
-        accentColor: profile.accentColor,
-        courseCount: matchedCourses.length,
-        totalLessons,
-        batches: Array.from(batchSet),
+    return sendEdgeCachedJson(
+      req,
+      res,
+      {
+        creator: {
+          id: profile.id,
+          slug: profile.slug,
+          name: profile.name,
+          subtitle: profile.subtitle,
+          bio: profile.bio,
+          kind: profile.kind,
+          avatarUrl: profile.avatarUrl || null,
+          badgeBg: profile.badgeBg,
+          accentColor: profile.accentColor,
+          courseCount: matchedCourses.length,
+          totalLessons,
+          batches: Array.from(batchSet),
+        },
+        courses: matchedCourses,
       },
-      courses: matchedCourses,
-    });
+      {
+        isPublic: !req.user,
+        browserMaxAgeSec: 25,
+        edgeMaxAgeSec: 120,
+        swrSec: 600,
+        cacheHit: baseCatalog.hit,
+      }
+    );
   } catch (err) {
     next(err);
   }
 });
 
-// Public immutable media proxy strictly for course thumbnails & note resources (never private videos)
+// Public immutable media proxy strictly for thumbnails, creator/teacher avatars & note resources (never private videos)
 router.get('/media', async (req, res, next) => {
   try {
     const key = String(req.query.key || '').trim();
-    if (!key || key.includes('..')) {
+    if (!key || key.includes('..') || key.includes('\\')) {
       return res.status(400).json({ error: 'Invalid media key' });
     }
     const target = resolveR2Target(key);
+    const lowerRaw = target.rawKey.toLowerCase();
+    const isPrivateOrExecutable =
+      lowerRaw.includes('/videos/') ||
+      lowerRaw.startsWith('releases/') ||
+      lowerRaw.startsWith('system/') ||
+      /\.(mp4|m3u8|ts|m4s|cmfv|cmfa|key|apk)$/i.test(lowerRaw);
+
     const allowed =
-      target.rawKey.startsWith('courses/') &&
-      (target.rawKey.includes('/thumbnails/') || target.rawKey.includes('/resources/'));
+      !isPrivateOrExecutable &&
+      ((target.rawKey.startsWith('courses/') &&
+        (target.rawKey.includes('/thumbnails/') ||
+          target.rawKey.includes('/covers/') ||
+          target.rawKey.includes('/resources/'))) ||
+        target.rawKey.startsWith('creators/') ||
+        target.rawKey.startsWith('teachers/'));
+
     if (!allowed) {
       return res.status(403).json({ error: 'Media access forbidden' });
     }
 
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    const edgeCacheControl =
+      'public, max-age=31536000, s-maxage=31536000, immutable, stale-while-revalidate=86400';
+    res.setHeader('Cache-Control', edgeCacheControl);
+    res.setHeader('CDN-Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('Cloudflare-CDN-Cache-Control', 'public, max-age=31536000, immutable');
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+
+    // 1. Sub-millisecond RAM Edge Buffer Cache Check
+    const cachedMedia = getMediaFromEdgeCache(key);
+    if (cachedMedia) {
+      res.setHeader('ETag', cachedMedia.etag);
+      res.setHeader('X-Learnix-Edge-Cache', 'HIT');
+      if (req.headers['if-none-match'] === cachedMedia.etag) {
+        return res.status(304).end();
+      }
+      res.setHeader('Content-Type', cachedMedia.contentType);
+      res.setHeader('Content-Length', String(cachedMedia.byteLength));
+      return res.status(200).send(cachedMedia.buffer);
+    }
+
+    res.setHeader('X-Learnix-Edge-Cache', 'MISS');
 
     if (target.client) {
       const obj = await target.client.send(
         new GetObjectCommand({ Bucket: target.bucketName, Key: target.rawKey })
       );
-      if (obj.ContentType) res.setHeader('Content-Type', obj.ContentType);
-      if (obj.ContentLength) res.setHeader('Content-Length', String(obj.ContentLength));
+      const contentType =
+        obj.ContentType || resolveMediaContentType(target.rawKey, 'application/octet-stream');
+      const contentLen = Number(obj.ContentLength || 0);
+
+      res.setHeader('Content-Type', contentType);
+      if (contentLen > 0) res.setHeader('Content-Length', String(contentLen));
+      if (obj.ETag) {
+        res.setHeader('ETag', obj.ETag);
+        if (req.headers['if-none-match'] === obj.ETag) {
+          return res.status(304).end();
+        }
+      }
+
+      // Cache small public images/avatars (<= 2 MB) in LRU RAM so subsequent requests serve in <1ms
+      const isSmallImage = contentType.startsWith('image/') && contentLen > 0 && contentLen <= 2 * 1024 * 1024;
+      if (isSmallImage && obj.Body && typeof (obj.Body as any).transformToByteArray === 'function') {
+        const bytes = await (obj.Body as any).transformToByteArray();
+        const buf = Buffer.from(bytes);
+        const primed = primeMediaEdgeCache(key, buf, contentType);
+        if (primed) res.setHeader('ETag', primed.etag);
+        return res.status(200).send(buf);
+      }
+
       if (obj.Body && typeof (obj.Body as any).pipe === 'function') {
         (obj.Body as NodeJS.ReadableStream).pipe(res);
         return;
       }
       if (obj.Body && typeof (obj.Body as any).transformToByteArray === 'function') {
         const bytes = await (obj.Body as any).transformToByteArray();
-        return res.send(Buffer.from(bytes));
+        const buf = Buffer.from(bytes);
+        if (contentType.startsWith('image/')) {
+          primeMediaEdgeCache(key, buf, contentType);
+        }
+        return res.send(buf);
       }
       return res.status(404).json({ error: 'Media not found' });
     }
@@ -1002,6 +850,15 @@ router.get('/media', async (req, res, next) => {
     const localPath = path.join(env.localStorageDir, target.rawKey);
     if (!fs.existsSync(localPath)) {
       return res.status(404).json({ error: 'Media not found' });
+    }
+    const stat = fs.statSync(localPath);
+    const localMime = resolveMediaContentType(target.rawKey, 'application/octet-stream');
+    if (localMime.startsWith('image/') && stat.size <= 2 * 1024 * 1024) {
+      const buf = fs.readFileSync(localPath);
+      const primed = primeMediaEdgeCache(key, buf, localMime);
+      if (primed) res.setHeader('ETag', primed.etag);
+      res.setHeader('Content-Type', localMime);
+      return res.status(200).send(buf);
     }
     return res.sendFile(localPath);
   } catch (err) {

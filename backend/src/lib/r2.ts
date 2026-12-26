@@ -315,6 +315,51 @@ export function invalidateStorageUsageCache(): void {
   cachedUsage = null;
 }
 
+/**
+ * Incrementally adjusts the cached pool usage in 0ms after small writes/deletes
+ * so consecutive small uploads (Creator photos, Teacher avatars, Thumbnails) don't
+ * re-list thousands of R2 objects on every single file.
+ */
+export function recordPoolBytesDelta(poolId: R2PoolId, deltaBytes: number, deltaObjects = 1): void {
+  if (!cachedUsage) return;
+  const summary = cachedUsage.data;
+  const bucket = summary.buckets.find((b) => b.poolId === poolId);
+  if (!bucket) return;
+
+  bucket.usedBytes = Math.max(0, bucket.usedBytes + deltaBytes);
+  bucket.remainingBytes = Math.max(0, bucket.limitBytes - bucket.usedBytes);
+  bucket.usedGb = toGb(bucket.usedBytes);
+  bucket.remainingGb = toGb(bucket.remainingBytes);
+  bucket.usedPercent =
+    bucket.limitBytes > 0
+      ? Number(Math.min(100, (bucket.usedBytes / bucket.limitBytes) * 100).toFixed(2))
+      : 0;
+  bucket.objectCount = Math.max(0, bucket.objectCount + deltaObjects);
+  bucket.isFull = bucket.remainingBytes <= 0;
+
+  for (const b of summary.buckets) b.isActiveTarget = false;
+  const activeBucket = summary.buckets.find((b) => !b.isFull) || summary.buckets[summary.buckets.length - 1];
+  if (activeBucket) {
+    activeBucket.isActiveTarget = true;
+    summary.bucketName = activeBucket.bucketName;
+    summary.activePoolId = activeBucket.poolId;
+  }
+
+  summary.usedBytes = summary.buckets.reduce((acc, b) => acc + b.usedBytes, 0);
+  summary.remainingBytes = summary.buckets.reduce((acc, b) => acc + b.remainingBytes, 0);
+  summary.usedGb = toGb(summary.usedBytes);
+  summary.remainingGb = toGb(summary.remainingBytes);
+  summary.usedPercent =
+    summary.limitBytes > 0
+      ? Number(Math.min(100, (summary.usedBytes / summary.limitBytes) * 100).toFixed(2))
+      : 0;
+  summary.objectCount = summary.buckets.reduce((acc, b) => acc + b.objectCount, 0);
+  summary.maxSingleFileRemainingBytes = summary.buckets.reduce(
+    (max, b) => Math.max(max, b.remainingBytes),
+    0
+  );
+}
+
 function walkLocalDirBytes(dirPath: string): { bytes: number; count: number } {
   if (!fs.existsSync(dirPath)) return { bytes: 0, count: 0 };
   let bytes = 0;
@@ -359,8 +404,8 @@ async function measureR2Bucket(
 const toGb = (b: number) => Number((b / (1024 * 1024 * 1024)).toFixed(3));
 
 /**
- * Calculates total storage usage across Primary R2 (9.5 GB cap) and optional Overflow R2 (9.5 GB cap)
- * so every Cloudflare R2 account remains strictly inside the 10 GB free tier with zero billing risk.
+ * Calculates total storage usage across all configured storage pools in parallel while
+ * strictly preserving deterministic first-to-last pool scan order (Pool 1 -> Pool 7).
  */
 export async function getStorageUsage(forceRefresh = false): Promise<StorageUsageSummary> {
   const now = Date.now();
@@ -368,190 +413,145 @@ export async function getStorageUsage(forceRefresh = false): Promise<StorageUsag
     return cachedUsage.data;
   }
 
-  const buckets: BucketUsageItem[] = [];
-  const primary = getR2Client('primary');
-  const overflow = getR2Client('overflow');
-  const overflow3 = getR2Client('overflow3');
-  const overflow4 = getR2Client('overflow4');
-  const overflow5 = getR2Client('overflow5');
-  const overflow6 = getR2Client('overflow6');
-  const overflow7 = getR2Client('overflow7');
-
-  if (primary) {
-    const primaryStats = await measureR2Bucket(primary, env.r2.bucketName);
-    const limitBytes = env.r2.maxStorageBytes;
-    const remainingBytes = Math.max(0, limitBytes - primaryStats.bytes);
-    buckets.push({
+  const orderedPoolSpecs: Array<{
+    poolId: R2PoolId;
+    label: string;
+    client: S3Client | null;
+    bucketName: string;
+    limitBytes: number;
+    allowLocalFallback?: boolean;
+  }> = [
+    {
       poolId: 'primary',
       label: 'Primary R2 (Account 1)',
-      provider: 'R2',
+      client: getR2Client('primary'),
       bucketName: env.r2.bucketName,
-      usedBytes: primaryStats.bytes,
-      limitBytes,
-      remainingBytes,
-      usedGb: toGb(primaryStats.bytes),
-      limitGb: toGb(limitBytes),
-      remainingGb: toGb(remainingBytes),
-      usedPercent: limitBytes > 0 ? Number(Math.min(100, (primaryStats.bytes / limitBytes) * 100).toFixed(2)) : 0,
-      objectCount: primaryStats.count,
-      isFull: remainingBytes <= 0,
-      isActiveTarget: false,
-    });
-  } else {
-    const local = walkLocalDirBytes(env.localStorageDir);
-    const limitBytes = env.r2.maxStorageBytes;
-    const remainingBytes = Math.max(0, limitBytes - local.bytes);
-    buckets.push({
-      poolId: 'primary',
-      label: 'Local Storage Fallback',
-      provider: 'LOCAL',
-      bucketName: env.r2.bucketName,
-      usedBytes: local.bytes,
-      limitBytes,
-      remainingBytes,
-      usedGb: toGb(local.bytes),
-      limitGb: toGb(limitBytes),
-      remainingGb: toGb(remainingBytes),
-      usedPercent: limitBytes > 0 ? Number(Math.min(100, (local.bytes / limitBytes) * 100).toFixed(2)) : 0,
-      objectCount: local.count,
-      isFull: remainingBytes <= 0,
-      isActiveTarget: false,
-    });
-  }
-
-  if (overflow) {
-    const overflowStats = await measureR2Bucket(overflow, env.r2Overflow.bucketName);
-    const limitBytes = env.r2Overflow.maxStorageBytes;
-    const remainingBytes = Math.max(0, limitBytes - overflowStats.bytes);
-    buckets.push({
+      limitBytes: env.r2.maxStorageBytes,
+      allowLocalFallback: true,
+    },
+    {
       poolId: 'overflow',
       label: 'Overflow R2 (Account 2)',
-      provider: 'R2',
+      client: getR2Client('overflow'),
       bucketName: env.r2Overflow.bucketName,
-      usedBytes: overflowStats.bytes,
-      limitBytes,
-      remainingBytes,
-      usedGb: toGb(overflowStats.bytes),
-      limitGb: toGb(limitBytes),
-      remainingGb: toGb(remainingBytes),
-      usedPercent: limitBytes > 0 ? Number(Math.min(100, (overflowStats.bytes / limitBytes) * 100).toFixed(2)) : 0,
-      objectCount: overflowStats.count,
-      isFull: remainingBytes <= 0,
-      isActiveTarget: false,
-    });
-  }
-
-  if (overflow3) {
-    const overflow3Stats = await measureR2Bucket(overflow3, env.r2Overflow3.bucketName);
-    const limitBytes = env.r2Overflow3.maxStorageBytes;
-    const remainingBytes = Math.max(0, limitBytes - overflow3Stats.bytes);
-    buckets.push({
+      limitBytes: env.r2Overflow.maxStorageBytes,
+    },
+    {
       poolId: 'overflow3',
       label: 'Overflow R2 (Account 3)',
-      provider: 'R2',
+      client: getR2Client('overflow3'),
       bucketName: env.r2Overflow3.bucketName,
-      usedBytes: overflow3Stats.bytes,
-      limitBytes,
-      remainingBytes,
-      usedGb: toGb(overflow3Stats.bytes),
-      limitGb: toGb(limitBytes),
-      remainingGb: toGb(remainingBytes),
-      usedPercent: limitBytes > 0 ? Number(Math.min(100, (overflow3Stats.bytes / limitBytes) * 100).toFixed(2)) : 0,
-      objectCount: overflow3Stats.count,
-      isFull: remainingBytes <= 0,
-      isActiveTarget: false,
-    });
-  }
-
-  if (overflow4) {
-    const overflow4Stats = await measureR2Bucket(overflow4, env.r2Overflow4.bucketName);
-    const limitBytes = env.r2Overflow4.maxStorageBytes;
-    const remainingBytes = Math.max(0, limitBytes - overflow4Stats.bytes);
-    buckets.push({
+      limitBytes: env.r2Overflow3.maxStorageBytes,
+    },
+    {
       poolId: 'overflow4',
       label: 'Overflow R2 (Account 4)',
-      provider: 'R2',
+      client: getR2Client('overflow4'),
       bucketName: env.r2Overflow4.bucketName,
-      usedBytes: overflow4Stats.bytes,
-      limitBytes,
-      remainingBytes,
-      usedGb: toGb(overflow4Stats.bytes),
-      limitGb: toGb(limitBytes),
-      remainingGb: toGb(remainingBytes),
-      usedPercent: limitBytes > 0 ? Number(Math.min(100, (overflow4Stats.bytes / limitBytes) * 100).toFixed(2)) : 0,
-      objectCount: overflow4Stats.count,
-      isFull: remainingBytes <= 0,
-      isActiveTarget: false,
-    });
-  }
-
-  if (overflow5) {
-    const overflow5Stats = await measureR2Bucket(overflow5, env.r2Overflow5.bucketName);
-    const limitBytes = env.r2Overflow5.maxStorageBytes;
-    const remainingBytes = Math.max(0, limitBytes - overflow5Stats.bytes);
-    buckets.push({
+      limitBytes: env.r2Overflow4.maxStorageBytes,
+    },
+    {
       poolId: 'overflow5',
       label: 'Overflow R2 (Account 5)',
-      provider: 'R2',
+      client: getR2Client('overflow5'),
       bucketName: env.r2Overflow5.bucketName,
-      usedBytes: overflow5Stats.bytes,
-      limitBytes,
-      remainingBytes,
-      usedGb: toGb(overflow5Stats.bytes),
-      limitGb: toGb(limitBytes),
-      remainingGb: toGb(remainingBytes),
-      usedPercent: limitBytes > 0 ? Number(Math.min(100, (overflow5Stats.bytes / limitBytes) * 100).toFixed(2)) : 0,
-      objectCount: overflow5Stats.count,
-      isFull: remainingBytes <= 0,
-      isActiveTarget: false,
-    });
-  }
-
-  if (overflow6) {
-    const overflow6Stats = await measureR2Bucket(overflow6, env.r2Overflow6.bucketName);
-    const limitBytes = env.r2Overflow6.maxStorageBytes;
-    const remainingBytes = Math.max(0, limitBytes - overflow6Stats.bytes);
-    buckets.push({
+      limitBytes: env.r2Overflow5.maxStorageBytes,
+    },
+    {
       poolId: 'overflow6',
       label: 'Overflow R2 (Account 6)',
-      provider: 'R2',
+      client: getR2Client('overflow6'),
       bucketName: env.r2Overflow6.bucketName,
-      usedBytes: overflow6Stats.bytes,
-      limitBytes,
-      remainingBytes,
-      usedGb: toGb(overflow6Stats.bytes),
-      limitGb: toGb(limitBytes),
-      remainingGb: toGb(remainingBytes),
-      usedPercent: limitBytes > 0 ? Number(Math.min(100, (overflow6Stats.bytes / limitBytes) * 100).toFixed(2)) : 0,
-      objectCount: overflow6Stats.count,
-      isFull: remainingBytes <= 0,
-      isActiveTarget: false,
-    });
-  }
-
-  if (overflow7) {
-    const overflow7Stats = await measureR2Bucket(overflow7, env.r2Overflow7.bucketName);
-    const limitBytes = env.r2Overflow7.maxStorageBytes;
-    const remainingBytes = Math.max(0, limitBytes - overflow7Stats.bytes);
-    buckets.push({
+      limitBytes: env.r2Overflow6.maxStorageBytes,
+    },
+    {
       poolId: 'overflow7',
       label: 'Overflow R2 (Account 7)',
-      provider: 'R2',
+      client: getR2Client('overflow7'),
       bucketName: env.r2Overflow7.bucketName,
-      usedBytes: overflow7Stats.bytes,
-      limitBytes,
-      remainingBytes,
-      usedGb: toGb(overflow7Stats.bytes),
-      limitGb: toGb(limitBytes),
-      remainingGb: toGb(remainingBytes),
-      usedPercent: limitBytes > 0 ? Number(Math.min(100, (overflow7Stats.bytes / limitBytes) * 100).toFixed(2)) : 0,
-      objectCount: overflow7Stats.count,
-      isFull: remainingBytes <= 0,
-      isActiveTarget: false,
-    });
-  }
+      limitBytes: env.r2Overflow7.maxStorageBytes,
+    },
+  ];
 
-  // Pick default active target: primary if not full, otherwise overflow
+  const primary = orderedPoolSpecs[0].client;
+
+  const measured = await Promise.all(
+    orderedPoolSpecs.map(async (spec): Promise<BucketUsageItem | null> => {
+      if (spec.client) {
+        try {
+          const stats = await measureR2Bucket(spec.client, spec.bucketName);
+          const remainingBytes = Math.max(0, spec.limitBytes - stats.bytes);
+          return {
+            poolId: spec.poolId,
+            label: spec.label,
+            provider: 'R2',
+            bucketName: spec.bucketName,
+            usedBytes: stats.bytes,
+            limitBytes: spec.limitBytes,
+            remainingBytes,
+            usedGb: toGb(stats.bytes),
+            limitGb: toGb(spec.limitBytes),
+            remainingGb: toGb(remainingBytes),
+            usedPercent:
+              spec.limitBytes > 0
+                ? Number(Math.min(100, (stats.bytes / spec.limitBytes) * 100).toFixed(2))
+                : 0,
+            objectCount: stats.count,
+            isFull: remainingBytes <= 0,
+            isActiveTarget: false,
+          };
+        } catch (err) {
+          console.warn(`[Storage] Pool ${spec.poolId} scan warning:`, err);
+          return {
+            poolId: spec.poolId,
+            label: spec.label,
+            provider: 'R2',
+            bucketName: spec.bucketName,
+            usedBytes: spec.limitBytes,
+            limitBytes: spec.limitBytes,
+            remainingBytes: 0,
+            usedGb: toGb(spec.limitBytes),
+            limitGb: toGb(spec.limitBytes),
+            remainingGb: 0,
+            usedPercent: 100,
+            objectCount: 0,
+            isFull: true,
+            isActiveTarget: false,
+          };
+        }
+      }
+
+      if (spec.allowLocalFallback) {
+        const local = walkLocalDirBytes(env.localStorageDir);
+        const remainingBytes = Math.max(0, spec.limitBytes - local.bytes);
+        return {
+          poolId: 'primary',
+          label: 'Local Storage Fallback',
+          provider: 'LOCAL',
+          bucketName: spec.bucketName,
+          usedBytes: local.bytes,
+          limitBytes: spec.limitBytes,
+          remainingBytes,
+          usedGb: toGb(local.bytes),
+          limitGb: toGb(spec.limitBytes),
+          remainingGb: toGb(remainingBytes),
+          usedPercent:
+            spec.limitBytes > 0
+              ? Number(Math.min(100, (local.bytes / spec.limitBytes) * 100).toFixed(2))
+              : 0,
+          objectCount: local.count,
+          isFull: remainingBytes <= 0,
+          isActiveTarget: false,
+        };
+      }
+
+      return null;
+    })
+  );
+
+  const buckets = measured.filter((b): b is BucketUsageItem => b !== null);
+
+  // Pick default active target: scan strictly from Storage 1 onward for first non-full pool
   const activeBucket = buckets.find((b) => !b.isFull) || buckets[buckets.length - 1];
   activeBucket.isActiveTarget = true;
 
@@ -571,13 +571,16 @@ export async function getStorageUsage(forceRefresh = false): Promise<StorageUsag
     usedGb: toGb(totalUsedBytes),
     limitGb: toGb(totalLimitBytes),
     remainingGb: toGb(totalRemainingBytes),
-    usedPercent: totalLimitBytes > 0 ? Number(Math.min(100, (totalUsedBytes / totalLimitBytes) * 100).toFixed(2)) : 0,
+    usedPercent:
+      totalLimitBytes > 0
+        ? Number(Math.min(100, (totalUsedBytes / totalLimitBytes) * 100).toFixed(2))
+        : 0,
     objectCount: totalObjects,
     maxSingleFileRemainingBytes,
     buckets,
   };
 
-  cachedUsage = { data: summary, expiresAt: now + 15_000 };
+  cachedUsage = { data: summary, expiresAt: now + 45_000 };
   return summary;
 }
 
@@ -592,18 +595,30 @@ export class StorageQuotaExceededError extends Error {
 }
 
 /**
- * Selects the first R2 bucket that can safely fit `incomingFileSizeBytes` within its 9.5 GB free-tier cap.
- * Automatically fails over from Primary R2 (Account 1) to Overflow R2 (Account 2) when Account 1 reaches 9.5 GB.
+ * Selects the first storage pool (scanning strictly from Storage 1 -> Storage 7) that can safely fit
+ * `incomingFileSizeBytes`. For small files (< 25 MB), reuses fresh cached scan metrics when available
+ * so small assets enter the first available storage pool with zero extra delay.
  */
 export async function selectUploadPool(
   incomingFileSizeBytes: number
 ): Promise<{ poolId: R2PoolId; bucketName: string; usage: StorageUsageSummary }> {
-  const usage = await getStorageUsage(true);
   const incoming = Math.max(0, Math.floor(incomingFileSizeBytes || 0));
+  const isSmallPayload = incoming <= 25 * 1024 * 1024;
+  const usage = await getStorageUsage(!isSmallPayload);
 
   for (const b of usage.buckets) {
     if (b.usedBytes + incoming <= b.limitBytes) {
       return { poolId: b.poolId, bucketName: b.bucketName, usage };
+    }
+  }
+
+  // If cached usage showed full on small payload, force one fresh scan across all pools before rejecting
+  if (isSmallPayload) {
+    const freshUsage = await getStorageUsage(true);
+    for (const b of freshUsage.buckets) {
+      if (b.usedBytes + incoming <= b.limitBytes) {
+        return { poolId: b.poolId, bucketName: b.bucketName, usage: freshUsage };
+      }
     }
   }
 
@@ -612,7 +627,7 @@ export async function selectUploadPool(
     .map((b) => `${b.label}: ${b.usedGb.toFixed(2)}/${b.limitGb.toFixed(2)} GB`)
     .join(' | ');
   throw new StorageQuotaExceededError(
-    `Upload blocked to protect your 10 GB Cloudflare R2 Free Tier per account. File (${incomingGb} GB) cannot fit in any bucket (${breakdown}).`,
+    `Storage capacity reached. File (${incomingGb} GB) cannot fit in any configured storage pool (${breakdown}).`,
     usage
   );
 }
@@ -1026,6 +1041,127 @@ export async function uploadFileToStoragePool(params: {
     objectKey: target.rawKey,
     fileSizeBytes: params.fileSizeBytes,
     contentType: resolvedContentType,
+  };
+}
+
+/**
+ * Scans storage pools strictly from Storage 1 (`primary`) -> Storage 7 (`overflow7`) and writes
+ * small files or JSON payloads (Creator logos, Teacher profile photos, Thumbnails, Notes, Metadata)
+ * into the VERY FIRST storage pool that has free space, automatically failing over to the next pool
+ * if any pool is full or rejects the write.
+ */
+export async function uploadSmallDataFirstFit(params: {
+  rawKey: string;
+  buffer: Buffer;
+  contentType: string;
+  cacheControl?: string;
+}): Promise<{
+  provider: 'R2' | 'LOCAL';
+  poolId: R2PoolId;
+  poolIndex: number;
+  bucketName: string;
+  objectKey: string;
+  fileSizeBytes: number;
+  contentType: string;
+}> {
+  const cleanRawKey = stripPoolPrefix(params.rawKey).rawKey;
+  const resolvedContentType = resolveMediaContentType(cleanRawKey, params.contentType);
+  const resolvedCacheControl =
+    params.cacheControl || 'public, max-age=31536000, s-maxage=31536000, immutable';
+  const size = params.buffer.length;
+
+  const usage = await getStorageUsage(false);
+  let lastWriteErr: unknown = null;
+
+  for (let idx = 0; idx < usage.buckets.length; idx++) {
+    const b = usage.buckets[idx];
+    if (b.usedBytes + size > b.limitBytes) {
+      continue;
+    }
+
+    const objectKey = encodePoolObjectKey(b.poolId, cleanRawKey);
+    const target = resolveR2Target(objectKey);
+
+    if (target.client) {
+      try {
+        await target.client.send(
+          new PutObjectCommand({
+            Bucket: target.bucketName,
+            Key: target.rawKey,
+            Body: params.buffer,
+            ContentLength: size,
+            ContentType: resolvedContentType,
+            CacheControl: resolvedCacheControl,
+          })
+        );
+        recordPoolBytesDelta(b.poolId, size, 1);
+        return {
+          provider: 'R2',
+          poolId: b.poolId,
+          poolIndex: idx + 1,
+          bucketName: target.bucketName,
+          objectKey,
+          fileSizeBytes: size,
+          contentType: resolvedContentType,
+        };
+      } catch (err) {
+        lastWriteErr = err;
+        console.warn(
+          `[Storage First-Fit] Pool #${idx + 1} (${b.poolId}) write failed, scanning next pool:`,
+          err
+        );
+        continue;
+      }
+    } else if (b.provider === 'LOCAL') {
+      const destPath = path.join(env.localStorageDir, target.rawKey);
+      ensureLocalStorageDir(path.dirname(target.rawKey));
+      fs.writeFileSync(destPath, params.buffer);
+      recordPoolBytesDelta('primary', size, 1);
+      return {
+        provider: 'LOCAL',
+        poolId: 'primary',
+        poolIndex: 1,
+        bucketName: env.r2.bucketName,
+        objectKey: target.rawKey,
+        fileSizeBytes: size,
+        contentType: resolvedContentType,
+      };
+    }
+  }
+
+  if (lastWriteErr instanceof Error) {
+    throw lastWriteErr;
+  }
+  throw new StorageQuotaExceededError(
+    'All configured storage pools are full for this file.',
+    usage
+  );
+}
+
+/**
+ * Serializes small structured JSON metadata (e.g. Creator & Teacher directory snapshots)
+ * and writes it into the first available storage pool scanning from Storage 1 onward.
+ */
+export async function writeSmallJsonFirstFit(
+  rawKey: string,
+  payload: unknown,
+  previousObjectKey?: string | null
+): Promise<{ objectKey: string; poolId: R2PoolId; poolIndex: number; byteLength: number }> {
+  const buf = Buffer.from(JSON.stringify(payload), 'utf8');
+  const res = await uploadSmallDataFirstFit({
+    rawKey,
+    buffer: buf,
+    contentType: 'application/json; charset=utf-8',
+    cacheControl: 'private, max-age=60',
+  });
+  if (previousObjectKey && previousObjectKey !== res.objectKey) {
+    await deleteStorageObject(previousObjectKey).catch(() => false);
+  }
+  return {
+    objectKey: res.objectKey,
+    poolId: res.poolId,
+    poolIndex: res.poolIndex,
+    byteLength: buf.length,
   };
 }
 

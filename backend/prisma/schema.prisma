@@ -669,3 +669,33 @@ model CommunityConfig {
   telegramGroupUrl   String   @default("https://t.me/Learnix_Community")
   updatedAt          DateTime @updatedAt
 }
+
+model CreatorProfile {
+  id            String   @id @default(cuid())
+  kind          String   @default("CREATOR") // CREATOR | TEACHER
+  name          String
+  slug          String   @unique
+  subtitle      String?
+  bio           String?
+  avatarUrl     String?
+  badgeBg       String   @default("#FFFFFF")
+  accentColor   String   @default("#1570EF")
+  keywordsJson  String   @default("[]")
+  courseIdsJson String   @default("[]")
+  categoryId    String?
+  showOnHome    Boolean  @default(true)
+  isActive      Boolean  @default(true)
+  sortOrder     Int      @default(0)
+  storageKey    String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([kind, isActive, sortOrder])
+  @@index([categoryId])
+}
+
+model SystemMeta {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}
