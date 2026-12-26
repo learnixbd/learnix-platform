@@ -17,6 +17,8 @@
   if (ua.indexOf('LearnixAndroid') !== -1 || window.Capacitor) return;
 
   var origFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
+  var rawConsoleDebug = window.console && typeof window.console.debug === 'function' ? window.console.debug : null;
+  var origConsoleDebug = rawConsoleDebug ? rawConsoleDebug.bind(window.console) : null;
   var fnToString = Function.prototype.toString;
   var hasOwn = Object.prototype.hasOwnProperty;
   var lockedReason = null;
@@ -317,6 +319,29 @@
         if (rus === 'text' || rus === 'all') {
           return 'Computed root user-select unlocker extension detected';
         }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function detectDevToolsConsoleProbe() {
+    if (isMobileEnv() || !origConsoleDebug || !rawConsoleDebug) return null;
+    try {
+      if (!isGenuineNativeMethod(rawConsoleDebug, 'debug') || isNativeCallableProxied(rawConsoleDebug)) {
+        return null;
+      }
+      var opened = false;
+      var probeEl = document.createElement('div');
+      Object.defineProperty(probeEl, 'id', {
+        get: function () {
+          opened = true;
+          return '';
+        },
+        configurable: true,
+      });
+      origConsoleDebug(probeEl);
+      if (opened) {
+        return 'Developer tools inspector detected';
       }
     } catch (_) {}
     return null;
@@ -666,7 +691,7 @@
   }
 
   ensureSentinel();
-  var immediateHit = detectBypassExtension() || checkCrossRealmIntegrity();
+  var immediateHit = detectBypassExtension() || checkCrossRealmIntegrity() || detectDevToolsConsoleProbe();
   if (immediateHit) {
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', function () {
@@ -812,11 +837,12 @@
                   tgt.style &&
                   !tgt.hasAttribute('data-lx-lockdown') &&
                   !tgt.hasAttribute('data-lx-allow-select') &&
+                  !tgt.hasAttribute('data-lx-selectable') &&
                   !isEditableTarget(tgt) &&
-                  ((tgt.style.getPropertyValue('user-select') === 'text' &&
-                    tgt.style.getPropertyPriority('user-select') === 'important') ||
-                    (tgt.style.getPropertyValue('-webkit-user-select') === 'text' &&
-                      tgt.style.getPropertyPriority('-webkit-user-select') === 'important'))
+                  (tgt.style.getPropertyValue('user-select') === 'text' ||
+                    tgt.style.getPropertyValue('user-select') === 'all' ||
+                    tgt.style.getPropertyValue('-webkit-user-select') === 'text' ||
+                    tgt.style.getPropertyValue('-webkit-user-select') === 'all')
                 ) {
                   triggerGlobalLockdown('Inline user-select unlocker extension detected');
                   return;
@@ -857,7 +883,7 @@
       return;
     }
     ensureSentinel();
-    var hit = detectBypassExtension();
+    var hit = detectBypassExtension() || detectDevToolsConsoleProbe();
     if (hit) triggerGlobalLockdown(hit);
   }, 800);
 })();

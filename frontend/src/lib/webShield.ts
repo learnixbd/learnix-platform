@@ -18,6 +18,9 @@ declare global {
 const nativeFetch: typeof window.fetch =
   typeof window !== 'undefined' ? window.fetch.bind(window) : fetch;
 const nativeFnToString = Function.prototype.toString;
+const rawConsoleDebug =
+  typeof console !== 'undefined' && typeof console.debug === 'function' ? console.debug : null;
+const nativeConsoleDebug = rawConsoleDebug ? rawConsoleDebug.bind(console) : null;
 
 export function secureFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   return nativeFetch(input, init);
@@ -793,6 +796,31 @@ function detectExtensionOrPrototypeTamper(): string | null {
   return null;
 }
 
+function detectDevToolsViaConsoleProbe(): string | null {
+  if (!isDesktopBrowser() || !nativeConsoleDebug || !rawConsoleDebug) return null;
+  try {
+    if (!isNativeMethod(rawConsoleDebug, 'debug') || isNativeCallableProxied(rawConsoleDebug)) {
+      return null;
+    }
+    let opened = false;
+    const probeEl = document.createElement('div');
+    Object.defineProperty(probeEl, 'id', {
+      get() {
+        opened = true;
+        return '';
+      },
+      configurable: true,
+    });
+    nativeConsoleDebug(probeEl);
+    if (opened) {
+      return 'Developer tools inspector detected';
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 export function isTamperActive(): boolean {
   if (typeof window !== 'undefined' && window.__LEARNIX_SHIELD_TRIPPED__) {
     tamperDetected = true;
@@ -1065,7 +1093,7 @@ function startDesktopWorkerWatchdog(): void {
 export function initWebShield(): boolean {
   if (typeof window === 'undefined' || isNativeMobile()) return false;
 
-  const immediateTamper = detectExtensionOrPrototypeTamper();
+  const immediateTamper = detectExtensionOrPrototypeTamper() || detectDevToolsViaConsoleProbe();
   if (immediateTamper) {
     triggerTamper(immediateTamper);
     return true;
@@ -1190,6 +1218,27 @@ export function initWebShield(): boolean {
     { capture: true }
   );
 
+  // Detect unauthorized non-editable text selection inside #root (catches ISOLATED-world selection unlockers)
+  document.addEventListener('selectionchange', () => {
+    if (tamperDetected) return;
+    try {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || !sel.toString().trim()) return;
+      const rootEl = document.getElementById('root');
+      if (!rootEl) return;
+      const anchor = sel.anchorNode;
+      const focus = sel.focusNode;
+      const insideRoot = Boolean((anchor && rootEl.contains(anchor)) || (focus && rootEl.contains(focus)));
+      if (!insideRoot) return;
+      if (isEditableElement(anchor) || isEditableElement(focus)) return;
+      const anchorEl = (anchor?.nodeType === 1 ? anchor : anchor?.parentElement) as HTMLElement | null;
+      if (anchorEl?.closest?.('[data-lx-selectable="true"], [data-lx-allow-select]')) return;
+      triggerTamper('Unauthorized text-selection unlocker detected');
+    } catch {
+      // ignore
+    }
+  });
+
   // Full-attribute & childList MutationObserver guarding both DOM integrity and the self-healing lockdown overlay
   if (typeof MutationObserver !== 'undefined' && document.documentElement) {
     const observer = new MutationObserver((mutations) => {
@@ -1211,11 +1260,12 @@ export function initWebShield(): boolean {
               tgt.style &&
               !tgt.hasAttribute('data-lx-lockdown') &&
               !tgt.hasAttribute('data-lx-allow-select') &&
+              !tgt.hasAttribute('data-lx-selectable') &&
               !isEditableElement(tgt) &&
-              ((tgt.style.getPropertyValue('user-select') === 'text' &&
-                tgt.style.getPropertyPriority('user-select') === 'important') ||
-                (tgt.style.getPropertyValue('-webkit-user-select') === 'text' &&
-                  tgt.style.getPropertyPriority('-webkit-user-select') === 'important'))
+              (tgt.style.getPropertyValue('user-select') === 'text' ||
+                tgt.style.getPropertyValue('user-select') === 'all' ||
+                tgt.style.getPropertyValue('-webkit-user-select') === 'text' ||
+                tgt.style.getPropertyValue('-webkit-user-select') === 'all')
             ) {
               triggerTamper('Inline user-select unlocker extension detected');
               return;
@@ -1309,7 +1359,7 @@ export function initWebShield(): boolean {
         renderSelfContainedLockdownOverlay();
         return;
       }
-      const extHit = detectExtensionOrPrototypeTamper();
+      const extHit = detectExtensionOrPrototypeTamper() || detectDevToolsViaConsoleProbe();
       if (extHit) {
         triggerTamper(extHit);
         return;
