@@ -153,8 +153,8 @@ const AppShell: React.FC = () => {
   }
 
   return (
-      <div className={`min-h-screen transition-colors ${(isDark && !isLightFullScreen) || isJoinGatePage ? 'bg-[#060918] text-slate-100' : isDark && isProfilePage ? 'bg-[#0B1120] text-[#F8FAFC]' : 'bg-white text-[#0F172A]'} ${isAuthPage || isOnboardingPage || isJoinGatePage ? '' : 'pb-24 md:pb-0'}`}>
-      {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && <AnnouncementBanner />}
+      <div className={`min-h-screen transition-colors ${(isDark && !isLightFullScreen) || isJoinGatePage ? 'bg-[#060918] text-slate-100' : isDark && isProfilePage ? 'bg-[#0B1120] text-[#F8FAFC]' : 'bg-white text-[#0F172A]'} ${!user || isAuthPage || isOnboardingPage || isJoinGatePage ? '' : 'pb-24 md:pb-0'}`}>
+      {Boolean(user) && !isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && <AnnouncementBanner />}
       {!isDistractionFreeExam && !isLightFullScreen && !isJoinGatePage && <Navbar />}
       <main>
         <Suspense fallback={<RouteFallback light={(!isDark || isLightFullScreen) && !isJoinGatePage} />}>
@@ -191,7 +191,7 @@ const AppShell: React.FC = () => {
       <CourseMorphReturnOverlay />
       {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && <CommunityJoinModal />}
       {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isLightFullScreen && !isJoinGatePage && <Footer />}
-      {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && <MobileBottomNav />}
+      {Boolean(user) && !isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && <MobileBottomNav />}
     </div>
   );
 };

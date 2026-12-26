@@ -156,6 +156,40 @@ export const Navbar: React.FC = () => {
               <X className="h-5 w-5" />
             </button>
           </form>
+        ) : !user ? (
+          <>
+            <Link to="/" className="flex items-center gap-2.5 group">
+              <LearnixLogo
+                size={34}
+                className="transition-transform duration-200 group-hover:scale-105"
+              />
+              <LearnixWordmark height={19} isDark={useDarkChrome} />
+            </Link>
+
+            {/* Logged-out header actions: clean Sign in + Sign up buttons (no nav pill or icon bar) */}
+            <div className="flex items-center gap-2">
+              <Link
+                to="/auth?mode=login"
+                className="inline-flex h-9 items-center justify-center rounded-[8px] px-4 text-[13.5px] sm:text-sm font-semibold transition-all duration-150 active:scale-[0.97]"
+                style={{
+                  backgroundColor: useDarkChrome ? 'rgba(38, 38, 38, 0.92)' : '#262626',
+                  color: '#F2F2F2',
+                }}
+              >
+                Sign in
+              </Link>
+              <Link
+                to="/auth?mode=register"
+                className="inline-flex h-9 items-center justify-center rounded-[8px] px-4 text-[13.5px] sm:text-sm font-semibold transition-all duration-150 hover:brightness-110 active:scale-[0.97]"
+                style={{
+                  backgroundColor: '#E5202C',
+                  color: '#FFFFFF',
+                }}
+              >
+                Sign up
+              </Link>
+            </div>
+          </>
         ) : (
           <>
             <div className="flex items-center gap-6">

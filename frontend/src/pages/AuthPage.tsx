@@ -14,8 +14,19 @@ export const AuthPage: React.FC = () => {
 
   const [lang, setLang] = useState<'bn' | 'en'>('bn');
   const [mode, setMode] = useState<'login' | 'register' | 'forgot'>(
-    searchParams.get('mode') === 'register' ? 'register' : 'login'
+    searchParams.get('mode') === 'register' || searchParams.get('mode') === 'signup'
+      ? 'register'
+      : 'login'
   );
+
+  useEffect(() => {
+    const m = searchParams.get('mode');
+    if (m === 'register' || m === 'signup') {
+      setMode('register');
+    } else if (m === 'login') {
+      setMode('login');
+    }
+  }, [searchParams]);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
