@@ -738,12 +738,6 @@ export const HomePage: React.FC = () => {
           />
 
           <CourseRow
-            title="Most Purchased"
-            subtitle="Top-enrolled student favorites across Learnix"
-            courses={catalogHome.popular}
-          />
-
-          <CourseRow
             title="Recommended For You"
             subtitle="Curated based on mastery paths and high completion scores"
             courses={catalogHome.recommended}
