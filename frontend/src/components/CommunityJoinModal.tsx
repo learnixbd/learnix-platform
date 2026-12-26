@@ -4,6 +4,7 @@ import { Check, Users } from 'lucide-react';
 import { LearnixLogo, LearnixWordmark } from './LearnixLogo';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+import { useLearnixTheme } from '../lib/theme';
 
 export interface CommunityLinksConfig {
   enabled: boolean;
@@ -264,9 +265,11 @@ export const CommunityJoinModal: React.FC = () => {
 };
 
 /**
- * Admin Studio Configuration Card to edit the 3 First-Login Community Links anytime.
+ * Admin Panel Configuration Card to edit the 3 First-Login Community Links anytime.
  */
 export const AdminCommunitySettingsCard: React.FC = () => {
+  const [theme] = useLearnixTheme();
+  const isDark = theme === 'dark';
   const [form, setForm] = useState<CommunityLinksConfig>(DEFAULT_COMMUNITY);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState('');
@@ -292,7 +295,7 @@ export const AdminCommunitySettingsCard: React.FC = () => {
         }
       );
       if (res.community) setForm(res.community);
-      setFeedback(res.message || 'Community links saved!');
+      setFeedback(res.message || 'Community links saved.');
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : 'Could not save community links');
     } finally {
@@ -300,32 +303,81 @@ export const AdminCommunitySettingsCard: React.FC = () => {
     }
   };
 
+  const cardSurface = isDark
+    ? 'bg-[#0D1322] border-white/[0.08] shadow-[0_12px_36px_rgba(0,0,0,0.4)]'
+    : 'bg-white border-slate-200/90 shadow-[0_1px_3px_rgba(15,23,42,0.03),0_8px_24px_rgba(15,23,42,0.04)]';
+
+  const inputSurface = isDark
+    ? 'bg-[#080D19] border-white/[0.1] text-slate-100 placeholder-slate-500 focus:border-[#1570EF]'
+    : 'bg-slate-50/70 border-slate-200 text-slate-900 placeholder-slate-400 focus:bg-white focus:border-[#1570EF]';
+
   return (
-    <form onSubmit={handleSave} className="glass-card rounded-3xl p-6 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 className="font-display text-lg font-bold text-white flex items-center gap-2">
-            <Users className="h-5 w-5 text-emerald-400" /> First-Login Stay Connected Channels
-          </h3>
-          <p className="text-xs text-slate-400 mt-0.5">
-            New students must open all 3 links (WhatsApp Channel, Telegram Channel &amp; Telegram Group) after their first login across Website &amp; Android App.
-          </p>
+    <form
+      onSubmit={handleSave}
+      className={`rounded-2xl border p-5 sm:p-6 space-y-5 transition-colors ${cardSurface}`}
+    >
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3.5">
+          <div
+            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
+              isDark
+                ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
+                : 'bg-emerald-50 border-emerald-200/80 text-emerald-600'
+            }`}
+          >
+            <Users className="h-5 w-5" />
+          </div>
+          <div>
+            <h3
+              className={`font-display text-base sm:text-lg font-bold ${
+                isDark ? 'text-slate-100' : 'text-slate-900'
+              }`}
+            >
+              Community Channels
+            </h3>
+            <p className={`text-xs mt-0.5 leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+              Configure the WhatsApp and Telegram links shown to new students after their first login.
+            </p>
+          </div>
         </div>
 
-        <label className="inline-flex items-center gap-2 text-xs font-bold text-white cursor-pointer">
-          <input
-            type="checkbox"
-            checked={form.enabled}
-            onChange={(e) => setForm((p) => ({ ...p, enabled: e.target.checked }))}
-            className="h-4 w-4 accent-emerald-500"
-          />
-          <span>Popup Enabled</span>
-        </label>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={form.enabled}
+          onClick={() => setForm((p) => ({ ...p, enabled: !p.enabled }))}
+          className={`inline-flex items-center gap-2.5 self-start sm:self-auto rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+            form.enabled
+              ? isDark
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+              : isDark
+                ? 'border-white/[0.08] bg-[#080D19] text-slate-400'
+                : 'border-slate-200 bg-slate-100 text-slate-600'
+          }`}
+        >
+          <span
+            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+              form.enabled ? 'bg-emerald-500' : isDark ? 'bg-slate-700' : 'bg-slate-300'
+            }`}
+          >
+            <span
+              className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                form.enabled ? 'translate-x-4' : 'translate-x-1'
+              }`}
+            />
+          </span>
+          <span>{form.enabled ? 'Popup Enabled' : 'Popup Disabled'}</span>
+        </button>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div>
-          <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+          <label
+            className={`block text-xs font-semibold mb-1.5 ${
+              isDark ? 'text-slate-300' : 'text-slate-700'
+            }`}
+          >
             WhatsApp Channel URL
           </label>
           <input
@@ -334,12 +386,16 @@ export const AdminCommunitySettingsCard: React.FC = () => {
             value={form.whatsappChannelUrl}
             onChange={(e) => setForm((p) => ({ ...p, whatsappChannelUrl: e.target.value }))}
             placeholder="https://whatsapp.com/channel/..."
-            className="w-full rounded-xl border border-indigo-500/20 bg-[#0b1026] px-3.5 py-2.5 text-sm text-white focus:border-violet-500 focus:outline-none"
+            className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none transition-colors ${inputSurface}`}
           />
         </div>
 
         <div>
-          <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+          <label
+            className={`block text-xs font-semibold mb-1.5 ${
+              isDark ? 'text-slate-300' : 'text-slate-700'
+            }`}
+          >
             Telegram Channel URL
           </label>
           <input
@@ -348,12 +404,16 @@ export const AdminCommunitySettingsCard: React.FC = () => {
             value={form.telegramChannelUrl}
             onChange={(e) => setForm((p) => ({ ...p, telegramChannelUrl: e.target.value }))}
             placeholder="https://t.me/..."
-            className="w-full rounded-xl border border-indigo-500/20 bg-[#0b1026] px-3.5 py-2.5 text-sm text-white focus:border-violet-500 focus:outline-none"
+            className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none transition-colors ${inputSurface}`}
           />
         </div>
 
         <div>
-          <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+          <label
+            className={`block text-xs font-semibold mb-1.5 ${
+              isDark ? 'text-slate-300' : 'text-slate-700'
+            }`}
+          >
             Telegram Group URL
           </label>
           <input
@@ -362,20 +422,34 @@ export const AdminCommunitySettingsCard: React.FC = () => {
             value={form.telegramGroupUrl}
             onChange={(e) => setForm((p) => ({ ...p, telegramGroupUrl: e.target.value }))}
             placeholder="https://t.me/..."
-            className="w-full rounded-xl border border-indigo-500/20 bg-[#0b1026] px-3.5 py-2.5 text-sm text-white focus:border-violet-500 focus:outline-none"
+            className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none transition-colors ${inputSurface}`}
           />
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+        <div className="flex items-center gap-2">
+          {feedback && (
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold ${
+                isDark
+                  ? 'bg-emerald-500/15 text-emerald-300'
+                  : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+              }`}
+            >
+              <Check className="h-3.5 w-3.5" />
+              {feedback}
+            </span>
+          )}
+        </div>
         <button
           type="submit"
           disabled={saving}
-          className="learnix-gradient-btn rounded-xl px-5 py-2.5 text-xs sm:text-sm font-semibold text-white disabled:opacity-60 cursor-pointer"
+          style={{ color: '#FFFFFF' }}
+          className="rounded-xl bg-[#1570EF] hover:bg-[#175CD3] px-5 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm transition-all disabled:opacity-60 cursor-pointer"
         >
-          {saving ? 'Saving Links...' : 'Save Community Channel Links'}
+          {saving ? 'Saving...' : 'Save Channel Links'}
         </button>
-        {feedback && <span className="text-xs font-semibold text-emerald-400">{feedback}</span>}
       </div>
     </form>
   );
