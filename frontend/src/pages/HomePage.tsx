@@ -3,14 +3,14 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Play,
+  Pause,
   Sparkles,
   ChevronLeft,
   ChevronRight,
-  Clock,
   SlidersHorizontal,
   Search,
 } from 'lucide-react';
-import { apiFetch, formatDuration } from '../lib/api';
+import { apiFetch, formatDuration, resolveApiUrl } from '../lib/api';
 import { CourseCard, CourseCardData } from '../components/CourseCard';
 import { CreatorsSection } from '../components/CreatorsSection';
 import { COURSE_BATCH_PILLS } from './CoursesPage';
@@ -106,6 +106,39 @@ const CourseRow: React.FC<{
   );
 };
 
+function resolveHeroBatchLabel(course: CourseCardData): string {
+  const raw = (course.batchName || course.className || '').trim();
+  const normalize = (s: string) =>
+    s
+      .replace(/\b(SSC|HSC)[\s'-]*20(\d{2})\b/i, (_, p1, p2) => `${p1.toUpperCase()} ${p2}`)
+      .replace(/\b(SSC|HSC)[\s'-]*(\d{2})\b/i, (_, p1, p2) => `${p1.toUpperCase()} ${p2}`)
+      .toUpperCase();
+
+  if (raw) return normalize(raw);
+  const titleMatch = course.title.match(/\b(HSC|SSC)[\s'-]*(?:20)?(\d{2})\b/i);
+  if (titleMatch) return `${titleMatch[1].toUpperCase()} ${titleMatch[2]}`;
+  const classMatch = course.title.match(/\bClass[\s-]*(\d{1,2})\b/i);
+  if (classMatch) return `CLASS ${classMatch[1]}`;
+  if (/admission/i.test(course.title)) return 'ADMISSION';
+  return (course.level || 'ACADEMIC').toUpperCase();
+}
+
+function getColorfulBatchStyle(batchLabel: string): { bg: string; text: string } {
+  const key = batchLabel.toUpperCase();
+  if (key.includes('HSC 28')) return { bg: '#2DD4BF', text: '#042F2E' };
+  if (key.includes('HSC 27')) return { bg: '#38BDF8', text: '#082F49' };
+  if (key.includes('HSC 26')) return { bg: '#818CF8', text: '#1E1B4B' };
+  if (key.includes('SSC 27')) return { bg: '#34D399', text: '#022C22' };
+  if (key.includes('SSC 26')) return { bg: '#FBBF24', text: '#3B1500' };
+  if (key.includes('SSC 28')) return { bg: '#FB923C', text: '#431407' };
+  if (key.includes('ADMISSION')) return { bg: '#F472B6', text: '#4A0424' };
+  if (key.includes('CLASS 9') || key.includes('CLASS 10')) return { bg: '#A78BFA', text: '#1E1B4B' };
+  if (key.includes('CLASS 8')) return { bg: '#22D3EE', text: '#083344' };
+  if (key.includes('CLASS 7')) return { bg: '#4ADE80', text: '#052E16' };
+  if (key.includes('CLASS 6')) return { bg: '#FACC15', text: '#3F2B00' };
+  return { bg: '#2DD4BF', text: '#042F2E' };
+}
+
 export const HomePage: React.FC = () => {
   const { user } = useAuth();
   const [theme] = useLearnixTheme();
@@ -117,6 +150,7 @@ export const HomePage: React.FC = () => {
   const [filteredCourses, setFilteredCourses] = useState<CourseCardData[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [heroIndex, setHeroIndex] = useState(0);
+  const [heroPaused, setHeroPaused] = useState(false);
 
   const activeBatch = searchParams.get('batch') || '';
   const activeCategory = searchParams.get('category') || '';
@@ -175,12 +209,12 @@ export const HomePage: React.FC = () => {
 
   // Auto-rotate hero carousel across recent & popular courses
   useEffect(() => {
-    if (heroCourses.length <= 1) return;
+    if (heroCourses.length <= 1 || heroPaused) return;
     const timer = setInterval(() => {
       setHeroIndex((i) => (i + 1) % heroCourses.length);
     }, 5500);
     return () => clearInterval(timer);
-  }, [heroCourses.length]);
+  }, [heroCourses.length, heroPaused]);
 
   // Fetch flat search grid only when search/category/tier filter is active (batch filters the serial platform rows directly!)
   const isFiltering = Boolean(activeCategory || activeTier || activeQuery);
@@ -208,12 +242,14 @@ export const HomePage: React.FC = () => {
 
   if (loading || !home) {
     return (
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 space-y-10">
-        <div className="h-[420px] w-full rounded-3xl skeleton-shimmer" />
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-          {[1, 2, 3, 4].map((n) => (
-            <div key={n} className="h-72 rounded-2xl skeleton-shimmer" />
-          ))}
+      <div className="pb-16">
+        <div className="-mt-14 md:-mt-16 h-[420px] sm:h-[470px] w-full bg-[#090d1e]" />
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 space-y-10">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            {[1, 2, 3, 4].map((n) => (
+              <div key={n} className="h-72 rounded-2xl skeleton-shimmer" />
+            ))}
+          </div>
         </div>
       </div>
     );
@@ -222,7 +258,18 @@ export const HomePage: React.FC = () => {
   const safeHeroIndex = heroCourses.length > 0 ? heroIndex % heroCourses.length : 0;
   const activeHero = heroCourses[safeHeroIndex];
   const heroCourse = activeHero?.course;
-  const heroBadge = activeHero?.badge || 'Featured Original';
+  const heroImgSrc = heroCourse
+    ? resolveApiUrl(heroCourse.coverUrl || heroCourse.thumbnailUrl || '')
+    : '';
+  const heroBatchLabel = heroCourse ? resolveHeroBatchLabel(heroCourse) : '';
+  const heroBatchColors = getColorfulBatchStyle(heroBatchLabel);
+  const heroPlatformName =
+    heroCourse?.category?.name || heroCourse?.instructorName || 'Learnix';
+  const heroTargetHref = heroCourse
+    ? heroCourse.isEnrolled
+      ? `/courses/${heroCourse.slug}`
+      : `/enroll/${heroCourse.slug}`
+    : '/courses';
   const hasAnyCourses =
     home.featured.length > 0 ||
     home.popular.length > 0 ||
@@ -232,112 +279,197 @@ export const HomePage: React.FC = () => {
 
   return (
     <div className="pb-20">
-      {/* Full-Bleed Blended Hero Carousel (no box/shape, melts into background) */}
+      {/* Seamless Dual-Copy Blended Hero Banner (Copy 1: Full-Bleed Blur Atmosphere, Copy 2: Crisp Right Subject) */}
       {heroCourse && !isFiltering && (
-        <section className="dark-hero relative w-full overflow-hidden bg-[#060918]">
+        <section className="dark-hero relative -mt-14 md:-mt-16 w-full overflow-hidden bg-[#070a14]">
           <AnimatePresence mode="wait">
             <motion.div
               key={heroCourse.id}
-              initial={{ opacity: 0.25 }}
+              initial={{ opacity: 0.3 }}
               animate={{ opacity: 1 }}
-              exit={{ opacity: 0.25 }}
-              transition={{ duration: 0.5 }}
-              className="relative min-h-[300px] sm:min-h-[340px] lg:min-h-[360px] flex items-end"
+              exit={{ opacity: 0.3 }}
+              transition={{ duration: 0.48, ease: 'easeOut' }}
+              className="relative min-h-[410px] sm:min-h-[460px] lg:min-h-[500px] flex items-end pt-16 md:pt-20"
             >
-              <img
-                src={heroCourse.coverUrl || heroCourse.thumbnailUrl}
-                alt={heroCourse.title}
-                className="absolute inset-0 h-full w-full object-cover object-center"
-              />
-              {/* Left readability gradient */}
-              <div className="absolute inset-0 bg-gradient-to-r from-[#060918]/92 via-[#060918]/65 to-transparent" />
-              {/* Top subtle blend */}
+              {/* Copy 1: Full-banner deep blurred ambient color copy */}
+              <div className="pointer-events-none absolute inset-0 overflow-hidden">
+                <img
+                  src={heroImgSrc}
+                  alt=""
+                  aria-hidden="true"
+                  className="h-full w-full object-cover object-center scale-[1.28] blur-[44px] saturate-[1.5] brightness-[0.58]"
+                />
+              </div>
+
+              {/* Copy 2: Crisp foreground poster/instructors copy anchored on the right and feathered seamlessly */}
               <div
-                className="absolute inset-x-0 top-0 h-16 pointer-events-none"
+                className="pointer-events-none absolute inset-y-0 right-0 w-full md:w-[66%] lg:w-[64%] overflow-hidden"
+                style={{
+                  WebkitMaskImage:
+                    'linear-gradient(to right, transparent 0%, rgba(0,0,0,0.16) 9%, rgba(0,0,0,0.68) 23%, #000000 38%)',
+                  maskImage:
+                    'linear-gradient(to right, transparent 0%, rgba(0,0,0,0.16) 9%, rgba(0,0,0,0.68) 23%, #000000 38%)',
+                }}
+              >
+                <img
+                  src={heroImgSrc}
+                  alt={heroCourse.title}
+                  className="h-full w-full object-cover object-center opacity-95 md:opacity-100"
+                />
+              </div>
+
+              {/* Subtle top navbar vignette & left text contrast veil (preserves poster's rich color tone) */}
+              <div
+                className="pointer-events-none absolute inset-0"
                 style={{
                   background:
-                    'linear-gradient(to bottom, color-mix(in srgb, var(--learnix-navy) 45%, transparent) 0%, transparent 100%)',
+                    'linear-gradient(90deg, rgba(6,8,16,0.62) 0%, rgba(6,8,16,0.38) 36%, rgba(6,8,16,0.06) 62%, rgba(6,8,16,0.18) 100%)',
                 }}
               />
-              {/* Bottom seamless fade into page background (zero hard edge) */}
               <div
-                className="absolute inset-x-0 bottom-0 h-36 pointer-events-none"
+                className="pointer-events-none absolute inset-x-0 top-0 h-24"
                 style={{
                   background:
-                    'linear-gradient(to top, var(--learnix-navy) 0%, color-mix(in srgb, var(--learnix-navy) 75%, transparent) 42%, transparent 100%)',
+                    'linear-gradient(180deg, rgba(4,6,14,0.48) 0%, rgba(4,6,14,0) 100%)',
                 }}
               />
 
-              <div className="relative z-10 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 pt-8 pb-8 sm:pb-10">
-                <div className="max-w-2xl space-y-3.5">
-                  <div className="inline-flex items-center gap-2 rounded-full border border-violet-400/30 bg-violet-500/15 px-3 py-1 text-xs font-semibold text-violet-200 backdrop-blur-md">
-                    <Sparkles className="h-3.5 w-3.5 text-violet-300" />
-                    {heroBadge} · {heroCourse.category?.name}
-                  </div>
+              {/* Bottom cinematic melt so poster bottom & controls blend without hard borders */}
+              <div
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-36 sm:h-44"
+                style={{
+                  background: isDark
+                    ? 'linear-gradient(to top, #060918 0%, rgba(6,9,24,0.84) 36%, rgba(6,9,24,0.28) 72%, transparent 100%)'
+                    : 'linear-gradient(to top, rgba(6,8,16,0.92) 0%, rgba(6,8,16,0.52) 45%, transparent 100%)',
+                }}
+              />
 
-                  <h1 className="font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold leading-tight text-white">
-                    {heroCourse.title}
-                  </h1>
-
-                  <p className="text-xs sm:text-sm text-slate-300 leading-relaxed line-clamp-2">
-                    {heroCourse.subtitle}
-                  </p>
-
-                  <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm text-slate-300">
-                    <span className="font-semibold text-white">{heroCourse.instructorName}</span>
-                    <span>•</span>
-                    <span className="flex items-center gap-1">
-                      <Clock className="h-3.5 w-3.5 text-violet-400" />
-                      {formatDuration(heroCourse.totalDurationSec)}
-                    </span>
-                    <span>•</span>
-                    <span>{heroCourse.totalLessons} HD Lessons</span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-3 pt-1">
-                    <Link
-                      to={heroCourse.isEnrolled ? `/courses/${heroCourse.slug}` : `/enroll/${heroCourse.slug}`}
-                      className="learnix-gradient-btn inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold text-white"
+              {/* Left Course Info & Bottom Controls */}
+              <div className="relative z-10 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 pb-8 sm:pb-11 pt-10">
+                <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-6">
+                  <div className="max-w-xl space-y-3.5">
+                    <h1
+                      className="font-display text-2xl sm:text-4xl lg:text-[44px] font-extrabold tracking-tight leading-[1.12] drop-shadow-[0_2px_18px_rgba(0,0,0,0.4)]"
+                      style={{ color: '#FFFFFF' }}
                     >
-                      <Play className="h-4 w-4 fill-current" />
-                      {heroCourse.isEnrolled ? 'Continue Learning' : 'Get Access'}
-                    </Link>
-                    <Link
-                      to={heroCourse.isEnrolled ? `/courses/${heroCourse.slug}` : `/enroll/${heroCourse.slug}`}
-                      className="glass-panel inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-100 hover:border-violet-400/40 transition-colors"
+                      {heroCourse.title}
+                    </h1>
+
+                    {/* Colorful Batch Pill + Platform · Lessons · Duration */}
+                    <div className="flex flex-wrap items-center gap-2 text-xs sm:text-[13.5px] font-semibold">
+                      <span
+                        className="inline-flex items-center rounded-[5px] px-2 py-0.5 text-[11px] sm:text-xs font-extrabold tracking-wide shadow-sm"
+                        style={{
+                          backgroundColor: heroBatchColors.bg,
+                          color: heroBatchColors.text,
+                        }}
+                      >
+                        {heroBatchLabel}
+                      </span>
+
+                      <span style={{ color: '#FFFFFF' }} className="font-bold">
+                        {heroPlatformName}
+                      </span>
+
+                      {heroCourse.totalLessons > 0 && (
+                        <>
+                          <span style={{ color: 'rgba(255,255,255,0.55)' }}>·</span>
+                          <span style={{ color: 'rgba(255,255,255,0.92)' }}>
+                            {heroCourse.totalLessons} lessons
+                          </span>
+                        </>
+                      )}
+
+                      {heroCourse.totalDurationSec > 0 && (
+                        <>
+                          <span style={{ color: 'rgba(255,255,255,0.55)' }}>·</span>
+                          <span style={{ color: 'rgba(255,255,255,0.92)' }}>
+                            {formatDuration(heroCourse.totalDurationSec)}
+                          </span>
+                        </>
+                      )}
+                    </div>
+
+                    <p
+                      className="text-xs sm:text-[15px] leading-relaxed line-clamp-2 max-w-lg"
+                      style={{ color: 'rgba(241,245,249,0.88)' }}
                     >
-                      {heroCourse.isEnrolled ? 'Open Course' : 'View Options'}
-                    </Link>
+                      {heroCourse.subtitle ||
+                        `Everything for ${heroBatchLabel} in one place: structured lectures, chapter notes, and exam preparation.`}
+                    </p>
+
+                    <div className="pt-2">
+                      <Link
+                        to={heroTargetHref}
+                        className="inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-sm font-bold shadow-[0_8px_24px_rgba(0,0,0,0.32)] hover:opacity-92 active:scale-[0.98] transition-all"
+                        style={{ backgroundColor: '#FFFFFF', color: '#090D16' }}
+                      >
+                        <span>Open course</span>
+                        <ChevronRight className="h-4 w-4 stroke-[2.5]" />
+                      </Link>
+                    </div>
                   </div>
+
+                  {/* Segmented Slide Bars + Pause/Play Toggle (Bottom Right) */}
+                  {heroCourses.length > 1 && (
+                    <div className="flex items-center gap-3 self-end">
+                      <div className="flex items-center gap-1.5">
+                        {heroCourses.map((item, idx) => {
+                          const isCurrent = idx === safeHeroIndex;
+                          return (
+                            <button
+                              key={item.course.id}
+                              type="button"
+                              onClick={() => setHeroIndex(idx)}
+                              aria-label={`Slide ${idx + 1}`}
+                              className="py-2 cursor-pointer group"
+                            >
+                              <span
+                                className={`block h-[3px] rounded-full transition-all duration-300 ${
+                                  isCurrent ? 'w-7' : 'w-3 group-hover:opacity-80'
+                                }`}
+                                style={{
+                                  backgroundColor: isCurrent
+                                    ? '#FFFFFF'
+                                    : 'rgba(255,255,255,0.36)',
+                                }}
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setHeroPaused((p) => !p)}
+                        aria-label={heroPaused ? 'Resume slideshow' : 'Pause slideshow'}
+                        title={heroPaused ? 'Resume slideshow' : 'Pause slideshow'}
+                        className="flex h-8 w-8 items-center justify-center rounded-full border backdrop-blur-md hover:opacity-90 transition-opacity cursor-pointer"
+                        style={{
+                          color: '#FFFFFF',
+                          backgroundColor: 'rgba(0, 0, 0, 0.48)',
+                          borderColor: 'rgba(255, 255, 255, 0.16)',
+                        }}
+                      >
+                        {heroPaused ? (
+                          <Play className="h-3.5 w-3.5 fill-current" />
+                        ) : (
+                          <Pause className="h-3.5 w-3.5 fill-current" />
+                        )}
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             </motion.div>
           </AnimatePresence>
-
-          {/* Carousel Dots */}
-          {heroCourses.length > 1 && (
-            <div className="pointer-events-none absolute inset-x-0 bottom-6 z-20 mx-auto flex max-w-7xl justify-end px-4 sm:px-6 lg:px-8">
-              <div className="pointer-events-auto flex items-center gap-1.5">
-                {heroCourses.map((item, idx) => (
-                  <button
-                    key={item.course.id}
-                    onClick={() => setHeroIndex(idx)}
-                    aria-label={`Slide ${idx + 1}`}
-                    className={`h-1.5 rounded-full transition-all ${
-                      idx === safeHeroIndex ? 'w-7 bg-violet-400' : 'w-1.5 bg-white/35 hover:bg-white/60'
-                    }`}
-                  />
-                ))}
-              </div>
-            </div>
-          )}
         </section>
       )}
 
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 pt-2 space-y-10">
-        {/* Clean Production Empty State Hero when no courses have been published yet */}
-        {!hasAnyCourses && !isFiltering && (
-          <section className="dark-hero relative overflow-hidden rounded-3xl border border-indigo-500/25 bg-gradient-to-br from-[#0e1538] via-[#0a1026] to-[#130d2e] p-8 sm:p-14 text-center space-y-5 shadow-2xl mt-4">
+      {/* Clean Production Empty State Hero when no courses have been published yet */}
+      {!hasAnyCourses && !isFiltering && (
+        <div className="dark-hero -mt-14 md:-mt-16 bg-[#070a14] pt-20 pb-10 px-4 sm:px-6 lg:px-8">
+          <section className="mx-auto max-w-7xl relative overflow-hidden rounded-3xl border border-indigo-500/25 bg-gradient-to-br from-[#0e1538] via-[#0a1026] to-[#130d2e] p-8 sm:p-14 text-center space-y-5 shadow-2xl">
             <div className="inline-flex items-center gap-2 rounded-full border border-violet-400/30 bg-violet-500/15 px-4 py-1.5 text-xs font-semibold text-violet-200">
               <Sparkles className="h-3.5 w-3.5 text-violet-300" />
               Learnix Production Environment Ready
@@ -381,7 +513,10 @@ export const HomePage: React.FC = () => {
               </Link>
             </div>
           </section>
-        )}
+        </div>
+      )}
+
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 pt-6 space-y-10">
 
       {/* All Courses Batch / Class Pills + Filter Bar */}
       <section className="space-y-4">

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Bell, Moon, Search, ShieldCheck, Sun, X } from 'lucide-react';
 import { LearnixLogo, LearnixWordmark } from './LearnixLogo';
@@ -23,6 +23,21 @@ export const Navbar: React.FC = () => {
   const isDark = theme === 'dark';
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [scrolled, setScrolled] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 24);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  const navParams = new URLSearchParams(location.search);
+  const homeIsFiltering = Boolean(
+    navParams.get('category') || navParams.get('tier') || navParams.get('q')
+  );
+  const overHero = location.pathname === '/' && !homeIsFiltering && !scrolled && !searchOpen;
+  const useDarkChrome = isDark || overHero;
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -44,16 +59,20 @@ export const Navbar: React.FC = () => {
   const isProfileActive = location.pathname.startsWith('/dashboard');
   const userInitial = user?.fullName?.trim().charAt(0).toUpperCase() || 'L';
 
-  const iconBtnClass = isDark
-    ? 'border-white/10 bg-[#151828] text-slate-200 hover:bg-[#1e2338] hover:text-white'
-    : 'border-slate-200/90 bg-[#F4F7FC] text-[#0F172A] hover:bg-sky-100/75';
+  const iconBtnClass = overHero
+    ? 'border-white/15 bg-black/30 text-white/90 backdrop-blur-md hover:bg-black/45 hover:text-white'
+    : isDark
+      ? 'border-white/10 bg-[#151828] text-slate-200 hover:bg-[#1e2338] hover:text-white'
+      : 'border-slate-200/90 bg-[#F4F7FC] text-[#0F172A] hover:bg-sky-100/75';
 
   return (
     <header
-      className={`sticky top-0 z-50 border-b backdrop-blur-xl transition-colors ${
-        isDark
-          ? 'border-sky-500/15 bg-[#060918]/92'
-          : 'border-slate-200/85 bg-white/96'
+      className={`sticky top-0 z-50 border-b transition-all duration-300 ${
+        overHero
+          ? 'border-transparent bg-transparent'
+          : isDark
+            ? 'border-sky-500/15 bg-[#060918]/92 backdrop-blur-xl'
+            : 'border-slate-200/85 bg-white/96 backdrop-blur-xl'
       }`}
     >
       <div className="mx-auto flex h-14 md:h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
@@ -98,14 +117,16 @@ export const Navbar: React.FC = () => {
                   size={34}
                   className="transition-transform duration-200 group-hover:scale-105"
                 />
-                <LearnixWordmark height={19} isDark={isDark} />
+                <LearnixWordmark height={19} isDark={useDarkChrome} />
               </Link>
 
               <nav
-                className={`hidden md:flex items-center gap-1 rounded-full border p-1.5 transition-colors ${
-                  isDark
-                    ? 'border-white/10 bg-[#0d152c]/95 shadow-[0_8px_24px_rgba(2,6,23,0.45)]'
-                    : 'border-sky-100 bg-white shadow-[0_6px_22px_rgba(21,112,239,0.09)]'
+                className={`hidden md:flex items-center gap-1 rounded-full border p-1.5 transition-all duration-300 ${
+                  overHero
+                    ? 'border-white/15 bg-black/30 backdrop-blur-md shadow-[0_8px_28px_rgba(0,0,0,0.28)]'
+                    : isDark
+                      ? 'border-white/10 bg-[#0d152c]/95 shadow-[0_8px_24px_rgba(2,6,23,0.45)]'
+                      : 'border-sky-100 bg-white shadow-[0_6px_22px_rgba(21,112,239,0.09)]'
                 }`}
               >
                 {navLinks.map((item) => {
@@ -119,9 +140,11 @@ export const Navbar: React.FC = () => {
                       to={item.to}
                       className={`flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-medium transition-all ${
                         active
-                          ? 'bg-[#1570EF] text-white font-semibold shadow-[0_4px_14px_rgba(21,112,239,0.35)]'
-                          : isDark
-                            ? 'text-slate-300 hover:bg-white/5 hover:text-white'
+                          ? overHero
+                            ? 'bg-white/20 text-white font-semibold backdrop-blur-sm'
+                            : 'bg-[#1570EF] text-white font-semibold shadow-[0_4px_14px_rgba(21,112,239,0.35)]'
+                          : useDarkChrome
+                            ? 'text-white/80 hover:bg-white/10 hover:text-white'
                             : 'text-slate-600 hover:bg-sky-50/80 hover:text-slate-900'
                       }`}
                     >
@@ -160,9 +183,11 @@ export const Navbar: React.FC = () => {
                 aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
                 title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
                 className={`flex h-10 w-10 items-center justify-center rounded-2xl border transition-colors ${
-                  isDark
-                    ? 'border-white/10 bg-[#151828] text-amber-400 hover:bg-[#1e2338]'
-                    : 'border-slate-200/90 bg-[#F4F7FC] text-[#0F172A] hover:bg-sky-100/75'
+                  overHero
+                    ? 'border-white/15 bg-black/30 text-amber-300 backdrop-blur-md hover:bg-black/45'
+                    : isDark
+                      ? 'border-white/10 bg-[#151828] text-amber-400 hover:bg-[#1e2338]'
+                      : 'border-slate-200/90 bg-[#F4F7FC] text-[#0F172A] hover:bg-sky-100/75'
                 }`}
               >
                 {isDark ? (

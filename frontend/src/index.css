@@ -276,7 +276,7 @@ html:not([data-theme="dark"]) main .bg-black\/75 {
 
 /* Dark Hero & Dark Player retain their dark surfaces even in Light Mode */
 html:not([data-theme="dark"]) main .dark-hero {
-  background-color: #0a1026;
+  background-color: #070a14;
 }
 html:not([data-theme="dark"]) main .dark-hero .glass-panel {
   background: rgba(15, 23, 52, 0.85);
