@@ -17,6 +17,7 @@ export interface CreatorProfileSummary {
 
 const DEFAULT_CREATORS: CreatorProfileSummary[] = [
   { slug: 'acs', name: 'ACS', kind: 'CREATOR', courseCount: 0, totalLessons: 0 },
+  { slug: 'acs-future-school', name: 'ACS Future School', kind: 'CREATOR', courseCount: 0, totalLessons: 0 },
   { slug: 'udvash', name: 'Udvash', kind: 'CREATOR', courseCount: 0, totalLessons: 0 },
   { slug: 'redwans-method', name: "Redwan's Method", kind: 'CREATOR', courseCount: 0, totalLessons: 0 },
   { slug: 'fahads-tutorial', name: "Fahad's Tutorial", kind: 'CREATOR', courseCount: 0, totalLessons: 0 },
@@ -259,6 +260,15 @@ export const CreatorAvatarGraphic: React.FC<{
           </div>
         )}
 
+        {slug.startsWith('acs-future-school') && (
+          <div className="flex flex-col items-center justify-center text-center leading-none">
+            <span className="text-lg font-black tracking-tight text-[#0284C7]">AFS</span>
+            <span className="text-[8.5px] font-extrabold uppercase tracking-wider text-slate-700 mt-1">
+              Future School
+            </span>
+          </div>
+        )}
+
         {![
           'acs',
           'udvash',
@@ -268,7 +278,8 @@ export const CreatorAvatarGraphic: React.FC<{
           '10ms',
           'hulkenstein',
           'hulkenistain',
-        ].includes(slug) && (
+        ].includes(slug) &&
+          !slug.startsWith('acs-future-school') && (
           <span className="text-2xl font-black text-slate-800">
             {name.slice(0, 2).toUpperCase()}
           </span>

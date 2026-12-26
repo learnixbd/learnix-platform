@@ -682,13 +682,19 @@ export const HomePage: React.FC = () => {
                   slug: 'acs',
                   title: 'Acs',
                   subtitle: 'Structured academic mastery & HSC/Admission tracks',
-                  courses: catalogHome.premium,
+                  courses: [],
+                },
+                {
+                  slug: 'acs-future-school',
+                  title: 'Acs Future School',
+                  subtitle: 'SSC & Junior academic excellence programs by ACS Future School',
+                  courses: [],
                 },
                 {
                   slug: 'fahads-tutorial',
                   title: "Fahad's Tutorial",
-                  subtitle: 'Concept-first lessons & open demo tracks',
-                  courses: catalogHome.freeDemo,
+                  subtitle: 'Concept-first lessons & academic mastery tracks',
+                  courses: [],
                 },
                 {
                   slug: 'redwans-method',
