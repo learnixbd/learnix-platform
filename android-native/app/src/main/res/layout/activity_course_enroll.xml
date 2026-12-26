@@ -34,7 +34,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="12dp"
                 android:layout_weight="1"
-                android:text="Course Enrollment"
+                android:text="Course Checkout"
                 android:textColor="@color/text_primary"
                 android:textSize="16.5sp"
                 android:textStyle="bold" />
@@ -45,7 +45,7 @@
                 android:background="@drawable/bg_gradient_primary"
                 android:paddingHorizontal="10dp"
                 android:paddingVertical="4dp"
-                android:text="INSTANT ACCESS"
+                android:text="INSTANT UNLOCK"
                 android:textColor="@color/white"
                 android:textSize="10sp"
                 android:textStyle="bold" />
@@ -109,7 +109,7 @@
                             android:background="@drawable/bg_gradient_primary"
                             android:paddingHorizontal="10dp"
                             android:paddingVertical="4dp"
-                            android:text="PREMIUM"
+                            android:text="COURSE"
                             android:textColor="@color/white"
                             android:textSize="10.5sp"
                             android:textStyle="bold" />
@@ -153,6 +153,44 @@
                             android:textSize="12.5sp"
                             android:textStyle="bold" />
 
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/tvPlanPaidPrice"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="৳499"
+                                android:textColor="@color/brand_blue"
+                                android:textSize="22sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvPlanPaidOrigPrice"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:text="৳850"
+                                android:textColor="@color/text_muted"
+                                android:textSize="13sp" />
+
+                            <TextView
+                                android:id="@+id/tvPlanPaidDiscountBadge"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:paddingHorizontal="8dp"
+                                android:paddingVertical="3dp"
+                                android:text="41% OFF"
+                                android:textColor="@color/white"
+                                android:textSize="10.5sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
                         <TextView
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -164,204 +202,49 @@
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- Dual-Tier Enrollment Mode Selector (Ad-Free TK Pass vs Free With Ads) -->
+                <!-- Profile Balance / Referral Balance Toggle Card -->
                 <LinearLayout
-                    android:id="@+id/layoutPlanSelector"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="14dp"
                     android:background="@drawable/bg_card_surface"
-                    android:orientation="vertical"
-                    android:padding="15dp">
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:padding="14dp">
 
-                    <TextView
-                        android:id="@+id/tvPlanSelectorHeader"
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/tvCheckoutWalletBalance"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Profile Balance: ৳0"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvCheckoutWalletSub"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Refer friends (+৳50) or add money in Profile"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11.5sp" />
+                    </LinearLayout>
+
+                    <CheckBox
+                        android:id="@+id/cbUseWalletBalance"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="SELECT ENROLLMENT PLAN"
-                        android:textColor="@color/text_muted"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
-
-                    <!-- Plan 0: Mobile-Exclusive 7-Day Free Trial (1x Per Device, 100% Ad-Free) -->
-                    <LinearLayout
-                        android:id="@+id/cardPlanTrial"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:background="@drawable/bg_input_field"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal"
-                        android:padding="13dp">
-
-                        <LinearLayout
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:orientation="vertical">
-
-                            <TextView
-                                android:id="@+id/tvPlanTrialTitle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="7-Day Free Trial  ·  NO ADS"
-                                android:textColor="@color/text_primary"
-                                android:textSize="14sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/tvPlanTrialSub"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="2dp"
-                                android:text="7 days 100% Ad-Free on mobile (1 time per device)"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="11.5sp" />
-                        </LinearLayout>
-
-                        <TextView
-                            android:id="@+id/tvPlanTrialPrice"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="10dp"
-                            android:text="৳0"
-                            android:textColor="@color/brand_purple"
-                            android:textSize="16sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
-                    <!-- Plan 1: Paid Ad-Free TK Pass (with Strikethrough Regular Price + Discount Badge) -->
-                    <LinearLayout
-                        android:id="@+id/cardPlanPaid"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:background="@drawable/bg_input_field"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal"
-                        android:padding="13dp">
-
-                        <LinearLayout
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:orientation="vertical">
-
-                            <LinearLayout
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:gravity="center_vertical"
-                                android:orientation="horizontal">
-
-                                <TextView
-                                    android:id="@+id/tvPlanPaidTitle"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:text="Ad-Free TK Pass  ·  NO ADS"
-                                    android:textColor="@color/text_primary"
-                                    android:textSize="14sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/tvPlanPaidDiscountBadge"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_marginStart="6dp"
-                                    android:paddingHorizontal="6dp"
-                                    android:paddingVertical="2dp"
-                                    android:text="40% OFF"
-                                    android:textColor="@color/white"
-                                    android:textSize="9.5sp"
-                                    android:textStyle="bold" />
-                            </LinearLayout>
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="2dp"
-                                android:text="Lifetime 100% Ad-Free HD classes, notes &amp; offline downloads"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="11.5sp" />
-                        </LinearLayout>
-
-                        <LinearLayout
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="10dp"
-                            android:gravity="end"
-                            android:orientation="vertical">
-
-                            <TextView
-                                android:id="@+id/tvPlanPaidPrice"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="৳499"
-                                android:textColor="@color/brand_blue"
-                                android:textSize="16.5sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/tvPlanPaidOrigPrice"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="৳850"
-                                android:textColor="@color/text_muted"
-                                android:textSize="11.5sp" />
-                        </LinearLayout>
-                    </LinearLayout>
-
-                    <!-- Plan 2: Free Enrollment With Ads -->
-                    <LinearLayout
-                        android:id="@+id/cardPlanFree"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:background="@drawable/bg_input_field"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal"
-                        android:padding="13dp">
-
-                        <LinearLayout
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:orientation="vertical">
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="Free Enrollment  ·  WITH ADS"
-                                android:textColor="@color/text_primary"
-                                android:textSize="14sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="2dp"
-                                android:text="Unlock all videos &amp; notes free (supported by short ads)"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="11.5sp" />
-                        </LinearLayout>
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="10dp"
-                            android:text="৳0"
-                            android:textColor="@color/accent_emerald"
-                            android:textSize="16sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
+                        android:checked="true" />
                 </LinearLayout>
 
-                <!-- Optional Coupon Card (Hidden automatically when price is ৳0) -->
+                <!-- Optional Coupon Card -->
                 <LinearLayout
                     android:id="@+id/layoutCouponSection"
                     android:layout_width="match_parent"
@@ -369,16 +252,15 @@
                     android:layout_marginTop="14dp"
                     android:background="@drawable/bg_card_surface"
                     android:orientation="vertical"
-                    android:padding="14dp"
-                    android:visibility="gone">
+                    android:padding="14dp">
 
                     <TextView
                         android:id="@+id/tvToggleCoupon"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:paddingVertical="4dp"
-                        android:text="Have a coupon code? Tap to apply (Optional)"
-                        android:textColor="@color/brand_indigo"
+                        android:text="Have a promo / coupon code? Tap to apply"
+                        android:textColor="@color/brand_blue"
                         android:textSize="13sp"
                         android:textStyle="bold" />
 
@@ -425,6 +307,93 @@
                         android:visibility="gone" />
                 </LinearLayout>
 
+                <!-- Direct bKash / Nagad Gateway Card (Shown when remaining due > 0) -->
+                <LinearLayout
+                    android:id="@+id/layoutGatewaySection"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/bg_card_surface"
+                    android:orientation="vertical"
+                    android:padding="15dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="DIRECT PAYMENT METHOD"
+                        android:textColor="@color/text_muted"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/btnSelectBkash"
+                            android:layout_width="0dp"
+                            android:layout_height="44dp"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:gravity="center"
+                            android:text="bKash"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnSelectNagad"
+                            android:layout_width="0dp"
+                            android:layout_height="44dp"
+                            android:layout_marginStart="6dp"
+                            android:layout_weight="1"
+                            android:gravity="center"
+                            android:text="Nagad"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvMerchantInstruction"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:background="@drawable/bg_input_field"
+                        android:padding="11dp"
+                        android:text="bKash Number: 01700-000000 (Tap to copy)"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12.5sp" />
+
+                    <EditText
+                        android:id="@+id/etPayerPhone"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/bg_input_field"
+                        android:hint="Your bKash / Nagad Number (01XXXXXXXXX)"
+                        android:inputType="phone"
+                        android:paddingHorizontal="12dp"
+                        android:singleLine="true"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_muted"
+                        android:textSize="13.5sp" />
+
+                    <EditText
+                        android:id="@+id/etTransactionId"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/bg_input_field"
+                        android:hint="Transaction ID (TrxID)"
+                        android:inputType="textCapCharacters"
+                        android:paddingHorizontal="12dp"
+                        android:singleLine="true"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_muted"
+                        android:textSize="13.5sp" />
+                </LinearLayout>
+
                 <!-- Order Summary Card -->
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -437,7 +406,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="ENROLLMENT SUMMARY"
+                        android:text="ORDER SUMMARY"
                         android:textColor="@color/text_muted"
                         android:textSize="11sp"
                         android:textStyle="bold" />
@@ -452,7 +421,7 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="Course Fee"
+                            android:text="Course Price"
                             android:textColor="@color/text_secondary"
                             android:textSize="13.5sp" />
 
@@ -460,7 +429,7 @@
                             android:id="@+id/tvSummaryOrigPrice"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="৳0"
+                            android:text="৳499"
                             android:textColor="@color/text_primary"
                             android:textSize="13.5sp"
                             android:textStyle="bold" />
@@ -493,6 +462,32 @@
                             android:textStyle="bold" />
                     </LinearLayout>
 
+                    <LinearLayout
+                        android:id="@+id/rowSummaryWallet"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="horizontal"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Profile Balance Applied"
+                            android:textColor="@color/brand_blue"
+                            android:textSize="13.5sp" />
+
+                        <TextView
+                            android:id="@+id/tvSummaryWalletVal"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="-৳0"
+                            android:textColor="@color/brand_blue"
+                            android:textSize="13.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
                     <View
                         android:layout_width="match_parent"
                         android:layout_height="1dp"
@@ -509,7 +504,7 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="Total Payable"
+                            android:text="Payable Now"
                             android:textColor="@color/text_primary"
                             android:textSize="15sp"
                             android:textStyle="bold" />
@@ -518,24 +513,11 @@
                             android:id="@+id/tvSummaryFinalPrice"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="৳0"
+                            android:text="৳499"
                             android:textColor="@color/accent_emerald"
                             android:textSize="22sp"
                             android:textStyle="bold" />
                     </LinearLayout>
-
-                    <TextView
-                        android:id="@+id/tvZeroPriceBanner"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:background="@drawable/bg_badge_free"
-                        android:paddingHorizontal="12dp"
-                        android:paddingVertical="10dp"
-                        android:text="৳0 Direct Buy Active — Tap below for instant one-click enrollment."
-                        android:textColor="@color/accent_emerald"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
                 </LinearLayout>
             </LinearLayout>
         </ScrollView>
@@ -557,7 +539,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="52dp"
                 android:background="@drawable/bg_gradient_primary"
-                android:text="Direct Buy · Enroll Free (৳0)"
+                android:text="Confirm Payment"
                 android:textAllCaps="false"
                 android:textColor="@color/white"
                 android:textSize="15.5sp"
@@ -594,7 +576,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="18dp"
-            android:text="Enrollment Confirmed!"
+            android:text="Course Unlocked!"
             android:textColor="@color/text_primary"
             android:textSize="22sp"
             android:textStyle="bold" />
@@ -605,7 +587,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:gravity="center"
-            android:text="All HD lectures, notes &amp; exams are now unlocked."
+            android:text="All HD lectures, notes &amp; exams are now active."
             android:textColor="@color/text_secondary"
             android:textSize="13.5sp" />
     </LinearLayout>

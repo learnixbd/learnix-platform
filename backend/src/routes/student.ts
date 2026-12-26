@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { prisma } from '../lib/prisma';
 import { requireAuth, AuthRequest } from '../middleware/auth';
+import { ensureUserReferralCode, REFERRAL_REWARD_TK } from './wallet';
 
 const router = Router();
 
@@ -8,7 +9,11 @@ router.get('/dashboard', requireAuth, async (req: AuthRequest, res, next) => {
   try {
     const userId = req.user!.sub;
 
+    const referralCode = await ensureUserReferralCode(userId);
+
     const [
+      userRow,
+      referralCount,
       enrollments,
       payments,
       completedLessonsCount,
@@ -18,8 +23,18 @@ router.get('/dashboard', requireAuth, async (req: AuthRequest, res, next) => {
       certificates,
       notifications,
     ] = await Promise.all([
+      prisma.user.findUniqueOrThrow({
+        where: { id: userId },
+        select: {
+          walletBalanceCents: true,
+          referralCode: true,
+          referredById: true,
+          verifiedPhoneNorm: true,
+        },
+      }),
+      prisma.referralHardwareClaim.count({ where: { referrerUserId: userId } }),
       prisma.enrollment.findMany({
-        where: { userId, status: 'ACTIVE' },
+        where: { userId, status: 'ACTIVE', accessTier: 'PAID_AD_FREE' },
         include: {
           course: {
             include: {
@@ -164,6 +179,18 @@ router.get('/dashboard', requireAuth, async (req: AuthRequest, res, next) => {
     ];
 
     return res.json({
+      wallet: {
+        balanceCents: userRow.walletBalanceCents,
+        balanceTk: Math.floor(userRow.walletBalanceCents / 100),
+        referralCode: userRow.referralCode || referralCode,
+        referralRewardTk: REFERRAL_REWARD_TK,
+        totalReferrals: referralCount,
+        totalReferralEarnedTk: referralCount * REFERRAL_REWARD_TK,
+        hasClaimedReferral: Boolean(userRow.referredById),
+        verifiedPhone: userRow.verifiedPhoneNorm || null,
+        bkashNumber: process.env.BKASH_MERCHANT_NUMBER || '01700-000000',
+        nagadNumber: process.env.NAGAD_MERCHANT_NUMBER || '01800-000000',
+      },
       stats: {
         enrolledCourses: enrollments.length,
         completedLessons: completedLessonsCount,

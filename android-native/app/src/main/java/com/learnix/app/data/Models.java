@@ -275,6 +275,93 @@ public final class Models {
         public boolean trialActive;
         public String trialExpiresAt;
         public int trialRemainingSec;
+        public int walletUsedTk;
+        public int gatewayPaidTk;
+        public int walletBalanceCents;
+        public int walletBalanceTk;
+    }
+
+    public static class CreatorProfile {
+        public String slug;
+        public String name;
+        public String kind; // CREATOR | TEACHER
+        public String avatarUrl;
+        public String badgeBg;
+        public String accentColor;
+        public int courseCount;
+        public int totalLessons;
+        public List<String> batches;
+    }
+
+    public static class CreatorsDirectoryResponse {
+        public List<CreatorProfile> creators;
+        public List<CreatorProfile> teachers;
+    }
+
+    public static class CreatorDetailResponse {
+        public CreatorProfile creator;
+        public List<CourseCard> courses;
+    }
+
+    public static class WalletGateways {
+        public String bkashNumber;
+        public String nagadNumber;
+    }
+
+    public static class WalletReferralItem {
+        public String id;
+        public String friendName;
+        public int rewardTk;
+        public String platform;
+        public String createdAt;
+    }
+
+    public static class WalletTransactionItem {
+        public String id;
+        public String type;
+        public int amountCents;
+        public double amountTk;
+        public int balanceAfterTk;
+        public String provider;
+        public String reference;
+        public String senderPhone;
+        public String note;
+        public String createdAt;
+    }
+
+    public static class WalletSummaryResponse {
+        public int balanceCents;
+        public int balanceTk;
+        public String referralCode;
+        public int referralRewardTk;
+        public int totalReferrals;
+        public int totalReferralEarnedTk;
+        public boolean hasClaimedReferral;
+        public String verifiedPhone;
+        public WalletGateways paymentGateways;
+        public List<WalletReferralItem> referrals;
+        public List<WalletTransactionItem> transactions;
+    }
+
+    public static class WalletQuickSummary {
+        public int balanceCents;
+        public int balanceTk;
+        public String referralCode;
+        public int referralRewardTk;
+        public int totalReferrals;
+        public int totalReferralEarnedTk;
+        public boolean hasClaimedReferral;
+        public String verifiedPhone;
+        public String bkashNumber;
+        public String nagadNumber;
+    }
+
+    public static class WalletActionResponse {
+        public boolean success;
+        public String message;
+        public int balanceCents;
+        public int balanceTk;
+        public int rewardTk;
     }
 
     public static class TrialChallengeResponse {
@@ -582,6 +669,7 @@ public final class Models {
     }
 
     public static class DashboardResponse {
+        public WalletQuickSummary wallet;
         public DashboardStats stats;
         public SubscriptionSummary subscription;
         public List<EnrolledCourseItem> enrolledCourses;

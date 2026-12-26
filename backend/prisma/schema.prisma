@@ -48,26 +48,33 @@ model User {
   boundAt              DateTime?
   boundExpiresAt       DateTime?
   sessionVersion       Int       @default(1)
+  walletBalanceCents   Int       @default(0)
+  referralCode         String?   @unique
+  referredById         String?
+  verifiedPhoneNorm    String?
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
 
-  sessions          UserSession[]
-  enrollments       Enrollment[]
-  payments          Payment[]
-  couponRedemptions CouponRedemption[]
-  playbackProgress  PlaybackProgress[]
-  examAttempts      ExamAttempt[]
-  certificates      Certificate[]
-  offlineDownloads  OfflineDownload[]
-  notifications     Notification[]
-  reviews           CourseReview[]
-  videoAccessLogs   VideoAccessLog[]
-  lessonLikes       LessonLike[]
-  lessonComments    LessonComment[]
+  sessions           UserSession[]
+  enrollments        Enrollment[]
+  payments           Payment[]
+  couponRedemptions  CouponRedemption[]
+  playbackProgress   PlaybackProgress[]
+  examAttempts       ExamAttempt[]
+  certificates       Certificate[]
+  offlineDownloads   OfflineDownload[]
+  notifications      Notification[]
+  reviews            CourseReview[]
+  videoAccessLogs    VideoAccessLog[]
+  lessonLikes        LessonLike[]
+  lessonComments     LessonComment[]
+  walletTransactions WalletTransaction[]
 
   @@index([email])
   @@index([googleId])
   @@index([roleId])
+  @@index([referredById])
+  @@index([verifiedPhoneNorm])
 }
 
 model UserSession {
@@ -394,6 +401,37 @@ model Payment {
 
   @@index([userId])
   @@index([courseId])
+}
+
+model ReferralHardwareClaim {
+  id                 String   @id @default(cuid())
+  referrerUserId     String
+  referredUserId     String   @unique
+  referredPhoneNorm  String   @unique
+  hardwareFpHash     String   @unique
+  boundDeviceKeyHash String   @unique
+  platform           String   @default("WEB") // APK | WEB
+  ipHash             String?
+  rewardCents        Int      @default(5000)  // 50 TK = 5000 cents
+  createdAt          DateTime @default(now())
+
+  @@index([referrerUserId])
+}
+
+model WalletTransaction {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type         String   // REFERRAL_BONUS | TOPUP_BKASH | TOPUP_NAGAD | COURSE_PURCHASE
+  amountCents  Int      // +credit or -debit in cents (100 cents = 1 TK)
+  balanceAfter Int
+  provider     String?  // REFERRAL | BKASH | NAGAD | WALLET
+  reference    String   @unique
+  senderPhone  String?
+  note         String
+  createdAt    DateTime @default(now())
+
+  @@index([userId, createdAt])
 }
 
 // ------------------------------------------------------------

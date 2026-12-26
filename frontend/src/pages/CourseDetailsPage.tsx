@@ -24,7 +24,6 @@ import {
 import { apiFetch, formatDuration, formatPrice, resolveApiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { useLearnixTheme } from '../lib/theme';
-import { SponsoredAdOverlay, AdCampaignData } from '../components/SponsoredAdOverlay';
 
 interface CourseLessonItem {
   id: string;
@@ -114,7 +113,7 @@ interface CourseDetail {
   trialExpired?: boolean;
   trialRemainingSec?: number;
   userHasUsedTrial?: boolean;
-  entryAd?: AdCampaignData | null;
+  entryAd?: unknown | null;
   progressPercent: number;
   subjects?: CourseSubjectItem[];
   chapters: CourseChapterItem[];
@@ -167,7 +166,6 @@ export const CourseDetailsPage: React.FC = () => {
 
   // Unenrolled curriculum preview state
   const [expandedChapters, setExpandedChapters] = useState<Record<string, boolean>>({});
-  const [showEntryAd, setShowEntryAd] = useState(false);
 
   const loadCourse = async () => {
     if (!slug) return;
@@ -177,20 +175,6 @@ export const CourseDetailsPage: React.FC = () => {
       setCourse(data.course);
       setSelectedSubjectId(null);
       setHubTab('subjects');
-      if (data.course.isEnrolled && data.course.adsEnabled) {
-        const storageKey = `lnx_entry_ad_seen_${data.course.slug}`;
-        let alreadySeen = false;
-        try {
-          alreadySeen = sessionStorage.getItem(storageKey) === '1';
-        } catch {
-          alreadySeen = false;
-        }
-        if (!alreadySeen) {
-          setShowEntryAd(true);
-        }
-      } else {
-        setShowEntryAd(false);
-      }
       const initialExpand: Record<string, boolean> = {};
       data.course.chapters.forEach((ch, idx) => {
         initialExpand[ch.id] = idx === 0;
@@ -314,14 +298,6 @@ export const CourseDetailsPage: React.FC = () => {
           1,
           Math.min(95, Math.round(((resolvedOrigPriceCents - resolvedPaidPriceCents) / resolvedOrigPriceCents) * 100))
         );
-  const dismissEntryAd = () => {
-    try {
-      sessionStorage.setItem(`lnx_entry_ad_seen_${course.slug}`, '1');
-    } catch {
-      // ignore storage errors
-    }
-    setShowEntryAd(false);
-  };
   const selectedSubject = selectedSubjectId
     ? normalizedSubjects.find((s) => s.id === selectedSubjectId) || null
     : null;
@@ -520,21 +496,6 @@ export const CourseDetailsPage: React.FC = () => {
 
     return (
       <div className="mx-auto max-w-4xl px-4 sm:px-6 py-5 pb-24 space-y-5">
-        {showEntryAd && course.adsEnabled && (
-          <SponsoredAdOverlay
-            mode="interstitial"
-            courseTitle={course.title}
-            courseSlug={course.slug}
-            paidPriceCents={resolvedPaidPriceCents}
-            ad={course.entryAd}
-            onCompleteOrSkip={dismissEntryAd}
-            onUpgradeClick={() => {
-              dismissEntryAd();
-              navigate(`/enroll/${course.slug}?mode=upgrade`);
-            }}
-          />
-        )}
-
         {/* Top Course Title Card */}
         <section className={`rounded-[26px] border p-5 sm:p-7 space-y-4 ${surfaceCard}`}>
           <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -557,38 +518,10 @@ export const CourseDetailsPage: React.FC = () => {
               </span>
             </button>
 
-            {course.adsEnabled ? (
-              <button
-                type="button"
-                onClick={() => navigate(`/enroll/${course.slug}?mode=upgrade`)}
-                className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#1570EF] to-violet-600 px-3.5 py-1.5 text-xs font-extrabold text-white shadow-sm hover:brightness-110 transition"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>Upgrade Ad-Free · {formatPrice(resolvedPaidPriceCents)}</span>
-              </button>
-            ) : course.trialActive ? (
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-3 py-1 text-xs font-extrabold text-emerald-500">
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  <span>
-                    7-Day Trial · {Math.max(1, Math.ceil((course.trialRemainingSec || 86400) / 86400))}d left (No Ads)
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => navigate(`/enroll/${course.slug}?mode=upgrade`)}
-                  className="inline-flex items-center gap-1 rounded-full bg-[#1570EF] px-3 py-1 text-[11px] font-extrabold text-white shadow-sm hover:bg-[#1D4ED8] transition"
-                >
-                  <Sparkles className="h-3 w-3" />
-                  <span>Lifetime Ad-Free</span>
-                </button>
-              </div>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-3 py-1 text-xs font-extrabold text-emerald-500">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                <span>Ad-Free Premium</span>
-              </span>
-            )}
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-3 py-1 text-xs font-extrabold text-emerald-500">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>Enrolled</span>
+            </span>
           </div>
 
           <h1
@@ -1020,13 +953,10 @@ export const CourseDetailsPage: React.FC = () => {
                     {resolvedDiscountPct}% OFF
                   </span>
                 </div>
-                <span className="rounded-full bg-emerald-500/20 border border-emerald-400/30 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
-                  or ৳0 Free w/ Ads
-                </span>
               </div>
 
               <p className="mt-2 text-xs text-slate-300">
-                All course videos are locked until you enroll. Choose <strong className="text-white">TK Ad-Free</strong> or <strong className="text-emerald-300">Free Enrollment (With Ads)</strong>.
+                Purchase this course using your <strong className="text-white">Referral / Wallet Balance</strong> or direct <strong className="text-emerald-300">bKash / Nagad</strong> payment to unlock all classes, notes &amp; exams.
               </p>
 
               <ul className="mt-4 space-y-2">
@@ -1044,39 +974,16 @@ export const CourseDetailsPage: React.FC = () => {
                 type="button"
                 onClick={() => {
                   if (!user) {
-                    navigate('/auth');
+                    navigate(`/auth?redirect=${encodeURIComponent(`/enroll/${course.slug}`)}`);
                     return;
                   }
-                  navigate(`/enroll/${course.slug}?mode=paid`);
+                  navigate(`/enroll/${course.slug}`);
                 }}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#1570EF] hover:bg-[#1D4ED8] py-3.5 text-sm font-extrabold text-white shadow-md transition-colors"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#1570EF] hover:bg-[#1D4ED8] py-3.5 text-sm font-extrabold text-white shadow-md transition-colors cursor-pointer"
               >
                 <Sparkles className="h-4 w-4" />
-                <span>Buy Ad-Free · {formatPrice(resolvedPaidPriceCents)}</span>
+                <span>Buy Course · {formatPrice(resolvedPaidPriceCents)}</span>
               </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (!user) {
-                    navigate('/auth');
-                    return;
-                  }
-                  navigate(`/enroll/${course.slug}?mode=free`);
-                }}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 py-3 text-xs sm:text-sm font-extrabold text-white shadow transition-colors"
-              >
-                <Zap className="h-4 w-4 fill-current" />
-                <span>Enroll Free (With Ads) · ৳0</span>
-              </button>
-
-              <Link
-                to="/download-app"
-                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-violet-400/35 bg-violet-500/15 py-2.5 px-3 text-[11.5px] font-bold text-violet-200 hover:bg-violet-500/25 transition-colors text-center"
-              >
-                <Smartphone className="h-3.5 w-3.5 text-violet-300 shrink-0" />
-                <span>7-Day Ad-Free Trial in Android App (1x / device)</span>
-              </Link>
 
               {firstWatchable && (
                 <Link

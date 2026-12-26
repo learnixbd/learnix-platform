@@ -20,7 +20,6 @@ import {
 import { apiFetch, formatPrice, getDeviceId, resolveApiUrl } from '../lib/api';
 import { syncServerClock } from '../lib/deviceCrypto';
 import { PremiumVideoPlayer, PlayerSubtitle } from '../components/PremiumVideoPlayer';
-import { SponsoredAdOverlay, AdCampaignData } from '../components/SponsoredAdOverlay';
 import { LearnixLogo, LearnixWordmark } from '../components/LearnixLogo';
 import { downloadEncryptedLesson, DownloadProgressState } from '../lib/offlineVault';
 import { isNativeMobile } from '../lib/nativeSecurity';
@@ -105,7 +104,7 @@ interface AuthPlaybackResponse {
   trialExpiresAt?: string | null;
   trialRemainingSec?: number;
   paidPriceCents?: number;
-  adConfig?: AdCampaignData | null;
+  adConfig?: unknown | null;
   navigation: {
     prevLesson: { id: string; title: string } | null;
     nextLesson: { id: string; title: string } | null;
@@ -565,45 +564,30 @@ export const WatchPage: React.FC = () => {
 
   return (
     <div className="mx-auto max-w-5xl px-0 sm:px-6 pt-0 sm:pt-4 pb-24">
-      {/* 1. Video Player (with skippable Pre-Roll Ad when on Free Ad-Supported Enrollment) */}
+      {/* 1. Pure Ad-Free Video Player */}
       <div className="sm:rounded-2xl overflow-hidden shadow-lg">
-        {prerollAdActive && (data.adRequired || data.adsEnabled) ? (
-          <SponsoredAdOverlay
-            mode="preroll"
-            courseTitle={data.lesson.courseTitle}
-            courseSlug={data.lesson.courseSlug}
-            paidPriceCents={data.paidPriceCents || 49900}
-            ad={data.adConfig}
-            verifying={adVerifying}
-            onCompleteOrSkip={() => {
-              void handleCompleteServerAdGate();
-            }}
-            onUpgradeClick={() => navigate(`/enroll/${data.lesson.courseSlug}?mode=upgrade`)}
-          />
-        ) : (
-          <PremiumVideoPlayer
-            bsaHash={data.playback.bsaHash}
-            proofSeed={data.playback.proofSeed}
-            serverTimeMs={data.playback.serverTimeMs}
-            streamType={data.playback.streamType}
-            title={data.lesson.title}
-            courseTitle={data.lesson.courseTitle}
-            subtitleTrack={data.playback.subtitles}
-            resumePositionSec={data.resumePositionSec}
-            initialPlaybackRate={data.savedPlaybackRate}
-            watermarkText={data.playback.protectionPolicy.watermarkText}
-            hasPrev={Boolean(data.navigation.prevLesson)}
-            hasNext={Boolean(data.navigation.nextLesson)}
-            autoPlayNext={autoplay}
-            onPrev={() =>
-              data.navigation.prevLesson && navigate(`/watch/${data.navigation.prevLesson.id}`)
-            }
-            onNext={() =>
-              data.navigation.nextLesson && navigate(`/watch/${data.navigation.nextLesson.id}`)
-            }
-            onProgressSync={handleProgressSync}
-          />
-        )}
+        <PremiumVideoPlayer
+          bsaHash={data.playback.bsaHash}
+          proofSeed={data.playback.proofSeed}
+          serverTimeMs={data.playback.serverTimeMs}
+          streamType={data.playback.streamType}
+          title={data.lesson.title}
+          courseTitle={data.lesson.courseTitle}
+          subtitleTrack={data.playback.subtitles}
+          resumePositionSec={data.resumePositionSec}
+          initialPlaybackRate={data.savedPlaybackRate}
+          watermarkText={data.playback.protectionPolicy.watermarkText}
+          hasPrev={Boolean(data.navigation.prevLesson)}
+          hasNext={Boolean(data.navigation.nextLesson)}
+          autoPlayNext={autoplay}
+          onPrev={() =>
+            data.navigation.prevLesson && navigate(`/watch/${data.navigation.prevLesson.id}`)
+          }
+          onNext={() =>
+            data.navigation.nextLesson && navigate(`/watch/${data.navigation.nextLesson.id}`)
+          }
+          onProgressSync={handleProgressSync}
+        />
       </div>
 
       {/* Info, Brand Row, Horizontal Side-by-Side CLASS PLAYLIST, NOTES & MATERIALS, Comments */}

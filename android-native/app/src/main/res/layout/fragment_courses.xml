@@ -283,6 +283,15 @@
                         android:textColor="@color/text_secondary"
                         android:textSize="13.5sp"
                         android:visibility="gone" />
+
+                    <!-- Section 3: Creators & Teachers Circular Showcase -->
+                    <LinearLayout
+                        android:id="@+id/coursesCreatorsContainer"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingTop="6dp"
+                        android:paddingBottom="10dp" />
                 </LinearLayout>
             </androidx.core.widget.NestedScrollView>
 

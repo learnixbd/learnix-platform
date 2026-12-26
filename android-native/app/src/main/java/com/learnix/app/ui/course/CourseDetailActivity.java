@@ -223,7 +223,6 @@ public class CourseDetailActivity extends AppCompatActivity {
             detailScroll.setVisibility(View.GONE);
             enrolledHubScroll.setVisibility(View.VISIBLE);
             renderEnrolledHub();
-            maybeShowCourseEntryAd();
         } else {
             enrolledHubScroll.setVisibility(View.GONE);
             detailScroll.setVisibility(View.VISIBLE);
@@ -1288,13 +1287,7 @@ public class CourseDetailActivity extends AppCompatActivity {
         if (discPct > 0) {
             ssb.append("  (").append(String.valueOf(discPct)).append("% OFF)");
         }
-        if (!course.userHasUsedTrial) {
-            ssb.append("  ·  7-Day Free Trial");
-            btnEnroll.setText("7-Day Free Trial / Enroll (" + priceLabel + " or ৳0)");
-        } else {
-            ssb.append("  ·  or ৳0 Free w/ Ads");
-            btnEnroll.setText("Enroll Free (৳0) / Buy Ad-Free (" + priceLabel + ")");
-        }
+        btnEnroll.setText("Buy Course · " + priceLabel);
         tvDetailPrice.setText(ssb);
 
         Glide.with(this)
@@ -1344,7 +1337,7 @@ public class CourseDetailActivity extends AppCompatActivity {
                         btnAction.setText("Locked");
                         btnAction.setBackgroundResource(R.drawable.bg_input_field);
                         row.setOnClickListener(v -> {
-                            Toast.makeText(this, "Enroll Free (with Ads) or Buy Ad-Free to unlock all lectures.", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, "Purchase this course using Wallet Balance, bKash, or Nagad to unlock all lectures.", Toast.LENGTH_SHORT).show();
                             handleEnroll();
                         });
                     }

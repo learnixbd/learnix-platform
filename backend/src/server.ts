@@ -17,6 +17,7 @@ import couponRoutes from './routes/coupons';
 import examRoutes from './routes/exams';
 import videoRoutes from './routes/video';
 import studentRoutes from './routes/student';
+import walletRoutes from './routes/wallet';
 import adminRoutes from './routes/admin';
 import autoUploadRoutes from './routes/autoUpload';
 import appRoutes, { enforceAndroidMinVersion, getAndroidReleaseConfig } from './routes/app';
@@ -152,8 +153,8 @@ app.use('/api/auth/google', authLimiter);
 app.use('/api/auth/forgot-password', authLimiter);
 
 app.get('/api/health', async (_req, res) => {
-  let version = '1.0.32';
-  let versionCode = 33;
+  let version = '1.0.33';
+  let versionCode = 34;
   try {
     const rel = await getAndroidReleaseConfig();
     version = rel.latestVersionName;
@@ -179,6 +180,7 @@ app.use('/api/coupons', couponRoutes);
 app.use('/api/exams', examRoutes);
 app.use('/api/video', videoRoutes);
 app.use('/api/student', studentRoutes);
+app.use('/api/wallet', walletRoutes);
 app.use('/api/admin', adminRoutes);
 
 // Redirect any legacy /downloads/*.apk links to the real R2-backed APK download endpoint

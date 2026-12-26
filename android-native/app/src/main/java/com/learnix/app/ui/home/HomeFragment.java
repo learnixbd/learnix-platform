@@ -40,6 +40,7 @@ import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
 import com.learnix.app.ui.course.CourseDetailActivity;
 import com.learnix.app.ui.course.CourseEnrollActivity;
+import com.learnix.app.ui.course.CreatorsSectionHelper;
 import com.learnix.app.ui.notifications.NotificationsActivity;
 
 import java.util.ArrayList;
@@ -210,6 +211,11 @@ public class HomeFragment extends Fragment {
 
         btnRetry.setOnClickListener(v -> loadHome(false));
         swipeRefresh.setOnRefreshListener(() -> loadHome(false));
+
+        LinearLayout homeCreators = view.findViewById(R.id.homeCreatorsContainer);
+        if (homeCreators != null) {
+            CreatorsSectionHelper.populateInto(requireContext(), homeCreators);
+        }
 
         loadHome(false);
     }
@@ -390,7 +396,7 @@ public class HomeFragment extends Fragment {
         tvHeroFreeHint.setVisibility(View.GONE);
         if (hero.isEnrolled) {
             tvHeroPrice.setVisibility(View.VISIBLE);
-            tvHeroPrice.setText(hero.trialActive ? "7-Day Trial Active" : (hero.adsEnabled ? "Enrolled" : "Ad-Free Active"));
+            tvHeroPrice.setText("Enrolled");
             tvHeroPrice.setTextColor(Color.parseColor("#34D399"));
         } else {
             tvHeroPrice.setVisibility(View.GONE);

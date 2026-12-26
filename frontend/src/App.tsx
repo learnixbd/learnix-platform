@@ -14,6 +14,9 @@ import { applyTheme, getStoredTheme, useLearnixTheme } from './lib/theme';
 
 const HomePage = lazy(() => import('./pages/HomePage').then((m) => ({ default: m.HomePage })));
 const CoursesPage = lazy(() => import('./pages/CoursesPage').then((m) => ({ default: m.CoursesPage })));
+const CreatorDetailsPage = lazy(() =>
+  import('./pages/CreatorDetailsPage').then((m) => ({ default: m.CreatorDetailsPage }))
+);
 const CourseDetailsPage = lazy(() =>
   import('./pages/CourseDetailsPage').then((m) => ({ default: m.CourseDetailsPage }))
 );
@@ -81,8 +84,16 @@ const AppShell: React.FC = () => {
   const isStudyPage = /\/exams\/[^/]+\/study/.test(location.pathname);
   const isLightFullScreen = isAuthPage || isOnboardingPage || isNotificationsPage || isProfilePage || isStudyPage;
   const needsOnboarding = Boolean(user && user.role !== 'ADMIN' && user.onboardingCompleted === false);
+  const nativeApp = isNativeMobile();
 
-  // Mandatory Login-First Gate: prevent accessing any app screen without signing in
+  // Routes on the Website that require an authenticated student/admin account
+  const isProtectedWebRoute =
+    location.pathname.startsWith('/dashboard') ||
+    location.pathname.startsWith('/admin') ||
+    location.pathname.startsWith('/notifications') ||
+    location.pathname.startsWith('/onboarding') ||
+    location.pathname.startsWith('/exams');
+
   if (loading && !isPublicDownloadPage) {
     return (
       <div className={`min-h-screen flex items-center justify-center ${isDark ? 'bg-[#060918]' : 'bg-white'}`}>
@@ -91,15 +102,28 @@ const AppShell: React.FC = () => {
     );
   }
 
+  // Native Mobile App: strict login-first gate before accessing any screen.
+  // Website: guests can freely browse Home, Courses, Creators, Course Details, Checkout preview & Get App.
   if (!user && !isAuthPage && !isPublicDownloadPage) {
-    return <Navigate to="/auth" replace />;
+    if (nativeApp) {
+      return <Navigate to="/auth" replace />;
+    }
+    if (isProtectedWebRoute) {
+      const returnTo = `${location.pathname}${location.search}`;
+      return <Navigate to={`/auth?redirect=${encodeURIComponent(returnTo)}`} replace />;
+    }
   }
 
   if (user && isAuthPage) {
     if (needsOnboarding) {
       return <Navigate to="/onboarding" replace />;
     }
-    return <Navigate to={user.role === 'ADMIN' ? '/admin' : '/'} replace />;
+    const rawRedirect = new URLSearchParams(location.search).get('redirect') || '';
+    const safeRedirect =
+      rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') && !rawRedirect.startsWith('/auth')
+        ? rawRedirect
+        : '';
+    return <Navigate to={safeRedirect || (user.role === 'ADMIN' ? '/admin' : '/')} replace />;
   }
 
   if (needsOnboarding && !isOnboardingPage && !isPublicDownloadPage) {
@@ -119,6 +143,7 @@ const AppShell: React.FC = () => {
           <Routes>
             <Route path="/" element={<HomePage />} />
             <Route path="/courses" element={<CoursesPage />} />
+            <Route path="/creators/:creatorSlug" element={<CreatorDetailsPage />} />
             <Route path="/auth" element={<AuthPage />} />
             <Route path="/onboarding" element={<OnboardingPage />} />
             <Route path="/notifications" element={<NotificationsPage />} />
@@ -140,7 +165,7 @@ const AppShell: React.FC = () => {
             <Route path="/exams/results/:attemptId" element={<ExamResultPage />} />
             <Route path="/dashboard" element={<StudentDashboardPage />} />
             <Route path="/admin" element={<AdminDashboardPage />} />
-            <Route path="*" element={<Navigate to={user ? '/' : '/auth'} replace />} />
+            <Route path="*" element={<Navigate to={nativeApp && !user ? '/auth' : '/'} replace />} />
           </Routes>
         </Suspense>
       </main>

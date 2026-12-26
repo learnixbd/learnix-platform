@@ -45,6 +45,8 @@ public class ProfileFragment extends Fragment {
     private TextView tvName;
     private TextView tvBatch;
     private TextView tvProfileCompleteTitle;
+    private TextView tvWalletAmount;
+    private TextView tvReferCodeHint;
 
     private Models.DashboardResponse dashboardData;
     private String currentPhone = "";
@@ -74,6 +76,17 @@ public class ProfileFragment extends Fragment {
         tvName = view.findViewById(R.id.tvProfileName);
         tvBatch = view.findViewById(R.id.tvProfileBatch);
         tvProfileCompleteTitle = view.findViewById(R.id.tvProfileCompleteTitle);
+        tvWalletAmount = view.findViewById(R.id.tvProfileWalletAmount);
+        tvReferCodeHint = view.findViewById(R.id.tvProfileReferCodeHint);
+
+        View cardWalletBalance = view.findViewById(R.id.cardProfileWalletBalance);
+        View cardReferEarn = view.findViewById(R.id.cardProfileReferEarn);
+        if (cardWalletBalance != null) {
+            cardWalletBalance.setOnClickListener(v -> openWalletCenter("topup"));
+        }
+        if (cardReferEarn != null) {
+            cardReferEarn.setOnClickListener(v -> openWalletCenter("refer"));
+        }
 
         ImageButton btnBack = view.findViewById(R.id.btnProfileBack);
         ImageButton btnTheme = view.findViewById(R.id.btnProfileTheme);
@@ -134,6 +147,13 @@ public class ProfileFragment extends Fragment {
         openSubPage(ProfileSubPageActivity.MODE_EDIT_PROFILE, tab);
     }
 
+    private void openWalletCenter(String initialTab) {
+        Intent i = new Intent(requireContext(), WalletReferralActivity.class);
+        i.putExtra(WalletReferralActivity.EXTRA_INITIAL_TAB, initialTab);
+        i.putExtra(WalletReferralActivity.EXTRA_DEFAULT_PHONE, currentPhone);
+        startActivity(i);
+    }
+
     private void refreshState() {
         Models.User user = ApiClient.getCachedUser();
         if (user == null) {
@@ -187,6 +207,14 @@ public class ProfileFragment extends Fragment {
             public void onSuccess(Models.DashboardResponse data) {
                 if (!isAdded()) return;
                 dashboardData = data;
+                if (data != null && data.wallet != null) {
+                    if (tvWalletAmount != null) {
+                        tvWalletAmount.setText("৳" + data.wallet.balanceTk);
+                    }
+                    if (tvReferCodeHint != null && data.wallet.referralCode != null) {
+                        tvReferCodeHint.setText("Code: " + data.wallet.referralCode);
+                    }
+                }
                 renderMenuRows(hasPhone);
             }
 
@@ -249,6 +277,12 @@ public class ProfileFragment extends Fragment {
 
         addMenuRow(inflater, bn ? "অ্যাভাটার এডিট" : "Avatar Studio", "#EC4899", R.drawable.ic_profile,
                 null, () -> startActivity(new Intent(requireContext(), AvatarEditorActivity.class)));
+
+        int balanceTk = (dashboardData != null && dashboardData.wallet != null)
+                ? dashboardData.wallet.balanceTk
+                : 0;
+        addMenuRow(inflater, bn ? "রেফার ও ব্যালেন্স (৳৫০/রেফার)" : "Refer & Wallet Balance", "#059669", R.drawable.ic_courses,
+                "৳" + balanceTk, () -> openWalletCenter("refer"));
 
         String subBadge = null;
         if (dashboardData != null && dashboardData.subscription != null) {

@@ -8,10 +8,10 @@ import { env } from '../config/env';
 import { resolveR2Target } from '../lib/r2';
 import { isNativeAndroidClient } from '../lib/bsaSecurity';
 import {
-  buildCourseAdPayload,
   EffectiveEnrollmentState,
   EnrollmentTier,
   FREE_TRIAL_DURATION_DAYS,
+  isPaidActiveEnrollment,
   resolveDiscountPercent,
   resolveEffectiveEnrollmentState,
   resolveOriginalPriceCents,
@@ -80,7 +80,7 @@ function formatCourseCard(
     level: course.level,
     priceCents: paidPriceCents,
     paidPriceCents,
-    allowFreeEnrollment: true,
+    allowFreeEnrollment: false,
     originalCents,
     discountPercent,
     enrollmentCount,
@@ -96,12 +96,12 @@ function formatCourseCard(
     category: course.category,
     isEnrolled: Boolean(enrollment),
     enrollmentTier,
-    adsEnabled,
-    canUpgradeAdFree,
-    trialActive: enrollment?.state.trialActive ?? false,
-    trialExpired: enrollment?.state.trialExpired ?? false,
-    trialExpiresAt: enrollment?.state.trialExpiresAt ?? null,
-    trialRemainingSec: enrollment?.state.trialRemainingSec ?? 0,
+    adsEnabled: false,
+    canUpgradeAdFree: false,
+    trialActive: false,
+    trialExpired: false,
+    trialExpiresAt: null,
+    trialRemainingSec: 0,
     progressPercent: enrollment?.progressPercent ?? 0,
     completedLessons: enrollment?.completedLessons ?? 0,
   };
@@ -301,12 +301,11 @@ router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
         orderBy: { lastAccessedAt: 'desc' },
       });
       for (const e of enrollments) {
+        if (!isAdminUser && !isPaidActiveEnrollment(e)) continue;
         enrollmentMap.set(e.courseId, {
           progressPercent: e.progressPercent,
           completedLessons: e.completedLessons,
-          state: isAdminUser
-            ? resolveEffectiveEnrollmentState({ accessTier: 'PAID_AD_FREE' }, nowMs)
-            : resolveEffectiveEnrollmentState(e, nowMs),
+          state: resolveEffectiveEnrollmentState({ accessTier: 'PAID_AD_FREE' }, nowMs),
         });
       }
 
@@ -446,12 +445,11 @@ router.get('/', optionalAuth, async (req: AuthRequest, res, next) => {
         where: { userId: req.user.sub, status: 'ACTIVE' },
       });
       for (const e of enrollments) {
+        if (!isAdminUser && !isPaidActiveEnrollment(e)) continue;
         enrollmentMap.set(e.courseId, {
           progressPercent: e.progressPercent,
           completedLessons: e.completedLessons,
-          state: isAdminUser
-            ? resolveEffectiveEnrollmentState({ accessTier: 'PAID_AD_FREE' }, nowMs)
-            : resolveEffectiveEnrollmentState(e, nowMs),
+          state: resolveEffectiveEnrollmentState({ accessTier: 'PAID_AD_FREE' }, nowMs),
         });
       }
     }
@@ -481,6 +479,354 @@ router.get('/', optionalAuth, async (req: AuthRequest, res, next) => {
     }
 
     return res.json({ courses: result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Creators & Teachers catalog + dedicated creator detail lookup (shared by Web & Android)
+const CREATOR_PROFILES = [
+  {
+    slug: 'acs',
+    name: 'ACS',
+    kind: 'CREATOR' as const,
+    keywords: ['acs', 'apars'],
+    badgeBg: '#FFFFFF',
+    accentColor: '#38BDF8',
+  },
+  {
+    slug: 'udvash',
+    name: 'Udvash',
+    kind: 'CREATOR' as const,
+    keywords: ['udvas', 'udvash'],
+    badgeBg: '#FFFFFF',
+    accentColor: '#EF4444',
+  },
+  {
+    slug: 'redwans-method',
+    name: "Redwan's Method",
+    kind: 'CREATOR' as const,
+    keywords: ['redwan', "redwan's", 'frpb'],
+    badgeBg: '#FFFFFF',
+    accentColor: '#0284C7',
+  },
+  {
+    slug: 'fahads-tutorial',
+    name: "Fahad's Tutorial",
+    kind: 'CREATOR' as const,
+    keywords: ['fahad', "fahad's"],
+    badgeBg: '#FFFFFF',
+    accentColor: '#059669',
+  },
+  {
+    slug: '10ms',
+    name: '10MS',
+    kind: 'CREATOR' as const,
+    keywords: ['10ms', '10 minute', 'ten minute'],
+    badgeBg: '#FFFFFF',
+    accentColor: '#E11D48',
+  },
+  {
+    slug: 'hulkenstein',
+    name: 'Hulkenstein',
+    kind: 'CREATOR' as const,
+    keywords: ['hulkenistain', 'hulkenstein', 'hulken'],
+    badgeBg: '#FFFFFF',
+    accentColor: '#7C3AED',
+  },
+];
+
+const TEACHER_PROFILES = [
+  {
+    slug: 'abhi-datta-tushar',
+    name: 'Abhi Datta Tushar',
+    kind: 'TEACHER' as const,
+    keywords: ['abhi', 'tushar', 'acs'],
+    badgeBg: '#E2E8F0',
+    accentColor: '#1E3A8A',
+  },
+  {
+    slug: 'kazi-rakibul-hasan',
+    name: 'Kazi Rakibul Hasan',
+    kind: 'TEACHER' as const,
+    keywords: ['rakibul', 'kazi', 'acs'],
+    badgeBg: '#F1F5F9',
+    accentColor: '#7F1D1D',
+  },
+  {
+    slug: 'suhaib-sinan-aohin',
+    name: 'Suhaib Sinan Aohin',
+    kind: 'TEACHER' as const,
+    keywords: ['suhaib', 'sinan', 'aohin', 'acs'],
+    badgeBg: '#E0F2FE',
+    accentColor: '#0369A1',
+  },
+  {
+    slug: 'dipit-saha',
+    name: 'Dipit Saha',
+    kind: 'TEACHER' as const,
+    keywords: ['dipit', 'saha', 'acs'],
+    badgeBg: '#FEF08A',
+    accentColor: '#854D0E',
+  },
+  {
+    slug: 'dr-fahad-ibna-mahfuz',
+    name: 'Dr. Fahad Ibna Mahfuz',
+    kind: 'TEACHER' as const,
+    keywords: ['fahad', 'mahfuz'],
+    badgeBg: '#FED7AA',
+    accentColor: '#7C2D12',
+  },
+  {
+    slug: 'mottasin-pahlovi',
+    name: 'Mottasin Pahlovi',
+    kind: 'TEACHER' as const,
+    keywords: ['mottasin', 'pahlovi'],
+    badgeBg: '#DBEAFE',
+    accentColor: '#1D4ED8',
+  },
+  {
+    slug: 'al-fahim',
+    name: 'Al Fahim',
+    kind: 'TEACHER' as const,
+    keywords: ['fahim', 'al fahim', 'redwan'],
+    badgeBg: '#1E3A8A',
+    accentColor: '#60A5FA',
+  },
+];
+
+function slugifyCreatorName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function normalizeDisplayBatch(course: {
+  batchName?: string | null;
+  className?: string | null;
+  title?: string | null;
+}): string | null {
+  const raw = (course.batchName || course.className || '').trim();
+  const fmt = (s: string) =>
+    s
+      .replace(/\b(SSC|HSC)[\s'-]*20(\d{2})\b/i, (_, p1, p2) => `${p1.toUpperCase()} ${p2}`)
+      .replace(/\b(SSC|HSC)[\s'-]*(\d{2})\b/i, (_, p1, p2) => `${p1.toUpperCase()} ${p2}`)
+      .trim();
+  if (raw) return fmt(raw).toUpperCase();
+  const m = (course.title || '').match(/\b(HSC|SSC)[\s'-]*(?:20)?(\d{2})\b/i);
+  if (m) return `${m[1].toUpperCase()} ${m[2]}`;
+  const cm = (course.title || '').match(/\bClass[\s-]*(\d{1,2})\b/i);
+  if (cm) return `CLASS ${cm[1]}`;
+  if (/admission/i.test(course.title || '')) return 'ADMISSION';
+  return null;
+}
+
+function courseMatchesProfile(
+  c: ReturnType<typeof formatCourseCard>,
+  profile: { slug: string; name: string; keywords: string[] }
+): boolean {
+  if (c.category?.slug === profile.slug) return true;
+  if (
+    (profile.slug === 'udvash' && c.category?.slug === 'udvas') ||
+    (profile.slug === 'hulkenstein' && c.category?.slug === 'hulkenistain')
+  ) {
+    return true;
+  }
+  const haystack = [
+    c.category?.name || '',
+    c.category?.slug || '',
+    c.instructorName || '',
+    c.instructorTitle || '',
+    c.title || '',
+    c.subtitle || '',
+    ...(Array.isArray(c.tags) ? c.tags : []),
+  ]
+    .join(' ')
+    .toLowerCase();
+  return profile.keywords.some((kw) => haystack.includes(kw.toLowerCase()));
+}
+
+router.get('/creators', optionalAuth, async (_req: AuthRequest, res, next) => {
+  try {
+    const courses = await prisma.course.findMany({
+      where: { isPublished: true },
+      include: {
+        category: true,
+        chapters: { select: { lessons: { select: { id: true, isDemo: true } } } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const formatted = courses.map((c) => formatCourseCard(c));
+
+    // Dynamically include any distinct real course instructors alongside curated teachers
+    const teacherMap = new Map(TEACHER_PROFILES.map((t) => [t.slug, { ...t, avatarUrl: null as string | null }]));
+    for (const rawCourse of courses) {
+      const inst = (rawCourse.instructorName || '').trim();
+      if (
+        !inst ||
+        /learnix|faculty|academic team|editorial|admin/i.test(inst) ||
+        CREATOR_PROFILES.some((cp) => cp.name.toLowerCase() === inst.toLowerCase())
+      ) {
+        continue;
+      }
+      const s = slugifyCreatorName(inst);
+      if (s && !teacherMap.has(s)) {
+        teacherMap.set(s, {
+          slug: s,
+          name: inst,
+          kind: 'TEACHER',
+          keywords: [inst.toLowerCase()],
+          badgeBg: '#E2E8F0',
+          accentColor: '#1E293B',
+          avatarUrl: rawCourse.instructorAvatar || null,
+        });
+      } else if (s && teacherMap.has(s) && rawCourse.instructorAvatar) {
+        teacherMap.get(s)!.avatarUrl = rawCourse.instructorAvatar;
+      }
+    }
+
+    const creators = CREATOR_PROFILES.map((cp) => {
+      const matched = formatted.filter((c) => courseMatchesProfile(c, cp));
+      const totalLessons = matched.reduce((sum, c) => sum + c.totalLessons, 0);
+      return {
+        slug: cp.slug,
+        name: cp.name,
+        kind: cp.kind,
+        badgeBg: cp.badgeBg,
+        accentColor: cp.accentColor,
+        courseCount: matched.length,
+        totalLessons,
+      };
+    });
+
+    const teachers = Array.from(teacherMap.values()).map((tp) => {
+      const matched = formatted.filter((c) => courseMatchesProfile(c, tp));
+      const totalLessons = matched.reduce((sum, c) => sum + c.totalLessons, 0);
+      return {
+        slug: tp.slug,
+        name: tp.name,
+        kind: tp.kind,
+        avatarUrl: tp.avatarUrl,
+        badgeBg: tp.badgeBg,
+        accentColor: tp.accentColor,
+        courseCount: matched.length,
+        totalLessons,
+      };
+    });
+
+    return res.json({ creators, teachers });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/creators/:creatorSlug', optionalAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const rawSlug = String(req.params.creatorSlug || '').trim().toLowerCase();
+    const courses = await prisma.course.findMany({
+      where: { isPublished: true },
+      include: {
+        category: true,
+        chapters: { select: { lessons: { select: { id: true, isDemo: true } } } },
+        _count: { select: { enrollments: true } },
+      },
+      orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
+    });
+
+    const enrollmentMap = new Map<
+      string,
+      { progressPercent: number; completedLessons: number; state: EffectiveEnrollmentState }
+    >();
+    if (req.user) {
+      const isAdminUser = req.user.role === 'ADMIN';
+      const enrollments = await prisma.enrollment.findMany({
+        where: { userId: req.user.sub, status: 'ACTIVE' },
+      });
+      for (const e of enrollments) {
+        if (!isAdminUser && !isPaidActiveEnrollment(e)) continue;
+        enrollmentMap.set(e.courseId, {
+          progressPercent: e.progressPercent,
+          completedLessons: e.completedLessons,
+          state: resolveEffectiveEnrollmentState({ accessTier: 'PAID_AD_FREE' }),
+        });
+      }
+    }
+
+    const formatted = courses.map((c) => formatCourseCard(c, enrollmentMap));
+
+    let profile: {
+      slug: string;
+      name: string;
+      kind: 'CREATOR' | 'TEACHER';
+      keywords: string[];
+      badgeBg: string;
+      accentColor: string;
+      avatarUrl?: string | null;
+    } | null =
+      CREATOR_PROFILES.find(
+        (cp) => cp.slug === rawSlug || (rawSlug === 'udvas' && cp.slug === 'udvash')
+      ) ||
+      TEACHER_PROFILES.find((tp) => tp.slug === rawSlug) ||
+      null;
+
+    if (!profile) {
+      for (const rawCourse of courses) {
+        const inst = (rawCourse.instructorName || '').trim();
+        if (inst && slugifyCreatorName(inst) === rawSlug) {
+          profile = {
+            slug: rawSlug,
+            name: inst,
+            kind: 'TEACHER',
+            keywords: [inst.toLowerCase()],
+            badgeBg: '#E2E8F0',
+            accentColor: '#1E293B',
+            avatarUrl: rawCourse.instructorAvatar || null,
+          };
+          break;
+        }
+      }
+    }
+
+    if (!profile) {
+      const fallbackName = rawSlug
+        .split('-')
+        .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
+        .join(' ');
+      profile = {
+        slug: rawSlug,
+        name: fallbackName || 'Creator',
+        kind: 'CREATOR',
+        keywords: [rawSlug.replace(/-/g, ' ')],
+        badgeBg: '#FFFFFF',
+        accentColor: '#1570EF',
+      };
+    }
+
+    const matchedCourses = formatted.filter((c) => courseMatchesProfile(c, profile!));
+    const batchSet = new Set<string>();
+    for (const c of matchedCourses) {
+      const b = normalizeDisplayBatch(c);
+      if (b) batchSet.add(b);
+    }
+
+    const totalLessons = matchedCourses.reduce((sum, c) => sum + c.totalLessons, 0);
+
+    return res.json({
+      creator: {
+        slug: profile.slug,
+        name: profile.name,
+        kind: profile.kind,
+        avatarUrl: profile.avatarUrl || null,
+        badgeBg: profile.badgeBg,
+        accentColor: profile.accentColor,
+        courseCount: matchedCourses.length,
+        totalLessons,
+        batches: Array.from(batchSet),
+      },
+      courses: matchedCourses,
+    });
   } catch (err) {
     next(err);
   }
@@ -637,10 +983,10 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
         isEnrolled = true;
         enrollmentState = resolveEffectiveEnrollmentState({ accessTier: 'PAID_AD_FREE' });
         enrollmentProgress = enrollment?.progressPercent ?? 0;
-      } else if (enrollment && enrollment.status === 'ACTIVE') {
+      } else if (isPaidActiveEnrollment(enrollment)) {
         isEnrolled = true;
-        enrollmentState = resolveEffectiveEnrollmentState(enrollment);
-        enrollmentProgress = enrollment.progressPercent;
+        enrollmentState = resolveEffectiveEnrollmentState(enrollment!);
+        enrollmentProgress = enrollment!.progressPercent;
       }
 
       const lessonIds = course.chapters.flatMap((ch) => ch.lessons.map((l) => l.id));
@@ -657,18 +1003,10 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
     const resolvedOrigCents = resolveOriginalPriceCents(course, paidPriceCents);
     const discountPercent = resolveDiscountPercent(paidPriceCents, resolvedOrigCents);
     const enrollmentTier: EnrollmentTier | null = enrollmentState ? enrollmentState.effectiveTier : null;
-    const adsEnabled = Boolean(isEnrolled && enrollmentState?.adsEnabled);
-    const canUpgradeAdFree = Boolean(isEnrolled && enrollmentState?.canUpgradeAdFree);
+    const adsEnabled = false;
+    const canUpgradeAdFree = false;
     const nativeApp = isNativeAndroidClient(req);
-    const entryAd = adsEnabled
-      ? buildCourseAdPayload({
-          courseTitle: course.title,
-          courseSlug: course.slug,
-          paidPriceCents,
-          placement: 'COURSE_ENTRY',
-          seed: req.user?.sub || 'guest',
-        })
-      : null;
+    const entryAd = null;
 
     return res.json({
       course: {
@@ -690,7 +1028,7 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
         language: course.language,
         priceCents: paidPriceCents,
         paidPriceCents,
-        allowFreeEnrollment: true,
+        allowFreeEnrollment: false,
         originalCents: resolvedOrigCents,
         discountPercent,
         isPremium: true,

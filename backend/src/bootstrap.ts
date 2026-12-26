@@ -44,14 +44,12 @@ export async function bootstrapProduction(): Promise<void> {
     }
   }
 
-  // Keep all published courses at ৳0 (instant free purchase) unless paid pricing is explicitly enabled
-  if (process.env.ENABLE_PAID_PRICING !== 'true') {
-    const updated = await prisma.course.updateMany({
-      where: { priceCents: { gt: 0 } },
-      data: { priceCents: 0 },
-    });
-    if (updated.count > 0) {
-      console.log(`[Learnix Bootstrap] Set ${updated.count} course(s) to ৳0 for instant auto-purchase`);
-    }
+  // Ensure published premium courses that were previously zeroed carry a valid paid price (default ৳499)
+  const restored = await prisma.course.updateMany({
+    where: { isPremium: true, priceCents: 0 },
+    data: { priceCents: 49900 },
+  });
+  if (restored.count > 0) {
+    console.log(`[Learnix Bootstrap] Restored paid pricing (৳499) on ${restored.count} premium course(s)`);
   }
 }

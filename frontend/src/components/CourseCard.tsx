@@ -85,13 +85,6 @@ export const CourseCard: React.FC<{
 
   // 2. Wide Horizontal Enrolled Banner (Courses Page "My Enrolled Courses" horizontal row)
   if (enrolledBanner) {
-    const tierBadge =
-      course.enrollmentTier === 'PAID_AD_FREE' || (!course.adsEnabled && !course.trialActive)
-        ? 'Ad-Free'
-        : course.trialActive
-        ? '7D Trial'
-        : 'Enrolled';
-
     return (
       <Link
         to={`/courses/${course.slug}`}
@@ -108,7 +101,7 @@ export const CourseCard: React.FC<{
 
           <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-emerald-600/95 px-2.5 py-0.5 text-[10px] font-extrabold text-white shadow">
             <CheckCircle2 className="h-3 w-3" />
-            {tierBadge}
+            Enrolled
           </span>
 
           <div className="absolute right-3 bottom-3 flex h-9 w-9 items-center justify-center rounded-full bg-[#1570EF] text-white shadow-lg transition-transform duration-200 group-hover:scale-105">
@@ -184,7 +177,7 @@ export const CourseCard: React.FC<{
             {course.isEnrolled && (
               <span className="absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded-full bg-emerald-600/95 px-2.5 py-0.5 text-[10px] font-extrabold text-white shadow">
                 <CheckCircle2 className="h-3 w-3" />
-                {course.trialActive ? '7D Trial' : course.adsEnabled ? 'Enrolled' : 'Ad-Free'}
+                Enrolled
               </span>
             )}
             <div className="absolute right-3 bottom-3 flex h-10 w-10 items-center justify-center rounded-full bg-violet-600/95 text-white opacity-0 shadow-lg transition-all duration-200 group-hover:opacity-100">

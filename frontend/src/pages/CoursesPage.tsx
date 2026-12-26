@@ -1,15 +1,17 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Search,
   BookOpen,
   GraduationCap,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { CourseCard, CourseCardData } from '../components/CourseCard';
+import { CreatorsSection } from '../components/CreatorsSection';
+import { HoverScrollRow } from '../components/HoverScrollRow';
 import { useAuth, AcademicProfile } from '../context/AuthContext';
+import { useLearnixTheme } from '../lib/theme';
 
 export const COURSE_BATCH_PILLS = [
   { key: '', label: 'All' },
@@ -98,46 +100,55 @@ export function resolveStudentAcademicBatch(
 
 export const CoursesPage: React.FC = () => {
   const { user } = useAuth();
-  const studentBatch = useMemo(
-    () => resolveStudentAcademicBatch(user?.academicProfile, user?.bio) || 'SSC 27',
-    [user?.academicProfile, user?.bio]
+  const [theme] = useLearnixTheme();
+  const isDark = theme === 'dark';
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlQuery = searchParams.get('q') || '';
+
+  const profileBatch = useMemo(
+    () => (user ? resolveStudentAcademicBatch(user.academicProfile, user.bio) || 'SSC 27' : ''),
+    [user]
   );
+  const [guestBatch, setGuestBatch] = useState<string>('');
+  const effectiveBatch = user ? profileBatch : guestBatch;
 
   const [enrolledCourses, setEnrolledCourses] = useState<CourseCardData[]>([]);
   const [batchCourses, setBatchCourses] = useState<CourseCardData[]>([]);
   const [loading, setLoading] = useState(true);
-  const [query, setQuery] = useState('');
-  const enrolledRowRef = useRef<HTMLDivElement>(null);
+  const [query, setQuery] = useState(urlQuery);
+
+  useEffect(() => {
+    setQuery(urlQuery);
+  }, [urlQuery]);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
 
     const batchParams = new URLSearchParams();
-    if (studentBatch) batchParams.set('batch', studentBatch);
+    if (effectiveBatch) batchParams.set('batch', effectiveBatch);
     if (query.trim()) batchParams.set('q', query.trim());
 
-    const enrolledParams = new URLSearchParams();
-    enrolledParams.set('enrolled', 'true');
-    if (query.trim()) enrolledParams.set('q', query.trim());
+    const enrolledPromise = user
+      ? (() => {
+          const enrolledParams = new URLSearchParams();
+          enrolledParams.set('enrolled', 'true');
+          if (query.trim()) enrolledParams.set('q', query.trim());
+          return apiFetch<{ courses: CourseCardData[] }>(`/courses?${enrolledParams.toString()}`).catch(
+            () => ({ courses: [] })
+          );
+        })()
+      : Promise.resolve({ courses: [] as CourseCardData[] });
 
     Promise.all([
-      apiFetch<{ courses: CourseCardData[] }>(`/courses?${enrolledParams.toString()}`).catch(() => ({
-        courses: [],
-      })),
+      enrolledPromise,
       apiFetch<{ courses: CourseCardData[] }>(`/courses?${batchParams.toString()}`).catch(() => ({
         courses: [],
       })),
     ])
       .then(([enrolledRes, batchRes]) => {
         if (!active) return;
-        // Prioritize TK Ad-Free enrolled courses first, followed by active trial & enrolled courses
-        const sortedEnrolled = [...(enrolledRes.courses || [])].sort((a, b) => {
-          const rank = (c: CourseCardData) =>
-            c.enrollmentTier === 'PAID_AD_FREE' || !c.adsEnabled ? 0 : c.trialActive ? 1 : 2;
-          return rank(a) - rank(b);
-        });
-        setEnrolledCourses(sortedEnrolled);
+        setEnrolledCourses(enrolledRes.courses || []);
         setBatchCourses(batchRes.courses || []);
       })
       .finally(() => {
@@ -147,31 +158,58 @@ export const CoursesPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [studentBatch, query]);
+  }, [user, effectiveBatch, query]);
 
-  const scrollEnrolled = (dir: 'left' | 'right') => {
-    enrolledRowRef.current?.scrollBy({
-      left: dir === 'left' ? -410 : 410,
-      behavior: 'smooth',
-    });
+  const handleQueryChange = (val: string) => {
+    setQuery(val);
+    const next = new URLSearchParams(searchParams);
+    if (val.trim()) next.set('q', val);
+    else next.delete('q');
+    setSearchParams(next, { replace: true });
   };
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-5 sm:px-6 lg:px-8 space-y-6 pb-20">
-      {/* Compact Top Bar: Small neat Batch pill on left + clean search on right */}
+      {/* Compact Top Bar: Profile Batch Pill (Logged-in) OR All Batch Filter Pills (Guest Visitor) + Search */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/25 bg-indigo-500/10 px-3 py-1 text-xs font-bold text-indigo-300">
-          <GraduationCap className="h-3.5 w-3.5 text-[#1570EF]" />
-          <span>{studentBatch}</span>
-        </div>
+        {user ? (
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/25 bg-indigo-500/10 px-3 py-1 text-xs font-bold text-indigo-300">
+            <GraduationCap className="h-3.5 w-3.5 text-[#1570EF]" />
+            <span>{profileBatch}</span>
+          </div>
+        ) : (
+          <div className="no-scrollbar flex items-center gap-2 overflow-x-auto max-w-full sm:max-w-[68%] pb-0.5">
+            {COURSE_BATCH_PILLS.map((pill) => {
+              const active = guestBatch === pill.key;
+              return (
+                <button
+                  key={pill.label}
+                  type="button"
+                  onClick={() => setGuestBatch(pill.key)}
+                  className={`shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                    active
+                      ? isDark
+                        ? 'bg-white text-slate-950 shadow-sm'
+                        : 'bg-slate-900 text-white shadow-sm'
+                      : isDark
+                        ? 'border border-white/10 bg-[#151822] text-slate-200 hover:bg-[#1e2332]'
+                        : 'border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         <div className="relative w-full sm:w-64">
           <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={`Search ${studentBatch} courses...`}
+            onChange={(e) => handleQueryChange(e.target.value)}
+            placeholder={`Search ${effectiveBatch || 'all'} courses...`}
             className="w-full rounded-xl border border-slate-700/70 bg-[#11192E] py-2 pl-9 pr-3.5 text-xs text-white placeholder-slate-400 outline-none focus:border-[#1570EF]"
           />
         </div>
@@ -209,48 +247,25 @@ export const CoursesPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="relative group/enrolled">
-                {enrolledCourses.length > 2 && (
-                  <button
-                    type="button"
-                    onClick={() => scrollEnrolled('left')}
-                    className="hidden sm:flex absolute -left-3 top-1/2 -translate-y-1/2 z-20 h-9 w-9 items-center justify-center rounded-full bg-white text-slate-900 shadow-lg border border-slate-200/80 hover:scale-105 transition-all"
-                    aria-label="Scroll left"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </button>
-                )}
-
-                <div
-                  ref={enrolledRowRef}
-                  className="no-scrollbar flex gap-4 overflow-x-auto pb-1.5 snap-x"
-                >
-                  {enrolledCourses.map((course) => (
-                    <div key={`enrolled-${course.id}`} className="snap-start">
-                      <CourseCard course={course} enrolledBanner />
-                    </div>
-                  ))}
-                </div>
-
-                {enrolledCourses.length > 2 && (
-                  <button
-                    type="button"
-                    onClick={() => scrollEnrolled('right')}
-                    className="hidden sm:flex absolute -right-3 top-1/2 -translate-y-1/2 z-20 h-9 w-9 items-center justify-center rounded-full bg-white text-slate-900 shadow-lg border border-slate-200/80 hover:scale-105 transition-all"
-                    aria-label="Scroll right"
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
-                )}
-              </div>
+              <HoverScrollRow
+                className="no-scrollbar flex gap-4 overflow-x-auto pb-1.5 snap-x"
+                scrollStep={410}
+                arrowTopClass="top-1/2"
+              >
+                {enrolledCourses.map((course) => (
+                  <div key={`enrolled-${course.id}`} className="snap-start">
+                    <CourseCard course={course} enrolledBanner />
+                  </div>
+                ))}
+              </HoverScrollRow>
             </section>
           )}
 
-          {/* Section 2: Student's Batch Courses — Compact grid with JUST Image & Short Title */}
+          {/* Section 2: Student's Batch Courses (or All/Filtered Courses for Guests) — Compact grid with JUST Image & Short Title */}
           <section className="space-y-3.5">
             <div className="flex items-center gap-2">
               <h2 className="font-display text-base sm:text-lg font-bold tracking-tight text-white">
-                {studentBatch} Courses
+                {effectiveBatch ? `${effectiveBatch} Courses` : 'All Courses'}
               </h2>
               <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-slate-300">
                 {batchCourses.length}
@@ -261,7 +276,7 @@ export const CoursesPage: React.FC = () => {
               <div className="glass-card flex flex-col items-center justify-center rounded-2xl py-12 text-center px-4">
                 <BookOpen className="h-8 w-8 text-indigo-500" />
                 <h3 className="mt-2.5 text-sm font-bold text-white">
-                  No courses published for {studentBatch} yet
+                  No courses published{effectiveBatch ? ` for ${effectiveBatch}` : ''} yet
                 </h3>
               </div>
             ) : (
@@ -274,6 +289,8 @@ export const CoursesPage: React.FC = () => {
           </section>
         </div>
       )}
+      {/* Section 3: Creators & Teachers Showcase (Click to open all courses under that creator) */}
+      <CreatorsSection />
     </div>
   );
 };

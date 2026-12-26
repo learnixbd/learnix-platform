@@ -69,6 +69,15 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".ui.course.CreatorCoursesActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".ui.profile.WalletReferralActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".ui.player.VideoPlayerActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
             android:exported="false"

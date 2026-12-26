@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   LayoutGrid,
@@ -33,6 +33,7 @@ import {
   Mail,
   Sparkles,
   GraduationCap,
+  Wallet,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { useLearnixTheme } from '../lib/theme';
@@ -46,6 +47,10 @@ import {
   serializeAvatarConfig,
 } from '../components/LearnixAvatar';
 import { AvatarEditorModal } from '../components/AvatarEditorModal';
+import {
+  WalletProfileQuickCard,
+  WalletReferralSubView,
+} from '../components/WalletReferralPanel';
 import {
   playCorrectSound,
   playWrongSound,
@@ -65,6 +70,18 @@ interface SubscriptionHistoryItem {
 }
 
 interface DashboardData {
+  wallet?: {
+    balanceCents: number;
+    balanceTk: number;
+    referralCode: string;
+    referralRewardTk: number;
+    totalReferrals: number;
+    totalReferralEarnedTk: number;
+    hasClaimedReferral: boolean;
+    verifiedPhone: string | null;
+    bkashNumber: string;
+    nagadNumber: string;
+  };
   stats: {
     enrolledCourses: number;
     completedLessons: number;
@@ -129,6 +146,7 @@ type EditTabKey = 'personal' | 'academic' | 'linking' | 'password';
 type ActiveSubView =
   | null
   | 'editProfile'
+  | 'wallet'
   | 'avatar'
   | 'history'
   | 'subscription'
@@ -336,13 +354,17 @@ function PremiumBadgePill({ plus = true, small = false }: { plus?: boolean; smal
 export const StudentDashboardPage: React.FC = () => {
   const { user, logout, refreshUser } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
   const [lang, setLang] = useLearnixLanguage();
   const [theme] = useLearnixTheme();
   const [soundPrefs, updateSoundPrefs] = useLearnixSoundPrefs();
 
   const [data, setData] = useState<DashboardData | null>(null);
-  const [activeView, setActiveView] = useState<ActiveSubView>(null);
+  const [activeView, setActiveView] = useState<ActiveSubView>(() =>
+    searchParams.get('tab') === 'wallet' ? 'wallet' : null
+  );
+  const [walletInitialSection, setWalletInitialSection] = useState<'topup' | 'refer'>('refer');
   const [editTab, setEditTab] = useState<EditTabKey>('personal');
   const [toast, setToast] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -689,6 +711,17 @@ export const StudentDashboardPage: React.FC = () => {
       bg: '#EC4899',
       icon: <Pencil className="h-4 w-4 text-white" strokeWidth={2.3} />,
       onClick: () => setActiveView('avatar'),
+    },
+    {
+      key: 'wallet',
+      label: lang === 'bn' ? 'রেফার ও ব্যালেন্স (৳৫০/রেফার)' : 'Refer & Wallet Balance',
+      bg: '#059669',
+      icon: <Wallet className="h-4 w-4 text-white" strokeWidth={2.2} />,
+      badge: `৳${data?.wallet?.balanceTk ?? 0}`,
+      onClick: () => {
+        setWalletInitialSection('refer');
+        setActiveView('wallet');
+      },
     },
     {
       key: 'subscription',
@@ -1855,6 +1888,22 @@ export const StudentDashboardPage: React.FC = () => {
         </div>
       )}
 
+      {/* SUB-VIEW: WALLET BALANCE (bKash / Nagad) & REFER +৳50 */}
+      {activeView === 'wallet' && (
+        <WalletReferralSubView
+          isDark={isDark}
+          lang={lang}
+          initialSection={walletInitialSection}
+          defaultPhone={hasPhone ? (meta.phone as string) : ''}
+          onToast={showToast}
+          onBalanceChanged={() => {
+            apiFetch<DashboardData>('/student/dashboard')
+              .then((dash) => setData(dash))
+              .catch(() => {});
+          }}
+        />
+      )}
+
       {/* MAIN PROFILE HUB VIEW */}
       {(!activeView ||
         activeView === 'avatar' ||
@@ -1911,6 +1960,21 @@ export const StudentDashboardPage: React.FC = () => {
                 </span>
               )}
             </div>
+          </section>
+
+          {/* Wallet Balance (bKash / Nagad) & Refer +50 TK Quick Strip */}
+          <section className="px-4 pb-3">
+            <WalletProfileQuickCard
+              isDark={isDark}
+              lang={lang}
+              balanceTk={data?.wallet?.balanceTk ?? 0}
+              referralCode={data?.wallet?.referralCode || ''}
+              onOpenWallet={(sec) => {
+                setWalletInitialSection(sec);
+                setActiveView('wallet');
+              }}
+              onToast={showToast}
+            />
           </section>
 
           {/* Highlight Banner Cards */}
@@ -2081,7 +2145,7 @@ export const StudentDashboardPage: React.FC = () => {
           {/* Footer Copyright Strip */}
           <footer className="mt-6 px-4 py-5 text-center">
             <p className={`text-[13px] font-medium ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-              Learnix EdTech · v1.0.32 · © 2026 All rights reserved.
+              Learnix EdTech · v1.0.33 · © 2026 All rights reserved.
             </p>
           </footer>
         </div>
@@ -2218,7 +2282,7 @@ export const StudentDashboardPage: React.FC = () => {
               {activeView === 'about' && (
                 <div className={`space-y-2.5 text-sm ${isDark ? 'text-slate-300' : 'text-[#4B5563]'}`}>
                   <p className={`font-extrabold ${isDark ? 'text-white' : 'text-[#111827]'}`}>
-                    Learnix EdTech · v1.0.32
+                    Learnix EdTech · v1.0.33
                   </p>
                   <p>
                     আধুনিক শিক্ষার্থীদের জন্য প্রিমিয়াম ভিডিও লেসন, স্মার্ট প্রশ্নব্যাংক এবং লাইভ মডেল টেস্ট প্ল্যাটফর্ম।

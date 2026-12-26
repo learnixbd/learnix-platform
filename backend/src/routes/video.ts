@@ -32,9 +32,9 @@ import {
 import { createPresignedPlaybackUrl, isSecondaryPoolKey, stripPoolPrefix } from '../lib/r2';
 import { buildSignedCdnStreamUrl } from '../lib/hlsCdn';
 import {
-  buildCourseAdPayload,
   EffectiveEnrollmentState,
   EnrollmentTier,
+  isPaidActiveEnrollment,
   resolveEffectiveEnrollmentState,
   resolvePaidPriceCents,
 } from '../lib/courseAds';
@@ -144,8 +144,8 @@ async function checkLessonAccess(lessonId: string, user?: { sub: string; role: s
     const enrollment = await prisma.enrollment.findUnique({
       where: { userId_courseId: { userId: user.sub, courseId: course.id } },
     });
-    if (enrollment && enrollment.status === 'ACTIVE') {
-      const eff = resolveEffectiveEnrollmentState(enrollment);
+    if (isPaidActiveEnrollment(enrollment)) {
+      const eff = resolveEffectiveEnrollmentState(enrollment!);
       return {
         allowed: true,
         status: 200,
@@ -182,7 +182,7 @@ async function checkLessonAccess(lessonId: string, user?: { sub: string; role: s
   return {
     allowed: false,
     status: 403,
-    reason: 'Please enroll in this course (Free with Ads, 7-Day Mobile Trial, or TK Ad-Free) to unlock this lesson',
+    reason: 'Please purchase this course to unlock video lessons',
     lesson,
     enrollmentTier: null as EnrollmentTier | null,
     effectiveEnrollment: null as EffectiveEnrollmentState | null,
@@ -274,21 +274,9 @@ router.post(
       const hasFullCourseAccess =
         req.user?.role === 'ADMIN' || access.reason === 'ENROLLED';
       const paidPriceCents = resolvePaidPriceCents(lesson.chapter.course);
-      const adsEnabled = Boolean(
-        access.reason === 'ENROLLED' && access.effectiveEnrollment?.adsEnabled
-      );
-      const canUpgradeAdFree = Boolean(
-        access.reason === 'ENROLLED' && access.effectiveEnrollment?.canUpgradeAdFree
-      );
-      const adConfig = adsEnabled
-        ? buildCourseAdPayload({
-            courseTitle: lesson.chapter.course.title,
-            courseSlug: lesson.chapter.course.slug,
-            paidPriceCents,
-            placement: 'VIDEO_PREROLL',
-            seed: `${lesson.id}:${Date.now() >> 12}`,
-          })
-        : null;
+      const adsEnabled = false;
+      const canUpgradeAdFree = false;
+      const adConfig = null;
 
       const bsaTtlSec = Math.max(env.signedUrlTtlSeconds, 3600);
       const ticket = issueBsaTicket({
@@ -302,8 +290,8 @@ router.post(
         sourceTarget,
         mimeType: asset?.mimeType || 'video/mp4',
         ttlSeconds: bsaTtlSec,
-        adLocked: adsEnabled,
-        adMinWaitMs: adConfig ? adConfig.skipAfterSec * 1000 : 0,
+        adLocked: false,
+        adMinWaitMs: 0,
       });
 
       // Bind hidden HttpOnly BSA cookie to browser session so scripts/DevTools cannot read it

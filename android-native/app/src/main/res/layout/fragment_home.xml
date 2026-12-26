@@ -443,6 +443,15 @@
                             android:paddingHorizontal="16dp"
                             android:paddingTop="10dp" />
                     </LinearLayout>
+
+                    <!-- Creators & Teachers Circular Showcase -->
+                    <LinearLayout
+                        android:id="@+id/homeCreatorsContainer"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingTop="6dp"
+                        android:paddingBottom="14dp" />
                 </LinearLayout>
             </LinearLayout>
         </ScrollView>

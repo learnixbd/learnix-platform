@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 33;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.32';
-const LATEST_DEFAULT_SIZE_MB = 5.15;
+const LATEST_DEFAULT_VERSION_CODE = 34;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.33';
+const LATEST_DEFAULT_SIZE_MB = 5.16;
+
+const DEFAULT_V1_0_33_NOTES = [
+  '- Creators & Teachers hub with dedicated course filtering',
+  '- Refer & Earn ৳50 balance system with bKash & Nagad checkout',
+  '- Pure distraction-free video learning and smoother UI polish',
+].join('\n');
 
 const DEFAULT_V1_0_32_NOTES = [
   '- Clean price-free course cards with instant 3-option enrollment (7-Day Trial, Ads & TK)',
@@ -245,7 +251,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_32_NOTES,
+        releaseNotes: DEFAULT_V1_0_33_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -281,7 +287,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_32_NOTES,
+                releaseNotes: DEFAULT_V1_0_33_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),

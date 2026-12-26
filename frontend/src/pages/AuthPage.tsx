@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Eye, EyeOff } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, Eye, EyeOff } from 'lucide-react';
 import { LearnixLogo, LearnixWordmark } from '../components/LearnixLogo';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../lib/api';
 import { signInWithDeviceGoogle } from '../lib/googleAuth';
+import { isNativeMobile } from '../lib/nativeSecurity';
 
 export const AuthPage: React.FC = () => {
   const [searchParams] = useSearchParams();
@@ -24,6 +25,23 @@ export const AuthPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [showSupport, setShowSupport] = useState(false);
+  const nativeApp = isNativeMobile();
+  const incomingRef = (searchParams.get('ref') || '').trim().toUpperCase();
+  const rawRedirect = searchParams.get('redirect') || '';
+  const safeRedirect =
+    rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') && !rawRedirect.startsWith('/auth')
+      ? rawRedirect
+      : '';
+
+  useEffect(() => {
+    if (incomingRef) {
+      try {
+        localStorage.setItem('learnix_pending_ref', incomingRef);
+      } catch {
+        // ignore storage restrictions
+      }
+    }
+  }, [incomingRef]);
 
   const isBn = lang === 'bn';
 
@@ -34,7 +52,7 @@ export const AuthPage: React.FC = () => {
     try {
       const idToken = await signInWithDeviceGoogle();
       const user = await loginWithGoogle(idToken);
-      navigate(user.role === 'ADMIN' ? '/admin' : '/', { replace: true });
+      navigate(safeRedirect || (user.role === 'ADMIN' ? '/admin' : '/'), { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Google Sign-In failed');
     } finally {
@@ -50,10 +68,10 @@ export const AuthPage: React.FC = () => {
     try {
       if (mode === 'login') {
         const user = await login(email, password);
-        navigate(user.role === 'ADMIN' ? '/admin' : '/', { replace: true });
+        navigate(safeRedirect || (user.role === 'ADMIN' ? '/admin' : '/'), { replace: true });
       } else if (mode === 'register') {
         await register(fullName, email, password);
-        navigate('/', { replace: true });
+        navigate(safeRedirect || '/', { replace: true });
       } else {
         const res = await apiFetch<{ message: string; devResetToken?: string }>('/auth/forgot-password', {
           method: 'POST',
@@ -75,8 +93,20 @@ export const AuthPage: React.FC = () => {
   return (
     <div className="min-h-screen bg-white text-[#111827] flex flex-col items-center px-6 pt-5 pb-8">
       <div className="w-full max-w-md flex flex-col flex-1">
-        {/* Top Right Language Toggle (বাং | Eng) */}
-        <div className="flex justify-end">
+        {/* Top Bar: Website Back Link (Guest Browsing) + Language Toggle (বাং | Eng) */}
+        <div className="flex items-center justify-between">
+          {!nativeApp ? (
+            <Link
+              to="/"
+              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              <span>{isBn ? 'হোমে ফিরে যাও' : 'Browse Website'}</span>
+            </Link>
+          ) : (
+            <span />
+          )}
+
           <div className="inline-flex items-center rounded-[10px] border border-[#E5E7EB] bg-[#F1F3F5] p-[3px]">
             <button
               type="button"
@@ -116,6 +146,11 @@ export const AuthPage: React.FC = () => {
               ? 'লগইন/রেজিস্টার'
               : 'Login / Register'}
           </h1>
+          {incomingRef && (
+            <p className="mt-2 inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700">
+              Referral Code: {incomingRef}
+            </p>
+          )}
         </div>
 
         {/* Email + Password Form (No Phone Number) */}

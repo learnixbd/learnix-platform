@@ -1,9 +1,8 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Sparkles,
-  ChevronLeft,
   ChevronRight,
   SlidersHorizontal,
   Search,
@@ -11,6 +10,7 @@ import {
 import { apiFetch, formatDuration, resolveApiUrl } from '../lib/api';
 import { CourseCard, CourseCardData } from '../components/CourseCard';
 import { CreatorsSection } from '../components/CreatorsSection';
+import { HoverScrollRow } from '../components/HoverScrollRow';
 import { COURSE_BATCH_PILLS } from './CoursesPage';
 import { useAuth } from '../context/AuthContext';
 import { useLearnixTheme } from '../lib/theme';
@@ -53,12 +53,7 @@ const CourseRow: React.FC<{
   showWhenEmpty?: boolean;
   smallTitle?: boolean;
 }> = ({ title, subtitle, courses, showWhenEmpty = false, smallTitle = false }) => {
-  const rowRef = useRef<HTMLDivElement>(null);
   if ((!courses || courses.length === 0) && !showWhenEmpty) return null;
-
-  const scroll = (dir: 'left' | 'right') => {
-    rowRef.current?.scrollBy({ left: dir === 'left' ? -470 : 470, behavior: 'smooth' });
-  };
 
   return (
     <section className="space-y-4">
@@ -70,31 +65,17 @@ const CourseRow: React.FC<{
       </div>
 
       {courses && courses.length > 0 ? (
-        <div className="relative group/row">
-          <button
-            type="button"
-            onClick={() => scroll('left')}
-            className="hidden sm:flex absolute -left-3 top-[38%] -translate-y-1/2 z-20 h-10 w-10 items-center justify-center rounded-full bg-white text-slate-900 shadow-lg border border-slate-200/80 hover:scale-105 transition-all"
-            aria-label="Scroll left"
-          >
-            <ChevronLeft className="h-5 w-5" />
-          </button>
-          <div ref={rowRef} className="no-scrollbar flex gap-5 overflow-x-auto pb-2 snap-x">
-            {courses.map((course) => (
-              <div key={course.id} className="snap-start">
-                <CourseCard course={course} compact smallTitle={smallTitle} />
-              </div>
-            ))}
-          </div>
-          <button
-            type="button"
-            onClick={() => scroll('right')}
-            className="hidden sm:flex absolute -right-3 top-[38%] -translate-y-1/2 z-20 h-10 w-10 items-center justify-center rounded-full bg-white text-slate-900 shadow-lg border border-slate-200/80 hover:scale-105 transition-all"
-            aria-label="Scroll right"
-          >
-            <ChevronRight className="h-5 w-5" />
-          </button>
-        </div>
+        <HoverScrollRow
+          className="no-scrollbar flex gap-5 overflow-x-auto pb-2 snap-x"
+          scrollStep={470}
+          arrowTopClass="top-[38%]"
+        >
+          {courses.map((course) => (
+            <div key={course.id} className="snap-start">
+              <CourseCard course={course} compact smallTitle={smallTitle} />
+            </div>
+          ))}
+        </HoverScrollRow>
       ) : (
         <div className="glass-panel rounded-2xl border border-indigo-500/15 px-5 py-6 text-sm text-slate-400">
           Courses for <span className="font-semibold text-slate-200">{title}</span> will appear here as soon as they are published.

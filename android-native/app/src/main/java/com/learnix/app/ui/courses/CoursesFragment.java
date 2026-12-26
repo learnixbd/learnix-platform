@@ -45,6 +45,7 @@ import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
 import com.learnix.app.ui.course.CourseDetailActivity;
 import com.learnix.app.ui.course.CourseEnrollActivity;
+import com.learnix.app.ui.course.CreatorsSectionHelper;
 import com.learnix.app.ui.notifications.NotificationsActivity;
 
 import java.util.ArrayList;
@@ -161,6 +162,10 @@ public class CoursesFragment extends Fragment {
         });
 
         swipeRefresh.setOnRefreshListener(this::loadStudentCourses);
+        LinearLayout creatorsContainer = view.findViewById(R.id.coursesCreatorsContainer);
+        if (creatorsContainer != null) {
+            CreatorsSectionHelper.populateInto(requireContext(), creatorsContainer);
+        }
         refreshHeaderAndLoad();
     }
 
