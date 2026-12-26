@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Bell, Moon, Search, ShieldCheck, Sun, X } from 'lucide-react';
 import { LearnixLogo, LearnixWordmark } from './LearnixLogo';
@@ -23,20 +23,66 @@ export const Navbar: React.FC = () => {
   const isDark = theme === 'dark';
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [scrolled, setScrolled] = useState(false);
-
-  useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 24);
-    onScroll();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
-  }, []);
+  const [pastHeroImage, setPastHeroImage] = useState(false);
+  const headerRef = useRef<HTMLElement>(null);
 
   const navParams = new URLSearchParams(location.search);
   const homeIsFiltering = Boolean(
     navParams.get('category') || navParams.get('tier') || navParams.get('q')
   );
-  const overHero = location.pathname === '/' && !homeIsFiltering && !scrolled && !searchOpen;
+  const isHomeHeroRoute = location.pathname === '/' && !homeIsFiltering;
+
+  useEffect(() => {
+    if (!isHomeHeroRoute) {
+      setPastHeroImage(true);
+      return;
+    }
+
+    let rafId = 0;
+    const measureBoundary = () => {
+      rafId = 0;
+      const isMobileViewport = window.innerWidth < 768;
+      const navBottom =
+        headerRef.current?.getBoundingClientRect().bottom ?? (isMobileViewport ? 56 : 64);
+      const targetEl = isMobileViewport
+        ? document.getElementById('learnix-hero-mobile-img') ||
+          document.getElementById('learnix-home-hero')
+        : document.getElementById('learnix-home-hero');
+
+      if (!targetEl) {
+        const fallbackPast = window.scrollY > (isMobileViewport ? 180 : 300);
+        setPastHeroImage((prev) => (prev === fallbackPast ? prev : fallbackPast));
+        return;
+      }
+
+      const rect = targetEl.getBoundingClientRect();
+      const hasFinishedBannerImage = rect.bottom <= navBottom + 2;
+      setPastHeroImage((prev) =>
+        prev === hasFinishedBannerImage ? prev : hasFinishedBannerImage
+      );
+    };
+
+    const scheduleMeasure = () => {
+      if (rafId === 0) {
+        rafId = window.requestAnimationFrame(measureBoundary);
+      }
+    };
+
+    measureBoundary();
+    const t1 = window.setTimeout(measureBoundary, 120);
+    const t2 = window.setTimeout(measureBoundary, 450);
+    window.addEventListener('scroll', scheduleMeasure, { passive: true });
+    window.addEventListener('resize', scheduleMeasure, { passive: true });
+    return () => {
+      if (rafId !== 0) window.cancelAnimationFrame(rafId);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.removeEventListener('scroll', scheduleMeasure);
+      window.removeEventListener('resize', scheduleMeasure);
+    };
+  }, [isHomeHeroRoute]);
+
+  const overHero = isHomeHeroRoute && !pastHeroImage && !searchOpen;
   const useDarkChrome = isDark || overHero;
 
   const handleSearch = (e: React.FormEvent) => {
@@ -60,19 +106,20 @@ export const Navbar: React.FC = () => {
   const userInitial = user?.fullName?.trim().charAt(0).toUpperCase() || 'L';
 
   const iconBtnClass = overHero
-    ? 'border-white/15 bg-black/30 text-white/90 backdrop-blur-md hover:bg-black/45 hover:text-white'
+    ? 'border-white/15 bg-black/30 text-white/90 hover:bg-black/45 hover:text-white'
     : isDark
       ? 'border-white/10 bg-[#151828] text-slate-200 hover:bg-[#1e2338] hover:text-white'
-      : 'border-slate-200/90 bg-[#F4F7FC] text-[#0F172A] hover:bg-sky-100/75';
+      : 'border-slate-200/90 bg-[#F4F7FC] text-[#0F172A] hover:bg-slate-200/70';
 
   return (
     <header
-      className={`sticky top-0 z-50 border-b transition-all duration-300 ${
+      ref={headerRef}
+      className={`sticky top-0 z-50 border-b transform-gpu transition-[background-color,border-color,box-shadow] duration-200 ease-out ${
         overHero
-          ? 'border-transparent bg-transparent'
+          ? 'border-transparent bg-transparent shadow-none'
           : isDark
-            ? 'border-sky-500/15 bg-[#060918]/92 backdrop-blur-xl'
-            : 'border-slate-200/85 bg-white/96 backdrop-blur-xl'
+            ? 'border-white/[0.08] bg-[#060918] shadow-[0_4px_16px_rgba(0,0,0,0.45)]'
+            : 'border-slate-200/85 bg-white shadow-[0_2px_12px_rgba(15,23,42,0.06)]'
       }`}
     >
       <div className="mx-auto flex h-14 md:h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
@@ -121,12 +168,12 @@ export const Navbar: React.FC = () => {
               </Link>
 
               <nav
-                className={`hidden md:flex items-center gap-1 rounded-full border p-1.5 transition-all duration-300 ${
+                className={`hidden md:flex items-center gap-1 rounded-full border p-1 transition-[background-color,border-color] duration-200 ${
                   overHero
-                    ? 'border-white/15 bg-black/30 backdrop-blur-md shadow-[0_8px_28px_rgba(0,0,0,0.28)]'
+                    ? 'border-white/[0.12] bg-[#0e1422]/60 backdrop-blur-md shadow-[0_6px_22px_rgba(0,0,0,0.24)]'
                     : isDark
-                      ? 'border-white/10 bg-[#0d152c]/95 shadow-[0_8px_24px_rgba(2,6,23,0.45)]'
-                      : 'border-sky-100 bg-white shadow-[0_6px_22px_rgba(21,112,239,0.09)]'
+                      ? 'border-white/[0.09] bg-[#0f1628]'
+                      : 'border-slate-200/85 bg-[#F1F5F9]'
                 }`}
               >
                 {navLinks.map((item) => {
@@ -138,17 +185,21 @@ export const Navbar: React.FC = () => {
                     <Link
                       key={item.to}
                       to={item.to}
-                      className={`flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-medium transition-all ${
+                      className={`flex items-center gap-2 rounded-full px-4 py-1.5 text-sm transition-colors duration-150 ${
                         active
-                          ? overHero
-                            ? 'bg-white/20 text-white font-semibold backdrop-blur-sm'
-                            : 'bg-[#1570EF] text-white font-semibold shadow-[0_4px_14px_rgba(21,112,239,0.35)]'
+                          ? useDarkChrome
+                            ? 'bg-white/[0.13] text-[#E6F4FF] font-semibold'
+                            : 'bg-white text-slate-900 font-semibold shadow-[0_1px_3px_rgba(15,23,42,0.08)]'
                           : useDarkChrome
-                            ? 'text-white/80 hover:bg-white/10 hover:text-white'
-                            : 'text-slate-600 hover:bg-sky-50/80 hover:text-slate-900'
+                            ? 'font-medium text-slate-300/80 hover:bg-white/[0.06] hover:text-white'
+                            : 'font-medium text-slate-500 hover:bg-white/60 hover:text-slate-900'
                       }`}
                     >
-                      <Icon className="h-4 w-4" />
+                      <Icon
+                        className={`h-4 w-4 ${
+                          active && useDarkChrome ? 'text-[#BAE6FD]' : ''
+                        }`}
+                      />
                       {item.label}
                     </Link>
                   );
@@ -157,24 +208,24 @@ export const Navbar: React.FC = () => {
             </div>
 
             {/* Right icons in exact order: Search -> Notification -> Dark/Light -> Profile (icon only) */}
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={() => setSearchOpen(true)}
                 aria-label="Search"
                 title="Search courses"
-                className={`flex h-10 w-10 items-center justify-center rounded-2xl border transition-colors ${iconBtnClass}`}
+                className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-2xl border transition-colors ${iconBtnClass}`}
               >
-                <Search className="h-[19px] w-[19px]" />
+                <Search className="h-[18px] w-[18px] sm:h-[19px] sm:w-[19px]" />
               </button>
 
               <Link
                 to="/notifications"
                 aria-label="Notifications"
                 title="Notifications"
-                className={`flex h-10 w-10 items-center justify-center rounded-2xl border transition-colors ${iconBtnClass}`}
+                className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-2xl border transition-colors ${iconBtnClass}`}
               >
-                <Bell className="h-[19px] w-[19px]" />
+                <Bell className="h-[18px] w-[18px] sm:h-[19px] sm:w-[19px]" />
               </Link>
 
               <button
@@ -182,12 +233,12 @@ export const Navbar: React.FC = () => {
                 onClick={toggleTheme}
                 aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
                 title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-                className={`flex h-10 w-10 items-center justify-center rounded-2xl border transition-colors ${
+                className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-2xl border transition-colors ${
                   overHero
-                    ? 'border-white/15 bg-black/30 text-amber-300 backdrop-blur-md hover:bg-black/45'
+                    ? 'border-white/15 bg-black/30 text-amber-300 hover:bg-black/45'
                     : isDark
                       ? 'border-white/10 bg-[#151828] text-amber-400 hover:bg-[#1e2338]'
-                      : 'border-slate-200/90 bg-[#F4F7FC] text-[#0F172A] hover:bg-sky-100/75'
+                      : 'border-slate-200/90 bg-[#F4F7FC] text-[#0F172A] hover:bg-slate-200/70'
                 }`}
               >
                 {isDark ? (
@@ -201,9 +252,11 @@ export const Navbar: React.FC = () => {
                 to={user ? '/dashboard' : '/auth'}
                 aria-label="Profile"
                 title={user ? user.fullName || 'Profile' : 'Sign In'}
-                className={`flex h-10 w-10 items-center justify-center rounded-2xl border transition-colors ${
+                className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-2xl border transition-colors ${
                   isProfileActive
-                    ? 'border-[#1570EF] bg-[#1570EF] text-white shadow-[0_4px_14px_rgba(21,112,239,0.35)]'
+                    ? useDarkChrome
+                      ? 'border-white/20 bg-white/[0.14] text-white'
+                      : 'border-slate-300 bg-slate-200/80 text-slate-900'
                     : iconBtnClass
                 }`}
               >

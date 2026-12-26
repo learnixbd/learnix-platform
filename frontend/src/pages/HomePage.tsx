@@ -2,8 +2,6 @@ import React, { useEffect, useState, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Play,
-  Pause,
   Sparkles,
   ChevronLeft,
   ChevronRight,
@@ -150,7 +148,6 @@ export const HomePage: React.FC = () => {
   const [filteredCourses, setFilteredCourses] = useState<CourseCardData[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [heroIndex, setHeroIndex] = useState(0);
-  const [heroPaused, setHeroPaused] = useState(false);
 
   const activeBatch = searchParams.get('batch') || '';
   const activeCategory = searchParams.get('category') || '';
@@ -209,12 +206,12 @@ export const HomePage: React.FC = () => {
 
   // Auto-rotate hero carousel across recent & popular courses
   useEffect(() => {
-    if (heroCourses.length <= 1 || heroPaused) return;
+    if (heroCourses.length <= 1) return;
     const timer = setInterval(() => {
       setHeroIndex((i) => (i + 1) % heroCourses.length);
     }, 5500);
     return () => clearInterval(timer);
-  }, [heroCourses.length, heroPaused]);
+  }, [heroCourses.length]);
 
   // Fetch flat search grid only when search/category/tier filter is active (batch filters the serial platform rows directly!)
   const isFiltering = Boolean(activeCategory || activeTier || activeQuery);
@@ -243,7 +240,12 @@ export const HomePage: React.FC = () => {
   if (loading || !home) {
     return (
       <div className="pb-16">
-        <div className="-mt-14 md:-mt-16 h-[420px] sm:h-[470px] w-full bg-[#090d1e]" />
+        <div
+          id="learnix-home-hero"
+          className="-mt-14 md:-mt-16 h-[340px] md:h-[365px] lg:h-[395px] w-full bg-[#090d1e]"
+        >
+          <div id="learnix-hero-mobile-img" className="w-full aspect-video md:hidden" />
+        </div>
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 space-y-10">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
             {[1, 2, 3, 4].map((n) => (
@@ -279,17 +281,20 @@ export const HomePage: React.FC = () => {
 
   return (
     <div className="pb-20">
-      {/* Seamless Dual-Copy Blended Hero Banner (Copy 1: Full-Bleed Blur Atmosphere, Copy 2: Crisp Right Subject) */}
+      {/* Seamless Dual-Copy Blended Hero Banner (Compact Desktop + Stacked Mobile + 4K Crisp Subject) */}
       {heroCourse && !isFiltering && (
-        <section className="dark-hero relative -mt-14 md:-mt-16 w-full overflow-hidden bg-[#070a14]">
+        <section
+          id="learnix-home-hero"
+          className="dark-hero relative -mt-14 md:-mt-16 w-full overflow-hidden bg-[#070a14]"
+        >
           <AnimatePresence mode="wait">
             <motion.div
               key={heroCourse.id}
-              initial={{ opacity: 0.3 }}
+              initial={{ opacity: 0.35 }}
               animate={{ opacity: 1 }}
-              exit={{ opacity: 0.3 }}
-              transition={{ duration: 0.48, ease: 'easeOut' }}
-              className="relative min-h-[410px] sm:min-h-[460px] lg:min-h-[500px] flex items-end pt-16 md:pt-20"
+              exit={{ opacity: 0.35 }}
+              transition={{ duration: 0.42, ease: 'easeOut' }}
+              className="relative w-full md:h-[360px] lg:h-[396px] md:flex md:items-center"
             >
               {/* Copy 1: Full-banner deep blurred ambient color copy */}
               <div className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -297,59 +302,85 @@ export const HomePage: React.FC = () => {
                   src={heroImgSrc}
                   alt=""
                   aria-hidden="true"
-                  className="h-full w-full object-cover object-center scale-[1.28] blur-[44px] saturate-[1.5] brightness-[0.58]"
+                  className="h-full w-full object-cover object-center scale-[1.3] blur-[46px] saturate-[1.55] brightness-[0.52] transform-gpu"
                 />
               </div>
 
-              {/* Copy 2: Crisp foreground poster/instructors copy anchored on the right and feathered seamlessly */}
+              {/* Copy 2 (Desktop): Ultra-crisp 4K supersampled 16:9 poster anchored right, zero dark haze over subjects */}
               <div
-                className="pointer-events-none absolute inset-y-0 right-0 w-full md:w-[66%] lg:w-[64%] overflow-hidden"
+                className="pointer-events-none hidden md:flex absolute inset-y-0 right-0 lg:right-[max(0px,calc((100vw-1380px)/2))] md:w-[60%] lg:w-[57%] max-w-[820px] items-center justify-end overflow-hidden"
                 style={{
                   WebkitMaskImage:
-                    'linear-gradient(to right, transparent 0%, rgba(0,0,0,0.16) 9%, rgba(0,0,0,0.68) 23%, #000000 38%)',
+                    'linear-gradient(to right, transparent 0%, rgba(0,0,0,0.22) 8%, rgba(0,0,0,0.82) 20%, #000000 31%, #000000 95%, rgba(0,0,0,0.55) 100%)',
                   maskImage:
-                    'linear-gradient(to right, transparent 0%, rgba(0,0,0,0.16) 9%, rgba(0,0,0,0.68) 23%, #000000 38%)',
+                    'linear-gradient(to right, transparent 0%, rgba(0,0,0,0.22) 8%, rgba(0,0,0,0.82) 20%, #000000 31%, #000000 95%, rgba(0,0,0,0.55) 100%)',
                 }}
               >
                 <img
                   src={heroImgSrc}
                   alt={heroCourse.title}
-                  className="h-full w-full object-cover object-center opacity-95 md:opacity-100"
+                  decoding="sync"
+                  fetchPriority="high"
+                  className="h-full w-full object-cover object-center contrast-[1.04] saturate-[1.05]"
                 />
               </div>
 
-              {/* Subtle top navbar vignette & left text contrast veil (preserves poster's rich color tone) */}
+              {/* Copy 2 (Mobile Browser): Full crisp 16:9 image on top, text sits directly underneath (4th reference image) */}
               <div
-                className="pointer-events-none absolute inset-0"
+                id="learnix-hero-mobile-img"
+                className="relative z-10 w-full pt-12 md:hidden"
+              >
+                <div
+                  className="w-full aspect-video overflow-hidden"
+                  style={{
+                    WebkitMaskImage:
+                      'linear-gradient(to bottom, rgba(0,0,0,0.72) 0%, #000000 10%, #000000 84%, transparent 100%)',
+                    maskImage:
+                      'linear-gradient(to bottom, rgba(0,0,0,0.72) 0%, #000000 10%, #000000 84%, transparent 100%)',
+                  }}
+                >
+                  <img
+                    src={heroImgSrc}
+                    alt={heroCourse.title}
+                    decoding="sync"
+                    fetchPriority="high"
+                    className="h-full w-full object-cover object-center contrast-[1.04] saturate-[1.05]"
+                  />
+                </div>
+              </div>
+
+              {/* Left text readability gradient ONLY on the left text zone (leaves right 4K image untouched) */}
+              <div
+                className="pointer-events-none hidden md:block absolute inset-0"
                 style={{
                   background:
-                    'linear-gradient(90deg, rgba(6,8,16,0.62) 0%, rgba(6,8,16,0.38) 36%, rgba(6,8,16,0.06) 62%, rgba(6,8,16,0.18) 100%)',
+                    'linear-gradient(90deg, rgba(6,8,16,0.68) 0%, rgba(6,8,16,0.42) 34%, rgba(6,8,16,0) 52%)',
                 }}
               />
               <div
-                className="pointer-events-none absolute inset-x-0 top-0 h-24"
+                className="pointer-events-none absolute inset-x-0 top-0 h-16"
                 style={{
                   background:
-                    'linear-gradient(180deg, rgba(4,6,14,0.48) 0%, rgba(4,6,14,0) 100%)',
+                    'linear-gradient(180deg, rgba(4,6,14,0.42) 0%, rgba(4,6,14,0) 100%)',
                 }}
               />
 
-              {/* Bottom cinematic melt so poster bottom & controls blend without hard borders */}
+              {/* Subtle bottom edge blend */}
               <div
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-36 sm:h-44"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-20 md:h-24"
                 style={{
                   background: isDark
-                    ? 'linear-gradient(to top, #060918 0%, rgba(6,9,24,0.84) 36%, rgba(6,9,24,0.28) 72%, transparent 100%)'
-                    : 'linear-gradient(to top, rgba(6,8,16,0.92) 0%, rgba(6,8,16,0.52) 45%, transparent 100%)',
+                    ? 'linear-gradient(to top, #060918 0%, rgba(6,9,24,0.72) 42%, transparent 100%)'
+                    : 'linear-gradient(to top, rgba(6,8,16,0.88) 0%, rgba(6,8,16,0.38) 48%, transparent 100%)',
                 }}
               />
 
-              {/* Left Course Info & Bottom Controls */}
-              <div className="relative z-10 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 pb-8 sm:pb-11 pt-10">
-                <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-6">
-                  <div className="max-w-xl space-y-3.5">
+              {/* Course Info (Mobile: directly below image; Desktop: vertically lifted on left) */}
+              <div className="relative z-10 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 pt-1 pb-6 md:pt-11 md:pb-4">
+                <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
+                  <div className="max-w-xl space-y-2.5 md:space-y-3">
                     <h1
-                      className="font-display text-2xl sm:text-4xl lg:text-[44px] font-extrabold tracking-tight leading-[1.12] drop-shadow-[0_2px_18px_rgba(0,0,0,0.4)]"
+                      className="font-display text-[24px] sm:text-3xl lg:text-[40px] font-extrabold tracking-tight leading-[1.13] drop-shadow-[0_2px_16px_rgba(0,0,0,0.38)]"
                       style={{ color: '#FFFFFF' }}
                     >
                       {heroCourse.title}
@@ -391,72 +422,80 @@ export const HomePage: React.FC = () => {
                     </div>
 
                     <p
-                      className="text-xs sm:text-[15px] leading-relaxed line-clamp-2 max-w-lg"
+                      className="text-[13px] sm:text-[14.5px] leading-relaxed line-clamp-2 max-w-lg"
                       style={{ color: 'rgba(241,245,249,0.88)' }}
                     >
                       {heroCourse.subtitle ||
                         `Everything for ${heroBatchLabel} in one place: structured lectures, chapter notes, and exam preparation.`}
                     </p>
 
-                    <div className="pt-2">
+                    <div className="pt-1.5 flex items-center justify-between gap-4">
                       <Link
                         to={heroTargetHref}
-                        className="inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-sm font-bold shadow-[0_8px_24px_rgba(0,0,0,0.32)] hover:opacity-92 active:scale-[0.98] transition-all"
+                        className="inline-flex items-center gap-2 rounded-lg px-4.5 py-2 sm:px-5 sm:py-2.5 text-xs sm:text-sm font-bold shadow-[0_8px_22px_rgba(0,0,0,0.3)] hover:opacity-92 active:scale-[0.98] transition-all"
                         style={{ backgroundColor: '#FFFFFF', color: '#090D16' }}
                       >
                         <span>Open course</span>
                         <ChevronRight className="h-4 w-4 stroke-[2.5]" />
                       </Link>
+
+                      {/* Mobile Segmented Slide Bars (no pause button) */}
+                      {heroCourses.length > 1 && (
+                        <div className="flex md:hidden items-center gap-1.5">
+                          {heroCourses.map((item, idx) => {
+                            const isCurrent = idx === safeHeroIndex;
+                            return (
+                              <button
+                                key={item.course.id}
+                                type="button"
+                                onClick={() => setHeroIndex(idx)}
+                                aria-label={`Slide ${idx + 1}`}
+                                className="py-2 cursor-pointer"
+                              >
+                                <span
+                                  className={`block h-[3px] rounded-full transition-all duration-300 ${
+                                    isCurrent ? 'w-6' : 'w-2.5'
+                                  }`}
+                                  style={{
+                                    backgroundColor: isCurrent
+                                      ? '#FFFFFF'
+                                      : 'rgba(255,255,255,0.35)',
+                                  }}
+                                />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   </div>
 
-                  {/* Segmented Slide Bars + Pause/Play Toggle (Bottom Right) */}
+                  {/* Desktop Segmented Slide Bars (Bottom Right, zero pause button) */}
                   {heroCourses.length > 1 && (
-                    <div className="flex items-center gap-3 self-end">
-                      <div className="flex items-center gap-1.5">
-                        {heroCourses.map((item, idx) => {
-                          const isCurrent = idx === safeHeroIndex;
-                          return (
-                            <button
-                              key={item.course.id}
-                              type="button"
-                              onClick={() => setHeroIndex(idx)}
-                              aria-label={`Slide ${idx + 1}`}
-                              className="py-2 cursor-pointer group"
-                            >
-                              <span
-                                className={`block h-[3px] rounded-full transition-all duration-300 ${
-                                  isCurrent ? 'w-7' : 'w-3 group-hover:opacity-80'
-                                }`}
-                                style={{
-                                  backgroundColor: isCurrent
-                                    ? '#FFFFFF'
-                                    : 'rgba(255,255,255,0.36)',
-                                }}
-                              />
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => setHeroPaused((p) => !p)}
-                        aria-label={heroPaused ? 'Resume slideshow' : 'Pause slideshow'}
-                        title={heroPaused ? 'Resume slideshow' : 'Pause slideshow'}
-                        className="flex h-8 w-8 items-center justify-center rounded-full border backdrop-blur-md hover:opacity-90 transition-opacity cursor-pointer"
-                        style={{
-                          color: '#FFFFFF',
-                          backgroundColor: 'rgba(0, 0, 0, 0.48)',
-                          borderColor: 'rgba(255, 255, 255, 0.16)',
-                        }}
-                      >
-                        {heroPaused ? (
-                          <Play className="h-3.5 w-3.5 fill-current" />
-                        ) : (
-                          <Pause className="h-3.5 w-3.5 fill-current" />
-                        )}
-                      </button>
+                    <div className="hidden md:flex items-center gap-1.5 self-end pb-1">
+                      {heroCourses.map((item, idx) => {
+                        const isCurrent = idx === safeHeroIndex;
+                        return (
+                          <button
+                            key={item.course.id}
+                            type="button"
+                            onClick={() => setHeroIndex(idx)}
+                            aria-label={`Slide ${idx + 1}`}
+                            className="py-2 cursor-pointer group"
+                          >
+                            <span
+                              className={`block h-[3px] rounded-full transition-all duration-300 ${
+                                isCurrent ? 'w-7' : 'w-3 group-hover:opacity-80'
+                              }`}
+                              style={{
+                                backgroundColor: isCurrent
+                                  ? '#FFFFFF'
+                                  : 'rgba(255,255,255,0.36)',
+                              }}
+                            />
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
