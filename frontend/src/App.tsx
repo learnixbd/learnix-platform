@@ -7,6 +7,7 @@ import { AnnouncementBanner } from './components/AnnouncementBanner';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { Footer } from './components/Footer';
 import { ForceUpdateModal, MandatoryUpdateInfo } from './components/ForceUpdateModal';
+import { CommunityJoinModal } from './components/CommunityJoinModal';
 import { getNativeAppVersion, initNativeSecurity, isNativeMobile } from './lib/nativeSecurity';
 import { initWebShield } from './lib/webShield';
 import { apiFetch } from './lib/api';
@@ -188,6 +189,7 @@ const AppShell: React.FC = () => {
           </Routes>
         </Suspense>
       </main>
+      {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && <CommunityJoinModal />}
       {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isLightFullScreen && !isJoinGatePage && <Footer />}
       {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && <MobileBottomNav />}
     </div>

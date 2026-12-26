@@ -48,6 +48,7 @@ model User {
   boundAt              DateTime?
   boundExpiresAt       DateTime?
   sessionVersion       Int       @default(1)
+  communityJoined      Boolean   @default(false)
   walletBalanceCents   Int       @default(0)
   referralCode         String?   @unique
   referredById         String?
@@ -658,4 +659,13 @@ model AppReleaseHistory {
 
   @@unique([platform, versionCode])
   @@index([platform, versionCode])
+}
+
+model CommunityConfig {
+  id                 String   @id @default("default")
+  enabled            Boolean  @default(true)
+  whatsappChannelUrl String   @default("https://whatsapp.com/channel/0029VaLearnix")
+  telegramChannelUrl String   @default("https://t.me/LearnixOfficial")
+  telegramGroupUrl   String   @default("https://t.me/Learnix_Community")
+  updatedAt          DateTime @updatedAt
 }

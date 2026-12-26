@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 34;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.33';
+const LATEST_DEFAULT_VERSION_CODE = 35;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.34';
 const LATEST_DEFAULT_SIZE_MB = 5.16;
+
+const DEFAULT_V1_0_34_NOTES = [
+  '- Stay Connected community hub on first sign-in across web & mobile',
+  '- Creators & Teachers showcase with instant course filtering',
+  '- Refer & Earn ৳50 balance system with bKash & Nagad checkout',
+].join('\n');
 
 const DEFAULT_V1_0_33_NOTES = [
   '- Creators & Teachers hub with dedicated course filtering',
@@ -251,7 +257,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_33_NOTES,
+        releaseNotes: DEFAULT_V1_0_34_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -287,7 +293,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_33_NOTES,
+                releaseNotes: DEFAULT_V1_0_34_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
@@ -463,6 +469,49 @@ export async function getAndroidReleaseHistory(): Promise<AppReleaseHistoryItem[
 
   return cachedHistory;
 }
+
+export interface CommunityLinksInfo {
+  enabled: boolean;
+  whatsappChannelUrl: string;
+  telegramChannelUrl: string;
+  telegramGroupUrl: string;
+}
+
+export async function getCommunityLinksConfig(): Promise<CommunityLinksInfo> {
+  const defaultWa =
+    process.env.WHATSAPP_CHANNEL_URL || 'https://whatsapp.com/channel/0029VaLearnix';
+  const defaultTgCh = process.env.TELEGRAM_CHANNEL_URL || 'https://t.me/LearnixOfficial';
+  const defaultTgGrp = process.env.TELEGRAM_GROUP_URL || 'https://t.me/Learnix_Community';
+
+  const row = await prisma.communityConfig.upsert({
+    where: { id: 'default' },
+    update: {},
+    create: {
+      id: 'default',
+      enabled: true,
+      whatsappChannelUrl: defaultWa,
+      telegramChannelUrl: defaultTgCh,
+      telegramGroupUrl: defaultTgGrp,
+    },
+  });
+
+  return {
+    enabled: row.enabled,
+    whatsappChannelUrl: row.whatsappChannelUrl,
+    telegramChannelUrl: row.telegramChannelUrl,
+    telegramGroupUrl: row.telegramGroupUrl,
+  };
+}
+
+router.get('/community', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const config = await getCommunityLinksConfig();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(config);
+  } catch (err) {
+    next(err);
+  }
+});
 
 /**
  * Public endpoint polled by Learnix Android APK and /download-app website page.

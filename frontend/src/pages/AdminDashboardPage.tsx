@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { apiFetch, formatPrice, resolveApiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+import { AdminCommunitySettingsCard } from '../components/CommunityJoinModal';
 
 interface AdminAnalytics {
   storageMode: string;
@@ -3510,9 +3511,10 @@ export const AdminDashboardPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB: Android APK Force Updates */}
+      {/* TAB: Android APK Force Updates & Community Channels */}
       {tab === 'app-updates' && (
         <div className="space-y-6">
+        <AdminCommunitySettingsCard />
         <form onSubmit={handleSaveAppRelease} className="glass-card rounded-3xl p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>

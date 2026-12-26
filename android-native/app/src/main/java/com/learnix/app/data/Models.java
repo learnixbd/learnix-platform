@@ -73,6 +73,7 @@ public final class Models {
         public Boolean hasPassword;
         public String authProvider;
         public String role;
+        public Boolean communityJoined;
         public String boundPlatform;
         public String boundExpiresAt;
 
@@ -783,6 +784,18 @@ public final class Models {
         public String examId;
         public String attemptId;
         public String title;
+    }
+
+    public static class CommunityConfigResponse {
+        public boolean enabled = true;
+        public String whatsappChannelUrl;
+        public String telegramChannelUrl;
+        public String telegramGroupUrl;
+    }
+
+    public static class CommunityJoinedResponse {
+        public boolean ok;
+        public boolean communityJoined;
     }
 
     public static int resolvePaidCents(int paidPriceCents, int priceCents, Integer originalCents) {

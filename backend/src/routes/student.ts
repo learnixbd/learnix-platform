@@ -269,6 +269,18 @@ router.get('/dashboard', requireAuth, async (req: AuthRequest, res, next) => {
   }
 });
 
+router.post('/community-joined', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    await prisma.user.update({
+      where: { id: req.user!.sub },
+      data: { communityJoined: true },
+    });
+    return res.json({ ok: true, communityJoined: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/notifications', requireAuth, async (req: AuthRequest, res, next) => {
   try {
     const userId = req.user!.sub;

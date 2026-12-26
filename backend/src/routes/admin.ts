@@ -7,7 +7,12 @@ import { prisma } from '../lib/prisma';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { invalidateSessionCacheByUserId } from '../lib/deviceGuard';
 import { revokeAllBsaTicketsForUser } from '../lib/bsaSecurity';
-import { getAndroidReleaseConfig, getAndroidReleaseHistory, invalidateAppReleaseCache } from './app';
+import {
+  getAndroidReleaseConfig,
+  getAndroidReleaseHistory,
+  getCommunityLinksConfig,
+  invalidateAppReleaseCache,
+} from './app';
 import { getAutoUploadSecret } from './autoUpload';
 import { getQbankSyncState, startSsc2027QbankSync } from '../services/qbankImporter';
 import {
@@ -1595,6 +1600,57 @@ router.post('/exams/sync-qbank', (req, res, next) => {
         ? 'SSC Batch 2027 question bank sync started in background.'
         : 'Question bank sync is already running.',
       ...result,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/community', async (_req, res, next) => {
+  try {
+    const community = await getCommunityLinksConfig();
+    return res.json({ community });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/community', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        enabled: z.boolean().optional().default(true),
+        whatsappChannelUrl: z.string().trim().url().max(500),
+        telegramChannelUrl: z.string().trim().url().max(500),
+        telegramGroupUrl: z.string().trim().url().max(500),
+      })
+      .parse(req.body);
+
+    const updated = await prisma.communityConfig.upsert({
+      where: { id: 'default' },
+      update: {
+        enabled: body.enabled,
+        whatsappChannelUrl: body.whatsappChannelUrl,
+        telegramChannelUrl: body.telegramChannelUrl,
+        telegramGroupUrl: body.telegramGroupUrl,
+      },
+      create: {
+        id: 'default',
+        enabled: body.enabled,
+        whatsappChannelUrl: body.whatsappChannelUrl,
+        telegramChannelUrl: body.telegramChannelUrl,
+        telegramGroupUrl: body.telegramGroupUrl,
+      },
+    });
+
+    return res.json({
+      community: {
+        enabled: updated.enabled,
+        whatsappChannelUrl: updated.whatsappChannelUrl,
+        telegramChannelUrl: updated.telegramChannelUrl,
+        telegramGroupUrl: updated.telegramGroupUrl,
+      },
+      message: 'Community join channel links updated successfully.',
     });
   } catch (err) {
     next(err);

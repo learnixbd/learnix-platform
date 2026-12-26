@@ -144,6 +144,7 @@ function serializeUser(user: {
   authProvider?: string;
   passwordHash?: string | null;
   emailVerified: boolean;
+  communityJoined?: boolean;
   role: { name: string };
   boundPlatform?: string | null;
   boundExpiresAt?: Date | null;
@@ -158,6 +159,7 @@ function serializeUser(user: {
     avatarUrl: user.avatarUrl,
     bio: parsedBio.textBio,
     onboardingCompleted: isAdmin ? true : parsedBio.onboardingCompleted,
+    communityJoined: isAdmin ? true : Boolean(user.communityJoined),
     academicProfile: parsedBio.academicProfile,
     googleLinked: Boolean(user.googleId || user.authProvider === 'GOOGLE'),
     googleId: user.googleId ?? null,

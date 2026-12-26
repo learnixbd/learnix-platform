@@ -148,6 +148,13 @@ public class MainActivity extends AppCompatActivity {
         }
         refreshProfileInitialBadge();
         checkMandatoryUpdate();
+        CommunityJoinGateHelper.maybeShow(this);
+    }
+
+    @Override
+    protected void onDestroy() {
+        CommunityJoinGateHelper.dismissIfShowing();
+        super.onDestroy();
     }
 
     private void refreshProfileInitialBadge() {

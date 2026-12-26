@@ -23,6 +23,7 @@ export interface UserProfile {
   avatarUrl: string | null;
   bio: string | null;
   onboardingCompleted?: boolean;
+  communityJoined?: boolean;
   academicProfile?: AcademicProfile | null;
   googleLinked?: boolean;
   googleId?: string | null;
@@ -42,6 +43,7 @@ interface AuthContextValue {
   loginWithGoogle: (credential: string | GoogleAuthCredential) => Promise<UserProfile>;
   register: (fullName: string, email: string, password: string) => Promise<UserProfile>;
   completeOnboarding: (profile: AcademicProfile) => Promise<UserProfile>;
+  markCommunityJoined: () => void;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
 }
@@ -139,6 +141,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return data.user;
   };
 
+  const markCommunityJoined = useCallback(() => {
+    setUser((prev) => (prev ? { ...prev, communityJoined: true } : prev));
+  }, []);
+
   const logout = async () => {
     try {
       await apiFetch('/auth/logout', { method: 'POST' });
@@ -152,7 +158,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   return (
     <AuthContext.Provider
-      value={{ user, loading, login, loginWithGoogle, register, completeOnboarding, logout, refreshUser }}
+      value={{
+        user,
+        loading,
+        login,
+        loginWithGoogle,
+        register,
+        completeOnboarding,
+        markCommunityJoined,
+        logout,
+        refreshUser,
+      }}
     >
       {children}
     </AuthContext.Provider>
