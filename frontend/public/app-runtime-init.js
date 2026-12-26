@@ -2,6 +2,17 @@
   'use strict';
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
+  // Stamp pre-bundle survival token so main bundle detects if any DNR/filter rule blocked app-runtime-init.js
+  try {
+    Object.defineProperty(window, '__LX_RUNTIME_INIT__', {
+      value: 1,
+      writable: false,
+      configurable: false,
+    });
+  } catch (_) {
+    window.__LX_RUNTIME_INIT__ = 1;
+  }
+
   // 1. CSP-compliant synchronous theme restoration before first paint
   try {
     var savedTheme = window.localStorage.getItem('learnix_theme') === 'dark' ? 'dark' : 'light';
@@ -18,9 +29,12 @@
 
   var origFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
   var rawConsoleDebug = window.console && typeof window.console.debug === 'function' ? window.console.debug : null;
+  var rawConsoleTable = window.console && typeof window.console.table === 'function' ? window.console.table : null;
+  var rawConsoleClear = window.console && typeof window.console.clear === 'function' ? window.console.clear : null;
   var origConsoleDebug = rawConsoleDebug ? rawConsoleDebug.bind(window.console) : null;
+  var origConsoleTable = rawConsoleTable ? rawConsoleTable.bind(window.console) : null;
+  var origConsoleClear = rawConsoleClear ? rawConsoleClear.bind(window.console) : null;
   var fnToString = Function.prototype.toString;
-  var hasOwn = Object.prototype.hasOwnProperty;
   var lockedReason = null;
   var lockOverlay = null;
   var guardSentinel = null;
@@ -35,6 +49,8 @@
   var nativeHasOwnStack = false;
   var nativeStackIsDataProp = false;
   var lastRightDownAt = 0;
+  var lastInPageZeroButtonMoveAt = 0;
+  var swallowedRightButtonStrike = 0;
 
   try {
     (null).x;
@@ -52,6 +68,12 @@
       /Android|iPhone|iPad|iPod|Mobile|LearnixAndroid/i.test(ua) ||
       (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches)
     );
+  }
+
+  function isChromiumDesktop() {
+    if (isMobileEnv()) return false;
+    if (/Firefox|FxiOS/i.test(ua)) return false;
+    return Boolean(window.chrome) || /Chrome\/|Chromium\/|Edg\/|OPR\//i.test(ua);
   }
 
   function hasExtensionStackFrame(err) {
@@ -180,7 +202,7 @@
     return false;
   }
 
-  function checkCrossRealmIntegrity() {
+  function checkCrossRealmAndViewportGeometry() {
     try {
       var parent = document.head || document.documentElement;
       if (!parent) return null;
@@ -204,20 +226,27 @@
             }
           }
         }
-        if (
-          !verdict &&
-          !isMobileEnv() &&
-          cleanWin &&
-          typeof cleanWin.outerWidth === 'number' &&
-          typeof cleanWin.outerHeight === 'number' &&
-          cleanWin.outerWidth > 0 &&
-          cleanWin.outerHeight > 0 &&
-          window.outerWidth > 0 &&
-          window.outerHeight > 0 &&
-          (Math.abs(cleanWin.outerWidth - window.outerWidth) > 4 ||
-            Math.abs(cleanWin.outerHeight - window.outerHeight) > 4)
-        ) {
-          verdict = 'Cross-realm viewport-spoofing inspect extension detected';
+        if (!verdict && !isMobileEnv() && !document.fullscreenElement && cleanWin) {
+          var ow = typeof cleanWin.outerWidth === 'number' && cleanWin.outerWidth > 0 ? cleanWin.outerWidth : window.outerWidth;
+          var oh = typeof cleanWin.outerHeight === 'number' && cleanWin.outerHeight > 0 ? cleanWin.outerHeight : window.outerHeight;
+          if (
+            window.outerWidth > 0 &&
+            window.outerHeight > 0 &&
+            (Math.abs(ow - window.outerWidth) > 4 || Math.abs(oh - window.outerHeight) > 4)
+          ) {
+            verdict = 'Cross-realm viewport-spoofing inspect extension detected';
+          } else if (ow > 0 && oh > 0 && window.innerWidth > 0 && window.innerHeight > 0) {
+            // Orthogonal Zoom-Compensated Residual Geometry (catches docked & pre-opened DevTools even on 1080p/2K/4K)
+            var iw = window.innerWidth;
+            var ih = window.innerHeight;
+            var pEstFromY = Math.max(0.25, Math.max(1, oh - 92) / ih);
+            var pEstFromX = Math.max(0.25, Math.max(1, ow - 16) / iw);
+            var residualSidePx = ow - iw * pEstFromY;
+            var residualBottomPx = oh - 92 - ih * pEstFromX;
+            if ((ow - iw > 160 && residualSidePx > 165) || (oh - ih > 210 && residualBottomPx > 150)) {
+              verdict = 'Docked developer tools panel detected';
+            }
+          }
         }
       } finally {
         if (ifr.parentNode) ifr.parentNode.removeChild(ifr);
@@ -253,20 +282,22 @@
       bodyOrRoot.appendChild(el);
     }
 
+    // Visible 2x2 optical canary (no aria-hidden, no data-lx-guard, opacity > 0, width > 1)
+    // catches chrome.scripting.insertCSS & smart `:not([aria-hidden="true"])` user-select unlockers
     if (rootNode && (!dynamicGuardStyleEl || !dynamicGuardStyleEl.isConnected)) {
       var dst = document.createElement('style');
       dst.setAttribute('data-lx-guard-style', '2');
       dst.textContent =
         '.' +
         dynamicGuardClass +
-        '{-webkit-user-select:none;user-select:none;position:fixed;right:0;bottom:0;width:4px;height:4px;overflow:hidden;opacity:0.01;pointer-events:none;}';
+        '{-webkit-user-select:none;user-select:none;position:fixed;right:1px;bottom:1px;width:3px;height:3px;overflow:hidden;opacity:0.02;color:transparent;pointer-events:none;z-index:-1;}';
       dynamicGuardStyleEl = dst;
       rootNode.appendChild(dst);
     }
     if (bodyOrRoot && (!dynamicGuardEl || !dynamicGuardEl.isConnected)) {
       var del = document.createElement('span');
       del.className = dynamicGuardClass;
-      del.textContent = 'x';
+      del.textContent = '.';
       dynamicGuardEl = del;
       bodyOrRoot.appendChild(del);
     }
@@ -274,7 +305,7 @@
 
   function hasInjectedUserSelectStyles() {
     try {
-      if (document.querySelector('[data-ce-sel]')) {
+      if (document.querySelector('[data-ce-sel], [data-allow-copy], [allow-copy]')) {
         return 'Attribute-based user-select unlocker extension detected';
       }
       if ('adoptedStyleSheets' in document && Array.isArray(document.adoptedStyleSheets)) {
@@ -311,8 +342,9 @@
 
       var rootEl = document.getElementById('root');
       if (rootEl && window.getComputedStyle) {
-        if (rootEl.hasAttribute('data-ce-sel')) {
-          return 'Root user-select attribute unlocker extension detected';
+        var inlineUs = rootEl.style && (rootEl.style.getPropertyValue('user-select') || rootEl.style.getPropertyValue('-webkit-user-select'));
+        if (inlineUs === 'text' || inlineUs === 'all' || inlineUs === 'auto') {
+          return 'Inline root user-select unlocker extension detected';
         }
         var rcs = window.getComputedStyle(rootEl);
         var rus = String((rcs && (rcs.userSelect || rcs.webkitUserSelect)) || '').toLowerCase();
@@ -324,24 +356,124 @@
     return null;
   }
 
-  function detectDevToolsConsoleProbe() {
-    if (isMobileEnv() || !origConsoleDebug || !rawConsoleDebug) return null;
+  /**
+   * Modern V8 Inspector Active-Session Probe (Chromium Desktop only):
+   * - Unlike legacy `div.id` getters (which Blink C++ now bypasses via direct attribute storage),
+   *   V8's `V8ConsoleMessage::reportToFrontend` invokes `wrapTable` (reading own enumerable getters on row 0)
+   *   and `descriptionForError` (reading `Error` own `message` / `stack` getters) SYNCHRONOUSLY whenever ANY
+   *   DevTools session is attached — regardless of whether DevTools is Docked or Undocked (Separate Window),
+   *   regardless of active panel (Elements / Network / Sources / Application / Console), and even when
+   *   "Deactivate breakpoints" (Ctrl+F8) is turned ON!
+   * - When DevTools is CLOSED, V8 merely stores `v8::Global<v8::Value>` without calling `reportToFrontend`,
+   *   so getters execute 0 times (0% false positives).
+   */
+  var dynSeq = 1;
+
+  // CSP-safe (no unsafe-eval required) 16-slot rotated native debugger matrix (>700 chars so timer/fn heuristics cannot strip)
+  function executeNativeSlotTrap(slot) {
+    switch (slot & 15) {
+      case 0:
+        debugger;
+        return 0;
+      case 1:
+        debugger;
+        return 1;
+      case 2:
+        debugger;
+        return 2;
+      case 3:
+        debugger;
+        return 3;
+      case 4:
+        debugger;
+        return 4;
+      case 5:
+        debugger;
+        return 5;
+      case 6:
+        debugger;
+        return 6;
+      case 7:
+        debugger;
+        return 7;
+      case 8:
+        debugger;
+        return 8;
+      case 9:
+        debugger;
+        return 9;
+      case 10:
+        debugger;
+        return 10;
+      case 11:
+        debugger;
+        return 11;
+      case 12:
+        debugger;
+        return 12;
+      case 13:
+        debugger;
+        return 13;
+      case 14:
+        debugger;
+        return 14;
+      default:
+        debugger;
+        return 15;
+    }
+  }
+
+  function detectMainThreadDebuggerPause() {
+    if (isMobileEnv() || document.visibilityState === 'hidden') return null;
     try {
-      if (!isGenuineNativeMethod(rawConsoleDebug, 'debug') || isNativeCallableProxied(rawConsoleDebug)) {
-        return null;
+      dynSeq = (dynSeq + 1) >>> 0 || 1;
+      var t0 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+      executeNativeSlotTrap(dynSeq);
+      var elapsed = (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now()) - t0;
+      if (elapsed >= 90) {
+        return 'Developer tools active breakpoint pause detected';
       }
+    } catch (_) {}
+    return null;
+  }
+
+  function detectDevToolsActiveSession() {
+    var pauseHit = detectMainThreadDebuggerPause();
+    if (pauseHit) return pauseHit;
+    if (!isChromiumDesktop()) return null;
+    try {
       var opened = false;
-      var probeEl = document.createElement('div');
-      Object.defineProperty(probeEl, 'id', {
-        get: function () {
-          opened = true;
-          return '';
-        },
-        configurable: true,
-      });
-      origConsoleDebug(probeEl);
+
+      if (origConsoleTable && rawConsoleTable && isGenuineNativeMethod(rawConsoleTable, 'table') && !isNativeCallableProxied(rawConsoleTable)) {
+        var row = {};
+        Object.defineProperty(row, '_lx', {
+          enumerable: true,
+          configurable: true,
+          get: function () {
+            opened = true;
+            return 1;
+          },
+        });
+        origConsoleTable([row]);
+      }
+
+      if (!opened && origConsoleDebug && rawConsoleDebug && isGenuineNativeMethod(rawConsoleDebug, 'debug') && !isNativeCallableProxied(rawConsoleDebug)) {
+        var errProbe = new Error();
+        Object.defineProperty(errProbe, 'stack', {
+          configurable: true,
+          get: function () {
+            opened = true;
+            return '';
+          },
+        });
+        origConsoleDebug(errProbe);
+      }
+
       if (opened) {
-        return 'Developer tools inspector detected';
+        try {
+          if (origConsoleClear) origConsoleClear();
+        } catch (_) {}
+        return 'Developer tools inspector session detected';
       }
     } catch (_) {}
     return null;
@@ -365,19 +497,33 @@
     }
 
     try {
-      if (window.eval && !isGenuineNativeMethod(window.eval, 'eval')) {
-        return 'Script eval-hook extension detected';
+      var nativeChecks = [
+        [window.eval, 'eval'],
+        [window.setTimeout, 'setTimeout'],
+        [window.setInterval, 'setInterval'],
+        [window.requestAnimationFrame, 'requestAnimationFrame'],
+        [Object.defineProperty, 'defineProperty'],
+        [Object.getOwnPropertyDescriptor, 'getOwnPropertyDescriptor'],
+        [window.EventTarget && window.EventTarget.prototype && window.EventTarget.prototype.addEventListener, 'addEventListener'],
+        [window.Event && window.Event.prototype && window.Event.prototype.preventDefault, 'preventDefault'],
+        [window.Event && window.Event.prototype && window.Event.prototype.stopImmediatePropagation, 'stopImmediatePropagation'],
+        [window.Element && window.Element.prototype && window.Element.prototype.attachShadow, 'attachShadow'],
+      ];
+      for (var nc = 0; nc < nativeChecks.length; nc++) {
+        var fnRef = nativeChecks[nc][0];
+        var fnExpected = nativeChecks[nc][1];
+        if (fnRef && !isGenuineNativeMethod(fnRef, fnExpected)) {
+          return 'Core prototype tampering extension detected';
+        }
       }
+
       if (
-        (window.setTimeout && (!isGenuineNativeMethod(window.setTimeout, 'setTimeout') || isNativeCallableProxied(window.setTimeout))) ||
-        (window.setInterval && (!isGenuineNativeMethod(window.setInterval, 'setInterval') || isNativeCallableProxied(window.setInterval)))
+        (window.setTimeout && isNativeCallableProxied(window.setTimeout)) ||
+        (window.setInterval && isNativeCallableProxied(window.setInterval))
       ) {
-        return 'Timer-hook bypass extension detected';
+        return 'Proxy timer-hook bypass extension detected';
       }
-      var addEv = window.EventTarget && window.EventTarget.prototype && window.EventTarget.prototype.addEventListener;
-      if (addEv && !isGenuineNativeMethod(addEv, 'addEventListener')) {
-        return 'Event listener tampering extension detected';
-      }
+
       var iframeProto = window.HTMLIFrameElement && window.HTMLIFrameElement.prototype;
       if (iframeProto) {
         var cwDesc = Object.getOwnPropertyDescriptor(iframeProto, 'contentWindow');
@@ -391,6 +537,15 @@
         if (!isGenuineNativeMethod(window.URL.createObjectURL, 'createObjectURL') || isNativeCallableProxied(window.URL.createObjectURL)) {
           return 'URL object hook bypass extension detected';
         }
+      }
+      if (window.Blob && window.Blob.prototype && window.Blob.prototype.constructor !== window.Blob) {
+        return 'Blob constructor hook bypass extension detected';
+      }
+      if (window.Worker && window.Worker.prototype && window.Worker.prototype.constructor !== window.Worker) {
+        return 'Worker constructor hook bypass extension detected';
+      }
+      if (window.Function && window.Function.prototype && window.Function.prototype.constructor !== window.Function) {
+        return 'Function constructor hook bypass extension detected';
       }
     } catch (_) {}
 
@@ -470,11 +625,16 @@
       var root = document.getElementById('root');
       if (root) {
         root.innerHTML = '';
-        root.style.display = 'none';
+        if (root.parentNode) {
+          root.parentNode.removeChild(root);
+        } else {
+          root.style.display = 'none';
+        }
       }
     } catch (_) {}
 
     if (lockOverlay && lockOverlay.isConnected) return;
+    if (document.querySelector('[data-lx-lockdown="1"]')) return;
 
     var wrap = document.createElement('div');
     wrap.setAttribute('data-lx-lockdown', '1');
@@ -607,7 +767,6 @@
     return Boolean(el.closest && el.closest('input, textarea, [contenteditable="true"]'));
   }
 
-  // DNR Honeypot: detects extensions using declarativeNetRequest to block `shield-boot` script loads
   function runDnrScriptBlockCanary() {
     if (dnrProbeScheduled || lockedReason || !origFetch) return;
     dnrProbeScheduled = true;
@@ -616,7 +775,7 @@
       if (!parent) return;
       var s = document.createElement('script');
       s.async = true;
-      s.src = '/shield-boot.js?v=1.0.36&p=' + Date.now().toString(36);
+      s.src = '/shield-boot.js?v=1.0.37&p=' + Date.now().toString(36);
       s.onerror = function () {
         if (lockedReason) return;
         origFetch('/api/health', { method: 'GET', cache: 'no-store' })
@@ -631,8 +790,6 @@
     } catch (_) {}
   }
 
-  // Short-circuit dead-code timer canary: never hits `debugger` even if DevTools is open,
-  // but catches `isDebuggerTrapFn` timer wrappers that replace functions containing `debugger;` with noop.
   function runShortCircuitTimerCanary() {
     if (shortCircuitTimerScheduled || lockedReason) return;
     if (document.visibilityState === 'hidden') return;
@@ -641,8 +798,13 @@
       var ran = false;
       window.setTimeout(function () {
         ran = true;
-        return;
-        debugger;
+        switch (Math.random() > 2 ? 1 : 0) {
+          case 1:
+            debugger;
+            break;
+          default:
+            break;
+        }
       }, 0);
       window.setTimeout(function () {
         if (!lockedReason && document.visibilityState !== 'hidden' && !ran) {
@@ -690,8 +852,26 @@
     } catch (_) {}
   }
 
+  function runFullInspectionSweep() {
+    if (lockedReason) {
+      renderLockdownOverlay();
+      return;
+    }
+    ensureSentinel();
+    var hit =
+      detectBypassExtension() ||
+      checkCrossRealmAndViewportGeometry() ||
+      detectDevToolsActiveSession();
+    if (hit) {
+      triggerGlobalLockdown(hit);
+    }
+  }
+
   ensureSentinel();
-  var immediateHit = detectBypassExtension() || checkCrossRealmIntegrity() || detectDevToolsConsoleProbe();
+  var immediateHit =
+    detectBypassExtension() ||
+    checkCrossRealmAndViewportGeometry() ||
+    detectDevToolsActiveSession();
   if (immediateHit) {
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', function () {
@@ -706,16 +886,40 @@
     runAsyncBlobContentCanary();
   }
 
+  // Track trusted right-button press & detect ISOLATED-world right-click swallowing via pointerrawupdate/pointermove bitmask
   function recordRightPress(e) {
     if (e && e.isTrusted && e.button === 2) {
       lastRightDownAt = Date.now();
+      swallowedRightButtonStrike = 0;
     }
   }
   window.addEventListener('pointerdown', recordRightPress, true);
   window.addEventListener('mousedown', recordRightPress, true);
 
-  // Catches ISOLATED-world extensions that swallow trusted right-click pointerdown/mousedown/contextmenu
-  // via stopImmediatePropagation() while forgetting `auxclick` (button === 2).
+  function observePointerButtonsBitmask(e) {
+    if (!e || !e.isTrusted || lockedReason || isMobileEnv()) return;
+    var btns = typeof e.buttons === 'number' ? e.buttons : 0;
+    var now = Date.now();
+    if (btns === 0) {
+      lastInPageZeroButtonMoveAt = now;
+      return;
+    }
+    if ((btns & 2) === 2) {
+      // Right mouse button is physically held inside the viewport right after moving inside the viewport with 0 buttons,
+      // yet pointerdown(2)/mousedown(2) never arrived in MAIN world -> an ISOLATED-world extension swallowed it!
+      if (lastInPageZeroButtonMoveAt > 0 && now - lastInPageZeroButtonMoveAt < 650 && now - lastRightDownAt > 1200) {
+        swallowedRightButtonStrike += 1;
+        lastInPageZeroButtonMoveAt = 0;
+        if (swallowedRightButtonStrike >= 1) {
+          triggerGlobalLockdown('Trusted right-click interception extension detected');
+        }
+      }
+    }
+  }
+  window.addEventListener('pointerrawupdate', observePointerButtonsBitmask, true);
+  window.addEventListener('pointermove', observePointerButtonsBitmask, true);
+  window.addEventListener('mousemove', observePointerButtonsBitmask, true);
+
   window.addEventListener(
     'auxclick',
     function (e) {
@@ -731,7 +935,19 @@
     true
   );
 
-  // Post-interaction optical check: catches ISOLATED-world on-demand `unlockElementSelection`
+  // Instant Focus-Transition Sweep: fires immediately when focus jumps from page to DevTools (F12 / Ctrl+Shift+I / Right-Click -> Inspect / Browser Menu)
+  window.addEventListener('blur', function () {
+    if (lockedReason || document.visibilityState === 'hidden') return;
+    var delays = [35, 160, 380, 750];
+    for (var di = 0; di < delays.length; di++) {
+      window.setTimeout(function () {
+        if (!lockedReason && document.visibilityState !== 'hidden') {
+          runFullInspectionSweep();
+        }
+      }, delays[di]);
+    }
+  });
+
   function schedulePostInteractionCheck() {
     if (lockedReason) return;
     window.setTimeout(function () {
@@ -744,6 +960,29 @@
   window.addEventListener('mousedown', schedulePostInteractionCheck, true);
   window.addEventListener('touchstart', schedulePostInteractionCheck, true);
 
+  document.addEventListener('selectionchange', function () {
+    if (lockedReason) return;
+    try {
+      var sel = window.getSelection && window.getSelection();
+      if (!sel || sel.isCollapsed || !String(sel.toString() || '').trim()) return;
+      var rootEl = document.getElementById('root');
+      if (!rootEl) return;
+      var anchor = sel.anchorNode;
+      var focus = sel.focusNode;
+      var insideRoot = Boolean((anchor && rootEl.contains(anchor)) || (focus && rootEl.contains(focus)));
+      if (!insideRoot) return;
+      if (isEditableTarget(anchor) || isEditableTarget(focus)) return;
+      var anchorEl = anchor && (anchor.nodeType === 1 ? anchor : anchor.parentElement);
+      if (anchorEl && anchorEl.closest && anchorEl.closest('[data-lx-selectable="true"], [data-lx-allow-select]')) {
+        return;
+      }
+      try {
+        sel.removeAllRanges();
+      } catch (_) {}
+      triggerGlobalLockdown('Unauthorized text-selection unlocker detected');
+    } catch (_) {}
+  });
+
   window.addEventListener(
     'contextmenu',
     function (e) {
@@ -754,11 +993,16 @@
     true
   );
 
-  ['copy', 'cut', 'dragstart'].forEach(function (evName) {
+  ['copy', 'cut', 'dragstart', 'selectstart'].forEach(function (evName) {
     window.addEventListener(
       evName,
       function (e) {
-        if (!isEditableTarget(e.target)) {
+        var tgt = e.target;
+        var el = tgt && (tgt.nodeType === 1 ? tgt : tgt.parentElement);
+        if (el && el.closest && el.closest('[data-lx-selectable="true"], [data-lx-allow-select]')) {
+          return;
+        }
+        if (!isEditableTarget(tgt)) {
           e.preventDefault();
           e.stopPropagation();
           return false;
@@ -781,7 +1025,7 @@
       var winInspect = Boolean(
         ctrlOrMeta && e.shiftKey && (key === 'i' || key === 'j' || key === 'c' || key === 'k')
       );
-      var viewOrSave = Boolean(ctrlOrMeta && !e.shiftKey && (key === 'u' || key === 's'));
+      var viewOrSave = Boolean(ctrlOrMeta && !e.shiftKey && (key === 'u' || key === 's' || key === 'p'));
       if (key === 'f12' || code === 123 || macInspect || winInspect || viewOrSave) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -795,24 +1039,13 @@
   );
 
   document.addEventListener('DOMContentLoaded', function () {
-    ensureSentinel();
-    var postDomHit = detectBypassExtension() || checkCrossRealmIntegrity();
-    if (postDomHit) {
-      triggerGlobalLockdown(postDomHit);
-      return;
-    }
+    runFullInspectionSweep();
+    if (lockedReason) return;
 
     if (typeof MutationObserver !== 'undefined' && document.documentElement) {
       var mo = new MutationObserver(function (mutations) {
         if (lockedReason) {
-          if (!lockOverlay || !lockOverlay.isConnected) {
-            renderLockdownOverlay();
-          }
-          var root = document.getElementById('root');
-          if (root && root.innerHTML !== '') {
-            root.innerHTML = '';
-            root.style.display = 'none';
-          }
+          renderLockdownOverlay();
           return;
         }
         if (guardSentinel && guardSentinel.isConnected) {
@@ -825,7 +1058,11 @@
           for (var m = 0; m < mutations.length; m++) {
             var mut = mutations[m];
             if (mut.type === 'attributes') {
-              if (mut.attributeName === 'data-ce-sel') {
+              if (
+                mut.attributeName === 'data-ce-sel' ||
+                mut.attributeName === 'data-allow-copy' ||
+                mut.attributeName === 'allow-copy'
+              ) {
                 triggerGlobalLockdown('Attribute user-select unlocker extension detected');
                 return;
               }
@@ -838,24 +1075,34 @@
                   !tgt.hasAttribute('data-lx-lockdown') &&
                   !tgt.hasAttribute('data-lx-allow-select') &&
                   !tgt.hasAttribute('data-lx-selectable') &&
-                  !isEditableTarget(tgt) &&
-                  (tgt.style.getPropertyValue('user-select') === 'text' ||
-                    tgt.style.getPropertyValue('user-select') === 'all' ||
-                    tgt.style.getPropertyValue('-webkit-user-select') === 'text' ||
-                    tgt.style.getPropertyValue('-webkit-user-select') === 'all')
+                  !isEditableTarget(tgt)
                 ) {
-                  triggerGlobalLockdown('Inline user-select unlocker extension detected');
-                  return;
+                  var usVal = String(tgt.style.getPropertyValue('user-select') || '').toLowerCase();
+                  var wusVal = String(tgt.style.getPropertyValue('-webkit-user-select') || '').toLowerCase();
+                  if (
+                    usVal === 'text' ||
+                    usVal === 'all' ||
+                    usVal === 'auto' ||
+                    wusVal === 'text' ||
+                    wusVal === 'all' ||
+                    wusVal === 'auto'
+                  ) {
+                    triggerGlobalLockdown('Inline user-select unlocker extension detected');
+                    return;
+                  }
                 }
               }
             } else if (mut.type === 'childList' && mut.addedNodes && mut.addedNodes.length > 0) {
               for (var n = 0; n < mut.addedNodes.length; n++) {
                 var node = mut.addedNodes[n];
-                if (node && node.nodeType === 1 && String(node.tagName || '').toUpperCase() === 'STYLE') {
-                  var styleCheck = hasInjectedUserSelectStyles();
-                  if (styleCheck) {
-                    triggerGlobalLockdown(styleCheck);
-                    return;
+                if (node && node.nodeType === 1) {
+                  var tagName = String(node.tagName || '').toUpperCase();
+                  if (tagName === 'STYLE' || tagName === 'LINK') {
+                    var styleCheck = hasInjectedUserSelectStyles();
+                    if (styleCheck) {
+                      triggerGlobalLockdown(styleCheck);
+                      return;
+                    }
                   }
                 }
               }
@@ -873,17 +1120,10 @@
 
   window.addEventListener('resize', function () {
     if (lockedReason) return;
-    var hit = detectBypassExtension() || checkCrossRealmIntegrity();
-    if (hit) triggerGlobalLockdown(hit);
+    runFullInspectionSweep();
   });
 
   window.setInterval(function () {
-    if (lockedReason) {
-      renderLockdownOverlay();
-      return;
-    }
-    ensureSentinel();
-    var hit = detectBypassExtension() || detectDevToolsConsoleProbe();
-    if (hit) triggerGlobalLockdown(hit);
-  }, 800);
+    runFullInspectionSweep();
+  }, 650);
 })();

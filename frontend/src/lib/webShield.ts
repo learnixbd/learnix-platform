@@ -6,21 +6,29 @@ declare global {
     __LEARNIX_SHIELD_TRIPPED__?: string;
     __LEARNIX_TRIGGER_LOCKDOWN__?: (reason: string) => void;
     __LX_SB_ALIVE__?: number;
+    __LX_RUNTIME_INIT__?: number;
     __copyEnablePatched?: boolean;
+    chrome?: unknown;
   }
 }
 
 /**
- * Capture native browser fetch immediately at module load inside a private closure
- * so injected link-capture scripts / extensions cannot monkey-patch window.fetch
- * to intercept Learnix BSA stream requests.
+ * Capture native browser fetch & console primitives immediately at module evaluation inside a private closure
+ * so injected scripts / extensions cannot monkey-patch them later and our active-session DevTools probes
+ * retain genuine V8 bindings even after production console silencing.
  */
 const nativeFetch: typeof window.fetch =
   typeof window !== 'undefined' ? window.fetch.bind(window) : fetch;
 const nativeFnToString = Function.prototype.toString;
 const rawConsoleDebug =
   typeof console !== 'undefined' && typeof console.debug === 'function' ? console.debug : null;
+const rawConsoleTable =
+  typeof console !== 'undefined' && typeof console.table === 'function' ? console.table : null;
+const rawConsoleClear =
+  typeof console !== 'undefined' && typeof console.clear === 'function' ? console.clear : null;
 const nativeConsoleDebug = rawConsoleDebug ? rawConsoleDebug.bind(console) : null;
+const nativeConsoleTable = rawConsoleTable ? rawConsoleTable.bind(console) : null;
+const nativeConsoleClear = rawConsoleClear ? rawConsoleClear.bind(console) : null;
 
 export function secureFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   return nativeFetch(input, init);
@@ -154,10 +162,14 @@ let baselineDpr: number | null = null;
 let baselineWidthGap: number | null = null;
 let baselineHeightGap: number | null = null;
 let lastTrustedRightDownAt = 0;
+let lastInPageZeroButtonMoveAt = 0;
 let dnrCanaryStarted = false;
 let shortCircuitCanaryStarted = false;
 let workerWatchdogStarted = false;
 let activeFrameWorker: Worker | null = null;
+let opticalCanaryEl: HTMLElement | null = null;
+let opticalCanaryStyleEl: HTMLStyleElement | null = null;
+const opticalCanaryClass = `lx_oc_${Math.random().toString(36).slice(2, 10)}`;
 
 const [nativeHasOwnStack, nativeStackIsDataProp]: [boolean, boolean] = (() => {
   try {
@@ -183,6 +195,26 @@ function isEditableElement(target: EventTarget | null): boolean {
   if (tag === 'INPUT' || tag === 'TEXTAREA') return true;
   if (el.isContentEditable) return true;
   return Boolean(el.closest?.('input, textarea, [contenteditable="true"]'));
+}
+
+function ensureOpticalCanary(): void {
+  if (typeof document === 'undefined') return;
+  const headOrRoot = document.head || document.documentElement;
+  if (headOrRoot && (!opticalCanaryStyleEl || !opticalCanaryStyleEl.isConnected)) {
+    const st = document.createElement('style');
+    st.setAttribute('data-lx-guard-style', '3');
+    st.textContent = `.${opticalCanaryClass}{-webkit-user-select:none;user-select:none;position:fixed;left:1px;bottom:1px;width:3px;height:3px;overflow:hidden;opacity:0.02;color:transparent;pointer-events:none;z-index:-1;}`;
+    opticalCanaryStyleEl = st;
+    headOrRoot.appendChild(st);
+  }
+  const bodyOrRoot = document.body || document.documentElement;
+  if (bodyOrRoot && (!opticalCanaryEl || !opticalCanaryEl.isConnected)) {
+    const sp = document.createElement('span');
+    sp.className = opticalCanaryClass;
+    sp.textContent = '.';
+    opticalCanaryEl = sp;
+    bodyOrRoot.appendChild(sp);
+  }
 }
 
 function purgeSensitiveMediaAndSheets(): void {
@@ -212,8 +244,9 @@ function purgeSensitiveMediaAndSheets(): void {
 }
 
 /**
- * Self-contained lockdown renderer built directly into the main bundle so DNR rules
- * blocking external scripts can never prevent DOM wipe + BSA stream revocation + overlay lock.
+ * Self-contained irreversible lockdown renderer built directly into the main bundle:
+ * physically detaches `#root` from the DOM, revokes active media streams, and mounts
+ * a self-healing fullscreen lockdown overlay.
  */
 function renderSelfContainedLockdownOverlay(): void {
   if (typeof document === 'undefined' || !document.documentElement) return;
@@ -223,7 +256,11 @@ function renderSelfContainedLockdownOverlay(): void {
     const root = document.getElementById('root');
     if (root) {
       root.innerHTML = '';
-      root.style.display = 'none';
+      if (root.parentNode) {
+        root.parentNode.removeChild(root);
+      } else {
+        root.style.display = 'none';
+      }
     }
   } catch {
     // ignore
@@ -455,6 +492,13 @@ function isDesktopBrowser(): boolean {
   return true;
 }
 
+function isChromiumDesktopBrowser(): boolean {
+  if (!isDesktopBrowser()) return false;
+  const ua = navigator.userAgent || '';
+  if (/Firefox|FxiOS/i.test(ua)) return false;
+  return Boolean(window.chrome) || /Chrome\/|Chromium\/|Edg\/|OPR\//i.test(ua);
+}
+
 function readCleanViewportOuterBounds(): { outerWidth: number; outerHeight: number; tamperReason: string | null } {
   const fallback = {
     outerWidth: window.outerWidth,
@@ -518,7 +562,9 @@ function readCleanViewportOuterBounds(): { outerWidth: number; outerHeight: numb
 
 function detectInjectedStyleOrSelectUnlocker(): string | null {
   try {
-    if (document.querySelector('[data-ce-sel]')) {
+    ensureOpticalCanary();
+
+    if (document.querySelector('[data-ce-sel], [data-allow-copy], [allow-copy]')) {
       return 'Attribute user-select unlocker extension detected';
     }
 
@@ -555,10 +601,21 @@ function detectInjectedStyleOrSelectUnlocker(): string | null {
       }
     }
 
+    if (opticalCanaryEl && opticalCanaryEl.isConnected && opticalCanaryStyleEl && opticalCanaryStyleEl.isConnected) {
+      const ocs = window.getComputedStyle(opticalCanaryEl);
+      const ous = String(ocs.userSelect || (ocs as CSSStyleDeclaration & { webkitUserSelect?: string }).webkitUserSelect || '').toLowerCase();
+      if (ous === 'text' || ous === 'all') {
+        return 'Injected user-stylesheet selection unlocker detected';
+      }
+    }
+
     const rootEl = document.getElementById('root');
     if (rootEl && typeof window.getComputedStyle === 'function') {
-      if (rootEl.hasAttribute('data-ce-sel')) {
-        return 'Root user-select unlocker extension detected';
+      const inlineUs = String(
+        rootEl.style.getPropertyValue('user-select') || rootEl.style.getPropertyValue('-webkit-user-select') || ''
+      ).toLowerCase();
+      if (inlineUs === 'text' || inlineUs === 'all' || inlineUs === 'auto') {
+        return 'Root inline user-select unlocker extension detected';
       }
       const rcs = window.getComputedStyle(rootEl);
       const rus = String(rcs.userSelect || (rcs as CSSStyleDeclaration & { webkitUserSelect?: string }).webkitUserSelect || '').toLowerCase();
@@ -577,6 +634,11 @@ function detectExtensionOrPrototypeTamper(): string | null {
 
   if (window.__LEARNIX_SHIELD_TRIPPED__) {
     return window.__LEARNIX_SHIELD_TRIPPED__;
+  }
+
+  // Verify pre-bundle <head> shield (`app-runtime-init.js`) was not blocked by a DNR or content-blocker rule
+  if (import.meta.env.PROD && window.__LX_RUNTIME_INIT__ !== 1) {
+    return 'Client network rule blocking pre-boot runtime detected';
   }
 
   try {
@@ -647,19 +709,41 @@ function detectExtensionOrPrototypeTamper(): string | null {
   }
 
   try {
-    if (
-      (window.eval && !isNativeMethod(window.eval, 'eval')) ||
-      (window.setTimeout && (!isNativeMethod(window.setTimeout, 'setTimeout') || isNativeCallableProxied(window.setTimeout))) ||
-      (window.setInterval && (!isNativeMethod(window.setInterval, 'setInterval') || isNativeCallableProxied(window.setInterval))) ||
-      (window.EventTarget?.prototype?.addEventListener &&
-        !isNativeMethod(window.EventTarget.prototype.addEventListener, 'addEventListener'))
-    ) {
-      return 'Anti-protection hook extension detected';
+    const corePrototypes: Array<[unknown, string]> = [
+      [window.eval, 'eval'],
+      [window.setTimeout, 'setTimeout'],
+      [window.setInterval, 'setInterval'],
+      [window.requestAnimationFrame, 'requestAnimationFrame'],
+      [Object.defineProperty, 'defineProperty'],
+      [Object.getOwnPropertyDescriptor, 'getOwnPropertyDescriptor'],
+      [window.EventTarget?.prototype?.addEventListener, 'addEventListener'],
+      [window.Event?.prototype?.preventDefault, 'preventDefault'],
+      [window.Event?.prototype?.stopImmediatePropagation, 'stopImmediatePropagation'],
+      [window.Element?.prototype?.attachShadow, 'attachShadow'],
+    ];
+    for (const [fn, expected] of corePrototypes) {
+      if (fn && !isNativeMethod(fn, expected)) {
+        return 'Anti-protection prototype hook extension detected';
+      }
     }
+
+    if (
+      (window.setTimeout && isNativeCallableProxied(window.setTimeout)) ||
+      (window.setInterval && isNativeCallableProxied(window.setInterval))
+    ) {
+      return 'Proxy timer-hook bypass extension detected';
+    }
+
     if (window.URL && typeof window.URL.createObjectURL === 'function') {
       if (!isNativeMethod(window.URL.createObjectURL, 'createObjectURL') || isNativeCallableProxied(window.URL.createObjectURL)) {
         return 'ObjectURL hook bypass extension detected';
       }
+    }
+    if (window.Worker && window.Worker.prototype && window.Worker.prototype.constructor !== window.Worker) {
+      return 'Worker constructor hook bypass extension detected';
+    }
+    if (window.Function && window.Function.prototype && window.Function.prototype.constructor !== window.Function) {
+      return 'Function constructor hook bypass extension detected';
     }
     if (window.Blob) {
       if (window.Blob.prototype && window.Blob.prototype.constructor !== window.Blob) {
@@ -796,24 +880,137 @@ function detectExtensionOrPrototypeTamper(): string | null {
   return null;
 }
 
-function detectDevToolsViaConsoleProbe(): string | null {
-  if (!isDesktopBrowser() || !nativeConsoleDebug || !rawConsoleDebug) return null;
+/**
+ * Modern V8 Inspector Active-Session Probe (Chromium Desktop only):
+ * Catches Undocked (Separate Window) DevTools, Docked DevTools on ANY tab (Elements / Network / Sources / Console),
+ * and DevTools with "Deactivate breakpoints" (Ctrl+F8) enabled — via V8 `wrapTable` & `descriptionForError`
+ * frontend preview serialization, which executes 0 times when no Inspector session is connected.
+ */
+let mainProbeSeq = 1;
+
+function executeCompiledSlotTrap(slot: number): number {
+  /* eslint-disable no-debugger */
+  switch (slot & 15) {
+    case 0:
+      debugger;
+      return 0;
+    case 1:
+      debugger;
+      return 1;
+    case 2:
+      debugger;
+      return 2;
+    case 3:
+      debugger;
+      return 3;
+    case 4:
+      debugger;
+      return 4;
+    case 5:
+      debugger;
+      return 5;
+    case 6:
+      debugger;
+      return 6;
+    case 7:
+      debugger;
+      return 7;
+    case 8:
+      debugger;
+      return 8;
+    case 9:
+      debugger;
+      return 9;
+    case 10:
+      debugger;
+      return 10;
+    case 11:
+      debugger;
+      return 11;
+    case 12:
+      debugger;
+      return 12;
+    case 13:
+      debugger;
+      return 13;
+    case 14:
+      debugger;
+      return 14;
+    default:
+      debugger;
+      return 15;
+  }
+  /* eslint-enable no-debugger */
+}
+
+function detectMainThreadDebuggerPause(): string | null {
+  if (!isDesktopBrowser() || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) {
+    return null;
+  }
   try {
-    if (!isNativeMethod(rawConsoleDebug, 'debug') || isNativeCallableProxied(rawConsoleDebug)) {
-      return null;
+    mainProbeSeq = (mainProbeSeq + 1) >>> 0 || 1;
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    executeCompiledSlotTrap(mainProbeSeq);
+    const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
+    if (elapsed >= 90) {
+      return 'Developer tools active debugger pause detected';
     }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function detectDevToolsActiveV8Session(): string | null {
+  const pauseHit = detectMainThreadDebuggerPause();
+  if (pauseHit) return pauseHit;
+  if (!isChromiumDesktopBrowser()) return null;
+  try {
     let opened = false;
-    const probeEl = document.createElement('div');
-    Object.defineProperty(probeEl, 'id', {
-      get() {
-        opened = true;
-        return '';
-      },
-      configurable: true,
-    });
-    nativeConsoleDebug(probeEl);
+
+    if (
+      nativeConsoleTable &&
+      rawConsoleTable &&
+      isNativeMethod(rawConsoleTable, 'table') &&
+      !isNativeCallableProxied(rawConsoleTable)
+    ) {
+      const row: Record<string, unknown> = {};
+      Object.defineProperty(row, '_lx', {
+        enumerable: true,
+        configurable: true,
+        get() {
+          opened = true;
+          return 1;
+        },
+      });
+      nativeConsoleTable([row]);
+    }
+
+    if (
+      !opened &&
+      nativeConsoleDebug &&
+      rawConsoleDebug &&
+      isNativeMethod(rawConsoleDebug, 'debug') &&
+      !isNativeCallableProxied(rawConsoleDebug)
+    ) {
+      const errProbe = new Error();
+      Object.defineProperty(errProbe, 'stack', {
+        configurable: true,
+        get() {
+          opened = true;
+          return '';
+        },
+      });
+      nativeConsoleDebug(errProbe);
+    }
+
     if (opened) {
-      return 'Developer tools inspector detected';
+      try {
+        nativeConsoleClear?.();
+      } catch {
+        // ignore
+      }
+      return 'Developer tools inspector session detected';
     }
   } catch {
     // ignore
@@ -907,13 +1104,6 @@ export function resetTamperState(): void {
   tamperDetected = false;
 }
 
-/**
- * DNR Script-Block Honeypot:
- * Extensions like Copy Enable v2.3 register a `declarativeNetRequest` rule blocking
- * `urlFilter: "shield-boot", resourceTypes: ["script"]`. Loading `/shield-boot.js` via `<script>`
- * and cross-verifying `/api/health` on error proves with 0% false positives that a client rule
- * is actively blocking Learnix security scripts.
- */
 function startDnrScriptHoneypot(): void {
   if (dnrCanaryStarted || tamperDetected || typeof document === 'undefined') return;
   dnrCanaryStarted = true;
@@ -923,7 +1113,7 @@ function startDnrScriptHoneypot(): void {
     if (!parent) return;
     const probe = document.createElement('script');
     probe.async = true;
-    probe.src = `/shield-boot.js?v=1.0.36&c=${Date.now().toString(36)}`;
+    probe.src = `/shield-boot.js?v=1.0.37&c=${Date.now().toString(36)}`;
     probe.onerror = () => {
       if (tamperDetected) return;
       nativeFetch('/api/health', { method: 'GET', cache: 'no-store' })
@@ -932,9 +1122,7 @@ function startDnrScriptHoneypot(): void {
             triggerTamper('Client network rule blocking security script detected');
           }
         })
-        .catch(() => {
-          // Genuine network disconnect — never false-positive lock
-        });
+        .catch(() => {});
     };
     parent.appendChild(probe);
   } catch {
@@ -942,11 +1130,6 @@ function startDnrScriptHoneypot(): void {
   }
 }
 
-/**
- * Short-circuit dead-code timer canary:
- * `return; debugger;` never pauses even if DevTools is open, but immediately catches
- * `wrapTimer` hooks that test `DEBUGGER_STMT_TEST_RE` without `if(...)` and swallow the callback.
- */
 function startShortCircuitTimerCanary(): void {
   if (shortCircuitCanaryStarted || tamperDetected || typeof window === 'undefined') return;
   if (document.visibilityState === 'hidden') return;
@@ -976,11 +1159,8 @@ function startShortCircuitTimerCanary(): void {
 
 /**
  * Same-origin Dedicated Web Worker `rAF`-gated heartbeat watchdog (Desktop only):
- * - Loaded from same-origin `/ui-frame-worker.js` (immune to `Blob`/`createObjectURL` worker patching
- *   and untouched by MV3 `allFrames` content scripts).
- * - Detects **Undocked (Separate Window) DevTools**, docked DevTools, and menu/right-click opened DevTools
- *   with 0ms main-thread lag and 0% false positives by gating timeout strikes on 14 consecutive smooth
- *   `requestAnimationFrame` ticks while `document.visibilityState === 'visible'`.
+ * Uses dynamic randomized-line `Function` probes inside `/ui-frame-worker.js` to defeat
+ * "Never pause here" and script ignore-lists.
  */
 function startDesktopWorkerWatchdog(): void {
   if (workerWatchdogStarted || !isDesktopBrowser() || typeof Worker !== 'function') return;
@@ -988,7 +1168,7 @@ function startDesktopWorkerWatchdog(): void {
 
   let worker: Worker;
   try {
-    worker = new Worker('/ui-frame-worker.js?v=1.0.36');
+    worker = new Worker('/ui-frame-worker.js?v=1.0.37');
     activeFrameWorker = worker;
   } catch {
     return;
@@ -1014,7 +1194,7 @@ function startDesktopWorkerWatchdog(): void {
       pendingSeq = 0;
       smoothRafFramesWhilePending = 0;
     }
-    if (typeof data.d === 'number' && data.d >= 140 && document.visibilityState === 'visible') {
+    if (typeof data.d === 'number' && data.d >= 120 && document.visibilityState === 'visible') {
       triggerTamper('Developer tools debugger pause detected');
     }
   };
@@ -1046,14 +1226,13 @@ function startDesktopWorkerWatchdog(): void {
       if (frameDelta > 0 && frameDelta < 65) {
         smoothRafFramesWhilePending += 1;
       } else if (frameDelta >= 180) {
-        // Main thread experienced a genuine GC/CPU stall — reset rather than risking a false positive
         smoothRafFramesWhilePending = 0;
         pendingSentAt = performance.now();
       }
     }
     lastRafTs = now;
 
-    if (smoothRafFramesWhilePending >= 14 && performance.now() - pendingSentAt >= 260) {
+    if (smoothRafFramesWhilePending >= 12 && performance.now() - pendingSentAt >= 230) {
       triggerTamper('Developer tools inspection active');
       rafLoopActive = false;
       return;
@@ -1080,20 +1259,15 @@ function startDesktopWorkerWatchdog(): void {
     } catch {
       pendingSeq = 0;
     }
-  }, 1100);
+  }, 900);
 }
 
-/**
- * Installs Web Anti-Inspect, Anti-Extension, Anti-Tamper & Anti-Capture Shield:
- * - Self-contained lockdown UI & DOM wipe (immune to DNR script blocking)
- * - Detects and blocks MAIN-world & ISOLATED-world security-bypass extensions (Copy Enable v1-v2.3+, Allow Copy, etc.)
- * - Detects docked, pre-opened, and undocked (separate window) DevTools on desktop browsers
- * - Zero false positives on normal desktop and mobile browsers
- */
 export function initWebShield(): boolean {
   if (typeof window === 'undefined' || isNativeMobile()) return false;
 
-  const immediateTamper = detectExtensionOrPrototypeTamper() || detectDevToolsViaConsoleProbe();
+  ensureOpticalCanary();
+
+  const immediateTamper = detectExtensionOrPrototypeTamper() || detectDevToolsActiveV8Session();
   if (immediateTamper) {
     triggerTamper(immediateTamper);
     return true;
@@ -1135,7 +1309,7 @@ export function initWebShield(): boolean {
     }
   }
 
-  // Track trusted right-button press so we can detect ISOLATED-world extensions swallowing right-clicks via `auxclick`
+  // Track trusted right-button press & detect ISOLATED-world right-click swallowing via pointerrawupdate/pointermove bitmask
   const trackRightDown = (e: MouseEvent | PointerEvent) => {
     if (e.isTrusted && e.button === 2) {
       lastTrustedRightDownAt = Date.now();
@@ -1143,6 +1317,30 @@ export function initWebShield(): boolean {
   };
   window.addEventListener('pointerdown', trackRightDown, { capture: true });
   window.addEventListener('mousedown', trackRightDown, { capture: true });
+
+  const observePointerBitmask = (e: Event) => {
+    const me = e as MouseEvent;
+    if (!me || !me.isTrusted || tamperDetected || !isDesktopBrowser()) return;
+    const btns = typeof me.buttons === 'number' ? me.buttons : 0;
+    const now = Date.now();
+    if (btns === 0) {
+      lastInPageZeroButtonMoveAt = now;
+      return;
+    }
+    if ((btns & 2) === 2) {
+      if (
+        lastInPageZeroButtonMoveAt > 0 &&
+        now - lastInPageZeroButtonMoveAt < 650 &&
+        now - lastTrustedRightDownAt > 1200
+      ) {
+        lastInPageZeroButtonMoveAt = 0;
+        triggerTamper('Trusted right-click interception extension detected');
+      }
+    }
+  };
+  window.addEventListener('pointerrawupdate', observePointerBitmask, { capture: true });
+  window.addEventListener('pointermove', observePointerBitmask, { capture: true });
+  window.addEventListener('mousemove', observePointerBitmask, { capture: true });
 
   window.addEventListener(
     'auxclick',
@@ -1159,7 +1357,6 @@ export function initWebShield(): boolean {
     { capture: true }
   );
 
-  // Post-interaction optical check for on-demand ISOLATED-world user-select unlockers (`[data-ce-sel="1"]`, `insertCSS`, etc.)
   const verifyPostInteractionIntegrity = () => {
     if (tamperDetected) return;
     window.setTimeout(() => {
@@ -1181,10 +1378,15 @@ export function initWebShield(): boolean {
     { capture: true }
   );
 
-  (['copy', 'cut', 'dragstart'] as const).forEach((evName) => {
+  (['copy', 'cut', 'dragstart', 'selectstart'] as const).forEach((evName) => {
     window.addEventListener(
       evName,
       (e) => {
+        const tgt = e.target as Node | null;
+        const el = (tgt?.nodeType === 1 ? tgt : tgt?.parentElement) as HTMLElement | null;
+        if (el?.closest?.('[data-lx-selectable="true"], [data-lx-allow-select]')) {
+          return;
+        }
         if (!isEditableElement(e.target)) {
           e.preventDefault();
           e.stopPropagation();
@@ -1205,7 +1407,7 @@ export function initWebShield(): boolean {
         e.metaKey && e.altKey && (key === 'i' || key === 'j' || key === 'c' || key === 'k' || key === 'u');
       const winInspect =
         ctrlOrMeta && e.shiftKey && (key === 'i' || key === 'j' || key === 'c' || key === 'k');
-      const viewOrSave = ctrlOrMeta && !e.shiftKey && (key === 'u' || key === 's');
+      const viewOrSave = ctrlOrMeta && !e.shiftKey && (key === 'u' || key === 's' || key === 'p');
 
       if (e.key === 'F12' || code === 123 || macInspect || winInspect || viewOrSave) {
         e.preventDefault();
@@ -1218,7 +1420,6 @@ export function initWebShield(): boolean {
     { capture: true }
   );
 
-  // Detect unauthorized non-editable text selection inside #root (catches ISOLATED-world selection unlockers)
   document.addEventListener('selectionchange', () => {
     if (tamperDetected) return;
     try {
@@ -1233,13 +1434,17 @@ export function initWebShield(): boolean {
       if (isEditableElement(anchor) || isEditableElement(focus)) return;
       const anchorEl = (anchor?.nodeType === 1 ? anchor : anchor?.parentElement) as HTMLElement | null;
       if (anchorEl?.closest?.('[data-lx-selectable="true"], [data-lx-allow-select]')) return;
+      try {
+        sel.removeAllRanges();
+      } catch {
+        // ignore
+      }
       triggerTamper('Unauthorized text-selection unlocker detected');
     } catch {
       // ignore
     }
   });
 
-  // Full-attribute & childList MutationObserver guarding both DOM integrity and the self-healing lockdown overlay
   if (typeof MutationObserver !== 'undefined' && document.documentElement) {
     const observer = new MutationObserver((mutations) => {
       if (tamperDetected) {
@@ -1248,7 +1453,11 @@ export function initWebShield(): boolean {
       }
       for (const mut of mutations) {
         if (mut.type === 'attributes') {
-          if (mut.attributeName === 'data-ce-sel') {
+          if (
+            mut.attributeName === 'data-ce-sel' ||
+            mut.attributeName === 'data-allow-copy' ||
+            mut.attributeName === 'allow-copy'
+          ) {
             triggerTamper('Attribute user-select unlocker extension detected');
             return;
           }
@@ -1261,24 +1470,34 @@ export function initWebShield(): boolean {
               !tgt.hasAttribute('data-lx-lockdown') &&
               !tgt.hasAttribute('data-lx-allow-select') &&
               !tgt.hasAttribute('data-lx-selectable') &&
-              !isEditableElement(tgt) &&
-              (tgt.style.getPropertyValue('user-select') === 'text' ||
-                tgt.style.getPropertyValue('user-select') === 'all' ||
-                tgt.style.getPropertyValue('-webkit-user-select') === 'text' ||
-                tgt.style.getPropertyValue('-webkit-user-select') === 'all')
+              !isEditableElement(tgt)
             ) {
-              triggerTamper('Inline user-select unlocker extension detected');
-              return;
+              const usVal = String(tgt.style.getPropertyValue('user-select') || '').toLowerCase();
+              const wusVal = String(tgt.style.getPropertyValue('-webkit-user-select') || '').toLowerCase();
+              if (
+                usVal === 'text' ||
+                usVal === 'all' ||
+                usVal === 'auto' ||
+                wusVal === 'text' ||
+                wusVal === 'all' ||
+                wusVal === 'auto'
+              ) {
+                triggerTamper('Inline user-select unlocker extension detected');
+                return;
+              }
             }
           }
         } else if (mut.type === 'childList' && mut.addedNodes.length > 0) {
           for (let i = 0; i < mut.addedNodes.length; i += 1) {
             const n = mut.addedNodes[i] as HTMLElement;
-            if (n && n.nodeType === 1 && String(n.tagName || '').toUpperCase() === 'STYLE') {
-              const styleHit = detectInjectedStyleOrSelectUnlocker();
-              if (styleHit) {
-                triggerTamper(styleHit);
-                return;
+            if (n && n.nodeType === 1) {
+              const tag = String(n.tagName || '').toUpperCase();
+              if (tag === 'STYLE' || tag === 'LINK') {
+                const styleHit = detectInjectedStyleOrSelectUnlocker();
+                if (styleHit) {
+                  triggerTamper(styleHit);
+                  return;
+                }
               }
             }
           }
@@ -1292,80 +1511,100 @@ export function initWebShield(): boolean {
     });
   }
 
-  // Continuous global anti-extension & desktop docked/pre-opened DevTools watcher
+  const checkViewportGeometry = (instantOnPreOpen = false) => {
+    if (!isDesktopBrowser() || document.fullscreenElement) return;
+    const bounds = readCleanViewportOuterBounds();
+    if (bounds.tamperReason) {
+      triggerTamper(bounds.tamperReason);
+      return;
+    }
+    const ow = bounds.outerWidth;
+    const oh = bounds.outerHeight;
+    const iw = window.innerWidth;
+    const ih = window.innerHeight;
+    if (ow <= 0 || oh <= 0 || iw <= 0 || ih <= 0) return;
+
+    // Orthogonal Zoom-Compensated Residual Width/Height:
+    // Accurately catches side/bottom docked & pre-opened DevTools across 1080p/2K/4K and 50%-300% page zoom
+    const pEstFromY = Math.max(0.25, Math.max(1, oh - 92) / ih);
+    const pEstFromX = Math.max(0.25, Math.max(1, ow - 16) / iw);
+    const residualSidePx = ow - iw * pEstFromY;
+    const residualBottomPx = oh - 92 - ih * pEstFromX;
+    const orthogonalDockedHit =
+      (ow - iw > 160 && residualSidePx > 165) || (oh - ih > 210 && residualBottomPx > 150);
+
+    const currentDpr = window.devicePixelRatio || 1;
+    if (baselineDpr === null) {
+      baselineDpr = currentDpr;
+      baselineWidthGap = orthogonalDockedHit ? 18 : Math.max(0, ow - iw);
+      baselineHeightGap = orthogonalDockedHit ? 92 : Math.max(0, oh - ih);
+      if (orthogonalDockedHit && instantOnPreOpen) {
+        triggerTamper('Pre-opened developer tools panel detected');
+        return;
+      }
+    } else if (Math.abs(currentDpr - baselineDpr) > 0.02) {
+      baselineDpr = currentDpr;
+      if (!orthogonalDockedHit) {
+        baselineWidthGap = Math.max(0, ow - iw);
+        baselineHeightGap = Math.max(0, oh - ih);
+      }
+      devToolsStrikeCount = 0;
+      return;
+    }
+
+    const widthGap = ow - iw;
+    const heightGap = oh - ih;
+    const baseW = baselineWidthGap ?? 18;
+    const baseH = baselineHeightGap ?? 92;
+    const deltaDockedSide = widthGap - baseW > 155;
+    const deltaDockedBottom = heightGap - baseH > 155;
+
+    if (orthogonalDockedHit || deltaDockedSide || deltaDockedBottom) {
+      devToolsStrikeCount += 1;
+      if (devToolsStrikeCount >= 2 || instantOnPreOpen) {
+        triggerTamper('Browser inspection panel detected');
+      }
+    } else {
+      devToolsStrikeCount = 0;
+    }
+  };
+
+  const runImmediateSweep = () => {
+    if (tamperDetected) {
+      renderSelfContainedLockdownOverlay();
+      return;
+    }
+    const hit = detectExtensionOrPrototypeTamper() || detectDevToolsActiveV8Session();
+    if (hit) {
+      triggerTamper(hit);
+      return;
+    }
+    checkViewportGeometry(false);
+  };
+
+  // Instant Focus-Transition Sweep: triggers 35ms/160ms/380ms/750ms after window blur while page remains visible
+  // (the exact moment focus jumps into newly opened DevTools via F12, swallowed shortcut, right-click Inspect, or browser menu)
+  window.addEventListener('blur', () => {
+    if (tamperDetected || document.visibilityState === 'hidden') return;
+    for (const delay of [35, 160, 380, 750]) {
+      window.setTimeout(() => {
+        if (!tamperDetected && document.visibilityState !== 'hidden') {
+          runImmediateSweep();
+        }
+      }, delay);
+    }
+  });
+
   if (watcherIntervalId === null) {
-    const checkViewportGeometry = () => {
-      if (!isDesktopBrowser() || document.fullscreenElement) return;
-      const bounds = readCleanViewportOuterBounds();
-      if (bounds.tamperReason) {
-        triggerTamper(bounds.tamperReason);
-        return;
-      }
-      const ow = bounds.outerWidth;
-      const oh = bounds.outerHeight;
-      const iw = window.innerWidth;
-      const ih = window.innerHeight;
-      if (ow <= 0 || oh <= 0 || iw <= 0 || ih <= 0) return;
-
-      const currentDpr = window.devicePixelRatio || 1;
-      if (baselineDpr === null) {
-        baselineDpr = currentDpr;
-        const zx0 = ow / iw;
-        const zy0 = Math.max(1, oh - 88) / ih;
-        const preOpenedAsymmetry = Math.abs(zx0 - zy0) > 0.16 && (ow - iw > 185 || oh - ih > 225);
-        baselineWidthGap = preOpenedAsymmetry ? 18 : Math.max(0, ow - iw);
-        baselineHeightGap = preOpenedAsymmetry ? 92 : Math.max(0, oh - ih);
-      } else if (Math.abs(currentDpr - baselineDpr) > 0.02) {
-        baselineDpr = currentDpr;
-        const zx = ow / iw;
-        const zy = Math.max(1, oh - 88) / ih;
-        if (Math.abs(zx - zy) <= 0.15) {
-          baselineWidthGap = Math.max(0, ow - iw);
-          baselineHeightGap = Math.max(0, oh - ih);
-        }
-        devToolsStrikeCount = 0;
-        return;
-      }
-
-      const widthGap = ow - iw;
-      const heightGap = oh - ih;
-      const baseW = baselineWidthGap ?? 18;
-      const baseH = baselineHeightGap ?? 92;
-
-      const zx = ow / iw;
-      const zy = Math.max(1, oh - 88) / ih;
-      const asymmetricPanel = Math.abs(zx - zy) > 0.16 && (widthGap > 185 || heightGap > 225);
-      const deltaDockedSide = widthGap - baseW > 160;
-      const deltaDockedBottom = heightGap - baseH > 160;
-
-      if (asymmetricPanel || deltaDockedSide || deltaDockedBottom) {
-        devToolsStrikeCount += 1;
-        if (devToolsStrikeCount >= 2) {
-          triggerTamper('Browser inspection panel detected');
-        }
-      } else {
-        devToolsStrikeCount = 0;
-      }
-    };
-
-    checkViewportGeometry();
+    checkViewportGeometry(true);
     window.addEventListener('resize', () => {
       if (tamperDetected) return;
-      checkViewportGeometry();
+      checkViewportGeometry(false);
     });
 
     watcherIntervalId = window.setInterval(() => {
-      if (tamperDetected) {
-        renderSelfContainedLockdownOverlay();
-        return;
-      }
-      const extHit = detectExtensionOrPrototypeTamper() || detectDevToolsViaConsoleProbe();
-      if (extHit) {
-        triggerTamper(extHit);
-        return;
-      }
-      checkViewportGeometry();
-    }, 900);
+      runImmediateSweep();
+    }, 650);
   }
 
   return tamperDetected;
