@@ -37,7 +37,7 @@ interface TargetBoxRect {
 
 function GoogleLogoSvg() {
   return (
-    <svg className="h-[19px] w-[19px] shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+    <svg className="h-[21px] w-[21px] shrink-0" viewBox="0 0 24 24" aria-hidden="true">
       <path
         fill="#4285F4"
         d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z"
@@ -372,18 +372,18 @@ export const CourseAuthGatePage: React.FC = () => {
       <div className="relative z-10 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 py-8 lg:py-12 my-auto">
         {loading && !course && !morphOrigin ? (
           <div className="grid grid-cols-1 lg:grid-cols-12 items-center gap-10">
-            <div className="lg:col-span-5 space-y-4">
-              <div className="h-14 w-72 rounded-2xl bg-white/10 animate-pulse" />
-              <div className="h-6 w-48 rounded-lg bg-white/10 animate-pulse" />
-              <div className="h-12 w-60 rounded-xl bg-white/10 animate-pulse mt-4" />
+            <div className="lg:col-span-6 space-y-4">
+              <div className="h-16 w-80 rounded-2xl bg-white/10 animate-pulse" />
+              <div className="h-6 w-52 rounded-lg bg-white/10 animate-pulse" />
+              <div className="h-13 w-64 rounded-xl bg-white/10 animate-pulse mt-4" />
             </div>
-            <div className="lg:col-span-7">
-              <div className="aspect-video w-full rounded-2xl bg-white/10 animate-pulse" />
+            <div className="lg:col-span-6 flex justify-center lg:justify-end">
+              <div className="aspect-video w-full max-w-[540px] xl:max-w-[565px] rounded-2xl bg-white/10 animate-pulse" />
             </div>
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 items-center gap-10 lg:gap-12">
-            {/* Left Column: Reveals smoothly as the clicked card glides out to the right */}
+            {/* Left Column: Enlarged Copy & CTA, reveals smoothly as clicked card glides out to the right */}
             <motion.div
               initial={{ opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}
@@ -392,7 +392,7 @@ export const CourseAuthGatePage: React.FC = () => {
                 delay: copyDelay,
                 ease: [0.25, 0.85, 0.25, 1],
               }}
-              className="lg:col-span-5 space-y-5 order-2 lg:order-1"
+              className="lg:col-span-6 space-y-6 order-2 lg:order-1"
             >
               <motion.h1
                 initial={{ opacity: 0, y: 12 }}
@@ -402,7 +402,7 @@ export const CourseAuthGatePage: React.FC = () => {
                   delay: copyDelay,
                   ease: [0.25, 0.85, 0.25, 1],
                 }}
-                className="font-display text-4xl sm:text-5xl lg:text-[54px] font-extrabold tracking-tight leading-[1.06]"
+                className="font-display text-[42px] sm:text-[54px] lg:text-[62px] xl:text-[66px] font-extrabold tracking-[-0.025em] leading-[1.04]"
                 style={{ color: '#FFFFFF' }}
               >
                 Create your
@@ -419,18 +419,18 @@ export const CourseAuthGatePage: React.FC = () => {
                     delay: copyDelay + 0.08,
                     ease: [0.25, 0.85, 0.25, 1],
                   }}
-                  className="space-y-1 pt-1"
+                  className="space-y-1.5 pt-1"
                 >
                   <h2
-                    className="font-display text-base sm:text-[18px] font-bold leading-snug"
+                    className="font-display text-lg sm:text-[21px] lg:text-[23px] font-bold leading-snug"
                     style={{ color: '#FFFFFF' }}
                   >
                     {course.title}
                   </h2>
 
                   <p
-                    className="text-xs sm:text-[13.5px] font-medium flex flex-wrap items-center gap-1.5"
-                    style={{ color: 'rgba(161, 168, 184, 0.92)' }}
+                    className="text-sm sm:text-[15.5px] font-medium flex flex-wrap items-center gap-1.5"
+                    style={{ color: 'rgba(176, 184, 198, 0.94)' }}
                   >
                     <span>{platformLabel}</span>
                     {countLabel && (
@@ -457,8 +457,8 @@ export const CourseAuthGatePage: React.FC = () => {
                   delay: copyDelay + 0.14,
                   ease: [0.25, 0.85, 0.25, 1],
                 }}
-                className="text-sm sm:text-[15.5px] leading-relaxed"
-                style={{ color: 'rgba(203, 213, 225, 0.86)' }}
+                className="text-base sm:text-[17.5px] leading-relaxed"
+                style={{ color: 'rgba(212, 220, 232, 0.9)' }}
               >
                 Sign up with Google and it opens right away.
               </motion.p>
@@ -471,25 +471,25 @@ export const CourseAuthGatePage: React.FC = () => {
                   delay: copyDelay + 0.2,
                   ease: [0.25, 0.85, 0.25, 1],
                 }}
-                className="pt-1 space-y-4"
+                className="pt-1.5 space-y-4.5"
               >
                 <button
                   type="button"
                   disabled={googleBusy}
                   onClick={handleContinueWithGoogle}
-                  className="group inline-flex items-center justify-center gap-3 rounded-xl px-6 py-3.5 text-sm sm:text-[15px] font-bold shadow-[0_14px_38px_rgba(0,0,0,0.48)] hover:scale-[1.015] active:scale-[0.985] disabled:opacity-70 transition-all duration-200 cursor-pointer"
+                  className="group inline-flex items-center justify-center gap-3.5 rounded-xl px-7 py-4 text-[15.5px] sm:text-[16.5px] font-bold shadow-[0_14px_38px_rgba(0,0,0,0.48)] hover:scale-[1.015] active:scale-[0.985] disabled:opacity-70 transition-all duration-200 cursor-pointer"
                   style={{ backgroundColor: '#FFFFFF', color: '#0F172A' }}
                 >
                   <GoogleLogoSvg />
                   <span>{googleBusy ? 'Connecting Google...' : 'Continue with Google'}</span>
-                  <ArrowRight className="h-4 w-4 stroke-[2.4] transition-transform duration-200 group-hover:translate-x-1" />
+                  <ArrowRight className="h-[18px] w-[18px] stroke-[2.4] transition-transform duration-200 group-hover:translate-x-1" />
                 </button>
 
                 {error && (
-                  <p className="text-xs font-semibold text-rose-400 max-w-sm">{error}</p>
+                  <p className="text-sm font-semibold text-rose-400 max-w-sm">{error}</p>
                 )}
 
-                <p className="text-xs sm:text-[13.5px]" style={{ color: 'rgba(148, 163, 184, 0.92)' }}>
+                <p className="text-sm sm:text-[15px]" style={{ color: 'rgba(156, 168, 186, 0.94)' }}>
                   Already have an account?{' '}
                   <Link
                     to={`/auth?mode=login&redirect=${encodeURIComponent(targetAfterAuth)}`}
@@ -503,13 +503,13 @@ export const CourseAuthGatePage: React.FC = () => {
               </motion.div>
             </motion.div>
 
-            {/* Right Column: Target Poster Slot */}
-            <div className="lg:col-span-7 order-1 lg:order-2">
+            {/* Right Column: Slightly Compact Target Poster Card */}
+            <div className="lg:col-span-6 order-1 lg:order-2 flex justify-center lg:justify-end">
               {morphOrigin ? (
                 <div
                   ref={targetPosterRef}
                   style={{ opacity: isMorphing ? 0 : 1 }}
-                  className="relative aspect-video w-full overflow-hidden rounded-2xl bg-[#12151e] ring-1 ring-white/[0.07] shadow-[0_28px_80px_rgba(0,0,0,0.65)] transition-transform duration-300 hover:scale-[1.01]"
+                  className="relative aspect-video w-full max-w-[535px] xl:max-w-[565px] overflow-hidden rounded-2xl bg-[#12151e] ring-1 ring-white/[0.07] shadow-[0_28px_80px_rgba(0,0,0,0.65)] transition-transform duration-300 hover:scale-[1.01]"
                 >
                   {posterSrc && (
                     <img
@@ -528,7 +528,7 @@ export const CourseAuthGatePage: React.FC = () => {
                   animate={{ opacity: 1, x: 0, scale: 1 }}
                   transition={{ duration: 0.85, ease: [0.32, 0.72, 0, 1] }}
                   whileHover={{ scale: 1.01 }}
-                  className="relative aspect-video w-full overflow-hidden rounded-2xl bg-[#12151e] ring-1 ring-white/[0.07] shadow-[0_28px_80px_rgba(0,0,0,0.65)]"
+                  className="relative aspect-video w-full max-w-[535px] xl:max-w-[565px] overflow-hidden rounded-2xl bg-[#12151e] ring-1 ring-white/[0.07] shadow-[0_28px_80px_rgba(0,0,0,0.65)]"
                 >
                   {posterSrc && (
                     <img
