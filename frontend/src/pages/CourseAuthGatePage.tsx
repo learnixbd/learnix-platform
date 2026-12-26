@@ -263,31 +263,39 @@ export const CourseAuthGatePage: React.FC = () => {
 
   return (
     <div
-      className="relative min-h-screen w-full overflow-hidden flex flex-col justify-between select-none"
-      style={{ backgroundColor: '#0C0D10', color: '#FFFFFF' }}
+      className="dark-hero relative min-h-screen w-full overflow-hidden flex flex-col justify-between select-none"
+      style={{ backgroundColor: '#0B0C0F', color: '#FFFFFF' }}
     >
-      {/* Layer 0: Deep Blurred Ambient Course Glow */}
+      {/* Layer 0: Full Rich Blurred Course Image Background (clearly visible across top, right & bottom) */}
       {posterSrc && (
         <motion.div
-          initial={{ opacity: morphOrigin ? 0 : 0.15, scale: 1.04 }}
-          animate={{ opacity: 1, scale: 1.16 }}
+          initial={{ opacity: morphOrigin ? 0 : 0.25, scale: 1.04 }}
+          animate={{ opacity: 1, scale: 1.12 }}
           transition={{
-            duration: morphOrigin ? 0.68 : 0.6,
-            delay: morphOrigin ? 0.14 : 0,
+            duration: morphOrigin ? 0.62 : 0.55,
+            delay: morphOrigin ? 0.08 : 0,
             ease: [0.22, 1, 0.36, 1],
           }}
           className="pointer-events-none absolute inset-0 overflow-hidden"
         >
+          {/* Primary full-bleed blurred course image */}
           <img
             src={posterSrc}
             alt=""
             aria-hidden="true"
-            className="absolute right-[-8%] top-[-8%] h-[116%] w-[78%] object-cover blur-[92px] saturate-[1.65] brightness-[0.52] opacity-75 transform-gpu"
+            className="absolute inset-0 h-full w-full object-cover object-right scale-[1.16] blur-[52px] saturate-[1.45] brightness-[0.82] opacity-95 transform-gpu"
+          />
+          {/* Secondary mid-blur course image layer anchored behind right & bottom showcase area for rich texture */}
+          <img
+            src={posterSrc}
+            alt=""
+            aria-hidden="true"
+            className="absolute right-[-4%] top-[-4%] h-[108%] w-[76%] object-cover object-center scale-[1.08] blur-[34px] saturate-[1.35] brightness-[0.86] opacity-70 transform-gpu"
           />
         </motion.div>
       )}
 
-      {/* Layer 0.5: CourseFlix Dual-Layer Expanding Ghost Poster (expands out of clicked card & melts into ambient glow) */}
+      {/* Layer 0.5: CourseFlix Dual-Layer Expanding Ghost Poster (expands out of clicked card & melts into blurred bg) */}
       {isMorphing && morphOrigin && ghostDest && posterSrc && (
         <motion.div
           aria-hidden="true"
@@ -296,7 +304,7 @@ export const CourseAuthGatePage: React.FC = () => {
             y: morphOrigin.top - ghostDest.top,
             scaleX: morphOrigin.width / ghostDest.width,
             scaleY: morphOrigin.height / ghostDest.height,
-            opacity: 0.55,
+            opacity: 0.62,
             filter: 'blur(0px)',
           }}
           animate={{
@@ -304,8 +312,8 @@ export const CourseAuthGatePage: React.FC = () => {
             y: 0,
             scaleX: 1,
             scaleY: 1,
-            opacity: [0.55, 0.42, 0],
-            filter: ['blur(0px)', 'blur(6px)', 'blur(34px)'],
+            opacity: [0.62, 0.48, 0],
+            filter: ['blur(0px)', 'blur(8px)', 'blur(36px)'],
           }}
           transition={{
             duration: 0.62,
@@ -325,24 +333,25 @@ export const CourseAuthGatePage: React.FC = () => {
           <img
             src={posterSrc}
             alt=""
-            className="h-full w-full object-cover object-center brightness-90 saturate-125"
+            className="h-full w-full object-cover object-center brightness-95 saturate-125"
           />
         </motion.div>
       )}
 
-      {/* Smooth Dark Left & Bottom Vignettes */}
+      {/* Left-Only Readability Gradient (keeps left copy crisp while letting blurred course image shine behind & below the card) */}
       <div
         className="pointer-events-none absolute inset-0 z-[6]"
         style={{
           background:
-            'radial-gradient(circle at 72% 48%, rgba(12,13,16,0.12) 0%, rgba(12,13,16,0.76) 54%, #0C0D10 86%)',
+            'linear-gradient(90deg, #0B0C0F 0%, rgba(11,12,15,0.94) 22%, rgba(11,12,15,0.62) 39%, rgba(11,12,15,0.18) 58%, rgba(11,12,15,0.12) 100%)',
         }}
       />
+      {/* Subtle Top & Bottom Feather (preserves visible blurred course image at bottom & right) */}
       <div
         className="pointer-events-none absolute inset-0 z-[6]"
         style={{
           background:
-            'linear-gradient(90deg, #0C0D10 0%, rgba(12,13,16,0.92) 34%, rgba(12,13,16,0.32) 65%, rgba(12,13,16,0.55) 100%)',
+            'linear-gradient(180deg, rgba(11,12,15,0.42) 0%, rgba(11,12,15,0.04) 20%, rgba(11,12,15,0.04) 78%, rgba(11,12,15,0.38) 100%)',
         }}
       />
 
@@ -500,7 +509,7 @@ export const CourseAuthGatePage: React.FC = () => {
                 <div
                   ref={targetPosterRef}
                   style={{ opacity: isMorphing ? 0 : 1 }}
-                  className="relative aspect-video w-full overflow-hidden rounded-2xl border border-white/15 bg-[#12151e] shadow-[0_30px_90px_rgba(0,0,0,0.72)] transition-transform duration-300 hover:scale-[1.01]"
+                  className="relative aspect-video w-full overflow-hidden rounded-2xl bg-[#12151e] ring-1 ring-white/[0.07] shadow-[0_28px_80px_rgba(0,0,0,0.65)] transition-transform duration-300 hover:scale-[1.01]"
                 >
                   {posterSrc && (
                     <img
@@ -519,7 +528,7 @@ export const CourseAuthGatePage: React.FC = () => {
                   animate={{ opacity: 1, x: 0, scale: 1 }}
                   transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
                   whileHover={{ scale: 1.01 }}
-                  className="relative aspect-video w-full overflow-hidden rounded-2xl border border-white/15 bg-[#12151e] shadow-[0_30px_90px_rgba(0,0,0,0.72)]"
+                  className="relative aspect-video w-full overflow-hidden rounded-2xl bg-[#12151e] ring-1 ring-white/[0.07] shadow-[0_28px_80px_rgba(0,0,0,0.65)]"
                 >
                   {posterSrc && (
                     <img
@@ -588,7 +597,7 @@ export const CourseAuthGatePage: React.FC = () => {
             transformOrigin: '0 0',
             zIndex: 25,
           }}
-          className="pointer-events-none overflow-hidden rounded-2xl border border-white/15 bg-[#12151e] shadow-[0_28px_85px_rgba(0,0,0,0.72)] will-change-transform"
+          className="pointer-events-none overflow-hidden rounded-2xl bg-[#12151e] ring-1 ring-white/[0.07] shadow-[0_28px_80px_rgba(0,0,0,0.65)] will-change-transform"
         >
           <img
             src={posterSrc}
