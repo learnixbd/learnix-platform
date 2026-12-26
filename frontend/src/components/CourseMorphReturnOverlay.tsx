@@ -99,8 +99,8 @@ export const CourseMorphReturnOverlay: React.FC = () => {
         scaleY: 1,
       }}
       transition={{
-        duration: 0.46,
-        ease: [0.22, 1, 0.36, 1],
+        duration: 0.82,
+        ease: [0.32, 0.72, 0, 1],
       }}
       onAnimationComplete={finishFlight}
       style={{

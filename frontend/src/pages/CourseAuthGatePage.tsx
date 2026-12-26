@@ -237,7 +237,7 @@ export const CourseAuthGatePage: React.FC = () => {
     course && course.totalDurationSec > 0 ? formatDuration(course.totalDurationSec) : null;
 
   const hasSharedFlight = Boolean(morphOrigin && destRect);
-  const copyDelay = morphOrigin ? 0.19 : 0.04;
+  const copyDelay = morphOrigin ? 0.32 : 0.08;
 
   // Compute GPU transform deltas from clicked card -> right showcase card
   const flightInitial =
@@ -269,12 +269,12 @@ export const CourseAuthGatePage: React.FC = () => {
       {/* Layer 0: Full Rich Blurred Course Image Background (clearly visible across top, right & bottom) */}
       {posterSrc && (
         <motion.div
-          initial={{ opacity: morphOrigin ? 0 : 0.25, scale: 1.04 }}
+          initial={{ opacity: morphOrigin ? 0 : 0.25, scale: 1.03 }}
           animate={{ opacity: 1, scale: 1.12 }}
           transition={{
-            duration: morphOrigin ? 0.62 : 0.55,
-            delay: morphOrigin ? 0.08 : 0,
-            ease: [0.22, 1, 0.36, 1],
+            duration: morphOrigin ? 1.15 : 0.85,
+            delay: morphOrigin ? 0.14 : 0,
+            ease: [0.25, 0.82, 0.25, 1],
           }}
           className="pointer-events-none absolute inset-0 overflow-hidden"
         >
@@ -312,12 +312,12 @@ export const CourseAuthGatePage: React.FC = () => {
             y: 0,
             scaleX: 1,
             scaleY: 1,
-            opacity: [0.62, 0.48, 0],
-            filter: ['blur(0px)', 'blur(8px)', 'blur(36px)'],
+            opacity: [0.58, 0.44, 0],
+            filter: ['blur(0px)', 'blur(10px)', 'blur(38px)'],
           }}
           transition={{
-            duration: 0.62,
-            ease: [0.16, 1, 0.3, 1],
+            duration: 1.06,
+            ease: [0.32, 0.72, 0, 1],
           }}
           style={{
             position: 'fixed',
@@ -383,14 +383,14 @@ export const CourseAuthGatePage: React.FC = () => {
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 items-center gap-10 lg:gap-12">
-            {/* Left Column: Reveals smoothly as the clicked card flies out to the right */}
+            {/* Left Column: Reveals smoothly as the clicked card glides out to the right */}
             <motion.div
               initial={{ opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{
-                duration: 0.44,
+                duration: 0.68,
                 delay: copyDelay,
-                ease: [0.22, 1, 0.36, 1],
+                ease: [0.25, 0.85, 0.25, 1],
               }}
               className="lg:col-span-5 space-y-5 order-2 lg:order-1"
             >
@@ -398,9 +398,9 @@ export const CourseAuthGatePage: React.FC = () => {
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{
-                  duration: 0.44,
+                  duration: 0.68,
                   delay: copyDelay,
-                  ease: [0.22, 1, 0.36, 1],
+                  ease: [0.25, 0.85, 0.25, 1],
                 }}
                 className="font-display text-4xl sm:text-5xl lg:text-[54px] font-extrabold tracking-tight leading-[1.06]"
                 style={{ color: '#FFFFFF' }}
@@ -415,9 +415,9 @@ export const CourseAuthGatePage: React.FC = () => {
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{
-                    duration: 0.42,
-                    delay: copyDelay + 0.05,
-                    ease: [0.22, 1, 0.36, 1],
+                    duration: 0.64,
+                    delay: copyDelay + 0.08,
+                    ease: [0.25, 0.85, 0.25, 1],
                   }}
                   className="space-y-1 pt-1"
                 >
@@ -453,9 +453,9 @@ export const CourseAuthGatePage: React.FC = () => {
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{
-                  duration: 0.4,
-                  delay: copyDelay + 0.09,
-                  ease: [0.22, 1, 0.36, 1],
+                  duration: 0.62,
+                  delay: copyDelay + 0.14,
+                  ease: [0.25, 0.85, 0.25, 1],
                 }}
                 className="text-sm sm:text-[15.5px] leading-relaxed"
                 style={{ color: 'rgba(203, 213, 225, 0.86)' }}
@@ -467,9 +467,9 @@ export const CourseAuthGatePage: React.FC = () => {
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{
-                  duration: 0.4,
-                  delay: copyDelay + 0.13,
-                  ease: [0.22, 1, 0.36, 1],
+                  duration: 0.62,
+                  delay: copyDelay + 0.2,
+                  ease: [0.25, 0.85, 0.25, 1],
                 }}
                 className="pt-1 space-y-4"
               >
@@ -524,9 +524,9 @@ export const CourseAuthGatePage: React.FC = () => {
               ) : (
                 <motion.div
                   ref={targetPosterRef}
-                  initial={{ opacity: 0, x: 36, scale: 0.95 }}
+                  initial={{ opacity: 0, x: 32, scale: 0.96 }}
                   animate={{ opacity: 1, x: 0, scale: 1 }}
-                  transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+                  transition={{ duration: 0.85, ease: [0.32, 0.72, 0, 1] }}
                   whileHover={{ scale: 1.01 }}
                   className="relative aspect-video w-full overflow-hidden rounded-2xl bg-[#12151e] ring-1 ring-white/[0.07] shadow-[0_28px_80px_rgba(0,0,0,0.65)]"
                 >
@@ -584,8 +584,8 @@ export const CourseAuthGatePage: React.FC = () => {
             scaleY: 1,
           }}
           transition={{
-            duration: 0.55,
-            ease: [0.22, 1, 0.36, 1],
+            duration: 0.92,
+            ease: [0.32, 0.72, 0, 1],
           }}
           onAnimationComplete={() => setIsMorphing(false)}
           style={{
@@ -610,7 +610,7 @@ export const CourseAuthGatePage: React.FC = () => {
             <motion.span
               initial={{ opacity: 1 }}
               animate={{ opacity: 0 }}
-              transition={{ duration: 0.2, ease: 'easeOut' }}
+              transition={{ duration: 0.35, ease: 'easeOut' }}
               className="absolute bottom-2.5 left-1/2 -translate-x-1/2 rounded-md px-2.5 py-0.5 text-[11px] font-bold shadow-md"
               style={{ backgroundColor: '#14B8A6', color: '#042F2E' }}
             >
