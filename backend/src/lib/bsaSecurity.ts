@@ -43,7 +43,18 @@ export interface BsaTicket {
   allowOfflineBulk?: boolean;
   swPublicKeyObj?: crypto.KeyObject;
   unlocked?: boolean;
+  unlockedAtMs?: number;
   sessionSecret?: string;
+  durationSec: number;
+  fileSizeBytes: number;
+  maxSeq: number;
+  seenSeqs: Set<number>;
+  bytesServedTotal: number;
+  burstWindowStart: number;
+  burstBytesServed: number;
+  lastContiguousEnd: number;
+  contiguousRipBytes: number;
+  lastChunkAtMs: number;
   expiresAt: number;
   revoked: boolean;
   chunkRequests: number;
@@ -316,6 +327,8 @@ export function issueBsaTicket(params: {
   sourceMode: 'R2' | 'LOCAL' | 'EXTERNAL_HLS';
   sourceTarget: string;
   mimeType: string;
+  durationSec?: number;
+  fileSizeBytes?: number;
   ttlSeconds?: number;
   allowOfflineBulk?: boolean;
   swPublicKeyObj?: crypto.KeyObject;
@@ -356,7 +369,18 @@ export function issueBsaTicket(params: {
     allowOfflineBulk: Boolean(params.allowOfflineBulk),
     swPublicKeyObj: params.swPublicKeyObj,
     unlocked: false,
+    unlockedAtMs: 0,
     sessionSecret: '',
+    durationSec: Math.max(0, Math.floor(Number(params.durationSec) || 0)),
+    fileSizeBytes: Math.max(0, Math.floor(Number(params.fileSizeBytes) || 0)),
+    maxSeq: 0,
+    seenSeqs: new Set<number>(),
+    bytesServedTotal: 0,
+    burstWindowStart: now,
+    burstBytesServed: 0,
+    lastContiguousEnd: -1,
+    contiguousRipBytes: 0,
+    lastChunkAtMs: 0,
     expiresAt: now + ttlMs,
     revoked: false,
     chunkRequests: 0,
@@ -569,8 +593,8 @@ export function validateBsaTicketForRequest(
   ticket.chunkRequests += 1;
   const maxWindowRequests = ticket.allowOfflineBulk ? 4500 : 55;
   if (ticket.windowCount > maxWindowRequests) {
-    ticket.revoked = true;
-    return { ok: false, status: 429, reason: 'Abnormal segment download velocity detected. Session revoked.' };
+    permanentlyBurnTicket(ticket);
+    return { ok: false, status: 403, reason: 'Abnormal segment download velocity detected. Session revoked.' };
   }
 
   // Rolling TTL extension while legitimately streaming
@@ -628,8 +652,100 @@ export interface Lxr1TelemetryPayload {
   r: string;
   ts: string;
   n: string;
+  q: number;
   p: string;
   s: string;
+}
+
+export function permanentlyBurnTicket(ticket: BsaTicket): void {
+  ticket.revoked = true;
+  bsaTicketsById.delete(ticket.ticketId);
+  bsaTicketsByHash.delete(ticket.bsaHash);
+}
+
+/**
+ * Enforces real-time wall-clock playback byte-budget and linear full-file ripper detection on Web streams.
+ * - Normal viewers (even at 4x playback speed + heavy timeline seeking) stay well inside the startup + wall-clock budget.
+ * - Bulk downloaders (sequential 0..EOF chunk loops or high-rate segment scrapers) permanently burn the BSA ticket with HTTP 403.
+ */
+export function recordAndEnforceWebStreamBytes(
+  ticket: BsaTicket,
+  rangeStart: number,
+  chunkBytes: number
+): { ok: boolean; reason?: string } {
+  if (ticket.allowOfflineBulk || chunkBytes <= 0) {
+    return { ok: true };
+  }
+
+  const now = Date.now();
+  if (now - ticket.burstWindowStart > 20_000) {
+    ticket.burstWindowStart = now;
+    ticket.burstBytesServed = 0;
+  }
+  ticket.burstBytesServed += chunkBytes;
+  ticket.bytesServedTotal += chunkBytes;
+
+  // 1. 20-second burst cap (56 MB per 20s allows instant 1080p startup + rapid multi-point scrubbing, blocks bulk rippers)
+  if (ticket.burstBytesServed > 56 * 1024 * 1024) {
+    permanentlyBurnTicket(ticket);
+    return { ok: false, reason: 'Burst stream byte budget exceeded — session permanently revoked' };
+  }
+
+  // 2. Track contiguous 0->EOF linear ripping without playback pauses
+  const gapMs = ticket.lastChunkAtMs > 0 ? now - ticket.lastChunkAtMs : 0;
+  if (rangeStart === 0) {
+    ticket.contiguousRipBytes = chunkBytes;
+    ticket.lastContiguousEnd = chunkBytes;
+  } else if (rangeStart === ticket.lastContiguousEnd && gapMs < 2400) {
+    ticket.contiguousRipBytes += chunkBytes;
+    ticket.lastContiguousEnd = rangeStart + chunkBytes;
+  } else if (rangeStart !== ticket.lastContiguousEnd) {
+    // Non-contiguous seek reset
+    ticket.contiguousRipBytes = chunkBytes;
+    ticket.lastContiguousEnd = rangeStart + chunkBytes;
+  } else {
+    // Contiguous chunk after a real MSE buffer pause (>= 2.4s)
+    ticket.lastContiguousEnd = rangeStart + chunkBytes;
+  }
+  ticket.lastChunkAtMs = now;
+
+  const elapsedSec = Math.max(1, (now - (ticket.unlockedAtMs || now)) / 1000);
+
+  // If a ripper pulls > 40 MB of strictly contiguous unpaused sequential chunks back-to-back (<2.4s apart)
+  if (ticket.contiguousRipBytes > 40 * 1024 * 1024) {
+    permanentlyBurnTicket(ticket);
+    return { ok: false, reason: 'Unpaused linear file ripping detected — session permanently revoked' };
+  }
+
+  // 3. Wall-clock media duration & file-size physics check
+  if (ticket.fileSizeBytes > 12 * 1024 * 1024) {
+    const avgByteRate =
+      ticket.durationSec >= 30
+        ? Math.max(256 * 1024, Math.min(2.5 * 1024 * 1024, ticket.fileSizeBytes / ticket.durationSec))
+        : 768 * 1024;
+    const startupAndSeekPool = Math.min(
+      68 * 1024 * 1024,
+      Math.max(28 * 1024 * 1024, Math.floor(ticket.fileSizeBytes * 0.48))
+    );
+    const maxWallClockBytes = startupAndSeekPool + elapsedSec * Math.max(avgByteRate * 5.2, 1.4 * 1024 * 1024);
+
+    if (ticket.bytesServedTotal > maxWallClockBytes && ticket.bytesServedTotal > ticket.fileSizeBytes * 0.65) {
+      permanentlyBurnTicket(ticket);
+      return { ok: false, reason: 'Wall-clock media playback budget exceeded — session permanently revoked' };
+    }
+
+    // Prevent fast full-file completion (< 22% of real duration when duration >= 60s)
+    if (
+      ticket.durationSec >= 60 &&
+      elapsedSec < Math.max(18, ticket.durationSec * 0.16) &&
+      ticket.bytesServedTotal >= ticket.fileSizeBytes * 0.92
+    ) {
+      permanentlyBurnTicket(ticket);
+      return { ok: false, reason: 'Full-file rapid extraction blocked — session permanently revoked' };
+    }
+  }
+
+  return { ok: true };
 }
 
 /**
@@ -662,12 +778,23 @@ export function parseLxr1BinaryRequest(rawBody: unknown): Lxr1TelemetryPayload |
     const r = typeof parsed.r === 'string' ? parsed.r.trim() : '';
     const ts = typeof parsed.ts === 'string' ? parsed.ts.trim() : '';
     const n = typeof parsed.n === 'string' ? parsed.n.trim() : '';
+    const q = typeof parsed.q === 'number' && Number.isInteger(parsed.q) ? parsed.q : 0;
     const p = typeof parsed.p === 'string' ? parsed.p.trim() : '';
     const s = typeof parsed.s === 'string' ? parsed.s.trim() : '';
-    if (!h || h.length > 160 || r.length > 64 || !ts || !n || p.length !== 64 || s.length < 40) {
+    if (
+      !h ||
+      h.length > 160 ||
+      r.length > 64 ||
+      !ts ||
+      !n ||
+      q < 1 ||
+      q > 1_000_000 ||
+      p.length !== 64 ||
+      s.length < 40
+    ) {
       return null;
     }
-    return { op, h, r, ts, n, p, s };
+    return { op, h, r, ts, n, q, p, s };
   } catch {
     return null;
   }
@@ -742,47 +869,73 @@ export function validateLxp1TelemetryRequest(
 
   const nonceKey = `${ticket.ticketId}:${payload.n}`;
   if (seenNonces.has(nonceKey)) {
-    ticket.revoked = true;
+    permanentlyBurnTicket(ticket);
     return { ok: false, status: 403, reason: 'Nonce replay detected — session revoked' };
   }
 
   let activeSecret: string;
   if (payload.op === 'U') {
-    if (ticket.unlocked) {
-      ticket.revoked = true;
-      return { ok: false, status: 403, reason: 'Duplicate stream unlock attempt — session revoked' };
+    if (ticket.unlocked || payload.q !== 1) {
+      permanentlyBurnTicket(ticket);
+      return { ok: false, status: 403, reason: 'Duplicate or out-of-sequence stream unlock — session revoked' };
     }
     activeSecret = ticket.proofSeed;
   } else {
     if (!ticket.unlocked || !ticket.sessionSecret) {
       return { ok: false, status: 403, reason: 'Stream session has not completed enclave handshake' };
     }
+    if (
+      payload.q < 2 ||
+      ticket.seenSeqs.has(payload.q) ||
+      payload.q < Math.max(2, ticket.maxSeq - 10) ||
+      payload.q > ticket.maxSeq + 18
+    ) {
+      permanentlyBurnTicket(ticket);
+      return {
+        ok: false,
+        status: 403,
+        reason: 'Out-of-sequence or injected stream frame counter — session permanently revoked',
+      };
+    }
     activeSecret = ticket.sessionSecret;
   }
 
   const expectedHmac = crypto
     .createHmac('sha256', activeSecret)
-    .update(`lxp1-hmac:${payload.op}:${payload.h}:${payload.r}:${payload.ts}:${payload.n}`, 'utf8')
+    .update(
+      `lxp1-hmac:${payload.op}:${payload.h}:${payload.r}:${payload.ts}:${payload.n}:${payload.q}`,
+      'utf8'
+    )
     .digest('hex');
 
   try {
     if (!crypto.timingSafeEqual(Buffer.from(payload.p, 'hex'), Buffer.from(expectedHmac, 'hex'))) {
-      ticket.revoked = true;
+      permanentlyBurnTicket(ticket);
       return { ok: false, status: 403, reason: 'Invalid enclave HMAC proof' };
     }
   } catch {
-    ticket.revoked = true;
+    permanentlyBurnTicket(ticket);
     return { ok: false, status: 403, reason: 'Malformed enclave HMAC proof' };
   }
 
-  const swCanonical = `lxp1-sw:${payload.op}:${payload.h}:${payload.r}:${payload.ts}:${payload.n}`;
+  const swCanonical = `lxp1-sw:${payload.op}:${payload.h}:${payload.r}:${payload.ts}:${payload.n}:${payload.q}`;
   const sigOk = verifyEcdsaSha256(Buffer.from(swCanonical, 'utf8'), ticket.swPublicKeyObj, payload.s);
   if (!sigOk) {
-    ticket.revoked = true;
+    permanentlyBurnTicket(ticket);
     return { ok: false, status: 403, reason: 'Invalid Service Worker enclave ECDSA signature' };
   }
 
   seenNonces.set(nonceKey, now + 90_000);
+  ticket.seenSeqs.add(payload.q);
+  if (payload.q > ticket.maxSeq) {
+    ticket.maxSeq = payload.q;
+    const minKeep = Math.max(1, ticket.maxSeq - 20);
+    for (const oldSeq of ticket.seenSeqs) {
+      if (oldSeq < minKeep) {
+        ticket.seenSeqs.delete(oldSeq);
+      }
+    }
+  }
 
   if (payload.op !== 'U') {
     if (now - ticket.windowStart > 10_000) {
@@ -791,10 +944,10 @@ export function validateLxp1TelemetryRequest(
     }
     ticket.windowCount += 1;
     ticket.chunkRequests += 1;
-    const maxWindow = ticket.streamType === 'MP4' ? 28 : 55;
+    const maxWindow = ticket.streamType === 'MP4' ? 24 : 50;
     if (ticket.windowCount > maxWindow) {
-      ticket.revoked = true;
-      return { ok: false, status: 429, reason: 'Abnormal stream download velocity — session revoked' };
+      permanentlyBurnTicket(ticket);
+      return { ok: false, status: 403, reason: 'Abnormal stream download velocity — session permanently revoked' };
     }
   }
 
@@ -816,6 +969,9 @@ export function activateSingleUseWebSessionSecret(ticket: BsaTicket): {
     .update(`lx-sess-v2:${ticket.proofSeed}:${unlockSalt}`, 'utf8')
     .digest('hex');
   ticket.unlocked = true;
+  ticket.unlockedAtMs = Date.now();
+  ticket.maxSeq = Math.max(ticket.maxSeq, 1);
+  ticket.seenSeqs.add(1);
   ticket.sessionSecret = sessionSecret;
   return { unlockSalt, sessionSecret };
 }

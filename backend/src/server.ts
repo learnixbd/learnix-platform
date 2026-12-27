@@ -248,13 +248,16 @@ if (fs.existsSync(frontendDist)) {
       })
     );
   }
-  app.get(['/shield-boot.js', '/app-runtime-init.js', '/ui-frame-worker.js', '/lx-stream-sw.js'], (req, res) => {
-    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-    if (req.path === '/lx-stream-sw.js') {
-      res.setHeader('Service-Worker-Allowed', '/');
+  app.get(
+    ['/shield-boot.js', '/app-runtime-init.js', '/ui-frame-worker.js', '/lx-stream-sw.js', '/sw-ui-cache.js'],
+    (req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      if (req.path === '/lx-stream-sw.js' || req.path === '/sw-ui-cache.js') {
+        res.setHeader('Service-Worker-Allowed', '/');
+      }
+      res.sendFile(path.join(frontendDist, path.basename(req.path)));
     }
-    res.sendFile(path.join(frontendDist, path.basename(req.path)));
-  });
+  );
   app.use(
     express.static(frontendDist, {
       maxAge: '7d',

@@ -21,6 +21,7 @@ import {
   isNativeAndroidClient,
   issueBsaTicket,
   parseLxr1BinaryRequest,
+  recordAndEnforceWebStreamBytes,
   registerOpaqueResource,
   resolveOpaqueResource,
   revokeBsaTicketByHash,
@@ -327,6 +328,8 @@ router.post(
         sourceMode,
         sourceTarget,
         mimeType: asset?.mimeType || 'video/mp4',
+        durationSec: lesson.durationSec || 0,
+        fileSizeBytes: Number(asset?.fileSizeBytes || 0),
         ttlSeconds: bsaTtlSec,
         swPublicKeyObj,
       });
@@ -1073,6 +1076,8 @@ export async function handleEncryptedVideoTelemetry(req: Request, res: Response)
         rootHash,
         streamType: ticket.streamType,
         unlockSalt,
+        fileSize: ticket.fileSizeBytes || 0,
+        mimeType: ticket.mimeType || 'video/mp4',
       });
       return sendBufferFrame({ m: 'application/octet-stream', r: null }, Buffer.from(bodyJson, 'utf8'));
     }
@@ -1191,6 +1196,11 @@ export async function handleEncryptedVideoTelemetry(req: Request, res: Response)
         const end = Math.min(stat.size - 1, start + MAX_WEB_STREAM_CHUNK_BYTES - 1, reqEnd);
         const chunkSize = end - start + 1;
 
+        const budgetCheck = recordAndEnforceWebStreamBytes(ticket, start, chunkSize);
+        if (!budgetCheck.ok) {
+          return res.status(403).end();
+        }
+
         const { headerBuf, encryptedMetaPrefix, cipher, overheadBytes } = createLxp1ResponseCipher(
           activeSecret,
           payload.h,
@@ -1214,13 +1224,14 @@ export async function handleEncryptedVideoTelemetry(req: Request, res: Response)
       const upstreamHeaders: Record<string, string> = {
         'User-Agent': 'Learnix-BSA-Gateway/1.0',
       };
+      let parsedStart = 0;
       if (ticket.streamType === 'MP4' || Boolean(payload.r)) {
         const rawRange = payload.r || `bytes=0-${MAX_WEB_STREAM_CHUNK_BYTES - 1}`;
         const m = /^bytes=(\d+)-(\d*)$/i.exec(rawRange.trim());
-        const start = m ? Math.max(0, parseInt(m[1], 10) || 0) : 0;
-        const reqEnd = m && m[2] ? parseInt(m[2], 10) : start + MAX_WEB_STREAM_CHUNK_BYTES - 1;
-        const cappedEnd = Math.min(reqEnd, start + MAX_WEB_STREAM_CHUNK_BYTES - 1);
-        upstreamHeaders.Range = `bytes=${start}-${cappedEnd}`;
+        parsedStart = m ? Math.max(0, parseInt(m[1], 10) || 0) : 0;
+        const reqEnd = m && m[2] ? parseInt(m[2], 10) : parsedStart + MAX_WEB_STREAM_CHUNK_BYTES - 1;
+        const cappedEnd = Math.min(reqEnd, parsedStart + MAX_WEB_STREAM_CHUNK_BYTES - 1);
+        upstreamHeaders.Range = `bytes=${parsedStart}-${cappedEnd}`;
       }
 
       const upstream = await fetch(entry.targetUrl, { headers: upstreamHeaders });
@@ -1231,6 +1242,24 @@ export async function handleEncryptedVideoTelemetry(req: Request, res: Response)
       const ct = upstream.headers.get('content-type') || ticket.mimeType || 'video/mp4';
       const cl = upstream.headers.get('content-length');
       const cr = upstream.headers.get('content-range');
+
+      if (!ticket.fileSizeBytes && cr) {
+        const totalMatch = /\/(\d+)\s*$/.exec(cr);
+        if (totalMatch) {
+          ticket.fileSizeBytes = Math.max(0, parseInt(totalMatch[1], 10) || 0);
+        }
+      }
+      const estimatedChunkBytes =
+        cl && /^\d+$/.test(cl) ? Math.max(1, Number(cl)) : MAX_WEB_STREAM_CHUNK_BYTES;
+      const budgetCheck = recordAndEnforceWebStreamBytes(ticket, parsedStart, estimatedChunkBytes);
+      if (!budgetCheck.ok) {
+        try {
+          await upstream.body?.cancel();
+        } catch {
+          // ignore
+        }
+        return res.status(403).end();
+      }
 
       const { headerBuf, encryptedMetaPrefix, cipher, overheadBytes } = createLxp1ResponseCipher(
         activeSecret,

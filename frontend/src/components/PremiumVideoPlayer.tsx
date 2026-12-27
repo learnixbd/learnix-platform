@@ -19,10 +19,12 @@ import { apiFetch, resolveApiUrl } from '../lib/api';
 import { syncServerClock } from '../lib/deviceCrypto';
 import { isNativeMobile } from '../lib/nativeSecurity';
 import {
+  fetchEnclaveHlsNode,
   getPrivateEnclaveMount,
   pingSwEnclaveMount,
   revokeSwEnclaveMount,
 } from '../lib/swEnclave';
+import { attachMp4EnclaveMseEngine, type Mp4MseEngineHandle } from '../lib/mp4MseEngine';
 import {
   armFiberScraperTrapOnElement,
   buildBsaProofHeaders,
@@ -90,6 +92,7 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
+  const mp4MseRef = useRef<Mp4MseEngineHandle | null>(null);
   const hideTimerRef = useRef<number | null>(null);
   const singleTapTimerRef = useRef<number | null>(null);
   const seekClearTimerRef = useRef<number | null>(null);
@@ -154,6 +157,10 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
         hlsRef.current.destroy();
         hlsRef.current = null;
       }
+      if (mp4MseRef.current) {
+        mp4MseRef.current.destroy();
+        mp4MseRef.current = null;
+      }
       if (videoRef.current) {
         videoRef.current.pause();
         videoRef.current.removeAttribute('src');
@@ -198,6 +205,10 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
       hlsRef.current.destroy();
       hlsRef.current = null;
     }
+    if (mp4MseRef.current) {
+      mp4MseRef.current.destroy();
+      mp4MseRef.current = null;
+    }
 
     (async () => {
       try {
@@ -205,10 +216,11 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
           syncServerClock(serverTimeMs);
         }
 
-        // Web 100% RAM-Only Service Worker Enclave Path:
-        // Zero secrets (`swEnvelope`, `bsaHash`, `proofSeed`, `sessionSecret`) ever exist in `window` or React Fiber.
+        // Web 100% Zero-Network-URL Encrypted MessagePort Enclave Path:
+        // Zero `/__lx_v__/` URLs, zero PerformanceObserver entries, zero webRequest video URLs, zero secrets in `window`.
         if (enclaveMountId) {
-          const mounted = getPrivateEnclaveMount(enclaveMountId);
+          const activeMountId: string = enclaveMountId;
+          const mounted = getPrivateEnclaveMount(activeMountId);
           if (!mounted) {
             setBuffering(false);
             setStreamError('Unable to attach protected media enclave. Please reload the page.');
@@ -216,37 +228,30 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
           }
 
           if (mounted.streamType === 'HLS' && Hls.isSupported()) {
-            const frameKey = mounted.frameKey || '';
             const BaseLoader = Hls.DefaultConfig.loader;
-            class EnclaveVirtualLoader extends BaseLoader {
+            class EnclavePortLoader extends BaseLoader {
               // eslint-disable-next-line @typescript-eslint/no-explicit-any
               load(context: any, _config: any, callbacks: any) {
-                const hdrs: Record<string, string> = {
-                  'X-Lx-Frame': frameKey,
-                };
-                if (context.rangeStart !== undefined && context.rangeEnd !== undefined) {
-                  hdrs.Range = `bytes=${context.rangeStart}-${context.rangeEnd - 1}`;
-                }
                 const startTime = performance.now();
-                secureFetch(context.url, {
-                  method: 'GET',
-                  credentials: 'same-origin',
-                  cache: 'no-store',
-                  headers: hdrs,
-                })
-                  .then(async (resp) => {
-                    if (!resp.ok) {
+                const rStart =
+                  typeof context.rangeStart === 'number' ? context.rangeStart : undefined;
+                const rEnd =
+                  typeof context.rangeEnd === 'number' ? context.rangeEnd - 1 : undefined;
+
+                fetchEnclaveHlsNode(activeMountId, String(context.url || 'lxe://root'), rStart, rEnd)
+                  .then((res) => {
+                    if (!res.ok) {
                       callbacks.onError(
-                        { code: resp.status, text: `Stream error (${resp.status})` },
+                        { code: res.status || 403, text: res.error || `Stream error (${res.status})` },
                         context,
-                        resp
+                        null
                       );
                       return;
                     }
                     const data: ArrayBuffer | string =
                       context.responseType === 'arraybuffer'
-                        ? await resp.arrayBuffer()
-                        : await resp.text();
+                        ? res.buffer || new ArrayBuffer(0)
+                        : res.text || '';
                     const loaded =
                       data instanceof ArrayBuffer ? data.byteLength : new Blob([data]).size;
                     const now = performance.now();
@@ -263,12 +268,12 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
                         buffering: { start: 0, first: 0, end: 0 },
                       },
                       context,
-                      resp
+                      null
                     );
                   })
                   .catch((err) => {
                     callbacks.onError(
-                      { code: 0, text: err instanceof Error ? err.message : 'Network error' },
+                      { code: 0, text: err instanceof Error ? err.message : 'Channel error' },
                       context,
                       null
                     );
@@ -285,19 +290,19 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
               abrEwmaDefaultEstimate: 2_500_000,
               abrBandWidthFactor: 0.92,
               abrBandWidthUpFactor: 0.75,
-              maxBufferLength: 45,
-              maxMaxBufferLength: 90,
-              backBufferLength: 45,
+              maxBufferLength: 32,
+              maxMaxBufferLength: 60,
+              backBufferLength: 35,
               maxBufferHole: 0.4,
               nudgeMaxRetry: 5,
-              fragLoadingMaxRetry: 6,
+              fragLoadingMaxRetry: 4,
               fragLoadingRetryDelay: 500,
-              manifestLoadingMaxRetry: 5,
-              levelLoadingMaxRetry: 5,
-              loader: EnclaveVirtualLoader as unknown as typeof Hls.DefaultConfig.loader,
+              manifestLoadingMaxRetry: 4,
+              levelLoadingMaxRetry: 4,
+              loader: EnclavePortLoader as unknown as typeof Hls.DefaultConfig.loader,
             });
             hlsRef.current = hls;
-            hls.loadSource(mounted.playPath);
+            hls.loadSource('lxe://root');
             hls.attachMedia(video);
 
             let networkRecoveries = 0;
@@ -335,9 +340,9 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
 
             hls.on(Hls.Events.ERROR, (_evt, data) => {
               if (data.fatal) {
-                if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoveries < 5) {
+                if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoveries < 3) {
                   networkRecoveries += 1;
-                  const delayMs = Math.min(4000, 500 * networkRecoveries);
+                  const delayMs = Math.min(3000, 500 * networkRecoveries);
                   window.setTimeout(() => {
                     if (!cancelled && hlsRef.current) hlsRef.current.startLoad();
                   }, delayMs);
@@ -345,36 +350,39 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
                   hls.recoverMediaError();
                 } else {
                   setBuffering(false);
-                  setStreamError('Connection interrupted. Please check your network and retry.');
+                  setStreamError('Protected stream interrupted. Please reload the page.');
                 }
               }
             });
             return;
           }
 
-          // MP4 Extensionless Virtual Stream (`/__lx_v__/raw/<token>`):
-          video.removeAttribute('crossorigin');
-          video.src = mounted.playPath;
-          video.load();
-          video.onloadedmetadata = () => {
-            if (video.videoHeight > 0) {
-              const hLabel = `${video.videoHeight}p`;
-              setAutoResolutionLabel(hLabel);
-              setQualities([
-                { index: -1, label: 'Auto', height: 0 },
-                { index: 0, label: hLabel, height: video.videoHeight },
-              ]);
-            }
-            if (resumePositionSec > 2) video.currentTime = resumePositionSec;
-            video.playbackRate = playbackRate;
-            setBuffering(false);
-          };
-          video.onerror = () => {
-            if (!cancelled) {
+          // MP4 Zero-URL Encrypted MessagePort -> MSE (`mp4box` -> `MediaSource` with 0ms revoked `blob:`):
+          mp4MseRef.current = attachMp4EnclaveMseEngine({
+            video,
+            mountId: activeMountId,
+            initialFileSize: mounted.fileSize,
+            resumePositionSec,
+            playbackRate,
+            onMetadataReady: (vh) => {
+              if (cancelled) return;
+              if (vh > 0) {
+                const hLabel = `${vh}p`;
+                setAutoResolutionLabel(hLabel);
+                setQualities([
+                  { index: -1, label: 'Auto', height: 0 },
+                  { index: 0, label: hLabel, height: vh },
+                ]);
+              }
               setBuffering(false);
-              setStreamError('Unable to stream protected video. Please refresh or check your connection.');
-            }
-          };
+            },
+            onFatalError: (msg) => {
+              if (!cancelled) {
+                setBuffering(false);
+                setStreamError(msg);
+              }
+            },
+          });
           return;
         }
         const unlockPath = '/api/video/bsa/unlock';
@@ -625,6 +633,10 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
+      }
+      if (mp4MseRef.current) {
+        mp4MseRef.current.destroy();
+        mp4MseRef.current = null;
       }
     };
   }, [bsaHash, proofSeed, enclaveMountId, streamType, resumePositionSec, securityLocked]);

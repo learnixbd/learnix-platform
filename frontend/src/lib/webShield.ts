@@ -907,9 +907,15 @@ function detectExtensionOrPrototypeTamper(): string | null {
       typeof XMLHttpRequest !== 'undefined' ? XMLHttpRequest.prototype?.send : undefined,
       typeof MediaSource !== 'undefined' ? MediaSource.prototype?.addSourceBuffer : undefined,
       typeof SourceBuffer !== 'undefined' ? SourceBuffer.prototype?.appendBuffer : undefined,
+      typeof URL !== 'undefined' ? URL.revokeObjectURL : undefined,
     ];
     for (const sFn of syncMediaHooks) {
-      if (typeof sFn === 'function' && (!isUnpatchedNative(sFn) || isNativeCallableProxied(sFn))) {
+      const guarded = sFn as ((...args: unknown[]) => unknown) & { __lx_guard__?: number };
+      if (
+        typeof guarded === 'function' &&
+        !guarded.__lx_guard__ &&
+        (!isUnpatchedNative(guarded) || isNativeCallableProxied(guarded))
+      ) {
         return 'Video link capture extension hook detected';
       }
     }
@@ -1277,6 +1283,11 @@ function triggerTamper(reason: string): void {
       }
     }
     try {
+      navigator.serviceWorker?.controller?.postMessage({ type: 'LX_REVOKE_STREAM' });
+    } catch {
+      // ignore
+    }
+    try {
       nativeFetch('/api/video/bsa/revoke', {
         method: 'POST',
         credentials: 'include',
@@ -1303,17 +1314,36 @@ export function resetTamperState(): void {
   tamperDetected = false;
 }
 
+const armedFiberDomElements = typeof WeakSet !== 'undefined' ? new WeakSet<Element>() : null;
+
+function generateReactIdenticalSuffix(): string {
+  let out = '';
+  while (out.length < 11) {
+    out += Math.random().toString(36).slice(2);
+  }
+  return out.replace(/lx/gi, 'p8').slice(0, 11);
+}
+
+const dynamicFiberTrapKeys: readonly string[] = [
+  `__reactFiber$${generateReactIdenticalSuffix()}`,
+  `__reactContainer$${generateReactIdenticalSuffix()}`,
+  `__reactInternalInstance$${generateReactIdenticalSuffix()}`,
+  `__reactProps$${generateReactIdenticalSuffix()}`,
+];
+
 /**
- * Arms a DOM element (`#root`, `<video>`) with non-enumerable React 15/16 legacy decoy property getters
- * (`__reactInternalInstance$lx0` / `__reactContainer$lx0`).
- * React 18 NEVER iterates `Object.getOwnPropertyNames(el)` or reads `__reactInternalInstance$*` (0% false positives),
- * whereas `chrome.scripting.executeScript` React Fiber scrapers (`popup.js` `extractProtectedStreamFromDom`)
- * iterate `Object.getOwnPropertyNames(el)` and immediately trip irreversible lockdown + server ticket revocation.
+ * Arms a DOM element (`#root`, `<body>`, `<video>`) with non-enumerable random-suffix React Fiber decoy getters
+ * indistinguishable from React's own `Math.random().toString(36).slice(2)` internal keys (zero `$lx` marker).
+ * React caches its own closure `randomKey` at boot and accesses `node[internalInstanceKey]` directly (0% false positives),
+ * whereas ANY extension scraping `Object.getOwnPropertyNames(el)` hits these getters and triggers 0ms lockdown + server revocation.
  */
 export function armFiberScraperTrapOnElement(el: Element | null | undefined): void {
   if (!el || isNativeMobile()) return;
-  const trapKeys = ['__reactInternalInstance$lx0', '__reactContainer$lx0'];
-  for (const key of trapKeys) {
+  if (armedFiberDomElements) {
+    if (armedFiberDomElements.has(el)) return;
+    armedFiberDomElements.add(el);
+  }
+  for (const key of dynamicFiberTrapKeys) {
     try {
       if (Object.prototype.hasOwnProperty.call(el, key)) continue;
       Object.defineProperty(el, key, {

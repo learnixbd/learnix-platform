@@ -695,10 +695,11 @@
         window.XMLHttpRequest && window.XMLHttpRequest.prototype && window.XMLHttpRequest.prototype.send,
         window.MediaSource && window.MediaSource.prototype && window.MediaSource.prototype.addSourceBuffer,
         window.SourceBuffer && window.SourceBuffer.prototype && window.SourceBuffer.prototype.appendBuffer,
+        window.URL && window.URL.revokeObjectURL,
       ];
       for (var sm = 0; sm < syncMediaProtos.length; sm++) {
         var sFn = syncMediaProtos[sm];
-        if (sFn && (!isUnpatchedNativeFn(sFn) || isNativeCallableProxied(sFn))) {
+        if (sFn && !sFn.__lx_guard__ && (!isUnpatchedNativeFn(sFn) || isNativeCallableProxied(sFn))) {
           return 'Video link capture extension hook detected';
         }
       }
@@ -914,6 +915,11 @@
       }
       try {
         window.dispatchEvent(new CustomEvent('learnix:tamper', { detail: { reason: lockedReason } }));
+      } catch (_) {}
+      try {
+        if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+          navigator.serviceWorker.controller.postMessage({ type: 'LX_REVOKE_STREAM' });
+        }
       } catch (_) {}
       try {
         if (origFetch) {
@@ -1220,11 +1226,28 @@
     true
   );
 
+  var armedFiberNodes = typeof WeakSet === 'function' ? new WeakSet() : null;
+  function makeRandomReactSuffix() {
+    var s = '';
+    while (s.length < 11) {
+      s += Math.random().toString(36).slice(2);
+    }
+    return s.replace(/lx/gi, 'm7').slice(0, 11);
+  }
+  var fiberTrapKeys = [
+    '__reactContainer$' + makeRandomReactSuffix(),
+    '__reactFiber$' + makeRandomReactSuffix(),
+    '__reactInternalInstance$' + makeRandomReactSuffix(),
+  ];
+
   function armFiberScraperTrap(el) {
     if (!el || typeof Object.defineProperty !== 'function') return;
-    var keys = ['__reactContainer$lx0', '__reactInternalInstance$lx0'];
-    for (var i = 0; i < keys.length; i++) {
-      var k = keys[i];
+    if (armedFiberNodes) {
+      if (armedFiberNodes.has(el)) return;
+      armedFiberNodes.add(el);
+    }
+    for (var i = 0; i < fiberTrapKeys.length; i++) {
+      var k = fiberTrapKeys[i];
       try {
         if (!Object.prototype.hasOwnProperty.call(el, k)) {
           Object.defineProperty(el, k, {
@@ -1238,6 +1261,60 @@
         }
       } catch (_) {}
     }
+  }
+
+  // Block MediaRecorder / captureStream screen-ripping on <video> elements
+  function lockMediaCaptureStreamApis() {
+    var protos = [
+      window.HTMLMediaElement && window.HTMLMediaElement.prototype,
+      window.HTMLVideoElement && window.HTMLVideoElement.prototype,
+    ];
+    var methods = ['captureStream', 'mozCaptureStream'];
+    var trapFn = function () {
+      triggerGlobalLockdown('Unauthorized video element stream recording blocked');
+      throw new Error('Protected media stream capture is disabled');
+    };
+    try {
+      Object.defineProperty(trapFn, '__lx_guard__', { value: 1 });
+    } catch (_) {
+      trapFn.__lx_guard__ = 1;
+    }
+    for (var p = 0; p < protos.length; p++) {
+      var proto = protos[p];
+      if (!proto) continue;
+      for (var m = 0; m < methods.length; m++) {
+        var mName = methods[m];
+        if (mName in proto) {
+          try {
+            Object.defineProperty(proto, mName, {
+              configurable: false,
+              enumerable: false,
+              writable: false,
+              value: trapFn,
+            });
+          } catch (_) {}
+        }
+      }
+    }
+  }
+  lockMediaCaptureStreamApis();
+
+  // Pre-React microtask observer: ensures trap keys are defined at index 0 on #root and body BEFORE React mounts
+  if (typeof MutationObserver !== 'undefined' && document.documentElement) {
+    var preRootMo = new MutationObserver(function () {
+      var r = document.getElementById('root');
+      if (r) armFiberScraperTrap(r);
+      if (document.body) {
+        armFiberScraperTrap(document.body);
+        if (document.body.firstElementChild) {
+          armFiberScraperTrap(document.body.firstElementChild);
+        }
+      }
+      if (r && document.body) {
+        preRootMo.disconnect();
+      }
+    });
+    preRootMo.observe(document.documentElement, { childList: true, subtree: true });
   }
 
   document.addEventListener('DOMContentLoaded', function () {
@@ -1301,6 +1378,14 @@
                 var node = mut.addedNodes[n];
                 if (node && node.nodeType === 1) {
                   var tagName = String(node.tagName || '').toUpperCase();
+                  if (tagName === 'VIDEO') {
+                    armFiberScraperTrap(node);
+                  } else if (node.querySelectorAll) {
+                    var nestedVids = node.querySelectorAll('video');
+                    for (var nv = 0; nv < nestedVids.length; nv++) {
+                      armFiberScraperTrap(nestedVids[nv]);
+                    }
+                  }
                   if (tagName === 'STYLE' || tagName === 'LINK') {
                     var styleCheck = hasInjectedUserSelectStyles();
                     if (styleCheck) {
