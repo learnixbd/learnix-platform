@@ -540,41 +540,57 @@ public class AuthActivity extends AppCompatActivity {
                 new ApiClient.Callback<Models.DeviceChallengeResponse>() {
                     @Override
                     public void onSuccess(Models.DeviceChallengeResponse ch) {
-                        try {
-                            ApiClient.syncServerClock(ch.serverTimeMs);
-                            Map<String, Object> proof = new HashMap<>();
-                            proof.put("challengeId", ch.challengeId);
-                            proof.put("publicKeySpkiB64", DeviceCrypto.getPublicKeySpkiB64());
-                            proof.put("signatureB64", DeviceCrypto.signBindingChallenge(ch.challengeId, ch.challenge));
+                        ApiClient.runBackground(() -> {
+                            try {
+                                ApiClient.syncServerClock(ch.serverTimeMs);
+                                Map<String, Object> proof = new HashMap<>();
+                                proof.put("challengeId", ch.challengeId);
+                                proof.put("publicKeySpkiB64", DeviceCrypto.getPublicKeySpkiB64());
+                                proof.put("signatureB64", DeviceCrypto.signBindingChallenge(ch.challengeId, ch.challenge));
 
-                            Map<String, Object> payload = new HashMap<>();
-                            payload.put("idToken", idToken);
-                            payload.put("deviceName", DeviceCrypto.getDeviceLabel());
-                            payload.put("deviceProof", proof);
+                                Map<String, Object> hwAttest = DeviceCrypto.buildHardwareIntegrityAttestation(
+                                        AuthActivity.this,
+                                        ch.challengeId,
+                                        ch.challenge,
+                                        "AUTH_LOGIN",
+                                        false
+                                );
 
-                            ApiClient.post("/auth/google", payload, Models.AuthResponse.class, new ApiClient.Callback<Models.AuthResponse>() {
-                                @Override
-                                public void onSuccess(Models.AuthResponse resp) {
-                                    setLoading(false);
-                                    if (resp != null && resp.user != null) {
-                                        ApiClient.saveSession(resp.user, resp.accessToken, resp.refreshToken);
-                                        setResult(RESULT_OK);
-                                        openMainAndFinish();
-                                    } else {
-                                        showError(isBangla ? "Google লগইন সম্পন্ন হয়নি।" : "Google login returned empty user.");
+                                Map<String, Object> payload = new HashMap<>();
+                                payload.put("idToken", idToken);
+                                payload.put("deviceName", DeviceCrypto.getDeviceLabel());
+                                payload.put("deviceProof", proof);
+                                payload.put("hardwareAttestation", hwAttest);
+
+                                ApiClient.post("/auth/google", payload, Models.AuthResponse.class, new ApiClient.Callback<Models.AuthResponse>() {
+                                    @Override
+                                    public void onSuccess(Models.AuthResponse resp) {
+                                        setLoading(false);
+                                        if (resp != null && resp.user != null) {
+                                            ApiClient.saveSession(resp.user, resp.accessToken, resp.refreshToken);
+                                            setResult(RESULT_OK);
+                                            openMainAndFinish();
+                                        } else {
+                                            showError(isBangla ? "Google লগইন সম্পন্ন হয়নি।" : "Google login returned empty user.");
+                                        }
                                     }
-                                }
 
-                                @Override
-                                public void onError(String message, int statusCode) {
+                                    @Override
+                                    public void onError(String message, int statusCode) {
+                                        setLoading(false);
+                                        showError(message);
+                                    }
+                                });
+                            } catch (Exception e) {
+                                ApiClient.runMain(() -> {
                                     setLoading(false);
-                                    showError(message);
-                                }
-                            });
-                        } catch (Exception e) {
-                            setLoading(false);
-                            showError(isBangla ? "Google সাইন-ইন সম্পন্ন করা যায়নি।" : "Unable to complete Google Sign-In. Please try again.");
-                        }
+                                    String errMsg = e.getMessage() != null && !e.getMessage().isEmpty()
+                                            ? e.getMessage()
+                                            : (isBangla ? "ডিভাইস হার্ডওয়্যার যাচাই ব্যর্থ হয়েছে।" : "Hardware security verification failed on this device.");
+                                    showError(errMsg);
+                                });
+                            }
+                        });
                     }
 
                     @Override

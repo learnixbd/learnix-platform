@@ -236,36 +236,25 @@ public final class DeviceCrypto {
             }
         }
 
-        // 2. Standard TEE Hardware Keystore Attestation (API 24+)
+        // 2. Standard TEE Hardware Keystore Attestation (API 24+) — zero software fallback
         if (!attestationChainIssued) {
-            try {
-                KeyPairGenerator kpgTee = KeyPairGenerator.getInstance(
-                        KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE);
-                KeyGenParameterSpec teeSpec = new KeyGenParameterSpec.Builder(
-                        TRIAL_ATTEST_ALIAS,
-                        KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_VERIFY
-                )
-                        .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
-                        .setDigests(KeyProperties.DIGEST_SHA256)
-                        .setAttestationChallenge(challengeBytes)
-                        .build();
-                kpgTee.initialize(teeSpec);
-                kpgTee.generateKeyPair();
-                attestationChainIssued = true;
-            } catch (Throwable ignored) {
-                // Fallback for rare legacy API 24-25 OEMs without keymaster cert extension
-                KeyPairGenerator kpgFallback = KeyPairGenerator.getInstance(
-                        KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE);
-                KeyGenParameterSpec fbSpec = new KeyGenParameterSpec.Builder(
-                        TRIAL_ATTEST_ALIAS,
-                        KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_VERIFY
-                )
-                        .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
-                        .setDigests(KeyProperties.DIGEST_SHA256)
-                        .build();
-                kpgFallback.initialize(fbSpec);
-                kpgFallback.generateKeyPair();
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+                throw new IllegalStateException(
+                        "Hardware security chip attestation requires Android 7.0+ with TEE Keystore."
+                );
             }
+            KeyPairGenerator kpgTee = KeyPairGenerator.getInstance(
+                    KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE);
+            KeyGenParameterSpec teeSpec = new KeyGenParameterSpec.Builder(
+                    TRIAL_ATTEST_ALIAS,
+                    KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_VERIFY
+            )
+                    .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
+                    .setDigests(KeyProperties.DIGEST_SHA256)
+                    .setAttestationChallenge(challengeBytes)
+                    .build();
+            kpgTee.initialize(teeSpec);
+            kpgTee.generateKeyPair();
         }
 
         PrivateKey attestPriv = (PrivateKey) ks.getKey(TRIAL_ATTEST_ALIAS, null);
@@ -328,6 +317,157 @@ public final class DeviceCrypto {
         payload.put("strongBoxBacked", strongBoxUsed);
         payload.put("deviceLabel", getDeviceLabel());
         return payload;
+    }
+
+    /**
+     * Generates a strict Hardware Keystore TEE/StrongBox X.509 Key Attestation + C++ `LXCHIP1` proof
+     * for server-side verification of Login (`AUTH_LOGIN`) and Enrolled Course Offline Downloads (`VIDEO_DOWNLOAD:<lessonId>`).
+     * Never falls back to unattested software keys — rooted/unlocked/repackaged devices fail server verification.
+     */
+    public static synchronized Map<String, Object> buildHardwareIntegrityAttestation(
+            Context context,
+            String challengeId,
+            String challenge,
+            String purposeDomain,
+            boolean requireDirectNetworkNoVpn
+    ) throws Exception {
+        if (LearnixNativeCore.getAndroidUserSlot() != 0) {
+            throw new IllegalStateException(
+                    "Dual-app clone spaces and secondary phone profiles are not supported."
+            );
+        }
+        if (requireDirectNetworkNoVpn && LearnixNativeCore.isVpnOrProxyActive(context)) {
+            throw new IllegalStateException(
+                    "VPN or Proxy detected. Please turn off VPN/Proxy to download lessons."
+            );
+        }
+
+        byte[] widevineId = readWidevineChipUniqueId();
+        if (widevineId == null) {
+            widevineId = new byte[0];
+        }
+
+        String boundKeyHash = getDeviceKeyHash();
+        byte[] challengeBytes = challenge.getBytes(StandardCharsets.UTF_8);
+        String attestAlias = "learnix_hw_action_attest_v1";
+
+        KeyStore ks = KeyStore.getInstance(ANDROID_KEYSTORE);
+        ks.load(null);
+        if (ks.containsAlias(attestAlias)) {
+            try {
+                ks.deleteEntry(attestAlias);
+            } catch (Exception ignored) {
+            }
+        }
+
+        boolean strongBoxUsed = false;
+        boolean attestationChainIssued = false;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                KeyPairGenerator kpgSb = KeyPairGenerator.getInstance(
+                        KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE);
+                KeyGenParameterSpec sbSpec = new KeyGenParameterSpec.Builder(
+                        attestAlias,
+                        KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_VERIFY
+                )
+                        .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
+                        .setDigests(KeyProperties.DIGEST_SHA256)
+                        .setAttestationChallenge(challengeBytes)
+                        .setIsStrongBoxBacked(true)
+                        .build();
+                kpgSb.initialize(sbSpec);
+                kpgSb.generateKeyPair();
+                strongBoxUsed = true;
+                attestationChainIssued = true;
+            } catch (Throwable ignored) {
+                try {
+                    ks.deleteEntry(attestAlias);
+                } catch (Exception ignoredDel) {
+                }
+            }
+        }
+
+        if (!attestationChainIssued) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+                throw new IllegalStateException(
+                        "Hardware security chip attestation requires Android 7.0+ with TEE Keystore."
+                );
+            }
+            KeyPairGenerator kpgTee = KeyPairGenerator.getInstance(
+                    KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE);
+            KeyGenParameterSpec teeSpec = new KeyGenParameterSpec.Builder(
+                    attestAlias,
+                    KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_VERIFY
+            )
+                    .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
+                    .setDigests(KeyProperties.DIGEST_SHA256)
+                    .setAttestationChallenge(challengeBytes)
+                    .build();
+            kpgTee.initialize(teeSpec);
+            kpgTee.generateKeyPair();
+        }
+
+        PrivateKey attestPriv = (PrivateKey) ks.getKey(attestAlias, null);
+        PublicKey attestPub = ks.getCertificate(attestAlias).getPublicKey();
+        Certificate[] rawChain = ks.getCertificateChain(attestAlias);
+
+        boolean hardwareBackedKey = false;
+        try {
+            KeyFactory kf = KeyFactory.getInstance(attestPriv.getAlgorithm(), ANDROID_KEYSTORE);
+            KeyInfo keyInfo = kf.getKeySpec(attestPriv, KeyInfo.class);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                int secLevel = keyInfo.getSecurityLevel();
+                hardwareBackedKey = (secLevel == KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT
+                        || secLevel == KeyProperties.SECURITY_LEVEL_STRONGBOX);
+            } else {
+                //noinspection deprecation
+                hardwareBackedKey = keyInfo.isInsideSecureHardware();
+            }
+        } catch (Throwable ignored) {
+        }
+
+        List<String> certChainB64 = new ArrayList<>();
+        if (rawChain != null) {
+            for (Certificate c : rawChain) {
+                if (c != null) {
+                    certChainB64.add(Base64.encodeToString(c.getEncoded(), Base64.NO_WRAP));
+                }
+            }
+        }
+
+        String attestPubSpkiB64 = Base64.encodeToString(attestPub.getEncoded(), Base64.NO_WRAP);
+        String msgToSign = "lx-hw-attest-v1:" + purposeDomain + ":" + challengeId + ":" + challenge + ":" + boundKeyHash;
+
+        Signature attestSigner = Signature.getInstance("SHA256withECDSA");
+        attestSigner.initSign(attestPriv);
+        attestSigner.update(msgToSign.getBytes(StandardCharsets.UTF_8));
+        String attestSigB64 = Base64.encodeToString(attestSigner.sign(), Base64.NO_WRAP);
+
+        try {
+            ks.deleteEntry(attestAlias);
+        } catch (Exception ignored) {
+        }
+
+        String boundDeviceSigB64 = signEcdsaSha256B64(msgToSign);
+        String chipEnvelope = LearnixNativeCore.buildChipEnvelope(
+                context,
+                widevineId,
+                challenge,
+                boundKeyHash
+        );
+
+        Map<String, Object> out = new HashMap<>();
+        out.put("challengeId", challengeId);
+        out.put("chipEnvelope", chipEnvelope);
+        out.put("attestPublicKeySpkiB64", attestPubSpkiB64);
+        out.put("attestSignatureB64", attestSigB64);
+        out.put("boundDeviceSignatureB64", boundDeviceSigB64);
+        out.put("attestationCertChainB64", certChainB64);
+        out.put("hardwareBackedKey", hardwareBackedKey);
+        out.put("strongBoxBacked", strongBoxUsed);
+        out.put("deviceLabel", getDeviceLabel());
+        return out;
     }
 
     public static String signEcdsaSha256B64(String message) throws Exception {

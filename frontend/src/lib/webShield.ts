@@ -110,6 +110,46 @@ export async function unsealDrmEnvelope(envelope: string, proofSeed: string): Pr
 }
 
 /**
+ * Decrypts a single-use `LXSEG1` AES-256-CTR encrypted binary media chunk in WebCrypto RAM
+ * before feeding it into the browser's ephemeral MSE SourceBuffer.
+ */
+export async function unsealLxSeg1Buffer(
+  cipherBuf: ArrayBuffer,
+  proofSeed: string,
+  urlOrPath: string,
+  nonce: string,
+  ivHex: string
+): Promise<ArrayBuffer> {
+  let pathname = urlOrPath;
+  try {
+    pathname =
+      urlOrPath.startsWith('http://') || urlOrPath.startsWith('https://')
+        ? new URL(urlOrPath).pathname
+        : urlOrPath.split('?')[0];
+  } catch {
+    pathname = urlOrPath.split('?')[0];
+  }
+  const chunkHash = pathname.split('/').pop() || '';
+  const enc = new TextEncoder();
+  const rawKeyMaterial = await crypto.subtle.digest(
+    'SHA-256',
+    enc.encode(`lxseg1-key:${proofSeed}:${chunkHash}:${nonce}`)
+  );
+  const aesKey = await crypto.subtle.importKey(
+    'raw',
+    rawKeyMaterial,
+    { name: 'AES-CTR' },
+    false,
+    ['decrypt']
+  );
+  return crypto.subtle.decrypt(
+    { name: 'AES-CTR', counter: hexToBytes(ivHex), length: 64 },
+    aesKey,
+    cipherBuf
+  );
+}
+
+/**
  * Generates short-lived single-use cryptographic BSA proof headers:
  *   X-Learnix-Ts: unix ms timestamp
  *   X-Learnix-Nonce: random 12-byte hex nonce

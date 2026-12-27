@@ -14,10 +14,10 @@ import {
 import {
   BSA_COOKIE_NAME,
   antiBotStreamGuard,
+  createLxSeg1StreamCipher,
   getCookieOptions,
   isNativeAndroidClient,
   issueBsaTicket,
-  issueHardwareChallenge,
   recordBsaAdHeartbeat,
   registerOpaqueResource,
   resolveOpaqueResource,
@@ -27,7 +27,6 @@ import {
   signBsaCookieValue,
   validateBsaTicketForRequest,
   verifyAndCompleteBsaAdGate,
-  verifyHardwareAttestation,
 } from '../lib/bsaSecurity';
 import { createPresignedPlaybackUrl, isSecondaryPoolKey, stripPoolPrefix } from '../lib/r2';
 import { buildSignedCdnStreamUrl } from '../lib/hlsCdn';
@@ -38,7 +37,11 @@ import {
   resolveEffectiveEnrollmentState,
   resolvePaidPriceCents,
 } from '../lib/courseAds';
-import { detectVpnOrProxyRequest } from '../lib/hardwareTrialGuard';
+import {
+  detectVpnOrProxyRequest,
+  issueChipTrialChallenge,
+  verifyAuthenticatedHardwareAction,
+} from '../lib/hardwareTrialGuard';
 import { env, isCdnEdgeConfigured, isR2Configured } from '../config/env';
 import { optionalAuth, requireAuth, AuthRequest } from '../middleware/auth';
 
@@ -54,11 +57,14 @@ const playbackRateLimiter = rateLimit({
 
 const bsaChunkRateLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: 240,
+  max: 260,
   standardHeaders: true,
   legacyHeaders: false,
+  skip: (req) => isNativeAndroidClient(req) && Boolean(req.headers['x-learnix-native-sig']),
   message: { error: 'Stream rate limit exceeded.' },
 });
+
+const MAX_WEB_STREAM_CHUNK_BYTES = 2 * 1024 * 1024; // 2 MB strict per-request cap on Web
 
 const VIEW_DEDUPE_WINDOW_MS = 10 * 60 * 1000;
 const recentViewTracker = new Map<string, number>();
@@ -213,9 +219,14 @@ router.post(
         })
         .parse(req.body || {});
 
-      if (body.riskSignals?.isDebuggerAttached || body.riskSignals?.screenCaptureActive) {
+      if (
+        body.riskSignals?.isRooted ||
+        body.riskSignals?.isDebuggerAttached ||
+        body.riskSignals?.screenCaptureActive
+      ) {
         return res.status(403).json({
-          error: 'Playback blocked due to active debugger or screen capture detection.',
+          code: 'COMPROMISED_ENVIRONMENT_BLOCKED',
+          error: 'Playback blocked due to rooted device, active debugger, or screen capture detection.',
         });
       }
 
@@ -341,8 +352,19 @@ router.post(
       const prevLesson = currentIndex > 0 ? flatLessons[currentIndex - 1] : null;
       const nextLesson = currentIndex < flatLessons.length - 1 ? flatLessons[currentIndex + 1] : null;
 
-      // Offline download is NEVER advertised as available on Web
+      // Offline download is strictly enabled ONLY on unrooted, unmodified physical Android hardware inside a REAL enrolled course
       const nativeApp = isNativeAndroidClient(req);
+      const isCleanHardwareApp =
+        nativeApp &&
+        req.user?.platform === 'APK' &&
+        Boolean(
+          req.nativeIntegrityState &&
+            !req.nativeIntegrityState.rooted &&
+            !req.nativeIntegrityState.bootloaderUnlocked &&
+            !req.nativeIntegrityState.selinuxPermissive &&
+            !req.nativeIntegrityState.emulator &&
+            req.nativeIntegrityState.userSlot === 0
+        );
 
       // Real view count & engagement metrics (no fake stats)
       const viewerKey = req.user?.sub || `${body.deviceId}:${req.ip || 'anon'}`;
@@ -495,7 +517,7 @@ router.post(
           description: lesson.description,
           durationSec: lesson.durationSec,
           isDemo: lesson.isDemo,
-          allowDownload: nativeApp && lesson.allowDownload,
+          allowDownload: Boolean(isCleanHardwareApp && hasFullCourseAccess && lesson.allowDownload),
           courseId: lesson.chapter.course.id,
           courseSlug: lesson.chapter.course.slug,
           courseTitle: lesson.chapter.course.title,
@@ -854,7 +876,8 @@ router.get('/bsa/m/:hash', bsaChunkRateLimiter, antiBotStreamGuard, async (req, 
       }
 
       const finalR2Manifest = outLines.join('\n');
-      if (String(req.headers['x-learnix-drm'] || '').toLowerCase() === 'lxdrm1') {
+      // Web browsers ALWAYS receive AES-256-CTR + HMAC-SHA256 encrypted DRM envelope (never plaintext .m3u8)
+      if (!isNativeAndroidClient(req) || String(req.headers['x-learnix-drm'] || '').toLowerCase() === 'lxdrm1') {
         res.setHeader('Content-Type', 'application/octet-stream');
         return res.send(sealDrmEnvelope(ticket.proofSeed, finalR2Manifest));
       }
@@ -863,7 +886,7 @@ router.get('/bsa/m/:hash', bsaChunkRateLimiter, antiBotStreamGuard, async (req, 
     }
 
     const rewritten = rewriteHlsManifest(manifestText, baseUrl, ticket.ticketId);
-    if (String(req.headers['x-learnix-drm'] || '').toLowerCase() === 'lxdrm1') {
+    if (!isNativeAndroidClient(req) || String(req.headers['x-learnix-drm'] || '').toLowerCase() === 'lxdrm1') {
       res.setHeader('Content-Type', 'application/octet-stream');
       return res.send(sealDrmEnvelope(ticket.proofSeed, rewritten));
     }
@@ -876,40 +899,37 @@ router.get('/bsa/m/:hash', bsaChunkRateLimiter, antiBotStreamGuard, async (req, 
 
 /**
  * Step 3B: Opaque Media Chunk / AES Key Gateway.
- * Streams segments or range-capped chunks directly without ever redirecting or leaking upstream URLs.
+ * - 100% enforces single-use cryptographic HMAC-SHA256 proof headers (`X-Learnix-Ts`, `X-Learnix-Nonce`, `X-Learnix-Proof`).
+ *   Even with valid cookies (`__lx_bsa` + `__lx_at`), any URL copied to a browser tab, IDM, curl, or yt-dlp returns 403.
+ * - For all Web browser requests, caps byte ranges to <= 2 MB and encrypts the response body on the fly
+ *   with `LXSEG1` per-nonce AES-256-CTR (`Content-Type: application/octet-stream`), making packet dumps unplayable ciphertext.
  */
 router.get('/bsa/c/:hash', bsaChunkRateLimiter, antiBotStreamGuard, async (req, res) => {
   try {
-    const entry = resolveOpaqueResource(String(req.params.hash));
+    const chunkHash = String(req.params.hash);
+    const entry = resolveOpaqueResource(chunkHash);
     if (!entry || (entry.kind !== 'CHUNK' && entry.kind !== 'KEY')) {
       return res.status(403).json({ error: 'Invalid or expired media chunk hash' });
     }
 
-    // For native HTML5 <video src="/api/video/bsa/c/:hash"> streaming (MP4 Range requests),
-    // browsers automatically send the hidden HttpOnly __lx_bsa cookie & User-Agent, but cannot attach
-    // custom JS proof headers. If proof headers are present (HLS/Android), verify them strictly.
-    const hasProofHeaders = Boolean(req.headers['x-learnix-proof'] && req.headers['x-learnix-ts']);
-    const isBrowserMediaStream =
-      !isNativeAndroidClient(req) &&
-      entry.kind === 'CHUNK' &&
-      !hasProofHeaders;
-
-    const check = validateBsaTicketForRequest(req, entry.ticketId, !isBrowserMediaStream);
+    // Zero-exception cryptographic proof verification (cookie-only replay is permanently impossible)
+    const check = validateBsaTicketForRequest(req, entry.ticketId, true);
     if (!check.ok) {
       return res.status(check.status).json({ error: check.reason });
     }
 
     const { ticket } = check;
+    const isNativeApp = isNativeAndroidClient(req);
+    const reqNonce = String(req.headers['x-learnix-nonce'] || '');
 
-    // Local file fallback (range-capped to 2 MB max per request on web so full MP4 scraping is blocked,
-    // while hardware-authenticated Android offline vault tickets stream the full file cleanly)
+    // Local file storage path
     if (ticket.sourceMode === 'LOCAL' && !entry.targetUrl.startsWith('http')) {
       const localFile = path.join(env.localStorageDir, entry.targetUrl);
       if (!fs.existsSync(localFile)) {
         return res.status(404).json({ error: 'Media chunk not found' });
       }
       const stat = fs.statSync(localFile);
-      if (ticket.allowOfflineBulk && !req.headers.range) {
+      if (isNativeApp && ticket.allowOfflineBulk && !req.headers.range) {
         res.writeHead(200, {
           'Accept-Ranges': 'bytes',
           'Content-Length': stat.size,
@@ -918,13 +938,30 @@ router.get('/bsa/c/:hash', bsaChunkRateLimiter, antiBotStreamGuard, async (req, 
         });
         return fs.createReadStream(localFile).pipe(res);
       }
-      const maxChunk = ticket.allowOfflineBulk ? 32 * 1024 * 1024 : 2 * 1024 * 1024;
+
+      const maxChunk =
+        isNativeApp && ticket.allowOfflineBulk ? 32 * 1024 * 1024 : MAX_WEB_STREAM_CHUNK_BYTES;
       const range = req.headers.range || `bytes=0-${Math.min(maxChunk - 1, stat.size - 1)}`;
       const parts = range.replace(/bytes=/, '').split('-');
       const start = Math.max(0, parseInt(parts[0], 10) || 0);
       const requestedEnd = parts[1] ? parseInt(parts[1], 10) : start + maxChunk - 1;
       const end = Math.min(stat.size - 1, start + maxChunk - 1, requestedEnd);
       const chunkSize = end - start + 1;
+
+      if (!isNativeApp) {
+        const { cipher, ivHex } = createLxSeg1StreamCipher(ticket.proofSeed, chunkHash, reqNonce);
+        res.writeHead(200, {
+          'Content-Type': 'application/octet-stream',
+          'Content-Disposition': 'inline; filename="chunk.bin"',
+          'Content-Length': chunkSize,
+          'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+          'X-Lx-Seg-Mode': 'LXSEG1',
+          'X-Lx-Seg-Iv': ivHex,
+          'X-Lx-Range': `bytes ${start}-${end}/${stat.size}`,
+          'X-Lx-Mime': ticket.mimeType || 'video/mp4',
+        });
+        return fs.createReadStream(localFile, { start, end }).pipe(cipher).pipe(res);
+      }
 
       res.writeHead(206, {
         'Content-Range': `bytes ${start}-${end}/${stat.size}`,
@@ -936,11 +973,20 @@ router.get('/bsa/c/:hash', bsaChunkRateLimiter, antiBotStreamGuard, async (req, 
       return fs.createReadStream(localFile, { start, end }).pipe(res);
     }
 
-    // Proxy upstream R2/HLS segment or key with optional capped Range header
+    // Proxy upstream R2 / external segment or MP4 byte-range
     const upstreamHeaders: Record<string, string> = {
       'User-Agent': 'Learnix-BSA-Gateway/1.0',
     };
-    if (req.headers.range) {
+
+    if (!isNativeApp && (ticket.streamType === 'MP4' || Boolean(req.headers.range))) {
+      // Strictly cap Web MP4 / range fetches to <= 2 MB so full-file ripping is impossible
+      const rawRange = String(req.headers.range || `bytes=0-${MAX_WEB_STREAM_CHUNK_BYTES - 1}`);
+      const m = /^bytes=(\d+)-(\d*)$/i.exec(rawRange.trim());
+      const start = m ? Math.max(0, parseInt(m[1], 10) || 0) : 0;
+      const reqEnd = m && m[2] ? parseInt(m[2], 10) : start + MAX_WEB_STREAM_CHUNK_BYTES - 1;
+      const cappedEnd = Math.min(reqEnd, start + MAX_WEB_STREAM_CHUNK_BYTES - 1);
+      upstreamHeaders.Range = `bytes=${start}-${cappedEnd}`;
+    } else if (req.headers.range) {
       upstreamHeaders.Range = String(req.headers.range);
     }
 
@@ -949,13 +995,31 @@ router.get('/bsa/c/:hash', bsaChunkRateLimiter, antiBotStreamGuard, async (req, 
       return res.status(502).json({ error: 'Upstream segment unavailable' });
     }
 
-    res.status(upstream.status);
     const ct = upstream.headers.get('content-type') || ticket.mimeType || 'video/mp4';
+    const cl = upstream.headers.get('content-length');
+    const cr = upstream.headers.get('content-range');
+
+    if (!isNativeApp) {
+      const { cipher, ivHex } = createLxSeg1StreamCipher(ticket.proofSeed, chunkHash, reqNonce);
+      res.status(200);
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Disposition', 'inline; filename="chunk.bin"');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      res.setHeader('X-Lx-Seg-Mode', 'LXSEG1');
+      res.setHeader('X-Lx-Seg-Iv', ivHex);
+      res.setHeader('X-Lx-Mime', ct);
+      if (cl) res.setHeader('Content-Length', cl);
+      if (cr) res.setHeader('X-Lx-Range', cr);
+
+      if (!upstream.body) return res.end();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return Readable.fromWeb(upstream.body as any).pipe(cipher).pipe(res);
+    }
+
+    res.status(upstream.status);
     res.setHeader('Content-Type', ct);
     res.setHeader('Accept-Ranges', 'bytes');
-    const cl = upstream.headers.get('content-length');
     if (cl) res.setHeader('Content-Length', cl);
-    const cr = upstream.headers.get('content-range');
     if (cr) res.setHeader('Content-Range', cr);
 
     if (!upstream.body) return res.end();
@@ -1249,19 +1313,38 @@ router.delete('/lessons/:lessonId/comments/:commentId', requireAuth, async (req:
 });
 
 /**
- * Hardware Attestation Challenge (Android Native App ONLY).
- * Web browsers are strictly rejected with 403 HARDWARE_VERIFICATION_REQUIRED.
+ * Single-use Hardware Keystore / TEE Chip Attestation Challenge (Android Native App ONLY).
+ * Web browsers, Capacitor WebViews, and non-APK sessions are strictly rejected with 403.
  */
 router.post('/hardware/challenge', requireAuth, async (req: AuthRequest, res, next) => {
   try {
-    if (!isNativeAndroidClient(req)) {
+    if (!isNativeAndroidClient(req) || req.user?.platform !== 'APK') {
       return res.status(403).json({
         code: 'HARDWARE_VERIFICATION_REQUIRED',
-        error: 'Offline downloads are disabled on the website. Use the verified Learnix Android app.',
+        error: 'Offline downloads are disabled outside the hardware-verified Learnix Android app.',
       });
     }
-    const { deviceId } = z.object({ deviceId: z.string().min(4).max(120) }).parse(req.body);
-    const challenge = issueHardwareChallenge(req.user!.sub, deviceId);
+    const { lessonId } = z
+      .object({
+        lessonId: z.string().min(2).max(120),
+        deviceId: z.string().max(120).optional(),
+      })
+      .parse(req.body || {});
+
+    const access = await checkLessonAccess(lessonId, req.user);
+    const hasRealEnrollment = req.user.role === 'ADMIN' || access.reason === 'ENROLLED';
+    if (!access.allowed || !access.lesson || !hasRealEnrollment) {
+      return res.status(403).json({
+        code: 'COURSE_ENROLLMENT_REQUIRED',
+        error: 'Offline downloads are only enabled for enrolled courses.',
+      });
+    }
+
+    const challenge = issueChipTrialChallenge(
+      req.user.sub,
+      req.user.deviceKeyHash,
+      `VIDEO_DOWNLOAD:${lessonId}`
+    );
     return res.json(challenge);
   } catch (err) {
     next(err);
@@ -1269,172 +1352,34 @@ router.post('/hardware/challenge', requireAuth, async (req: AuthRequest, res, ne
 });
 
 /**
- * Issues a hardware-verified, device-bound, time-expiring encrypted offline license.
- * Strictly requires verified Android Keystore hardware attestation — web downloads are impossible.
+ * Legacy web/capacitor offline-license endpoint permanently disabled.
+ * Only `/lessons/:lessonId/native-download` with full TEE/StrongBox Google Hardware Root X.509 Attestation
+ * and C++ `LXCHIP1` chip envelope verification is permitted.
  */
-router.post('/lessons/:lessonId/offline-license', requireAuth, async (req: AuthRequest, res, next) => {
-  try {
-    if (!isNativeAndroidClient(req)) {
-      return res.status(403).json({
-        code: 'HARDWARE_VERIFICATION_REQUIRED',
-        error: 'Video downloads are disabled on web browsers. Only hardware-verified Learnix Android apps can download.',
-      });
-    }
-
-    const body = z
-      .object({
-        deviceId: z.string().min(4).max(120),
-        attestation: z.object({
-          challengeId: z.string().min(8),
-          hardwareFingerprint: z.string().min(16).max(128),
-          publicKeySpkiB64: z.string().min(32),
-          signatureB64: z.string().min(32),
-          attestationCertChainB64: z.array(z.string().min(32)).min(1),
-          strongBoxBacked: z.boolean().optional(),
-          integrity: z.object({
-            isRooted: z.boolean(),
-            isDebuggerAttached: z.boolean(),
-            isEmulator: z.boolean(),
-            flagSecureEnabled: z.boolean(),
-            keystoreHardwareBacked: z.boolean(),
-          }),
-        }),
-      })
-      .parse(req.body);
-
-    const hwCheck = verifyHardwareAttestation(req, req.user!.sub, {
-      ...body.attestation,
-      deviceId: body.deviceId,
-    });
-
-    if (!hwCheck.ok) {
-      await prisma.videoAccessLog.create({
-        data: {
-          userId: req.user!.sub,
-          lessonId: String(req.params.lessonId),
-          deviceId: body.deviceId,
-          ipAddress: req.ip?.slice(0, 64),
-          action: 'OFFLINE_LICENSE',
-          granted: false,
-          reason: hwCheck.reason,
-        },
-      });
-      return res.status(403).json({
-        code: 'HARDWARE_VERIFICATION_FAILED',
-        error: hwCheck.reason,
-      });
-    }
-
-    const access = await checkLessonAccess(String(req.params.lessonId), req.user);
-    if (!access.allowed || !access.lesson) {
-      return res.status(access.status).json({ error: access.reason });
-    }
-    if (!access.lesson.allowDownload) {
-      return res.status(403).json({ error: 'Offline downloads are disabled for this lesson' });
-    }
-
-    const hardwareBoundId = `${body.deviceId}:${body.attestation.hardwareFingerprint.slice(0, 16)}`;
-    const contentKeyB64 = deriveOfflineContentKey(req.user!.sub, access.lesson.id, hardwareBoundId);
-    const rawLicenseToken = generateOpaqueToken(32);
-    const expiresAt = new Date(Date.now() + env.offlineLicenseTtlDays * 24 * 60 * 60 * 1000);
-
-    const record = await prisma.offlineDownload.upsert({
-      where: {
-        userId_lessonId_deviceId: {
-          userId: req.user!.sub,
-          lessonId: access.lesson.id,
-          deviceId: body.deviceId,
-        },
-      },
-      update: {
-        licenseTokenHash: sha256(rawLicenseToken),
-        wrappedKeyB64: encryptSecretField(contentKeyB64),
-        status: 'ACTIVE',
-        expiresAt,
-      },
-      create: {
-        userId: req.user!.sub,
-        lessonId: access.lesson.id,
-        deviceId: body.deviceId,
-        licenseTokenHash: sha256(rawLicenseToken),
-        wrappedKeyB64: encryptSecretField(contentKeyB64),
-        fileSizeBytes: access.lesson.videoAsset?.fileSizeBytes || 25 * 1024 * 1024,
-        status: 'ACTIVE',
-        expiresAt,
-      },
-    });
-
-    await prisma.videoAccessLog.create({
-      data: {
-        userId: req.user!.sub,
-        lessonId: access.lesson.id,
-        deviceId: body.deviceId,
-        ipAddress: req.ip?.slice(0, 64),
-        action: 'OFFLINE_LICENSE',
-        granted: true,
-        reason: body.attestation.strongBoxBacked ? 'HARDWARE_STRONGBOX_VERIFIED' : 'HARDWARE_TEE_VERIFIED',
-      },
-    });
-
-    // Issue a short-lived BSA ticket for the encrypted download fetch so raw R2 URL is still never exposed
-    const asset = access.lesson.videoAsset;
-    const sourceMode =
-      asset?.storageProvider === 'R2' && isR2Configured
-        ? 'R2'
-        : asset?.storageProvider === 'LOCAL'
-        ? 'LOCAL'
-        : 'EXTERNAL_HLS';
-    const sourceTarget =
-      sourceMode === 'R2'
-        ? asset!.hlsManifestKey || asset!.r2ObjectKey
-        : sourceMode === 'LOCAL'
-        ? asset!.r2ObjectKey
-        : asset?.hlsManifestKey || 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';
-
-    const dlTicket = issueBsaTicket({
-      userId: req.user!.sub,
-      sessionId: req.user!.sessionId,
-      lessonId: access.lesson.id,
-      deviceId: body.deviceId,
-      req,
-      streamType: sourceTarget.endsWith('.m3u8') || sourceMode === 'EXTERNAL_HLS' ? 'HLS' : 'MP4',
-      sourceMode,
-      sourceTarget,
-      mimeType: asset?.mimeType || 'video/mp4',
-      ttlSeconds: 300,
-    });
-
-    return res.status(201).json({
-      downloadId: record.id,
-      lessonId: access.lesson.id,
-      lessonTitle: access.lesson.title,
-      courseTitle: access.lesson.chapter.course.title,
-      durationSec: access.lesson.durationSec,
-      deviceId: body.deviceId,
-      hardwareFingerprint: body.attestation.hardwareFingerprint,
-      expiresAt,
-      cipher: 'AES-256-GCM',
-      hardwareVerified: true,
-      sessionContentKeyB64: contentKeyB64,
-      bsaHash: dlTicket.bsaHash,
-      proofSeed: dlTicket.proofSeed,
-    });
-  } catch (err) {
-    next(err);
-  }
+router.post('/lessons/:lessonId/offline-license', requireAuth, async (_req: AuthRequest, res) => {
+  return res.status(403).json({
+    code: 'HARDWARE_NATIVE_VAULT_REQUIRED',
+    error: 'Offline downloads are exclusively enabled inside the official hardware-verified Learnix Android app.',
+  });
 });
 
 /**
- * Native Android App Encrypted Offline Download Endpoint.
- * Strictly rejects web browsers (403). Returns a short-lived signed download URL
- * so the Android app can stream-encrypt directly into app-private KeyStore vault.
+ * Native Android App Hardware-Verified Encrypted Offline Download Endpoint.
+ * Enforces ALL of the following server-side (impossible to bypass via client modification or header spoofing):
+ * 1. Official `android-native` APK session (`req.user.platform === 'APK'`) + valid C++ `LXREQ2` seal
+ * 2. Real paid/active Course Enrollment (`access.reason === 'ENROLLED'` or `ADMIN` — demo/guest downloads blocked)
+ * 3. Single-use 90s server challenge signed inside physical TEE/StrongBox Hardware Keystore
+ * 4. X.509 Certificate Chain pinned to Official Google Hardware Attestation Root CA:
+ *    - `RootOfTrust`: `deviceLocked === true` & `verifiedBootState === 0 (Verified)` (blocks Root & unlocked bootloaders)
+ *    - `AttestationApplicationId`: `com.learnix.app` + official release cert SHA-256 (blocks Mod APKs & SignatureKiller)
+ * 5. Never leaks raw R2/CDN URLs — issues an opaque session-bound BSA stream gateway path + `proofSeed`.
  */
 router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthRequest, res, next) => {
   try {
-    if (!isNativeAndroidClient(req)) {
+    if (!isNativeAndroidClient(req) || req.user?.platform !== 'APK') {
       return res.status(403).json({
         code: 'HARDWARE_VERIFICATION_REQUIRED',
-        error: 'Video downloads are only available in the Learnix Android app.',
+        error: 'Video downloads are only available in the official Learnix Android app.',
       });
     }
 
@@ -1446,121 +1391,179 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
       });
     }
 
-    const { deviceId, quality } = z
+    const lessonIdParam = String(req.params.lessonId);
+    const { deviceId, quality, hardwareAttestation } = z
       .object({
         deviceId: z.string().min(4).max(120).optional(),
         quality: z.string().max(32).optional(),
+        hardwareAttestation: z.object({
+          challengeId: z.string().min(10).max(120),
+          chipEnvelope: z.string().startsWith('LXCHIP1.').min(48).max(12000),
+          attestPublicKeySpkiB64: z.string().min(48).max(512),
+          attestSignatureB64: z.string().min(32).max(512),
+          boundDeviceSignatureB64: z.string().min(32).max(512),
+          attestationCertChainB64: z.array(z.string().min(64).max(16384)).min(2).max(10),
+          hardwareBackedKey: z.boolean(),
+          strongBoxBacked: z.boolean().optional(),
+          deviceLabel: z.string().max(120).optional(),
+        }),
       })
       .parse(req.body || {});
-    const resolvedDeviceId = deviceId || 'android-native';
+
+    const resolvedDeviceId =
+      deviceId || `apk-${req.user.deviceKeyHash.slice(0, 24)}`;
     const selectedQuality = (quality || '720p').trim() || '720p';
 
-    const access = await checkLessonAccess(String(req.params.lessonId), req.user);
+    // 1. Server-side real course enrollment check (demo/unenrolled courses cannot be downloaded)
+    const access = await checkLessonAccess(lessonIdParam, req.user);
     if (!access.allowed || !access.lesson) {
       return res.status(access.status).json({ error: access.reason });
+    }
+    const hasRealCourseEnrollment =
+      req.user.role === 'ADMIN' || access.reason === 'ENROLLED';
+    if (!hasRealCourseEnrollment) {
+      return res.status(403).json({
+        code: 'COURSE_ENROLLMENT_REQUIRED',
+        error: 'Offline downloads are only enabled for enrolled courses.',
+      });
     }
     if (!access.lesson.allowDownload) {
       return res.status(403).json({ error: 'Offline downloads are disabled for this lesson' });
     }
 
+    // 2. Cryptographic TEE/StrongBox Hardware Keystore + C++ Chip Envelope Verification
+    const hwCheck = await verifyAuthenticatedHardwareAction(
+      req,
+      req.user,
+      `VIDEO_DOWNLOAD:${access.lesson.id}`,
+      hardwareAttestation
+    );
+    if (!hwCheck.ok) {
+      await prisma.videoAccessLog.create({
+        data: {
+          userId: req.user.sub,
+          lessonId: access.lesson.id,
+          deviceId: resolvedDeviceId,
+          ipAddress: req.ip?.slice(0, 64),
+          action: 'OFFLINE_DOWNLOAD',
+          granted: false,
+          reason: `${hwCheck.code}: ${hwCheck.reason}`.slice(0, 250),
+        },
+      });
+      return res.status(hwCheck.status).json({
+        code: hwCheck.code,
+        error: hwCheck.reason,
+      });
+    }
+
     const asset = access.lesson.videoAsset;
-    const isDemoOrFree = access.lesson.isDemo;
-    if (!asset && !isDemoOrFree) {
+    if (!asset) {
       return res.status(404).json({ error: 'Video file not available for download yet' });
     }
 
-    // Prefer direct MP4 object key when present; otherwise use HLS manifest (supports variant quality download)
-    const hasMp4Object = Boolean(asset?.r2ObjectKey && !asset.r2ObjectKey.toLowerCase().endsWith('.m3u8'));
+    const hasMp4Object = Boolean(asset.r2ObjectKey && !asset.r2ObjectKey.toLowerCase().endsWith('.m3u8'));
     const hasHlsManifest = Boolean(
-      (asset?.hlsManifestKey && asset.hlsManifestKey.toLowerCase().endsWith('.m3u8')) ||
-        (asset?.r2ObjectKey && asset.r2ObjectKey.toLowerCase().endsWith('.m3u8'))
+      (asset.hlsManifestKey && asset.hlsManifestKey.toLowerCase().endsWith('.m3u8')) ||
+        (asset.r2ObjectKey && asset.r2ObjectKey.toLowerCase().endsWith('.m3u8'))
     );
-    // If HLS is available and user picked a specific resolution, prefer HLS via Edge CDN when configured so exact rendition is fetched; else use MP4
     const useHlsForQuality =
       hasHlsManifest &&
       (!hasMp4Object ||
-        (asset?.storageProvider === 'R2' &&
+        (asset.storageProvider === 'R2' &&
           isR2Configured &&
           isCdnEdgeConfigured &&
           !isSecondaryPoolKey(asset.hlsManifestKey || asset.r2ObjectKey)));
 
-    const preferredKey = asset
-      ? useHlsForQuality
-        ? asset.hlsManifestKey || asset.r2ObjectKey
-        : hasMp4Object
-        ? asset.r2ObjectKey
-        : asset.hlsManifestKey || asset.r2ObjectKey
-      : 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';
+    const preferredKey = useHlsForQuality
+      ? asset.hlsManifestKey || asset.r2ObjectKey
+      : hasMp4Object
+      ? asset.r2ObjectKey
+      : asset.hlsManifestKey || asset.r2ObjectKey;
 
-    const isHlsKey = Boolean(preferredKey && preferredKey.toLowerCase().endsWith('.m3u8'));
+    if (!preferredKey) {
+      return res.status(404).json({ error: 'Downloadable video source not found' });
+    }
+
+    const isHlsKey = preferredKey.toLowerCase().endsWith('.m3u8');
     let downloadUrl = '';
     let resolvedStreamType: 'HLS' | 'MP4' = isHlsKey ? 'HLS' : 'MP4';
-    let bsaHash: string | undefined;
-    let proofSeed: string | undefined;
+    let bsaHash = '';
+    let proofSeed = '';
 
-    if (asset?.storageProvider === 'R2' && isR2Configured && preferredKey) {
-      if (isHlsKey && isCdnEdgeConfigured && !isSecondaryPoolKey(preferredKey)) {
-        const signedEdge = buildSignedCdnStreamUrl(preferredKey, 7200);
-        if (signedEdge) {
-          downloadUrl = signedEdge.url;
-          resolvedStreamType = 'HLS';
-        }
+    // 3. Issue opaque BSA gateway URL (NEVER expose raw R2 or CDN URLs even to authenticated devices)
+    if (asset.storageProvider === 'R2' && isR2Configured) {
+      const targetKey = isHlsKey && hasMp4Object && !useHlsForQuality ? asset.r2ObjectKey : preferredKey;
+      const targetIsHls = targetKey.toLowerCase().endsWith('.m3u8');
+
+      let internalUpstream: string | null = null;
+      if (targetIsHls && isCdnEdgeConfigured && !isSecondaryPoolKey(targetKey)) {
+        internalUpstream = buildSignedCdnStreamUrl(targetKey, 7200)?.url || null;
       }
-      if (!downloadUrl) {
-        if (isHlsKey && hasMp4Object) {
-          const signedMp4 = await createPresignedPlaybackUrl(asset.r2ObjectKey, 7200);
-          if (signedMp4) {
-            downloadUrl = signedMp4;
-            resolvedStreamType = 'MP4';
-          }
-        }
-        if (!downloadUrl && !isHlsKey) {
-          const signed = await createPresignedPlaybackUrl(preferredKey, 7200);
-          if (!signed) {
-            return res.status(503).json({ error: 'Storage temporarily unavailable. Please try again.' });
-          }
-          downloadUrl = signed;
-          resolvedStreamType = 'MP4';
-        }
-        // R2 HLS without custom Edge CDN (or in overflow pool): proxy manifest via BSA Gateway so each child segment gets its own S3 signature
-        if (!downloadUrl && isHlsKey) {
-          const signedManifest = await createPresignedPlaybackUrl(preferredKey, 7200);
-          if (!signedManifest) {
-            return res.status(503).json({ error: 'Storage temporarily unavailable. Please try again.' });
-          }
-          const dlTicket = issueBsaTicket({
-            userId: req.user!.sub,
-            sessionId: req.user!.sessionId,
-            lessonId: access.lesson.id,
-            deviceId: resolvedDeviceId,
-            req,
-            streamType: 'HLS',
-            sourceMode: 'R2',
-            sourceTarget: preferredKey,
-            mimeType: 'application/vnd.apple.mpegurl',
-            ttlSeconds: 7200,
-            allowOfflineBulk: true,
-          });
-          const mHash = registerOpaqueResource(
-            dlTicket.ticketId,
-            signedManifest,
-            'MANIFEST',
-            7200_000,
-            preferredKey
-          );
-          downloadUrl = `/api/video/bsa/m/${mHash}`;
-          resolvedStreamType = 'HLS';
-          bsaHash = dlTicket.bsaHash;
-          proofSeed = dlTicket.proofSeed;
-        }
+      if (!internalUpstream) {
+        internalUpstream = await createPresignedPlaybackUrl(targetKey, 7200);
       }
-    } else if (preferredKey && /^https?:\/\//i.test(preferredKey)) {
-      downloadUrl = preferredKey;
-      resolvedStreamType = isHlsKey ? 'HLS' : 'MP4';
-    } else if (asset?.storageProvider === 'LOCAL' && preferredKey) {
+      if (!internalUpstream) {
+        return res.status(503).json({ error: 'Storage temporarily unavailable. Please try again.' });
+      }
+
       const dlTicket = issueBsaTicket({
-        userId: req.user!.sub,
-        sessionId: req.user!.sessionId,
+        userId: req.user.sub,
+        sessionId: req.user.sessionId,
+        lessonId: access.lesson.id,
+        deviceId: resolvedDeviceId,
+        req,
+        streamType: targetIsHls ? 'HLS' : 'MP4',
+        sourceMode: 'R2',
+        sourceTarget: targetKey,
+        mimeType: targetIsHls ? 'application/vnd.apple.mpegurl' : asset.mimeType || 'video/mp4',
+        ttlSeconds: 7200,
+        allowOfflineBulk: true,
+      });
+      bsaHash = dlTicket.bsaHash;
+      proofSeed = dlTicket.proofSeed;
+      resolvedStreamType = targetIsHls ? 'HLS' : 'MP4';
+
+      if (targetIsHls) {
+        const mHash = registerOpaqueResource(
+          dlTicket.ticketId,
+          internalUpstream,
+          'MANIFEST',
+          7200_000,
+          targetKey
+        );
+        downloadUrl = `/api/video/bsa/m/${mHash}`;
+      } else {
+        const cHash = registerOpaqueResource(dlTicket.ticketId, internalUpstream, 'CHUNK', 7200_000);
+        downloadUrl = `/api/video/bsa/c/${cHash}`;
+      }
+    } else if (/^https?:\/\//i.test(preferredKey)) {
+      const dlTicket = issueBsaTicket({
+        userId: req.user.sub,
+        sessionId: req.user.sessionId,
+        lessonId: access.lesson.id,
+        deviceId: resolvedDeviceId,
+        req,
+        streamType: isHlsKey ? 'HLS' : 'MP4',
+        sourceMode: 'EXTERNAL_HLS',
+        sourceTarget: preferredKey,
+        mimeType: isHlsKey ? 'application/vnd.apple.mpegurl' : asset.mimeType || 'video/mp4',
+        ttlSeconds: 7200,
+        allowOfflineBulk: true,
+      });
+      bsaHash = dlTicket.bsaHash;
+      proofSeed = dlTicket.proofSeed;
+      resolvedStreamType = isHlsKey ? 'HLS' : 'MP4';
+      const rHash = registerOpaqueResource(
+        dlTicket.ticketId,
+        preferredKey,
+        isHlsKey ? 'MANIFEST' : 'CHUNK',
+        7200_000
+      );
+      downloadUrl = isHlsKey ? `/api/video/bsa/m/${rHash}` : `/api/video/bsa/c/${rHash}`;
+    } else if (asset.storageProvider === 'LOCAL') {
+      const dlTicket = issueBsaTicket({
+        userId: req.user.sub,
+        sessionId: req.user.sessionId,
         lessonId: access.lesson.id,
         deviceId: resolvedDeviceId,
         req,
@@ -1587,13 +1590,17 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
     }
 
     const rawLicenseToken = generateOpaqueToken(24);
-    const contentKeyB64 = deriveOfflineContentKey(req.user!.sub, access.lesson.id, resolvedDeviceId);
+    const contentKeyB64 = deriveOfflineContentKey(
+      req.user.sub,
+      access.lesson.id,
+      `${resolvedDeviceId}:${hwCheck.hardware.chipUidHash.slice(0, 16)}`
+    );
     const expiresAt = new Date(Date.now() + env.offlineLicenseTtlDays * 24 * 60 * 60 * 1000);
 
     const record = await prisma.offlineDownload.upsert({
       where: {
         userId_lessonId_deviceId: {
-          userId: req.user!.sub,
+          userId: req.user.sub,
           lessonId: access.lesson.id,
           deviceId: resolvedDeviceId,
         },
@@ -1618,13 +1625,13 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
 
     await prisma.videoAccessLog.create({
       data: {
-        userId: req.user!.sub,
+        userId: req.user.sub,
         lessonId: access.lesson.id,
         deviceId: resolvedDeviceId,
         ipAddress: req.ip?.slice(0, 64),
         action: 'OFFLINE_DOWNLOAD',
         granted: true,
-        reason: 'ANDROID_NATIVE_VAULT',
+        reason: `ANDROID_HW_${hwCheck.hardware.securityLevel}`,
       },
     });
 

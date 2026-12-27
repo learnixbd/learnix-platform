@@ -452,7 +452,7 @@ export function validateBsaTicketForRequest(
   }
   ticket.windowCount += 1;
   ticket.chunkRequests += 1;
-  const maxWindowRequests = ticket.allowOfflineBulk ? 2500 : 80;
+  const maxWindowRequests = ticket.allowOfflineBulk ? 4500 : 55;
   if (ticket.windowCount > maxWindowRequests) {
     ticket.revoked = true;
     return { ok: false, status: 429, reason: 'Abnormal segment download velocity detected. Session revoked.' };
@@ -481,6 +481,29 @@ export function sealDrmEnvelope(proofSeed: string, plaintextUtf8: string): strin
     .update(`LXDRM1.${ivHex}.${cipherHex}`, 'utf8')
     .digest('hex');
   return `LXDRM1.${ivHex}.${cipherHex}.${macHex}`;
+}
+
+/**
+ * Creates a real-time per-chunk AES-256-CTR stream cipher (`LXSEG1`) bound to the single-use
+ * request `nonce`, `chunkHash`, and session `proofSeed`.
+ * Every byte sent over the wire to a browser is encrypted ciphertext (`application/octet-stream`),
+ * making captured URLs, packet dumps, IDM, and cookie-replay tools 100% useless.
+ */
+export function createLxSeg1StreamCipher(
+  proofSeed: string,
+  chunkHash: string,
+  nonce: string
+): { cipher: crypto.Cipher; ivHex: string } {
+  const segKey = crypto
+    .createHash('sha256')
+    .update(`lxseg1-key:${proofSeed}:${chunkHash}:${nonce}`, 'utf8')
+    .digest();
+  const iv = crypto.randomBytes(16);
+  const cipher = crypto.createCipheriv('aes-256-ctr', segKey, iv);
+  return {
+    cipher,
+    ivHex: iv.toString('hex'),
+  };
 }
 
 /**

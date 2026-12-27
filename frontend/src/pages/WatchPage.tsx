@@ -2,8 +2,6 @@ import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
   ThumbsUp,
-  Download,
-  CheckCircle2,
   Lock,
   Play,
   X,
@@ -21,8 +19,6 @@ import { apiFetch, formatPrice, getDeviceId, resolveApiUrl } from '../lib/api';
 import { syncServerClock } from '../lib/deviceCrypto';
 import { PremiumVideoPlayer, PlayerSubtitle } from '../components/PremiumVideoPlayer';
 import { LearnixLogo, LearnixWordmark } from '../components/LearnixLogo';
-import { downloadEncryptedLesson, DownloadProgressState } from '../lib/offlineVault';
-import { isNativeMobile } from '../lib/nativeSecurity';
 import { useAuth } from '../context/AuthContext';
 import { useLearnixTheme } from '../lib/theme';
 
@@ -168,7 +164,6 @@ export const WatchPage: React.FC = () => {
   const [data, setData] = useState<AuthPlaybackResponse | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-  const [dlState, setDlState] = useState<DownloadProgressState | null>(null);
   const [prerollAdActive, setPrerollAdActive] = useState(false);
   const [adVerifying, setAdVerifying] = useState(false);
 
@@ -199,8 +194,6 @@ export const WatchPage: React.FC = () => {
   const [commentsLoading, setCommentsLoading] = useState(false);
   const [commentInput, setCommentInput] = useState('');
   const [commentSubmitting, setCommentSubmitting] = useState(false);
-
-  const nativeApp = isNativeMobile();
 
   const toggleAutoplay = () => {
     setAutoplay((prev) => {
@@ -682,39 +675,8 @@ export const WatchPage: React.FC = () => {
                 <ThumbsUp className={`h-4 w-4 ${liked ? 'fill-current' : ''}`} />
                 <span>{likesCount > 0 ? formatCompactCount(likesCount) : 'Like'}</span>
               </button>
-
-              {nativeApp && user && data.lesson.allowDownload && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    downloadEncryptedLesson(
-                      data.lesson.id,
-                      data.lesson.courseSlug,
-                      setDlState
-                    ).catch(() => {})
-                  }
-                  aria-label="Download lesson"
-                  className={`inline-flex h-9 w-9 items-center justify-center rounded-full border transition ${
-                    isDark
-                      ? 'border-white/10 bg-white/5 text-slate-200 hover:bg-white/10'
-                      : 'border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200/70'
-                  }`}
-                >
-                  {dlState?.status === 'completed' ? (
-                    <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                  ) : (
-                    <Download className="h-4 w-4" />
-                  )}
-                </button>
-              )}
             </div>
           </div>
-
-          {dlState?.status === 'error' && dlState.error && (
-            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-400">
-              {dlState.error}
-            </div>
-          )}
         </div>
 
         {/* 2. HORIZONTAL SIDE-BY-SIDE ("PATAILA") CLASS PLAYLIST (Screenshot 4) */}

@@ -16,9 +16,74 @@ import {
   Shield,
 } from 'lucide-react';
 import { apiFetch, resolveApiUrl } from '../lib/api';
-import { syncServerClock } from '../lib/deviceCrypto';
+import { getSyncedTimestampMs, syncServerClock } from '../lib/deviceCrypto';
 import { isNativeMobile } from '../lib/nativeSecurity';
-import { buildBsaProofHeaders, onTamperDetected, secureFetch, unsealDrmEnvelope } from '../lib/webShield';
+import {
+  buildBsaProofHeaders,
+  onTamperDetected,
+  secureFetch,
+  unsealDrmEnvelope,
+  unsealLxSeg1Buffer,
+} from '../lib/webShield';
+
+async function ensureStreamServiceWorker(): Promise<ServiceWorker | null> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+    return null;
+  }
+  try {
+    const reg = await navigator.serviceWorker.register('/lx-stream-sw.js', { scope: '/' });
+    if (navigator.serviceWorker.controller) {
+      return navigator.serviceWorker.controller;
+    }
+    const sw = reg.active || reg.waiting || reg.installing;
+    if (!sw) return null;
+    if (sw.state === 'activated') return sw;
+    await new Promise<void>((resolve) => {
+      const timeout = window.setTimeout(resolve, 1800);
+      sw.addEventListener('statechange', () => {
+        if (sw.state === 'activated') {
+          window.clearTimeout(timeout);
+          resolve();
+        }
+      });
+    });
+    return navigator.serviceWorker.controller || reg.active || null;
+  } catch {
+    return null;
+  }
+}
+
+async function registerVirtualStreamToken(
+  sw: ServiceWorker,
+  token: string,
+  gatewayUrl: string,
+  proofSeed: string,
+  clockOffsetMs: number
+): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    const channel = new MessageChannel();
+    const timer = window.setTimeout(() => resolve(false), 1200);
+    channel.port1.onmessage = () => {
+      window.clearTimeout(timer);
+      resolve(true);
+    };
+    try {
+      sw.postMessage(
+        {
+          type: 'LX_REGISTER_STREAM',
+          token,
+          gatewayUrl,
+          proofSeed,
+          clockOffsetMs,
+        },
+        [channel.port2]
+      );
+    } catch {
+      window.clearTimeout(timer);
+      resolve(false);
+    }
+  });
+}
 
 const SPEED_OPTIONS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
 
@@ -129,10 +194,15 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
     }
   }, [settingsMenu]);
 
-  // Anti-Inspect / Tamper listener: immediately kills MSE buffer & revokes BSA hash on server
+  // Anti-Inspect / Tamper listener: immediately kills MSE buffer, revokes SW virtual stream & revokes BSA hash on server
   useEffect(() => {
     return onTamperDetected((reason) => {
       setSecurityLocked(reason);
+      try {
+        navigator.serviceWorker?.controller?.postMessage({ type: 'LX_REVOKE_STREAM' });
+      } catch {
+        // ignore
+      }
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
@@ -158,6 +228,7 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
 
     let cancelled = false;
     let objectBlobUrl: string | null = null;
+    let virtualSwToken: string | null = null;
     setBuffering(true);
     setStreamError(null);
     setNextCountdown(null);
@@ -232,7 +303,11 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
               const isManifestReq = context.responseType !== 'arraybuffer';
               buildBsaProofHeaders('GET', targetUrl, proofSeed)
                 .then((proofHeaders) => {
-                  const hdrs: Record<string, string> = { ...proofHeaders };
+                  const reqNonce = proofHeaders['X-Learnix-Nonce'] || '';
+                  const hdrs: Record<string, string> = {
+                    ...proofHeaders,
+                    'X-Learnix-Seg-Drm': 'LXSEG1',
+                  };
                   if (isManifestReq) hdrs['X-Learnix-Drm'] = 'LXDRM1';
                   if (isNativeMobile()) hdrs['X-Learnix-Client'] = 'android-native';
                   if (context.rangeStart !== undefined && context.rangeEnd !== undefined) {
@@ -254,7 +329,13 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
                     }
                     let data: ArrayBuffer | string;
                     if (context.responseType === 'arraybuffer') {
-                      data = await resp.arrayBuffer();
+                      const rawBuf = await resp.arrayBuffer();
+                      const segMode = resp.headers.get('x-lx-seg-mode');
+                      const segIv = resp.headers.get('x-lx-seg-iv');
+                      data =
+                        segMode === 'LXSEG1' && segIv
+                          ? await unsealLxSeg1Buffer(rawBuf, proofSeed, targetUrl, reqNonce, segIv)
+                          : rawBuf;
                     } else {
                       const rawText = await resp.text();
                       data = rawText.startsWith('LXDRM1.')
@@ -397,10 +478,39 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
             }
           };
         } else {
-          // Stream MP4 directly via browser native HTTP 206 Range requests using hidden HttpOnly __lx_bsa cookie.
-          // Never buffer full MP4 files into memory via resp.blob() — instant startup & instant seeking.
-          video.crossOrigin = 'use-credentials';
-          video.src = gatewayUrl;
+          // MP4 Encrypted Virtual Stream via Service Worker (`/__lx_v__/<ephemeralToken>.mp4`):
+          // - Real gateway URL NEVER enters <video src>
+          // - Every <= 2 MB Range request is signed with a single-use HMAC proof & decrypted from LXSEG1 AES-256-CTR in RAM
+          // - Copying <video src> into another tab, IDM, curl, or console fetch() returns HTTP 403 immediately
+          const sw = await ensureStreamServiceWorker();
+          if (cancelled) return;
+          if (!sw) {
+            setBuffering(false);
+            setStreamError('Protected media worker unavailable in this browser mode. Disable private/incognito restrictions or use the Learnix Android app.');
+            return;
+          }
+          const randBytes = new Uint8Array(16);
+          crypto.getRandomValues(randBytes);
+          const token = Array.from(randBytes)
+            .map((b) => b.toString(16).padStart(2, '0'))
+            .join('');
+          const clockOffsetMs = getSyncedTimestampMs() - Date.now();
+          const registered = await registerVirtualStreamToken(
+            sw,
+            token,
+            gatewayUrl,
+            proofSeed,
+            clockOffsetMs
+          );
+          if (cancelled) return;
+          if (!registered) {
+            setBuffering(false);
+            setStreamError('Unable to initialize encrypted media channel. Please refresh the page.');
+            return;
+          }
+          virtualSwToken = token;
+          video.removeAttribute('crossorigin');
+          video.src = `/__lx_v__/${token}.mp4`;
           video.load();
           video.onloadedmetadata = () => {
             if (video.videoHeight > 0) {
@@ -418,7 +528,7 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
           video.onerror = () => {
             if (!cancelled) {
               setBuffering(false);
-              setStreamError('Unable to stream video. Please refresh or check your connection.');
+              setStreamError('Unable to stream protected video. Please refresh or check your connection.');
             }
           };
         }
@@ -432,6 +542,16 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
 
     return () => {
       cancelled = true;
+      if (virtualSwToken) {
+        try {
+          navigator.serviceWorker?.controller?.postMessage({
+            type: 'LX_REVOKE_STREAM',
+            token: virtualSwToken,
+          });
+        } catch {
+          // ignore
+        }
+      }
       if (objectBlobUrl) URL.revokeObjectURL(objectBlobUrl);
       if (hlsRef.current) {
         hlsRef.current.destroy();
@@ -660,9 +780,11 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
       <video
         ref={videoRef}
         playsInline
-        controlsList="nodownload noplaybackrate"
+        controlsList="nodownload noplaybackrate noremoteplayback"
+        disablePictureInPicture
         disableRemotePlayback
-        crossOrigin="use-credentials"
+        onContextMenu={(e) => e.preventDefault()}
+        onDragStart={(e) => e.preventDefault()}
         className="h-full w-full object-contain"
         onPlay={() => {
           setPlaying(true);

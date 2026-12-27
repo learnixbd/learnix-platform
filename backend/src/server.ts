@@ -93,6 +93,7 @@ app.use(
       'X-Learnix-Native-Sig',
       'X-Learnix-Ad-Token',
       'X-Learnix-Drm',
+      'X-Learnix-Seg-Drm',
       'X-Learnix-Upload-Secret',
     ],
     exposedHeaders: [
@@ -103,6 +104,10 @@ app.use(
       'X-Learnix-Edge-Rev',
       'X-Learnix-Origin-Cache',
       'X-Learnix-Edge-Cache',
+      'X-Lx-Seg-Mode',
+      'X-Lx-Seg-Iv',
+      'X-Lx-Range',
+      'X-Lx-Mime',
     ],
   })
 );
@@ -162,8 +167,8 @@ app.use('/api/auth/google', authLimiter);
 app.use('/api/auth/forgot-password', authLimiter);
 
 app.get('/api/health', async (_req, res) => {
-  let version = '1.0.36';
-  let versionCode = 37;
+  let version = '1.0.37';
+  let versionCode = 38;
   try {
     const rel = await getAndroidReleaseConfig();
     version = rel.latestVersionName;
@@ -192,6 +197,15 @@ app.use('/api/student', studentRoutes);
 app.use('/api/wallet', walletRoutes);
 app.use('/api/admin', adminRoutes);
 
+// Block any external / direct request to virtual Service Worker media paths
+app.all('/__lx_v__/*', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  return res.status(403).json({
+    code: 'DIRECT_STREAM_CAPTURE_BLOCKED',
+    error: 'Direct video URL access and external downloading are permanently disabled.',
+  });
+});
+
 // Redirect any legacy /downloads/*.apk links to the real R2-backed APK download endpoint
 app.get('/downloads/:file', (req, res, next) => {
   if (String(req.params.file || '').toLowerCase().endsWith('.apk')) {
@@ -214,8 +228,11 @@ if (fs.existsSync(frontendDist)) {
       })
     );
   }
-  app.get(['/shield-boot.js', '/app-runtime-init.js', '/ui-frame-worker.js'], (req, res) => {
+  app.get(['/shield-boot.js', '/app-runtime-init.js', '/ui-frame-worker.js', '/lx-stream-sw.js'], (req, res) => {
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    if (req.path === '/lx-stream-sw.js') {
+      res.setHeader('Service-Worker-Allowed', '/');
+    }
     res.sendFile(path.join(frontendDist, path.basename(req.path)));
   });
   app.use(

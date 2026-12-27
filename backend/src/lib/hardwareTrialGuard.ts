@@ -6,22 +6,39 @@ import { getCachedSession, parseEcP256PublicKey, verifyEcdsaSha256 } from './dev
 import { prisma } from './prisma';
 
 /**
- * Learnix Chip-Level Hardware Trial, Anti-Mod APK & VPN/Proxy Security Engine
+ * Learnix Chip-Level Hardware Attestation, Anti-Root, Anti-Mod APK & VPN/Proxy Security Engine
  *
  * Guarantees:
- * 1. Exact cryptographic pairing with C++ `liblearnix_core.so`:
- *    - `X-Learnix-Native-State` + `X-Learnix-Native-Sig` (v2 HMAC-SHA256) enforced on every
- *      `android-native` API request so modified/repackaged/SignatureKiller APKs or scripts
- *      spoofing Android headers are immediately rejected with 403 MODIFIED_APK_BLOCKED.
- * 2. 7-Day Ad-Free Trial — Mobile Only, Strictly 1 Time Per Physical Hardware Chip:
- *    - Decrypts & MAC-verifies `LXCHIP1.<ivHex>.<cipherHex>.<macHex>` AES-256-CTR envelope
- *      sealed inside `liblearnix_core.so`, binding TrustZone/TEE Widevine DeviceUniqueId +
- *      SoC / Verified Boot VBMeta hardware properties + Linux kernel UID user-profile slot.
- *    - Verifies Android Hardware Keystore StrongBox/TEE ECDSA P-256 X.509 certificate chain
- *      including Keymaster Attestation Extension OID (1.3.6.1.4.1.11129.2.1.17).
- *    - Blocks secondary Android Phone User Profiles / Work Profile / Guest / Dual-App Clones
- *      (`userSlot !== 0`), Root, Emulators, Debuggers, Hooks, and VPN/Proxy connections.
+ * 1. Global C++ `liblearnix_core.so` v2 Request Seal (`enforceAndroidNativeIntegrity`):
+ *    - Enforced on EVERY `android-native` API call.
+ *    - Rejects Modified/Repackaged/SignatureKiller APKs, Rooted phones, Unlocked Bootloaders,
+ *      SELinux Permissive kernels, Emulators, Secondary User Profiles / Clone Spaces (`userSlot !== 0`),
+ *      Frida/Xposed/Zygisk/LSPosed hooks, and Debuggers server-side with HTTP 403.
+ * 2. Cryptographic Google Hardware Keystore / TEE / StrongBox X.509 Key Attestation Verifier:
+ *    - Pins official Google Hardware Attestation Root CA public keys (`f92009e853b6b045` RSA-4096 &
+ *      `Key Attestation CA1` ECDSA P-384) so self-signed or OpenSSL-forged chains are mathematically impossible.
+ *    - Parses ASN.1 DER Keymaster Extension (`OID 1.3.6.1.4.1.11129.2.1.17`) server-side to enforce:
+ *      a) `attestationSecurityLevel` & `keymasterSecurityLevel` IN {1 (TEE), 2 (StrongBox)} — Software(0) rejected;
+ *      b) `attestationChallenge` exact match against single-use 90s server challenge;
+ *      c) TEE `RootOfTrust [704]`: `deviceLocked === true` AND `verifiedBootState === 0 (Verified / Green)`;
+ *      d) `AttestationApplicationId [709]`: package === `com.learnix.app` AND APK signing cert SHA-256 ===
+ *         `00967f75facd92ddacc943d1229a05257926d882162d92a1e52a0a6f505c1277`.
  */
+
+export const OFFICIAL_APK_PACKAGE_NAME = 'com.learnix.app';
+export const OFFICIAL_APK_CERT_SHA256 =
+  '00967f75facd92ddacc943d1229a05257926d882162d92a1e52a0a6f505c1277';
+
+// Official Google Hardware Attestation Root CA SPKI SHA-256 Trust Anchors
+const GOOGLE_HARDWARE_ROOT_SPKI_SHA256 = new Set<string>([
+  // Google Hardware Attestation Root 1 (RSA-4096, serial f92009e853b6b045 — current & historical Android GMS TEE/StrongBox)
+  'feb2ea7551ee316ed4bb443c8293b884dbfdea40b603ee3e4f4a897e4580fbae',
+  // Google Hardware Key Attestation CA1 (ECDSA P-384 — Android 15/16+ KeyMint TEE/StrongBox)
+  '3ee44512a1af2beb39c889490c60ea3f82e43f5d5a5532f5ab9419f676cd07ec',
+]);
+
+// ASN.1 DER bytes for Android Keymaster Attestation Extension OID 1.3.6.1.4.1.11129.2.1.17
+const KEYMASTER_ATTESTATION_OID_DER = Buffer.from('060a2b06010401d679020111', 'hex');
 
 export interface ParsedNativeState {
   version: number;
@@ -36,6 +53,8 @@ export interface ParsedNativeState {
   debugger: boolean;
   hooked: boolean;
   fridaPort: boolean;
+  bootloaderUnlocked: boolean;
+  selinuxPermissive: boolean;
 }
 
 interface ChipTrialChallengeEntry {
@@ -43,6 +62,7 @@ interface ChipTrialChallengeEntry {
   challenge: string;
   userId: string;
   deviceKeyHash: string;
+  purpose: string;
   expiresAt: number;
   used: boolean;
 }
@@ -65,6 +85,7 @@ export interface VerifiedChipHardwareIdentity {
   vbmetaHash: string | null;
   attestRootFp: string;
   deviceModel: string;
+  securityLevel: 'TEE' | 'STRONGBOX';
 }
 
 interface DecryptedChipPayload {
@@ -83,11 +104,29 @@ interface DecryptedChipPayload {
   fl: number;
 }
 
+interface DerTlv {
+  tagClass: number; // 0: Universal, 1: Application, 2: Context-Specific, 3: Private
+  constructed: boolean;
+  tagNumber: number;
+  value: Buffer;
+  nextOffset: number;
+}
+
+export interface ParsedKeymasterAttestation {
+  attestationVersion: number;
+  attestationSecurityLevel: number; // 1 = TEE, 2 = StrongBox
+  keymasterVersion: number;
+  keymasterSecurityLevel: number;
+  challengeBytes: Buffer;
+  deviceLocked: boolean;
+  verifiedBootState: number; // 0 = Verified (Green)
+  verifiedBootKeyHex: string;
+  packageNames: string[];
+  signatureDigestsHex: string[];
+}
+
 const chipTrialChallenges = new Map<string, ChipTrialChallengeEntry>();
 const seenNativeNonces = new Map<string, number>();
-
-// ASN.1 DER bytes for Android Keymaster Attestation Extension OID 1.3.6.1.4.1.11129.2.1.17
-const KEYMASTER_ATTESTATION_OID_DER = Buffer.from('060a2b06010401d679020111', 'hex');
 
 setInterval(() => {
   const now = Date.now();
@@ -104,8 +143,370 @@ setInterval(() => {
 }, 25_000).unref();
 
 /**
- * Matches `deriveSegmentedMasterSecret(uint8_t domainTag)` in `learnix_core.cpp` byte-for-byte.
- * Returns a 64-character lowercase hex string.
+ * Minimal, strict bounds-checked ASN.1 DER TLV reader supporting high-tag-number tags (e.g. [704], [709]).
+ */
+function readDerTlv(buf: Buffer, offset: number): DerTlv | null {
+  if (offset < 0 || offset >= buf.length) return null;
+  let pos = offset;
+  const first = buf[pos++];
+  const tagClass = (first >> 6) & 0x03;
+  const constructed = (first & 0x20) !== 0;
+  let tagNumber = first & 0x1f;
+
+  if (tagNumber === 0x1f) {
+    tagNumber = 0;
+    let count = 0;
+    while (pos < buf.length) {
+      const b = buf[pos++];
+      count++;
+      if (count > 5) return null;
+      tagNumber = (tagNumber << 7) | (b & 0x7f);
+      if ((b & 0x80) === 0) break;
+    }
+  }
+
+  if (pos >= buf.length) return null;
+  const lenByte = buf[pos++];
+  let length = 0;
+  if ((lenByte & 0x80) === 0) {
+    length = lenByte;
+  } else {
+    const numLenBytes = lenByte & 0x7f;
+    if (numLenBytes === 0 || numLenBytes > 4 || pos + numLenBytes > buf.length) {
+      return null;
+    }
+    for (let i = 0; i < numLenBytes; i++) {
+      length = (length << 8) | buf[pos++];
+    }
+  }
+
+  if (length < 0 || pos + length > buf.length) return null;
+  return {
+    tagClass,
+    constructed,
+    tagNumber,
+    value: buf.subarray(pos, pos + length),
+    nextOffset: pos + length,
+  };
+}
+
+function readDerChildren(seqValue: Buffer): DerTlv[] | null {
+  const out: DerTlv[] = [];
+  let pos = 0;
+  while (pos < seqValue.length) {
+    const tlv = readDerTlv(seqValue, pos);
+    if (!tlv) return null;
+    out.push(tlv);
+    pos = tlv.nextOffset;
+  }
+  return out;
+}
+
+function readDerSmallInt(tlv: DerTlv): number | null {
+  if (tlv.tagClass !== 0 || (tlv.tagNumber !== 0x02 && tlv.tagNumber !== 0x0a)) return null;
+  if (tlv.value.length === 0 || tlv.value.length > 6) return null;
+  let val = (tlv.value[0] & 0x80) !== 0 ? -1 : 0;
+  for (let i = 0; i < tlv.value.length; i++) {
+    val = (val << 8) | tlv.value[i];
+  }
+  return val;
+}
+
+function parseAttestationApplicationIdDer(octetValue: Buffer): {
+  packageNames: string[];
+  signatureDigestsHex: string[];
+} | null {
+  const outer = readDerTlv(octetValue, 0);
+  if (!outer || outer.tagClass !== 0 || outer.tagNumber !== 0x30) return null;
+  const children = readDerChildren(outer.value);
+  if (!children || children.length < 2) return null;
+
+  const pkgSet = children[0];
+  const sigSet = children[1];
+  if (pkgSet.tagNumber !== 0x31 || sigSet.tagNumber !== 0x31) return null;
+
+  const packageNames: string[] = [];
+  const pkgInfos = readDerChildren(pkgSet.value) || [];
+  for (const infoSeq of pkgInfos) {
+    if (infoSeq.tagNumber !== 0x30) continue;
+    const fields = readDerChildren(infoSeq.value);
+    if (fields && fields.length >= 1 && fields[0].tagNumber === 0x04) {
+      packageNames.push(fields[0].value.toString('utf8'));
+    }
+  }
+
+  const signatureDigestsHex: string[] = [];
+  const sigNodes = readDerChildren(sigSet.value) || [];
+  for (const sigNode of sigNodes) {
+    if (sigNode.tagNumber === 0x04 && sigNode.value.length > 0) {
+      signatureDigestsHex.push(sigNode.value.toString('hex').toLowerCase());
+    }
+  }
+
+  return { packageNames, signatureDigestsHex };
+}
+
+/**
+ * Extracts and parses the Android Keymaster / KeyMint `KeyDescription` ASN.1 extension
+ * (`OID 1.3.6.1.4.1.11129.2.1.17`) directly from the leaf X.509 certificate DER bytes.
+ */
+export function parseKeymasterAttestationExtension(leafCertDer: Buffer): ParsedKeymasterAttestation | null {
+  const oidIdx = leafCertDer.indexOf(KEYMASTER_ATTESTATION_OID_DER);
+  if (oidIdx === -1) return null;
+
+  let cursor = oidIdx + KEYMASTER_ATTESTATION_OID_DER.length;
+  const nextTlv = readDerTlv(leafCertDer, cursor);
+  if (!nextTlv) return null;
+
+  let extOctet: DerTlv | null = nextTlv;
+  // Skip optional `critical BOOLEAN` if present in X.509 Extension SEQUENCE
+  if (extOctet.tagClass === 0 && extOctet.tagNumber === 0x01) {
+    extOctet = readDerTlv(leafCertDer, extOctet.nextOffset);
+  }
+  if (!extOctet || extOctet.tagClass !== 0 || extOctet.tagNumber !== 0x04) {
+    return null;
+  }
+
+  const keyDescSeq = readDerTlv(extOctet.value, 0);
+  if (!keyDescSeq || keyDescSeq.tagClass !== 0 || keyDescSeq.tagNumber !== 0x30) {
+    return null;
+  }
+
+  const fields = readDerChildren(keyDescSeq.value);
+  if (!fields || fields.length < 8) return null;
+
+  const attestationVersion = readDerSmallInt(fields[0]);
+  const attestationSecurityLevel = readDerSmallInt(fields[1]);
+  const keymasterVersion = readDerSmallInt(fields[2]);
+  const keymasterSecurityLevel = readDerSmallInt(fields[3]);
+  const challengeField = fields[4];
+  const softwareEnforcedField = fields[6];
+  const teeEnforcedField = fields[7];
+
+  if (
+    attestationVersion === null ||
+    attestationSecurityLevel === null ||
+    keymasterVersion === null ||
+    keymasterSecurityLevel === null ||
+    challengeField.tagNumber !== 0x04 ||
+    softwareEnforcedField.tagNumber !== 0x30 ||
+    teeEnforcedField.tagNumber !== 0x30
+  ) {
+    return null;
+  }
+
+  const swTags = readDerChildren(softwareEnforcedField.value) || [];
+  const teeTags = readDerChildren(teeEnforcedField.value) || [];
+
+  // Extract [704] RootOfTrust strictly from teeEnforced (hardware security chip measurement)
+  let deviceLocked = false;
+  let verifiedBootState = -1;
+  let verifiedBootKeyHex = '';
+  const rotWrapper = teeTags.find((t) => t.tagClass === 2 && t.tagNumber === 704);
+  if (rotWrapper) {
+    const rotSeq = readDerTlv(rotWrapper.value, 0);
+    if (rotSeq && rotSeq.tagNumber === 0x30) {
+      const rotFields = readDerChildren(rotSeq.value);
+      if (rotFields && rotFields.length >= 3) {
+        if (rotFields[0].tagNumber === 0x04) {
+          verifiedBootKeyHex = rotFields[0].value.toString('hex').toLowerCase();
+        }
+        if (rotFields[1].tagNumber === 0x01 && rotFields[1].value.length === 1) {
+          deviceLocked = rotFields[1].value[0] !== 0x00;
+        }
+        const vbs = readDerSmallInt(rotFields[2]);
+        if (vbs !== null) {
+          verifiedBootState = vbs;
+        }
+      }
+    }
+  }
+
+  // Extract [709] AttestationApplicationId from teeEnforced or softwareEnforced
+  let packageNames: string[] = [];
+  let signatureDigestsHex: string[] = [];
+  const appIdWrapper =
+    teeTags.find((t) => t.tagClass === 2 && t.tagNumber === 709) ||
+    swTags.find((t) => t.tagClass === 2 && t.tagNumber === 709);
+  if (appIdWrapper) {
+    const innerOctet = readDerTlv(appIdWrapper.value, 0);
+    if (innerOctet && innerOctet.tagNumber === 0x04) {
+      const parsedAppId = parseAttestationApplicationIdDer(innerOctet.value);
+      if (parsedAppId) {
+        packageNames = parsedAppId.packageNames;
+        signatureDigestsHex = parsedAppId.signatureDigestsHex;
+      }
+    }
+  }
+
+  return {
+    attestationVersion,
+    attestationSecurityLevel,
+    keymasterVersion,
+    keymasterSecurityLevel,
+    challengeBytes: Buffer.from(challengeField.value),
+    deviceLocked,
+    verifiedBootState,
+    verifiedBootKeyHex,
+    packageNames,
+    signatureDigestsHex,
+  };
+}
+
+/**
+ * Cryptographically verifies an Android Hardware Keystore X.509 certificate chain against:
+ * 1. Official Google Hardware Attestation Root CA public keys (impossible to forge with OpenSSL/scripts)
+ * 2. TEE / StrongBox Hardware Security Level (Software attestation rejected)
+ * 3. Single-use server challenge match
+ * 4. TEE RootOfTrust: Locked Bootloader (`deviceLocked === true`) & Verified Green Boot (`verifiedBootState === 0`)
+ * 5. AttestationApplicationId: Official package `com.learnix.app` & Official release keystore SHA-256
+ */
+export function verifyHardwareKeyAttestationChain(
+  certChainB64: string[],
+  expectedLeafSpki: Buffer,
+  expectedChallengeUtf8: string
+):
+  | {
+      ok: true;
+      attestRootFp: string;
+      securityLevel: 'TEE' | 'STRONGBOX';
+      parsedExt: ParsedKeymasterAttestation;
+    }
+  | { ok: false; code: string; reason: string } {
+  if (!Array.isArray(certChainB64) || certChainB64.length < 2 || certChainB64.length > 10) {
+    return {
+      ok: false,
+      code: 'HARDWARE_ATTEST_CHAIN_INVALID',
+      reason: 'Hardware security chip certificate chain is missing or incomplete.',
+    };
+  }
+
+  let certDers: Buffer[];
+  let x509Chain: crypto.X509Certificate[];
+  try {
+    certDers = certChainB64.map((b64) => Buffer.from(b64, 'base64'));
+    x509Chain = certDers.map((der) => new crypto.X509Certificate(der));
+  } catch {
+    return {
+      ok: false,
+      code: 'ATTEST_CERT_PARSE_FAILED',
+      reason: 'Malformed X.509 hardware attestation certificate chain.',
+    };
+  }
+
+  // 1. Leaf public key must match the ECDSA P-256 attestation public key that signed the request
+  const leafSpki = x509Chain[0].publicKey.export({ format: 'der', type: 'spki' });
+  if (!Buffer.isBuffer(leafSpki) || !leafSpki.equals(expectedLeafSpki)) {
+    return {
+      ok: false,
+      code: 'ATTEST_LEAF_MISMATCH',
+      reason: 'Hardware certificate leaf public key mismatch.',
+    };
+  }
+
+  // 2. Cryptographically verify every parent signature up to the Root CA + verify Root self-signature
+  for (let i = 0; i < x509Chain.length - 1; i++) {
+    if (!x509Chain[i].verify(x509Chain[i + 1].publicKey)) {
+      return {
+        ok: false,
+        code: 'ATTEST_CHAIN_SIGNATURE_INVALID',
+        reason: 'Hardware attestation certificate chain signature verification failed.',
+      };
+    }
+  }
+
+  const rootCert = x509Chain[x509Chain.length - 1];
+  if (!rootCert.verify(rootCert.publicKey)) {
+    return {
+      ok: false,
+      code: 'ATTEST_ROOT_NOT_SELFSIGNED',
+      reason: 'Attestation root certificate is not a valid trust anchor.',
+    };
+  }
+
+  // 3. Pin Root CA public key strictly to Official Google Hardware Attestation Root CAs
+  const rootSpkiDer = rootCert.publicKey.export({ format: 'der', type: 'spki' });
+  const rootSpkiSha256 = crypto.createHash('sha256').update(rootSpkiDer).digest('hex');
+  if (!GOOGLE_HARDWARE_ROOT_SPKI_SHA256.has(rootSpkiSha256)) {
+    return {
+      ok: false,
+      code: 'UNTRUSTED_ATTESTATION_ROOT',
+      reason: 'Untrusted or software/forged hardware attestation root CA rejected.',
+    };
+  }
+
+  // 4. Parse ASN.1 DER Keymaster Attestation Extension from leaf certificate
+  const ext = parseKeymasterAttestationExtension(certDers[0]);
+  if (!ext) {
+    return {
+      ok: false,
+      code: 'KEYMASTER_EXTENSION_MISSING',
+      reason: 'Hardware Keymaster attestation extension missing from device certificate.',
+    };
+  }
+
+  // 5. Enforce genuine hardware security chip (1 = TrustedEnvironment/TEE, 2 = StrongBox; 0 = Software REJECTED)
+  if (
+    (ext.attestationSecurityLevel !== 1 && ext.attestationSecurityLevel !== 2) ||
+    (ext.keymasterSecurityLevel !== 1 && ext.keymasterSecurityLevel !== 2)
+  ) {
+    return {
+      ok: false,
+      code: 'SOFTWARE_KEYSTORE_BLOCKED',
+      reason: 'Software-emulated keystore detected. Physical hardware TEE/StrongBox security chip is required.',
+    };
+  }
+
+  // 6. Verify single-use server challenge inside hardware-signed certificate extension
+  const expectedChallengeBuf = Buffer.from(expectedChallengeUtf8, 'utf8');
+  if (!ext.challengeBytes.equals(expectedChallengeBuf)) {
+    return {
+      ok: false,
+      code: 'ATTEST_CHALLENGE_MISMATCH',
+      reason: 'Hardware certificate challenge does not match server challenge.',
+    };
+  }
+
+  // 7. Enforce TEE Hardware RootOfTrust: Locked Bootloader & Verified Green System Partition (Blocks Magisk / KernelSU / APatch / Custom ROMs)
+  if (!ext.deviceLocked || ext.verifiedBootState !== 0) {
+    return {
+      ok: false,
+      code: 'HARDWARE_ROOT_OR_UNLOCKED_BOOTLOADER',
+      reason:
+        'Rooted system or unlocked bootloader detected by hardware security chip. Learnix only runs on unmodified, unrooted devices.',
+    };
+  }
+
+  // 8. Enforce OS-measured AttestationApplicationId: exact package & official Learnix signing certificate SHA-256
+  if (ext.packageNames.length > 0 && !ext.packageNames.includes(OFFICIAL_APK_PACKAGE_NAME)) {
+    return {
+      ok: false,
+      code: 'HARDWARE_PACKAGE_MISMATCH',
+      reason: 'Modified application package name blocked by hardware attestation.',
+    };
+  }
+  if (
+    ext.signatureDigestsHex.length === 0 ||
+    !ext.signatureDigestsHex.includes(OFFICIAL_APK_CERT_SHA256)
+  ) {
+    return {
+      ok: false,
+      code: 'HARDWARE_APK_SIGNATURE_MISMATCH',
+      reason:
+        'Modified or patched APK signature detected by hardware security chip. Please install the official Learnix app.',
+    };
+  }
+
+  return {
+    ok: true,
+    attestRootFp: rootSpkiSha256,
+    securityLevel: ext.attestationSecurityLevel === 2 ? 'STRONGBOX' : 'TEE',
+    parsedExt: ext,
+  };
+}
+
+/**
+ * Matches `deriveSegmentedMasterSecret(uint8_t domainTag)` in `learnix_core.so` byte-for-byte.
  */
 export function deriveSegmentedMasterSecret(domainTag: number): string {
   const s1 = 'lx9_cH1p_tE3_';
@@ -157,11 +558,14 @@ function parseNativeStateString(raw: string): ParsedNativeState | null {
     debugger: (flags & 32) !== 0,
     hooked: (flags & 64) !== 0,
     fridaPort: (flags & 128) !== 0,
+    bootloaderUnlocked: (flags & 256) !== 0,
+    selinuxPermissive: (flags & 512) !== 0,
   };
 }
 
 /**
  * Verifies the v2 native kernel-attested request seal generated inside `liblearnix_core.so`.
+ * Immediately blocks Rooted devices, Unlocked Bootloaders, Emulators, Secondary Profiles/Clones, and Hooks.
  */
 export function verifyNativeRequestSealV2(
   req: Request
@@ -211,7 +615,6 @@ export function verifyNativeRequestSealV2(
   const canonicalPath = req.originalUrl.split('?')[0];
   const msg = `LXREQ2:${req.method.toUpperCase()}:${canonicalPath}:${tsStr}:${nonce}:${versionCode}:${rawState}`;
   const reqSecret = deriveSegmentedMasterSecret(0x21);
-  // In C++ hmacSha256Hex, a 64-char ASCII hex key (length == 64) is copied directly as 64 ASCII bytes
   const expectedSig = crypto
     .createHmac('sha256', Buffer.from(reqSecret, 'utf8'))
     .update(msg, 'utf8')
@@ -233,11 +636,36 @@ export function verifyNativeRequestSealV2(
     };
   }
 
+  // Global Server-Side Hard Block on Root, Unlocked Bootloader, SELinux Permissive, Hooks, Debuggers, Emulators & Clone Spaces
   if (parsedState.debugger || parsedState.hooked || parsedState.fridaPort) {
     return {
       ok: false,
       code: 'RUNTIME_TAMPER_BLOCKED',
       reason: 'Active hooking, patching, or debugging tool detected. Access denied.',
+    };
+  }
+
+  if (parsedState.rooted || parsedState.bootloaderUnlocked || parsedState.selinuxPermissive) {
+    return {
+      ok: false,
+      code: 'ROOTED_DEVICE_BLOCKED',
+      reason: 'Learnix cannot run on rooted or system-modified devices.',
+    };
+  }
+
+  if (parsedState.emulator) {
+    return {
+      ok: false,
+      code: 'EMULATOR_BLOCKED',
+      reason: 'Learnix requires a physical unrooted Android mobile device.',
+    };
+  }
+
+  if (parsedState.userSlot !== 0) {
+    return {
+      ok: false,
+      code: 'CLONE_OR_MULTI_USER_BLOCKED',
+      reason: 'Dual-app cloners, work profiles, and secondary user spaces are blocked.',
     };
   }
 
@@ -279,18 +707,17 @@ function ipv4ToUint32(ip: string): number | null {
   return acc >>> 0;
 }
 
-// Well-known commercial VPN / anonymizer / Tor / proxy exit CIDRs
 const KNOWN_VPN_EXIT_CIDRS: Array<[number, number]> = [
-  ['185.159.156.0', 22], // ProtonVPN / Datacamp VPN pool
-  ['185.220.100.0', 22], // Tor exit nodes
-  ['185.246.208.0', 22], // NordVPN / Tefincom pool
-  ['193.138.218.0', 24], // Mullvad VPN
-  ['193.32.126.0', 23],  // Mullvad / commercial VPN pool
-  ['194.36.108.0', 22],  // Surfshark / commercial VPN pool
-  ['37.19.192.0', 20],   // Datacamp / Proton / ExpressVPN pool
-  ['89.187.160.0', 20],  // Clouvider / commercial VPN pool
-  ['146.70.0.0', 16],    // M247 commercial VPN exit network (ProtonVPN, Windscribe, PIA, CyberGhost)
-  ['212.102.32.0', 19],  // M247 commercial VPN exit network
+  ['185.159.156.0', 22],
+  ['185.220.100.0', 22],
+  ['185.246.208.0', 22],
+  ['193.138.218.0', 24],
+  ['193.32.126.0', 23],
+  ['194.36.108.0', 22],
+  ['37.19.192.0', 20],
+  ['89.187.160.0', 20],
+  ['146.70.0.0', 16],
+  ['212.102.32.0', 19],
 ].map(([cidrIp, prefix]) => {
   const base = ipv4ToUint32(cidrIp as string) ?? 0;
   const mask = prefix === 0 ? 0 : (~0 << (32 - (prefix as number))) >>> 0;
@@ -308,14 +735,10 @@ function isKnownVpnExitIp(ip: string): boolean {
   return false;
 }
 
-/**
- * Combined Kernel + Android Transport + Server HTTP Header/IP VPN & Proxy Detector.
- */
 export function detectVpnOrProxyRequest(
   req: Request,
   nativeState?: ParsedNativeState | null
 ): { blocked: true; reason: string } | { blocked: false } {
-  // 1. Native C++ kernel tun0/wg0/ppp0 + Android ConnectivityManager TRANSPORT_VPN + HTTP Proxy
   if (nativeState && nativeState.vpnOrProxy) {
     return {
       blocked: true,
@@ -323,7 +746,6 @@ export function detectVpnOrProxyRequest(
     };
   }
 
-  // 2. Cloudflare Tor exit country code ('T1' = Tor network)
   const cfCountry = String(req.headers['cf-ipcountry'] || '').trim().toUpperCase();
   if (cfCountry === 'T1') {
     return {
@@ -332,13 +754,11 @@ export function detectVpnOrProxyRequest(
     };
   }
 
-  // 3. Explicit proxy-injection headers sent by HTTP/SOCKS/Web-Unblocker proxies
   const proxyIndicatorHeaders = [
     'x-hola-unblocker-bext',
     'x-hola-request-id',
     'x-proxy-id',
     'proxy-connection',
-    'x- anonymity-level',
     'x-forwarded-proxy',
   ];
   for (const h of proxyIndicatorHeaders) {
@@ -350,7 +770,6 @@ export function detectVpnOrProxyRequest(
     }
   }
 
-  // Inspect `Via` header while allowing standard Render / Cloudflare internal edge hops (`vegur`, `cloudflare`)
   const via = String(req.headers.via || '').trim().toLowerCase();
   if (via) {
     const strippedVia = via
@@ -365,7 +784,6 @@ export function detectVpnOrProxyRequest(
     }
   }
 
-  // 4. Excessive multi-hop X-Forwarded-For chains (normal client -> Cloudflare -> Render has 1-3 entries)
   const xffRaw = String(req.headers['x-forwarded-for'] || '').trim();
   if (xffRaw) {
     const hops = xffRaw
@@ -380,7 +798,6 @@ export function detectVpnOrProxyRequest(
     }
   }
 
-  // 5. Known commercial VPN / Tor exit IP ranges
   const clientIp = extractClientIp(req);
   if (clientIp && isKnownVpnExitIp(clientIp)) {
     return {
@@ -392,7 +809,6 @@ export function detectVpnOrProxyRequest(
   return { blocked: false };
 }
 
-// Attach verified native state onto Express Request for downstream route handlers
 declare module 'express-serve-static-core' {
   interface Request {
     nativeIntegrityState?: ParsedNativeState;
@@ -400,11 +816,7 @@ declare module 'express-serve-static-core' {
 }
 
 /**
- * Global Server-Side Anti-Mod APK & Native Integrity Middleware.
- * Runs right after `enforceAndroidMinVersion` (which blocks older APKs with 426 APP_UPDATE_REQUIRED).
- * Any client claiming `X-Learnix-Client: android-native` MUST carry a valid v2 cryptographic seal
- * computed inside unmodified `liblearnix_core.so` (which only unlocks if the disk APK Signing Block v2/v3
- * matches the official Learnix release certificate and no killer/hook/debugger is present).
+ * Global Server-Side Anti-Root, Anti-Mod APK & Native Integrity Middleware.
  */
 export function enforceAndroidNativeIntegrity(
   req: Request,
@@ -435,10 +847,10 @@ export function enforceAndroidNativeIntegrity(
 
   req.nativeIntegrityState = seal.state;
 
-  // Enforce no VPN/Proxy on trial, checkout, and video streaming/download routes
   const requiresDirectNetwork =
     req.path.startsWith('/coupons/trial') ||
     req.path.startsWith('/video/lessons/') ||
+    req.path.startsWith('/video/hardware/') ||
     req.path.startsWith('/video/bsa/') ||
     req.path.startsWith('/video/ads/');
 
@@ -457,9 +869,14 @@ export function enforceAndroidNativeIntegrity(
 }
 
 /**
- * Issues a 90-second single-use server challenge for 7-Day Mobile Chip Trial activation.
+ * Issues a 90-second single-use server challenge for Hardware Keystore / Chip Attestation
+ * (used for both Offline Video Download Authorization and 7-Day Mobile Chip Trial).
  */
-export function issueChipTrialChallenge(userId: string, deviceKeyHash: string) {
+export function issueChipTrialChallenge(
+  userId: string,
+  deviceKeyHash: string,
+  purpose = 'TRIAL'
+) {
   const challengeId = crypto.randomBytes(16).toString('base64url');
   const challenge = crypto.randomBytes(32).toString('base64url');
   const now = Date.now();
@@ -470,6 +887,7 @@ export function issueChipTrialChallenge(userId: string, deviceKeyHash: string) {
     challenge,
     userId,
     deviceKeyHash,
+    purpose,
     expiresAt: now + expiresInSeconds * 1000,
     used: false,
   });
@@ -482,9 +900,6 @@ export function issueChipTrialChallenge(userId: string, deviceKeyHash: string) {
   };
 }
 
-/**
- * Decrypts and MAC-verifies `LXCHIP1.<ivHex>.<cipherHex>.<macHex>` produced by `liblearnix_core.so`.
- */
 function decryptAndVerifyChipEnvelope(envelope: string): DecryptedChipPayload {
   const parts = String(envelope || '').split('.');
   if (parts.length !== 4 || parts[0] !== 'LXCHIP1') {
@@ -527,27 +942,46 @@ function decryptAndVerifyChipEnvelope(envelope: string): DecryptedChipPayload {
 }
 
 /**
- * Full Server-Side Chip-Level Trial Verification:
- * 1. Official Android App + APK-bound session + v2 native seal (`userSlot === 0`, `flags === 0`)
- * 2. Zero VPN / Proxy / Tor / Multi-Profile / Clone Space / Root / Emulator
- * 3. `LXCHIP1` AES-256-CTR + HMAC-SHA256 Widevine TEE + SoC/VBMeta hardware decryption
- * 4. Android Hardware Keystore StrongBox/TEE ECDSA P-256 X.509 Certificate Chain + Keymaster OID verification
- * 5. Dual ECDSA signature verification (ephemeral attestation key + bound session device key)
+ * Core Server-Side Chip & Keymaster Hardware Verifier used across:
+ * - Android Login (`AUTH_LOGIN`)
+ * - Real Enrolled Course Offline Video Download (`VIDEO_DOWNLOAD:<lessonId>`)
+ * - 7-Day Mobile Trial (`TRIAL`)
+ *
+ * Client-side patching, boolean spoofing, Frida/Xposed hooking, or header forgery CANNOT pass this check
+ * because the RootOfTrust (`deviceLocked`, `verifiedBootState`) and APK `signatureDigests` are signed inside
+ * the device's physical TEE/StrongBox security chip under Google's Hardware Attestation Root CA.
  */
-export async function verifyChipTrialAttestation(
-  req: Request,
-  user: AccessTokenPayload,
-  payload: ChipTrialAttestationInput
-): Promise<
+export function verifyCoreHardwareAttestationPayload(params: {
+  req: Request;
+  expectedChallengeId: string;
+  expectedChallenge: string;
+  expectedDeviceKeyHash: string;
+  boundPublicKeyObj: crypto.KeyObject;
+  signatureDomainPrefix: string;
+  requireWidevineId: boolean;
+  allowVpnOnLogin?: boolean;
+  payload: ChipTrialAttestationInput;
+}):
   | { ok: true; hardware: VerifiedChipHardwareIdentity; clientIp: string }
-  | { ok: false; status: number; code: string; reason: string }
-> {
-  if (!isNativeAndroidClient(req) || user.platform !== 'APK') {
+  | { ok: false; status: number; code: string; reason: string } {
+  const {
+    req,
+    expectedChallengeId,
+    expectedChallenge,
+    expectedDeviceKeyHash,
+    boundPublicKeyObj,
+    signatureDomainPrefix,
+    requireWidevineId,
+    allowVpnOnLogin = false,
+    payload,
+  } = params;
+
+  if (!isNativeAndroidClient(req)) {
     return {
       ok: false,
       status: 403,
-      code: 'MOBILE_DEVICE_REQUIRED',
-      reason: '7-Day Free Trial is exclusively available on the official Learnix Android mobile app.',
+      code: 'MOBILE_HARDWARE_APP_REQUIRED',
+      reason: 'This action requires the official Learnix Android app on a physical mobile device.',
     };
   }
 
@@ -563,67 +997,16 @@ export async function verifyChipTrialAttestation(
     };
   }
 
-  if (seal.state.userSlot !== 0) {
-    return {
-      ok: false,
-      status: 403,
-      code: 'SECONDARY_PROFILE_BLOCKED',
-      reason: '7-Day Free Trial is only available on the primary phone profile (Cloned / Work / Guest profiles are blocked).',
-    };
-  }
-
-  const vpnCheck = detectVpnOrProxyRequest(req, seal.state);
-  if (vpnCheck.blocked) {
-    return {
-      ok: false,
-      status: 403,
-      code: 'VPN_PROXY_BLOCKED',
-      reason: vpnCheck.reason,
-    };
-  }
-
-  if (seal.state.rooted) {
-    return {
-      ok: false,
-      status: 403,
-      code: 'ROOTED_DEVICE_BLOCKED',
-      reason: '7-Day Free Trial cannot be activated on rooted or modified system devices.',
-    };
-  }
-
-  if (seal.state.emulator) {
-    return {
-      ok: false,
-      status: 403,
-      code: 'EMULATOR_BLOCKED',
-      reason: '7-Day Free Trial requires a real physical Android mobile device.',
-    };
-  }
-
-  const challengeEntry = chipTrialChallenges.get(payload.challengeId);
-  if (!challengeEntry || challengeEntry.used || challengeEntry.expiresAt < Date.now()) {
-    return {
-      ok: false,
-      status: 400,
-      code: 'TRIAL_CHALLENGE_EXPIRED',
-      reason: 'Verification challenge expired. Please tap Activate Trial again.',
-    };
-  }
-
-  // Consume single-use challenge immediately
-  challengeEntry.used = true;
-  chipTrialChallenges.delete(payload.challengeId);
-
-  if (
-    challengeEntry.userId !== user.sub ||
-    challengeEntry.deviceKeyHash !== user.deviceKeyHash
-  ) {
-    return {
-      ok: false,
-      status: 403,
-      code: 'CHALLENGE_BINDING_MISMATCH',
-      reason: 'Hardware trial challenge does not match the active bound device.',
-    };
+  if (!allowVpnOnLogin) {
+    const vpnCheck = detectVpnOrProxyRequest(req, seal.state);
+    if (vpnCheck.blocked) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'VPN_PROXY_BLOCKED',
+        reason: vpnCheck.reason,
+      };
+    }
   }
 
   if (!payload.hardwareBackedKey) {
@@ -635,6 +1018,7 @@ export async function verifyChipTrialAttestation(
     };
   }
 
+  // 1. Decrypt & authenticate C++ liblearnix_core.so `LXCHIP1` AES-256-CTR + HMAC-SHA256 envelope
   let chip: DecryptedChipPayload;
   try {
     chip = decryptAndVerifyChipEnvelope(payload.chipEnvelope);
@@ -647,7 +1031,7 @@ export async function verifyChipTrialAttestation(
     };
   }
 
-  if (chip.ch !== challengeEntry.challenge || chip.dk !== user.deviceKeyHash) {
+  if (chip.ch !== expectedChallenge || chip.dk !== expectedDeviceKeyHash) {
     return {
       ok: false,
       status: 403,
@@ -660,30 +1044,32 @@ export async function verifyChipTrialAttestation(
     return {
       ok: false,
       status: 403,
-      code: 'SECONDARY_PROFILE_BLOCKED',
-      reason: 'Secondary phone user profile or dual-app space is not eligible for free trial.',
+      code: 'CLONE_OR_MULTI_USER_BLOCKED',
+      reason: 'Secondary phone user profile or dual-app clone space is blocked.',
     };
   }
 
-  if (chip.fl !== 0) {
-    if ((chip.fl & 7) !== 0) {
+  // Mask out VPN bits (bits 0..2 = 7) ONLY if allowVpnOnLogin is true; all root/emulator/hook/bootloader bits MUST be 0
+  const disallowedChipFlags = allowVpnOnLogin ? chip.fl & ~7 : chip.fl;
+  if (disallowedChipFlags !== 0) {
+    if ((disallowedChipFlags & 7) !== 0) {
       return {
         ok: false,
         status: 403,
         code: 'VPN_PROXY_BLOCKED',
-        reason: 'Please disable VPN or Proxy before starting your 7-Day Free Trial.',
+        reason: 'Please disable VPN or Proxy before continuing.',
       };
     }
     return {
       ok: false,
       status: 403,
-      code: 'DEVICE_INTEGRITY_FAILED',
-      reason: 'Device failed physical hardware integrity check (Root/Emulator/Tamper detected).',
+      code: 'ROOTED_OR_MODIFIED_DEVICE_BLOCKED',
+      reason: 'Rooted, bootloader-unlocked, or modified Android system blocked by server hardware check.',
     };
   }
 
   const wvClean = String(chip.wv || '').trim().toLowerCase();
-  if (!/^[0-9a-f]{32,256}$/.test(wvClean) || /^0+$/.test(wvClean)) {
+  if (requireWidevineId && (!/^[0-9a-f]{32,256}$/.test(wvClean) || /^0+$/.test(wvClean))) {
     return {
       ok: false,
       status: 403,
@@ -692,15 +1078,18 @@ export async function verifyChipTrialAttestation(
     };
   }
 
-  // Verify ephemeral Hardware Keystore ECDSA P-256 signature + bound session ECDSA P-256 signature
+  // 2. Verify dual ECDSA P-256 signatures (ephemeral TEE attestation key + session bound device key)
   const signedMessage = Buffer.from(
-    `lx-chip-trial-v1:${challengeEntry.challengeId}:${challengeEntry.challenge}:${user.deviceKeyHash}`,
+    `${signatureDomainPrefix}:${expectedChallengeId}:${expectedChallenge}:${expectedDeviceKeyHash}`,
     'utf8'
   );
 
   let attestPubKey: crypto.KeyObject;
+  let attestSpkiDer: Buffer;
   try {
     attestPubKey = parseEcP256PublicKey(payload.attestPublicKeySpkiB64).keyObj;
+    const exported = attestPubKey.export({ format: 'der', type: 'spki' });
+    attestSpkiDer = Buffer.isBuffer(exported) ? exported : Buffer.from(exported);
   } catch {
     return {
       ok: false,
@@ -719,23 +1108,7 @@ export async function verifyChipTrialAttestation(
     };
   }
 
-  // Resolve bound session ECDSA P-256 public key
-  let boundPubKey: crypto.KeyObject | null = getCachedSession(user.sessionId)?.publicKeyObj || null;
-  if (!boundPubKey) {
-    const dbSession = await prisma.userSession.findUnique({
-      where: { id: user.sessionId },
-      select: { devicePublicKeySpki: true },
-    });
-    if (dbSession?.devicePublicKeySpki) {
-      try {
-        boundPubKey = parseEcP256PublicKey(dbSession.devicePublicKeySpki).keyObj;
-      } catch {
-        boundPubKey = null;
-      }
-    }
-  }
-
-  if (!boundPubKey || !verifyEcdsaSha256(signedMessage, boundPubKey, payload.boundDeviceSignatureB64)) {
+  if (!verifyEcdsaSha256(signedMessage, boundPublicKeyObj, payload.boundDeviceSignatureB64)) {
     return {
       ok: false,
       status: 403,
@@ -744,75 +1117,23 @@ export async function verifyChipTrialAttestation(
     };
   }
 
-  // Verify Android Hardware Keystore X.509 Attestation Certificate Chain
-  if (!Array.isArray(payload.attestationCertChainB64) || payload.attestationCertChainB64.length < 1) {
+  // 3. Cryptographically verify Google Hardware Root CA X.509 Chain + ASN.1 Keymaster RootOfTrust & Official APK Cert Digest
+  const chainRes = verifyHardwareKeyAttestationChain(
+    payload.attestationCertChainB64,
+    attestSpkiDer,
+    expectedChallenge
+  );
+  if (!chainRes.ok) {
     return {
       ok: false,
       status: 403,
-      code: 'ATTEST_CHAIN_MISSING',
-      reason: 'Missing Android Hardware Keystore certificate chain.',
+      code: chainRes.code,
+      reason: chainRes.reason,
     };
   }
 
-  let attestRootFp = '';
-  try {
-    const certDers = payload.attestationCertChainB64.map((b64) => Buffer.from(b64, 'base64'));
-    const x509Chain = certDers.map((der) => new crypto.X509Certificate(der));
-
-    // 1. Confirm leaf X.509 certificate public key matches attestPublicKeySpkiB64
-    const leafSpki = x509Chain[0].publicKey.export({ format: 'der', type: 'spki' });
-    const submittedSpki = attestPubKey.export({ format: 'der', type: 'spki' });
-    if (!Buffer.isBuffer(leafSpki) || !Buffer.isBuffer(submittedSpki) || !leafSpki.equals(submittedSpki)) {
-      return {
-        ok: false,
-        status: 403,
-        code: 'ATTEST_LEAF_MISMATCH',
-        reason: 'Hardware certificate leaf key mismatch.',
-      };
-    }
-
-    // 2. Verify cryptographic signature chain cert[i] signed by cert[i + 1]
-    for (let i = 0; i < x509Chain.length - 1; i++) {
-      if (!x509Chain[i].verify(x509Chain[i + 1].publicKey)) {
-        return {
-          ok: false,
-          status: 403,
-          code: 'ATTEST_CHAIN_BROKEN',
-          reason: 'Hardware attestation certificate chain signature invalid.',
-        };
-      }
-    }
-
-    // 3. When TEE/StrongBox issued a multi-cert hardware attestation chain, verify Keymaster OID + challenge bytes in leaf DER
-    if (x509Chain.length >= 2) {
-      const leafDer = certDers[0];
-      const challengeBytes = Buffer.from(challengeEntry.challenge, 'utf8');
-      if (
-        leafDer.indexOf(KEYMASTER_ATTESTATION_OID_DER) === -1 ||
-        leafDer.indexOf(challengeBytes) === -1
-      ) {
-        return {
-          ok: false,
-          status: 403,
-          code: 'KEYMASTER_EXTENSION_INVALID',
-          reason: 'Hardware Keymaster attestation extension or challenge missing from certificate.',
-        };
-      }
-    }
-
-    const rootCert = x509Chain[x509Chain.length - 1];
-    attestRootFp = rootCert.fingerprint256 || sha256(certDers[certDers.length - 1].toString('hex'));
-  } catch {
-    return {
-      ok: false,
-      status: 403,
-      code: 'ATTEST_CERT_PARSE_FAILED',
-      reason: 'Malformed hardware attestation X.509 certificate chain.',
-    };
-  }
-
-  // Derive permanent cross-account, cross-profile, cross-reinstall hardware chip identifiers
-  const chipUidHash = sha256(`lx-wv-chip-v1:${wvClean}`);
+  const chipSeed = wvClean.length >= 32 ? wvClean : `${chip.vb || ''}:${chip.sm || ''}:${expectedDeviceKeyHash}`;
+  const chipUidHash = sha256(`lx-wv-chip-v1:${chipSeed}`);
   const socBoardHash = sha256(
     `lx-soc-vb-v1:${chip.vb || ''}:${chip.sm || ''}:${chip.bp || ''}:${chip.bd || ''}:${chip.mem || 0}`
   );
@@ -832,9 +1153,175 @@ export async function verifyChipTrialAttestation(
       chipUidHash,
       socBoardHash,
       vbmetaHash,
-      attestRootFp,
+      attestRootFp: chainRes.attestRootFp,
       deviceModel,
+      securityLevel: chainRes.securityLevel,
     },
     clientIp,
   };
+}
+
+/**
+ * Verifies Hardware Keystore + C++ Chip Attestation for authenticated session actions
+ * (e.g. Real Enrolled Course Offline Video Download: `VIDEO_DOWNLOAD:<lessonId>`).
+ */
+export async function verifyAuthenticatedHardwareAction(
+  req: Request,
+  user: AccessTokenPayload,
+  expectedPurpose: string,
+  payload: ChipTrialAttestationInput
+): Promise<
+  | { ok: true; hardware: VerifiedChipHardwareIdentity; clientIp: string }
+  | { ok: false; status: number; code: string; reason: string }
+> {
+  if (!isNativeAndroidClient(req) || user.platform !== 'APK') {
+    return {
+      ok: false,
+      status: 403,
+      code: 'MOBILE_HARDWARE_APP_REQUIRED',
+      reason: 'Video downloads are strictly locked to the hardware-verified Learnix Android app.',
+    };
+  }
+
+  const challengeEntry = chipTrialChallenges.get(payload.challengeId);
+  if (!challengeEntry || challengeEntry.used || challengeEntry.expiresAt < Date.now()) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'HARDWARE_CHALLENGE_EXPIRED',
+      reason: 'Hardware security challenge expired. Please retry the download.',
+    };
+  }
+
+  challengeEntry.used = true;
+  chipTrialChallenges.delete(payload.challengeId);
+
+  if (
+    challengeEntry.userId !== user.sub ||
+    challengeEntry.deviceKeyHash !== user.deviceKeyHash ||
+    challengeEntry.purpose !== expectedPurpose
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'CHALLENGE_BINDING_MISMATCH',
+      reason: 'Hardware challenge does not match the active bound device or lesson.',
+    };
+  }
+
+  let boundPubKey: crypto.KeyObject | null = getCachedSession(user.sessionId)?.publicKeyObj || null;
+  if (!boundPubKey) {
+    const dbSession = await prisma.userSession.findUnique({
+      where: { id: user.sessionId },
+      select: { devicePublicKeySpki: true },
+    });
+    if (dbSession?.devicePublicKeySpki) {
+      try {
+        boundPubKey = parseEcP256PublicKey(dbSession.devicePublicKeySpki).keyObj;
+      } catch {
+        boundPubKey = null;
+      }
+    }
+  }
+  if (!boundPubKey) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'SESSION_KEY_MISSING',
+      reason: 'Active hardware session key not found. Please sign in again.',
+    };
+  }
+
+  return verifyCoreHardwareAttestationPayload({
+    req,
+    expectedChallengeId: challengeEntry.challengeId,
+    expectedChallenge: challengeEntry.challenge,
+    expectedDeviceKeyHash: user.deviceKeyHash,
+    boundPublicKeyObj: boundPubKey,
+    signatureDomainPrefix: `lx-hw-attest-v1:${expectedPurpose}`,
+    requireWidevineId: false,
+    allowVpnOnLogin: false,
+    payload,
+  });
+}
+
+/**
+ * Full Server-Side Chip-Level 7-Day Trial Verification.
+ */
+export async function verifyChipTrialAttestation(
+  req: Request,
+  user: AccessTokenPayload,
+  payload: ChipTrialAttestationInput
+): Promise<
+  | { ok: true; hardware: VerifiedChipHardwareIdentity; clientIp: string }
+  | { ok: false; status: number; code: string; reason: string }
+> {
+  if (!isNativeAndroidClient(req) || user.platform !== 'APK') {
+    return {
+      ok: false,
+      status: 403,
+      code: 'MOBILE_DEVICE_REQUIRED',
+      reason: '7-Day Free Trial is exclusively available on the official Learnix Android mobile app.',
+    };
+  }
+
+  const challengeEntry = chipTrialChallenges.get(payload.challengeId);
+  if (!challengeEntry || challengeEntry.used || challengeEntry.expiresAt < Date.now()) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'TRIAL_CHALLENGE_EXPIRED',
+      reason: 'Verification challenge expired. Please tap Activate Trial again.',
+    };
+  }
+
+  challengeEntry.used = true;
+  chipTrialChallenges.delete(payload.challengeId);
+
+  if (
+    challengeEntry.userId !== user.sub ||
+    challengeEntry.deviceKeyHash !== user.deviceKeyHash
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'CHALLENGE_BINDING_MISMATCH',
+      reason: 'Hardware trial challenge does not match the active bound device.',
+    };
+  }
+
+  let boundPubKey: crypto.KeyObject | null = getCachedSession(user.sessionId)?.publicKeyObj || null;
+  if (!boundPubKey) {
+    const dbSession = await prisma.userSession.findUnique({
+      where: { id: user.sessionId },
+      select: { devicePublicKeySpki: true },
+    });
+    if (dbSession?.devicePublicKeySpki) {
+      try {
+        boundPubKey = parseEcP256PublicKey(dbSession.devicePublicKeySpki).keyObj;
+      } catch {
+        boundPubKey = null;
+      }
+    }
+  }
+  if (!boundPubKey) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'BOUND_DEVICE_SIGNATURE_INVALID',
+      reason: 'Bound device cryptographic key unavailable.',
+    };
+  }
+
+  return verifyCoreHardwareAttestationPayload({
+    req,
+    expectedChallengeId: challengeEntry.challengeId,
+    expectedChallenge: challengeEntry.challenge,
+    expectedDeviceKeyHash: user.deviceKeyHash,
+    boundPublicKeyObj: boundPubKey,
+    signatureDomainPrefix: 'lx-chip-trial-v1',
+    requireWidevineId: true,
+    allowVpnOnLogin: false,
+    payload,
+  });
 }

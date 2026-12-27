@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 37;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.36';
-const LATEST_DEFAULT_SIZE_MB = 5.18;
+const LATEST_DEFAULT_VERSION_CODE = 38;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.37';
+const LATEST_DEFAULT_SIZE_MB = 5.19;
+
+const DEFAULT_V1_0_37_NOTES = [
+  '- Enhanced DRM encrypted video streaming & hardware-verified offline vault protection',
+  '- New ambient blur hero banner with smooth slide motion and pinned Open Course action',
+  '- Redesigned Course Checkout with live offer countdown, coupon code box & bKash/Nagad/Balance selector',
+].join('\n');
 
 const DEFAULT_V1_0_36_NOTES = [
   '- New ambient blur hero banner with smooth slide motion and pinned Open Course action',
@@ -269,7 +275,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_36_NOTES,
+        releaseNotes: DEFAULT_V1_0_37_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -305,7 +311,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_36_NOTES,
+                releaseNotes: DEFAULT_V1_0_37_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),

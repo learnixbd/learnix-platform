@@ -21,6 +21,8 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.google.gson.reflect.TypeToken;
 import com.learnix.app.R;
 import com.learnix.app.data.Models;
@@ -410,14 +412,56 @@ public class OfflineDownloadService extends Service {
                 notifyObserversOnMain();
                 updateForegroundNotification();
 
-                // 1. Request short-lived hardware-bound native download descriptor
-                Map<String, Object> reqMap = new HashMap<>();
+                // 1. Request single-use 90s server hardware attestation challenge for this enrolled lesson
+                String deviceIdStr;
                 try {
-                    reqMap.put("deviceId", "apk-" + DeviceCrypto.getDeviceKeyHash().substring(0, 24));
+                    deviceIdStr = "apk-" + DeviceCrypto.getDeviceKeyHash().substring(0, 24);
                 } catch (Exception e) {
-                    reqMap.put("deviceId", "android-native");
+                    deviceIdStr = "android-native";
                 }
+
+                Map<String, Object> chReqMap = new HashMap<>();
+                chReqMap.put("lessonId", lessonId);
+                chReqMap.put("deviceId", deviceIdStr);
+
+                Request chReq = new Request.Builder()
+                        .url(ApiClient.getApiBaseUrl() + "/video/hardware/challenge")
+                        .post(RequestBody.create(ApiClient.gson().toJson(chReqMap), ApiClient.JSON))
+                        .build();
+
+                Models.TrialChallengeResponse hwChallenge;
+                try (Response chResp = ApiClient.getOkHttpClient().newCall(chReq).execute()) {
+                    String chRaw = chResp.body() != null ? chResp.body().string() : "";
+                    if (!chResp.isSuccessful()) {
+                        String serverErr = extractApiErrorMessage(chRaw, "Download authorization denied (HTTP " + chResp.code() + ")");
+                        if (chResp.code() >= 400 && chResp.code() < 500) {
+                            throw new SecurityException(serverErr);
+                        }
+                        throw new IllegalStateException(serverErr);
+                    }
+                    hwChallenge = ApiClient.gson().fromJson(chRaw, Models.TrialChallengeResponse.class);
+                }
+                if (hwChallenge == null || hwChallenge.challengeId == null || hwChallenge.challenge == null) {
+                    throw new IllegalStateException("Unable to obtain hardware security challenge");
+                }
+                if (hwChallenge.serverTimeMs > 0) {
+                    ApiClient.syncServerClock(hwChallenge.serverTimeMs);
+                }
+
+                // 2. Generate TEE/StrongBox Hardware Keystore X.509 Attestation Chain + C++ LXCHIP1 envelope
+                Map<String, Object> hwAttest = DeviceCrypto.buildHardwareIntegrityAttestation(
+                        getApplicationContext(),
+                        hwChallenge.challengeId,
+                        hwChallenge.challenge,
+                        "VIDEO_DOWNLOAD:" + lessonId,
+                        true
+                );
+
+                // 3. Submit hardware proof to unlock opaque BSA offline vault stream
+                Map<String, Object> reqMap = new HashMap<>();
+                reqMap.put("deviceId", deviceIdStr);
                 reqMap.put("quality", task.qualityLabel != null ? task.qualityLabel : "720p");
+                reqMap.put("hardwareAttestation", hwAttest);
 
                 Request apiReq = new Request.Builder()
                         .url(ApiClient.getApiBaseUrl() + "/video/lessons/" + lessonId + "/native-download")
@@ -428,7 +472,11 @@ public class OfflineDownloadService extends Service {
                 try (Response apiResp = ApiClient.getOkHttpClient().newCall(apiReq).execute()) {
                     String raw = apiResp.body() != null ? apiResp.body().string() : "";
                     if (!apiResp.isSuccessful()) {
-                        throw new IllegalStateException("Authorization failed (HTTP " + apiResp.code() + ")");
+                        String serverErr = extractApiErrorMessage(raw, "Hardware verification failed (HTTP " + apiResp.code() + ")");
+                        if (apiResp.code() >= 400 && apiResp.code() < 500) {
+                            throw new SecurityException(serverErr);
+                        }
+                        throw new IllegalStateException(serverErr);
                     }
                     meta = ApiClient.gson().fromJson(raw, Models.NativeDownloadResponse.class);
                 }
@@ -605,6 +653,10 @@ public class OfflineDownloadService extends Service {
                 notifyObserversOnMain();
                 checkQueueDrain();
                 return;
+            } catch (SecurityException hardDenied) {
+                // Definitive hardware / root / enrollment rejection — do not retry
+                lastError = hardDenied;
+                break;
             } catch (Exception err) {
                 lastError = err;
                 if (attempt < 3 && (cancelFlag == null || !cancelFlag.get())) {
@@ -875,6 +927,19 @@ public class OfflineDownloadService extends Service {
                 wifiLock.release();
             }
         } catch (Exception ignored) {}
+    }
+
+    private static String extractApiErrorMessage(String rawJson, String fallback) {
+        if (rawJson != null && !rawJson.isEmpty()) {
+            try {
+                JsonObject obj = JsonParser.parseString(rawJson).getAsJsonObject();
+                if (obj.has("error") && !obj.get("error").isJsonNull()) {
+                    return obj.get("error").getAsString();
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return fallback;
     }
 
     public static String formatBytes(long bytes) {

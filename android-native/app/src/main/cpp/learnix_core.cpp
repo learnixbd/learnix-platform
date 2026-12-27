@@ -400,10 +400,16 @@ static bool hasSuspiciousLibrariesInMemory() {
         LX_OBF("substrate", 0x61),
         LX_OBF("riru", 0x73),
         LX_OBF("zygisk", 0x85),
+        LX_OBF("shamiko", 0x23),
+        LX_OBF("kernelsu", 0x37),
+        LX_OBF("apatch", 0x49),
+        LX_OBF("trickystore", 0x5B),
         LX_OBF("signaturekiller", 0x31),
+        LX_OBF("npmanager", 0x63),
         LX_OBF("bin.mt.plus", 0x43),
         LX_OBF("sandhook", 0x55),
         LX_OBF("shadowhook", 0x67),
+        LX_OBF("dobby", 0x71),
         LX_OBF("lsplant", 0x79),
         LX_OBF("luckypatcher", 0x8B)
     };
@@ -446,19 +452,109 @@ static bool isFridaPortOpen() {
     return open;
 }
 
-// ---- Kernel-Level Root Detection ----
+// ---- Deep Kernel-Level Root, Mount Namespace, Bootloader & SELinux Detection ----
+static bool hasSuspiciousRootMountsNative() {
+    const std::string procFiles[] = {
+        LX_OBF("/proc/self/mountinfo", 0x2D),
+        LX_OBF("/proc/mounts", 0x3F)
+    };
+    const std::string markers[] = {
+        LX_OBF("magisk", 0x1B),
+        LX_OBF("kernelsu", 0x29),
+        LX_OBF("/data/adb", 0x3B),
+        LX_OBF("apatch", 0x4D),
+        LX_OBF("zygisk", 0x5F),
+        LX_OBF("riru", 0x69),
+        LX_OBF("ksu", 0x7B)
+    };
+
+    for (const auto& pf : procFiles) {
+        FILE* f = fopen(pf.c_str(), "r");
+        if (!f) continue;
+        char line[512];
+        bool hit = false;
+        while (fgets(line, sizeof(line), f)) {
+            for (char* p = line; *p; ++p) {
+                if (*p >= 'A' && *p <= 'Z') *p = static_cast<char>(*p - 'A' + 'a');
+            }
+            for (const auto& mk : markers) {
+                if (strstr(line, mk.c_str()) != nullptr) {
+                    hit = true;
+                    break;
+                }
+            }
+            if (hit) break;
+        }
+        fclose(f);
+        if (hit) return true;
+    }
+    return false;
+}
+
+static bool isBootloaderOrVerityCompromisedNative() {
+    std::string vbs = toLowerAscii(readSysProp(LX_OBF("ro.boot.verifiedbootstate", 0x42)));
+    if (!vbs.empty() && vbs != LX_OBF("green", 0x54)) {
+        return true;
+    }
+    if (readSysProp(LX_OBF("ro.boot.flash.locked", 0x66)) == "0") {
+        return true;
+    }
+    std::string vbState = toLowerAscii(readSysProp(LX_OBF("ro.boot.vbmeta.device_state", 0x78)));
+    if (!vbState.empty() && vbState == LX_OBF("unlocked", 0x84)) {
+        return true;
+    }
+    std::string verity = toLowerAscii(readSysProp(LX_OBF("ro.boot.veritymode", 0x96)));
+    if (!verity.empty() && verity == LX_OBF("disabled", 0xA2)) {
+        return true;
+    }
+    return false;
+}
+
+static bool isSelinuxPermissiveNative() {
+    std::string enforcePath = LX_OBF("/sys/fs/selinux/enforce", 0x57);
+    int fd = open(enforcePath.c_str(), O_RDONLY);
+    if (fd < 0) return false;
+    char ch = '1';
+    ssize_t n = read(fd, &ch, 1);
+    close(fd);
+    return (n == 1 && ch == '0');
+}
+
 static bool hasRootArtifactsNative() {
     const std::string paths[] = {
         LX_OBF("/system/bin/su", 0x19),
         LX_OBF("/system/xbin/su", 0x27),
         LX_OBF("/sbin/su", 0x39),
+        LX_OBF("/vendor/bin/su", 0x41),
         LX_OBF("/product/bin/su", 0x4B),
+        LX_OBF("/system_ext/bin/su", 0x53),
+        LX_OBF("/odm/bin/su", 0x65),
         LX_OBF("/apex/com.android.runtime/bin/su", 0x5D),
+        LX_OBF("/system/app/Superuser.apk", 0x67),
         LX_OBF("/data/adb/magisk", 0x6F),
-        LX_OBF("/data/adb/ksu", 0x7D)
+        LX_OBF("/data/adb/ksu", 0x7D),
+        LX_OBF("/data/adb/ap", 0x83),
+        LX_OBF("/data/adb/modules", 0x8F),
+        LX_OBF("/sbin/.magisk", 0x95),
+        LX_OBF("/dev/.magisk", 0xA1),
+        LX_OBF("/cache/magisk.log", 0xAD)
     };
     for (const auto& p : paths) {
-        if (access(p.c_str(), F_OK) == 0) return true;
+        struct stat st{};
+        if (access(p.c_str(), F_OK) == 0 || lstat(p.c_str(), &st) == 0) return true;
+    }
+
+    if (hasSuspiciousRootMountsNative()) return true;
+
+    std::string buildTags = toLowerAscii(readSysProp(LX_OBF("ro.build.tags", 0xB5)));
+    if (buildTags.find(LX_OBF("test-keys", 0xC1)) != std::string::npos) {
+        return true;
+    }
+    if (readSysProp(LX_OBF("ro.debuggable", 0xCD)) == "1") {
+        return true;
+    }
+    if (readSysProp(LX_OBF("ro.secure", 0xD9)) == "0") {
+        return true;
     }
     return false;
 }
@@ -973,10 +1069,12 @@ static int detectJavaVpnAndProxyMask(JNIEnv* env, jobject context) {
 static int computeRuntimeIntegrityFlags(JNIEnv* env, jobject context) {
     int netMask = detectJavaVpnAndProxyMask(env, context);
     int flags = netMask; // bits 0..2: kernel VPN (1), TRANSPORT_VPN (2), HTTP Proxy (4)
-    if (hasRootArtifactsNative()) flags |= 8;          // bit 3: su / magisk / ksu
-    if (isEmulatorNative()) flags |= 16;               // bit 4: qemu / emulator
-    if (isDebuggerAttachedNative()) flags |= 32;       // bit 5: TracerPid
-    if (hasSuspiciousLibrariesInMemory()) flags |= 64; // bit 6: Frida/Xposed/SignatureKiller
+    if (hasRootArtifactsNative()) flags |= 8;                   // bit 3: su / magisk / ksu /apatch / test-keys
+    if (isEmulatorNative()) flags |= 16;                        // bit 4: qemu / emulator
+    if (isDebuggerAttachedNative()) flags |= 32;                // bit 5: TracerPid
+    if (hasSuspiciousLibrariesInMemory()) flags |= 64;          // bit 6: Frida/Xposed/Zygisk/SignatureKiller
+    if (isBootloaderOrVerityCompromisedNative()) flags |= 256;  // bit 8: unlocked bootloader / non-green verified boot
+    if (isSelinuxPermissiveNative()) flags |= 512;              // bit 9: SELinux permissive
     return flags;
 }
 
@@ -1008,8 +1106,14 @@ static std::atomic<bool> g_verifiedOk{false};
 
 static void* watchdogLoop(void*) {
     while (true) {
-        sleep(8);
-        if (isDebuggerAttachedNative() || hasSuspiciousLibrariesInMemory() || isFridaPortOpen()) {
+        sleep(6);
+        if (isDebuggerAttachedNative() ||
+            hasSuspiciousLibrariesInMemory() ||
+            isFridaPortOpen() ||
+            hasRootArtifactsNative() ||
+            isBootloaderOrVerityCompromisedNative() ||
+            isSelinuxPermissiveNative()) {
+            g_verifiedOk.store(false);
             terminateCompromisedProcess();
         }
     }
@@ -1044,15 +1148,22 @@ Java_com_learnix_app_LearnixNativeCore_nativeVerifyAndLock(
     bool debugger = isDebuggerAttachedNative();
     bool hooked = hasSuspiciousLibrariesInMemory();
     bool fridaPort = isFridaPortOpen();
+    bool rooted = hasRootArtifactsNative();
+    bool bootUnlocked = isBootloaderOrVerityCompromisedNative();
+    bool selinuxPerm = isSelinuxPermissiveNative();
+    bool emulator = isEmulatorNative();
+    bool cloneProfile = (getAndroidUserSlotNative() != 0);
 
     if (!isDebugBuild) {
-        if (!sigValid || debugger || hooked || fridaPort) {
+        if (!sigValid || debugger || hooked || fridaPort || rooted || bootUnlocked || selinuxPerm || emulator || cloneProfile) {
+            g_verifiedOk.store(false);
             terminateCompromisedProcess();
             return JNI_FALSE;
         }
         startWatchdogOnce();
     } else {
         if (hooked) {
+            g_verifiedOk.store(false);
             terminateCompromisedProcess();
             return JNI_FALSE;
         }

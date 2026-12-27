@@ -31,6 +31,8 @@ export interface VerifiedDeviceIdentity {
   deviceKeyHash: string;
   publicKeySpkiB64: string;
   platform: DevicePlatform;
+  challengeId: string;
+  challenge: string;
 }
 
 interface LoginChallenge {
@@ -200,6 +202,8 @@ export function verifyDeviceBindingProof(
       deviceKeyHash: parsed.keyHash,
       publicKeySpkiB64: proof.publicKeySpkiB64,
       platform,
+      challengeId: entry.challengeId,
+      challenge: entry.challenge,
     },
   };
 }

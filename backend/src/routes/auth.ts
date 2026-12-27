@@ -21,6 +21,7 @@ import {
   verifyRequestDpopProof,
   VerifiedDeviceIdentity,
 } from '../lib/deviceGuard';
+import { verifyCoreHardwareAttestationPayload } from '../lib/hardwareTrialGuard';
 import { env } from '../config/env';
 import { requireAuth, AuthRequest } from '../middleware/auth';
 
@@ -52,6 +53,18 @@ const deviceProofSchema = z.object({
   challengeId: z.string().min(10).max(120),
   publicKeySpkiB64: z.string().min(48).max(512),
   signatureB64: z.string().min(48).max(512),
+});
+
+const hardwareAttestationSchema = z.object({
+  challengeId: z.string().min(10).max(120),
+  chipEnvelope: z.string().startsWith('LXCHIP1.').min(48).max(12000),
+  attestPublicKeySpkiB64: z.string().min(48).max(512),
+  attestSignatureB64: z.string().min(32).max(512),
+  boundDeviceSignatureB64: z.string().min(32).max(512),
+  attestationCertChainB64: z.array(z.string().min(64).max(16384)).min(2).max(10),
+  hardwareBackedKey: z.boolean(),
+  strongBoxBacked: z.boolean().optional(),
+  deviceLabel: z.string().max(120).optional(),
 });
 
 export interface AcademicProfile {
@@ -338,6 +351,7 @@ router.post('/google', async (req, res, next) => {
         accessToken: z.string().min(20).optional(),
         deviceName: z.string().max(120).optional(),
         deviceProof: deviceProofSchema,
+        hardwareAttestation: hardwareAttestationSchema.optional(),
       })
       .refine((v) => Boolean(v.idToken || v.accessToken), {
         message: 'Either idToken or accessToken is required',
@@ -347,6 +361,35 @@ router.post('/google', async (req, res, next) => {
     const proofCheck = verifyDeviceBindingProof(req, data.deviceProof);
     if (!proofCheck.ok) {
       return res.status(403).json({ code: 'DEVICE_PROOF_INVALID', error: proofCheck.reason });
+    }
+
+    // On Android Native APK, enforce server-side TEE/StrongBox Hardware Keystore X.509 Attestation
+    // (verifying Google Hardware Root CA, Locked Bootloader, Verified Green Boot & Official APK signature)
+    if (isNativeAndroidClient(req)) {
+      if (!data.hardwareAttestation) {
+        return res.status(403).json({
+          code: 'HARDWARE_ATTESTATION_REQUIRED',
+          error: 'Modified or outdated client blocked. Hardware security chip attestation is required to sign in.',
+        });
+      }
+      const boundPubObj = parseEcP256PublicKey(proofCheck.identity.publicKeySpkiB64).keyObj;
+      const hwLoginCheck = verifyCoreHardwareAttestationPayload({
+        req,
+        expectedChallengeId: proofCheck.identity.challengeId,
+        expectedChallenge: proofCheck.identity.challenge,
+        expectedDeviceKeyHash: proofCheck.identity.deviceKeyHash,
+        boundPublicKeyObj: boundPubObj,
+        signatureDomainPrefix: 'lx-hw-attest-v1:AUTH_LOGIN',
+        requireWidevineId: false,
+        allowVpnOnLogin: true,
+        payload: data.hardwareAttestation,
+      });
+      if (!hwLoginCheck.ok) {
+        return res.status(hwLoginCheck.status).json({
+          code: hwLoginCheck.code,
+          error: hwLoginCheck.reason,
+        });
+      }
     }
 
     if (env.googleClientIds.length === 0) {
