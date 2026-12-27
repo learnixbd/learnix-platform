@@ -404,7 +404,7 @@ export const AuthPage: React.FC = () => {
         </Link>
       )}
 
-      {/* Original Learnix Orbital Glass & Multi-Rail Cinema Showcase (No "C" Monolith) */}
+      {/* Multi-Rail Cinema Showcase */}
       <div className="lx-showcase" aria-hidden="true">
         <div className="lx-showcase__stage">
           <div className="lx-showcase__planes">
@@ -416,21 +416,6 @@ export const AuthPage: React.FC = () => {
             </div>
             <div className="lx-showcase__rail lx-showcase__rail--med lx-showcase__rail--desktop-only">
               {rails[2].map(renderShowcaseTile)}
-            </div>
-          </div>
-        </div>
-
-        {/* Floating Frosted-Glass Orbital Core Medallion Featuring Official Learnix Emblem */}
-        <div className="lx-showcase__core">
-          <span className="lx-showcase__halo" />
-          <span className="lx-showcase__orbit lx-showcase__orbit--outer">
-            <span className="lx-showcase__orbit-node lx-showcase__orbit-node--top" />
-            <span className="lx-showcase__orbit-node lx-showcase__orbit-node--bottom" />
-          </span>
-          <span className="lx-showcase__orbit lx-showcase__orbit--inner" />
-          <div className="lx-showcase__medallion">
-            <div className="lx-showcase__medallion-inner">
-              <LearnixLogo size={74} className="lx-showcase__brand-logo" />
             </div>
           </div>
         </div>
