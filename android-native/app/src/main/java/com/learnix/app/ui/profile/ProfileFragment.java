@@ -287,7 +287,7 @@ public class ProfileFragment extends Fragment {
         String subBadge = null;
         if (dashboardData != null && dashboardData.subscription != null) {
             String tier = dashboardData.subscription.activeTier;
-            if ("PAID_AD_FREE".equals(tier) || "FREE_TRIAL_7D".equals(tier)) {
+            if ("PREMIUM".equals(tier) || "PAID_AD_FREE".equals(tier)) {
                 subBadge = "PREMIUM+";
             }
         }

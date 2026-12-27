@@ -29,9 +29,7 @@ export interface CourseCardData {
   level: string;
   category?: { name: string; slug: string };
   isEnrolled?: boolean;
-  enrollmentTier?: 'FREE_ADS' | 'FREE_TRIAL_7D' | 'PAID_AD_FREE' | null;
-  adsEnabled?: boolean;
-  trialActive?: boolean;
+  enrollmentTier?: string | null;
   progressPercent?: number;
 }
 

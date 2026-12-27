@@ -115,7 +115,7 @@ public class CourseCardAdapter extends RecyclerView.Adapter<CourseCardAdapter.VH
 
         if (c.isEnrolled) {
             h.tvBadge.setVisibility(View.VISIBLE);
-            h.tvBadge.setText(c.trialActive ? "7D TRIAL" : (c.adsEnabled ? "ACTIVE" : "AD-FREE"));
+            h.tvBadge.setText("ENROLLED");
             h.tvBadge.setBackgroundResource(R.drawable.bg_badge_free);
             h.tvBadge.setTextColor(ContextCompat.getColor(h.itemView.getContext(), R.color.accent_emerald));
         } else {

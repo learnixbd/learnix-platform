@@ -6973,7 +6973,7 @@ export const AdminDashboardPage: React.FC = () => {
                           <input
                             type="text"
                             required
-                            placeholder="1.0.37"
+                            placeholder="1.0.38"
                             value={appRelease.latestVersionName}
                             onChange={(e) =>
                               setAppRelease((p) => ({ ...p, latestVersionName: e.target.value }))

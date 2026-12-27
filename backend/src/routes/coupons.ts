@@ -118,7 +118,7 @@ router.post('/trial/activate', requireAuth, (_req, res) => {
 
 /**
  * POST /api/coupons/checkout
- * Paid Ad-Free Course Checkout supporting:
+ * Course Checkout supporting:
  * 1. Referral / Top-up Wallet Balance (full or partial deduction)
  * 2. Direct payment via bKash or Nagad
  * 3. Optional promotional coupon discount
@@ -152,7 +152,6 @@ router.post('/checkout', requireAuth, async (req: AuthRequest, res, next) => {
         enrolled: true,
         upgraded: false,
         enrollmentTier: 'PAID_AD_FREE',
-        adsEnabled: false,
         enrollment: existingEnrollment,
       });
     }
@@ -324,8 +323,6 @@ router.post('/checkout', requireAuth, async (req: AuthRequest, res, next) => {
       enrolled: true,
       upgraded: false,
       enrollmentTier: 'PAID_AD_FREE',
-      adsEnabled: false,
-      trialActive: false,
       walletUsedTk: Math.floor(result.walletUsedCents / 100),
       gatewayPaidTk: Math.floor(result.gatewayDueCents / 100),
       walletBalanceCents: result.updatedBalanceCents,

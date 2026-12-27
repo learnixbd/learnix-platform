@@ -111,39 +111,20 @@ router.get('/dashboard', requireAuth, async (req: AuthRequest, res, next) => {
           )
         : 0;
 
-    const nowMs = Date.now();
     const paidEnrollments = enrollments.filter((e) => e.accessTier === 'PAID_AD_FREE');
-    const activeTrialEnrollment = enrollments.find(
-      (e) =>
-        e.accessTier === 'FREE_TRIAL_7D' &&
-        e.trialExpiresAt &&
-        e.trialExpiresAt.getTime() > nowMs
-    );
 
-    let activeTier: 'PAID_AD_FREE' | 'FREE_TRIAL_7D' | 'FREE_ADS' = 'FREE_ADS';
-    let planTitle = 'Free Plan';
-    let remainingDays: number | null = null;
+    let activeTier: 'PREMIUM' | 'STANDARD' = 'STANDARD';
+    let planTitle = 'Standard Plan';
+    const remainingDays: number | null = null;
     let isLifetime = false;
     let dateISO: string | null = null;
 
     if (paidEnrollments.length > 0) {
-      activeTier = 'PAID_AD_FREE';
+      activeTier = 'PREMIUM';
       planTitle = 'Premium Plus';
       isLifetime = true;
       const latestPaid = paidEnrollments[0];
       dateISO = (latestPaid.upgradedAt || latestPaid.enrolledAt).toISOString();
-    } else if (activeTrialEnrollment && activeTrialEnrollment.trialExpiresAt) {
-      activeTier = 'FREE_TRIAL_7D';
-      planTitle = '7-Day Trial · Premium Plus';
-      remainingDays = Math.max(
-        1,
-        Math.ceil((activeTrialEnrollment.trialExpiresAt.getTime() - nowMs) / 86_400_000)
-      );
-      dateISO = activeTrialEnrollment.trialExpiresAt.toISOString();
-    } else if (enrollments.length > 0) {
-      activeTier = 'FREE_ADS';
-      planTitle = 'Standard Access';
-      dateISO = enrollments[0].enrolledAt.toISOString();
     }
 
     const paidCourseIdsInPayments = new Set(payments.map((p) => p.courseId));
@@ -158,21 +139,15 @@ router.get('/dashboard', requireAuth, async (req: AuthRequest, res, next) => {
         orderRef: `#${(p.providerPaymentRef || p.id).replace(/[^a-zA-Z0-9]/g, '').slice(-10).toLowerCase()}`,
         purchasedAt: p.createdAt.toISOString(),
       })),
-      ...enrollments
-        .filter((e) => !paidCourseIdsInPayments.has(e.courseId) && e.accessTier !== 'FREE_ADS')
+      ...paidEnrollments
+        .filter((e) => !paidCourseIdsInPayments.has(e.courseId))
         .map((e) => ({
           id: e.id,
           courseId: e.courseId,
           courseSlug: e.course.slug,
-          title:
-            e.accessTier === 'FREE_TRIAL_7D'
-              ? `7-Day Free Trial · ${e.course.title}`
-              : e.course.title,
-          badge: e.accessTier === 'PAID_AD_FREE' ? 'PREMIUM+' : 'PREMIUM',
-          amountTaka:
-            e.accessTier === 'PAID_AD_FREE'
-              ? Number((e.course.priceCents / 100).toFixed(2))
-              : 0,
+          title: e.course.title,
+          badge: 'PREMIUM+',
+          amountTaka: Number((e.course.priceCents / 100).toFixed(2)),
           orderRef: `#${e.id.replace(/[^a-zA-Z0-9]/g, '').slice(-10).toLowerCase()}`,
           purchasedAt: (e.upgradedAt || e.enrolledAt).toISOString(),
         })),
@@ -202,7 +177,7 @@ router.get('/dashboard', requireAuth, async (req: AuthRequest, res, next) => {
       },
       subscription: {
         activeTier,
-        badge: activeTier === 'PAID_AD_FREE' ? 'PREMIUM+' : activeTier === 'FREE_TRIAL_7D' ? 'PREMIUM+' : 'FREE',
+        badge: activeTier === 'PREMIUM' ? 'PREMIUM+' : 'STANDARD',
         planTitle,
         remainingDays,
         isLifetime,
@@ -218,14 +193,7 @@ router.get('/dashboard', requireAuth, async (req: AuthRequest, res, next) => {
         thumbnailUrl: e.course.thumbnailUrl,
         instructorName: e.course.instructorName,
         categoryName: e.course.category.name,
-        enrollmentTier:
-          e.accessTier === 'PAID_AD_FREE'
-            ? 'PAID_AD_FREE'
-            : e.accessTier === 'FREE_TRIAL_7D'
-            ? 'FREE_TRIAL_7D'
-            : 'FREE_ADS',
-        adsEnabled: e.accessTier !== 'PAID_AD_FREE' && !(e.accessTier === 'FREE_TRIAL_7D' && e.trialExpiresAt && e.trialExpiresAt.getTime() > nowMs),
-        trialExpiresAt: e.trialExpiresAt ? e.trialExpiresAt.toISOString() : null,
+        enrollmentTier: 'PREMIUM',
         progressPercent: e.progressPercent,
         completedLessons: e.completedLessons,
         totalLessons: e.course.chapters.reduce((sum, ch) => sum + ch.lessons.length, 0),

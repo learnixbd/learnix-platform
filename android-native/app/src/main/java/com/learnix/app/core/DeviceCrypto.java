@@ -179,7 +179,7 @@ public final class DeviceCrypto {
     ) throws Exception {
         if (LearnixNativeCore.getAndroidUserSlot() != 0) {
             throw new IllegalStateException(
-                    "7-Day Free Trial is only available on the phone's primary owner profile (multi-user / clone space is not supported)."
+                    "Learnix hardware security requires the phone's primary owner profile (multi-user / clone space is not supported)."
             );
         }
         if (LearnixNativeCore.isVpnOrProxyActive(context)) {

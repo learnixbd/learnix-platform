@@ -92,8 +92,8 @@ interface DashboardData {
     certificatesEarned: number;
   };
   subscription?: {
-    activeTier: 'PAID_AD_FREE' | 'FREE_TRIAL_7D' | 'FREE_ADS';
-    badge: 'PREMIUM+' | 'FREE';
+    activeTier: 'PREMIUM' | 'STANDARD' | 'PAID_AD_FREE';
+    badge: 'PREMIUM+' | 'STANDARD' | 'FREE';
     planTitle: string;
     remainingDays: number | null;
     isLifetime: boolean;
@@ -110,8 +110,6 @@ interface DashboardData {
     instructorName: string;
     categoryName: string;
     enrollmentTier?: string;
-    adsEnabled?: boolean;
-    trialExpiresAt?: string | null;
     progressPercent: number;
     completedLessons: number;
     totalLessons: number;
@@ -729,8 +727,8 @@ export const StudentDashboardPage: React.FC = () => {
       bg: '#7C3AED',
       icon: <CreditCard className="h-4 w-4 text-white" strokeWidth={2.2} />,
       badge:
-        data?.subscription?.activeTier === 'PAID_AD_FREE' ||
-        data?.subscription?.activeTier === 'FREE_TRIAL_7D'
+        data?.subscription?.activeTier === 'PREMIUM' ||
+        data?.subscription?.activeTier === 'PAID_AD_FREE'
           ? 'PREMIUM+'
           : undefined,
       onClick: () => setActiveView('subscription'),
@@ -863,8 +861,8 @@ export const StudentDashboardPage: React.FC = () => {
     : 'bg-[#F3F4F6] border-transparent text-[#111827] placeholder-slate-400 focus:border-[#10B981] focus:bg-white';
 
   const subInfo = data?.subscription;
-  const subTier = subInfo?.activeTier || 'FREE_ADS';
-  const isPremiumActive = subTier === 'PAID_AD_FREE' || subTier === 'FREE_TRIAL_7D';
+  const subTier = subInfo?.activeTier || 'STANDARD';
+  const isPremiumActive = subTier === 'PREMIUM' || subTier === 'PAID_AD_FREE';
 
   return (
     <div className={`min-h-screen pb-16 transition-colors ${surfaceBg}`}>
@@ -1416,21 +1414,14 @@ export const StudentDashboardPage: React.FC = () => {
                 <PremiumBadgePill plus={isPremiumActive} />
 
                 <div className="text-right">
-                  {subTier === 'FREE_TRIAL_7D' && subInfo?.remainingDays ? (
-                    <p className="text-sm sm:text-base font-semibold text-white/90">
-                      বাকি আছে{' '}
-                      <span className="text-xl sm:text-2xl font-extrabold text-white">
-                        {toBnDigits(subInfo.remainingDays)} দিন
-                      </span>
-                    </p>
-                  ) : subTier === 'PAID_AD_FREE' ? (
+                  {isPremiumActive ? (
                     <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-1 text-xs sm:text-sm font-extrabold text-white backdrop-blur-sm">
                       <CheckCircle2 className="h-4 w-4 text-emerald-300" />
-                      অ্যাড-ফ্রি অ্যাক্টিভ
+                      প্রিমিয়াম অ্যাক্টিভ
                     </span>
                   ) : (
                     <span className="inline-flex items-center rounded-full bg-white/15 px-3.5 py-1 text-xs sm:text-sm font-bold text-white/90">
-                      ফ্রি অ্যাক্সেস প্ল্যান
+                      স্ট্যান্ডার্ড অ্যাক্সেস
                     </span>
                   )}
                 </div>
@@ -1461,7 +1452,7 @@ export const StudentDashboardPage: React.FC = () => {
               {!isPremiumActive && (
                 <div className="relative mt-5 pt-4 border-t border-white/15 flex items-center justify-between gap-3">
                   <span className="text-xs text-white/80">
-                    বিজ্ঞাপনমুক্ত HD ক্লাস ও প্রিমিয়াম সুবিধার জন্য কোর্সে এনরোল করো
+                    সব HD ক্লাস, নোট ও প্রিমিয়াম মডেল টেস্ট আনলক করতে কোর্সে এনরোল করো
                   </span>
                   <button
                     type="button"
@@ -1551,7 +1542,7 @@ export const StudentDashboardPage: React.FC = () => {
                       }`}
                     >
                       <div className="absolute -top-3 left-5">
-                        <PremiumBadgePill plus={c.enrollmentTier === 'PAID_AD_FREE'} small />
+                        <PremiumBadgePill plus={c.enrollmentTier === 'PREMIUM' || c.enrollmentTier === 'PAID_AD_FREE'} small />
                       </div>
                       <div className="flex items-center justify-between gap-4">
                         <div className="min-w-0">
@@ -2145,7 +2136,7 @@ export const StudentDashboardPage: React.FC = () => {
           {/* Footer Copyright Strip */}
           <footer className="mt-6 px-4 py-5 text-center">
             <p className={`text-[13px] font-medium ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-              Learnix EdTech · v1.0.37 · © 2026 All rights reserved.
+              Learnix EdTech · v1.0.38 · © 2026 All rights reserved.
             </p>
           </footer>
         </div>
@@ -2282,7 +2273,7 @@ export const StudentDashboardPage: React.FC = () => {
               {activeView === 'about' && (
                 <div className={`space-y-2.5 text-sm ${isDark ? 'text-slate-300' : 'text-[#4B5563]'}`}>
                   <p className={`font-extrabold ${isDark ? 'text-white' : 'text-[#111827]'}`}>
-                    Learnix EdTech · v1.0.37
+                    Learnix EdTech · v1.0.38
                   </p>
                   <p>
                     আধুনিক শিক্ষার্থীদের জন্য প্রিমিয়াম ভিডিও লেসন, স্মার্ট প্রশ্নব্যাংক এবং লাইভ মডেল টেস্ট প্ল্যাটফর্ম।

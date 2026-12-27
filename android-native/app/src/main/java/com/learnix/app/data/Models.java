@@ -89,21 +89,6 @@ public final class Models {
         public String icon;
     }
 
-    public static class AdCampaignPayload {
-        public String id;
-        public String placement;
-        public String badge;
-        public String sponsorName;
-        public String headline;
-        public String subheadline;
-        public String ctaText;
-        public String upgradeText;
-        public int skipAfterSec;
-        public int durationSec;
-        public int paidPriceCents;
-        public String courseSlug;
-    }
-
     public static class CourseCard {
         public String id;
         public String slug;
@@ -133,11 +118,6 @@ public final class Models {
         public Category category;
         public boolean isEnrolled;
         public String enrollmentTier;
-        public boolean adsEnabled;
-        public boolean canUpgradeAdFree;
-        public boolean trialActive;
-        public boolean trialExpired;
-        public int trialRemainingSec;
         public int progressPercent;
         public int completedLessons;
         public String lastLessonId;
@@ -198,16 +178,6 @@ public final class Models {
         public Category category;
         public boolean isEnrolled;
         public String enrollmentTier;
-        public boolean adsEnabled;
-        public boolean canUpgradeAdFree;
-        public boolean trialActive;
-        public boolean trialExpired;
-        public String trialExpiresAt;
-        public int trialRemainingSec;
-        public boolean trialAvailableOnPlatform;
-        public int trialDays;
-        public boolean userHasUsedTrial;
-        public AdCampaignPayload entryAd;
         public int progressPercent;
         public List<String> features;
         public List<CourseSubject> subjects;
@@ -272,10 +242,6 @@ public final class Models {
         public boolean enrolled;
         public boolean upgraded;
         public String enrollmentTier;
-        public boolean adsEnabled;
-        public boolean trialActive;
-        public String trialExpiresAt;
-        public int trialRemainingSec;
         public int walletUsedTk;
         public int gatewayPaidTk;
         public int walletBalanceCents;
@@ -372,13 +338,6 @@ public final class Models {
         public long serverTimeMs;
     }
 
-    public static class AdCompleteResponse {
-        public boolean ok;
-        public boolean adCleared;
-        public long serverTimeMs;
-        public int remainingMs;
-    }
-
     public static class LessonMaterialItem {
         public String id;
         public String title;
@@ -394,16 +353,7 @@ public final class Models {
         public int resumePositionSec;
         public float savedPlaybackRate;
         public String enrollmentTier;
-        public boolean adsEnabled;
-        public boolean adRequired;
-        public String adGateToken;
-        public boolean canUpgradeAdFree;
-        public boolean trialActive;
-        public boolean trialExpired;
-        public String trialExpiresAt;
-        public int trialRemainingSec;
         public int paidPriceCents;
-        public AdCampaignPayload adConfig;
         public NavigationInfo navigation;
         public PlaylistInfo playlist;
         public List<LessonMaterialItem> materials;
@@ -516,9 +466,6 @@ public final class Models {
         public long expiresAtMs;
         public long fileSizeBytes;
         public String enrollmentTier;
-        public boolean adsEnabled;
-        public boolean trialActive;
-        public long trialExpiresAtMs;
         public int paidPriceCents;
     }
 

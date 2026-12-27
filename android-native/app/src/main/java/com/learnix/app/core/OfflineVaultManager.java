@@ -96,8 +96,6 @@ public final class OfflineVaultManager {
         public long fileSizeBytes;
         public long savedAtMs;
         public long expiresAtMs;
-        public long trialExpiresAtMs;
-        public boolean adsEnabled;
         public int paidPriceCents;
     }
 
@@ -255,28 +253,6 @@ public final class OfflineVaultManager {
                 .edit()
                 .putString(KEY_ENTRIES, GSON.toJson(list))
                 .apply();
-    }
-
-    /**
-     * Marks all downloaded lessons belonging to a course as Ad-Free immediately after TK purchase/upgrade.
-     */
-    public static synchronized void markCourseAdFree(Context context, String courseSlug) {
-        if (context == null || courseSlug == null || courseSlug.isEmpty()) return;
-        List<VaultEntry> list = listEntries(context);
-        boolean changed = false;
-        for (VaultEntry e : list) {
-            if (courseSlug.equalsIgnoreCase(e.courseSlug) && (e.adsEnabled || e.trialExpiresAtMs > 0)) {
-                e.adsEnabled = false;
-                e.trialExpiresAtMs = 0L;
-                changed = true;
-            }
-        }
-        if (changed) {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                    .edit()
-                    .putString(KEY_ENTRIES, GSON.toJson(list))
-                    .apply();
-        }
     }
 
     public static synchronized void deleteEntry(Context context, String lessonId) {

@@ -136,10 +136,11 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="1dp"
-                    android:text="or ৳0 Free w/ Ads · 7D Trial"
+                    android:text="Instant Full Course Access"
                     android:textColor="@color/accent_emerald"
                     android:textSize="10.5sp"
-                    android:textStyle="bold" />
+                    android:textStyle="bold"
+                    android:visibility="gone" />
             </LinearLayout>
 
             <TextView

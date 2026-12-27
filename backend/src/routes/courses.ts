@@ -10,7 +10,6 @@ import { isNativeAndroidClient } from '../lib/bsaSecurity';
 import {
   EffectiveEnrollmentState,
   EnrollmentTier,
-  FREE_TRIAL_DURATION_DAYS,
   isPaidActiveEnrollment,
   resolveDiscountPercent,
   resolveEffectiveEnrollmentState,
@@ -78,8 +77,6 @@ function formatCourseCard(
   const discountPercent = resolveDiscountPercent(paidPriceCents, originalCents);
   const enrollmentCount = course._count?.enrollments ?? 0;
   const enrollmentTier: EnrollmentTier | null = enrollment ? enrollment.state.effectiveTier : null;
-  const adsEnabled = Boolean(enrollment && enrollment.state.adsEnabled);
-  const canUpgradeAdFree = Boolean(enrollment && enrollment.state.canUpgradeAdFree);
 
   return {
     id: course.id,
@@ -111,12 +108,6 @@ function formatCourseCard(
     category: course.category,
     isEnrolled: Boolean(enrollment),
     enrollmentTier,
-    adsEnabled: false,
-    canUpgradeAdFree: false,
-    trialActive: false,
-    trialExpired: false,
-    trialExpiresAt: null,
-    trialRemainingSec: 0,
     progressPercent: enrollment?.progressPercent ?? 0,
     completedLessons: enrollment?.completedLessons ?? 0,
   };
@@ -946,30 +937,12 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
     let isEnrolled = false;
     let enrollmentState: EffectiveEnrollmentState | null = null;
     let enrollmentProgress = 0;
-    let userHasUsedTrial = false;
     const progressByLesson = new Map<string, { positionSec: number; completed: boolean }>();
 
     if (req.user) {
-      const [enrollment, usedRegistryRow, usedTrialEnrollment] = await Promise.all([
-        prisma.enrollment.findUnique({
-          where: { userId_courseId: { userId: req.user.sub, courseId: course.id } },
-        }),
-        prisma.hardwareTrialRegistry.findFirst({
-          where: {
-            OR: [
-              { firstUserId: req.user.sub },
-              ...(req.user.deviceKeyHash ? [{ boundDeviceKeyHash: req.user.deviceKeyHash }] : []),
-            ],
-          },
-          select: { id: true },
-        }),
-        prisma.enrollment.findFirst({
-          where: { userId: req.user.sub, trialExpiresAt: { not: null } },
-          select: { id: true },
-        }),
-      ]);
-
-      userHasUsedTrial = Boolean(usedRegistryRow || usedTrialEnrollment);
+      const enrollment = await prisma.enrollment.findUnique({
+        where: { userId_courseId: { userId: req.user.sub, courseId: course.id } },
+      });
 
       if (req.user.role === 'ADMIN') {
         isEnrolled = true;
@@ -995,10 +968,6 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
     const resolvedOrigCents = resolveOriginalPriceCents(course, paidPriceCents);
     const discountPercent = resolveDiscountPercent(paidPriceCents, resolvedOrigCents);
     const enrollmentTier: EnrollmentTier | null = enrollmentState ? enrollmentState.effectiveTier : null;
-    const adsEnabled = false;
-    const canUpgradeAdFree = false;
-    const nativeApp = isNativeAndroidClient(req);
-    const entryAd = null;
 
     return res.json({
       course: {
@@ -1033,16 +1002,6 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
         tags: JSON.parse(course.tagsJson || '[]'),
         isEnrolled,
         enrollmentTier,
-        adsEnabled,
-        canUpgradeAdFree,
-        trialActive: enrollmentState?.trialActive ?? false,
-        trialExpired: enrollmentState?.trialExpired ?? false,
-        trialExpiresAt: enrollmentState?.trialExpiresAt ?? null,
-        trialRemainingSec: enrollmentState?.trialRemainingSec ?? 0,
-        trialAvailableOnPlatform: nativeApp,
-        trialDays: FREE_TRIAL_DURATION_DAYS,
-        userHasUsedTrial,
-        entryAd,
         progressPercent: enrollmentProgress,
         subjects: course.subjects.map((sub) => ({
           id: sub.id,

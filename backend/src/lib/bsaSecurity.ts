@@ -40,12 +40,6 @@ export interface BsaTicket {
   sourceTarget: string; // Real R2 key, local file key, or upstream HLS manifest URL (NEVER leaves server)
   mimeType: string;
   allowOfflineBulk?: boolean;
-  adLocked: boolean;
-  adIssuedAtMs: number;
-  adMinWaitMs: number;
-  adGateToken: string;
-  adHeartbeatAtMs: number;
-  adBlockedFlag: boolean;
   expiresAt: number;
   revoked: boolean;
   chunkRequests: number;
@@ -253,14 +247,6 @@ export function issueBsaTicket(params: {
 
   const ttlMs = (params.ttlSeconds || Math.min(env.signedUrlTtlSeconds, 600)) * 1000;
   const now = Date.now();
-  const isAdLocked = Boolean(params.adLocked);
-  const adMinWaitMs = isAdLocked ? Math.max(3000, params.adMinWaitMs || 5000) : 0;
-  const adGateToken = isAdLocked
-    ? crypto
-        .createHmac('sha256', env.videoSigningSecret)
-        .update(`lx-adgate-v1:${ticketId}:${params.userId}:${params.lessonId}:${now}:${adMinWaitMs}`)
-        .digest('base64url')
-    : '';
 
   const ticket: BsaTicket = {
     ticketId,
@@ -277,12 +263,6 @@ export function issueBsaTicket(params: {
     sourceTarget: params.sourceTarget,
     mimeType: params.mimeType,
     allowOfflineBulk: Boolean(params.allowOfflineBulk),
-    adLocked: isAdLocked,
-    adIssuedAtMs: now,
-    adMinWaitMs,
-    adGateToken,
-    adHeartbeatAtMs: 0,
-    adBlockedFlag: false,
     expiresAt: now + ttlMs,
     revoked: false,
     chunkRequests: 0,
@@ -427,15 +407,6 @@ export function validateBsaTicketForRequest(
     return { ok: false, status: 403, reason: 'Client fingerprint mismatch' };
   }
 
-  // Server-enforced Sponsored Ad Gate: impossible to unlock stream or segments from client until server ad timer completes
-  if (ticket.adLocked) {
-    return {
-      ok: false,
-      status: 403,
-      reason: 'AD_VERIFICATION_REQUIRED: Please wait for the sponsored ad to finish before video stream unlocks.',
-    };
-  }
-
   if (requireProof) {
     const proofRes = verifyRequestProof(req, ticket);
     if (!proofRes.ok) {
@@ -504,184 +475,6 @@ export function createLxSeg1StreamCipher(
     cipher,
     ivHex: iv.toString('hex'),
   };
-}
-
-/**
- * Records an active foreground ad-rendering heartbeat and blocks AdBlock DOM hiding attempts.
- */
-export function recordBsaAdHeartbeat(
-  req: Request,
-  bsaHash: string,
-  adGateToken: string,
-  adVisible: boolean,
-  authUserId?: string
-):
-  | { ok: true; serverTimeMs: number }
-  | { ok: false; status: number; code: string; reason: string } {
-  const tid = bsaTicketsByHash.get(bsaHash);
-  if (!tid) {
-    return { ok: false, status: 403, code: 'BSA_HASH_INVALID', reason: 'Invalid stream session.' };
-  }
-  const now = Date.now();
-  const ticket = bsaTicketsById.get(tid);
-  if (!ticket || ticket.revoked || ticket.expiresAt < now) {
-    return { ok: false, status: 403, code: 'BSA_SESSION_EXPIRED', reason: 'Stream session expired.' };
-  }
-  if (!isNativeAndroidClient(req)) {
-    const cookieTicketId = verifyBsaCookieValue(req.cookies?.[BSA_COOKIE_NAME]);
-    const userMatches = Boolean(authUserId && authUserId === ticket.userId);
-    if (cookieTicketId !== ticket.ticketId && !userMatches) {
-      return { ok: false, status: 403, code: 'BSA_SESSION_MISMATCH', reason: 'Session mismatch.' };
-    }
-  }
-  if (!adGateToken || !ticket.adGateToken) {
-    return { ok: false, status: 403, code: 'AD_TOKEN_MISSING', reason: 'Missing ad token.' };
-  }
-  const a = Buffer.from(adGateToken, 'utf8');
-  const b = Buffer.from(ticket.adGateToken, 'utf8');
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-    return { ok: false, status: 403, code: 'AD_TOKEN_INVALID', reason: 'Invalid ad token.' };
-  }
-  if (!adVisible) {
-    ticket.adBlockedFlag = true;
-    return {
-      ok: false,
-      status: 403,
-      code: 'ADBLOCK_DETECTED',
-      reason: 'Ad blocker detected. Disable ad blocking or upgrade to Ad-Free Pass to unlock video.',
-    };
-  }
-  ticket.adBlockedFlag = false;
-  ticket.adHeartbeatAtMs = now;
-  return { ok: true, serverTimeMs: now };
-}
-
-/**
- * Authoritative Server-Side Ad Gate Completion Verifier.
- * Confirms the server-issued `adGateToken` HMAC, blocks AdBlock DOM suppression, AND verifies against
- * the server's physical wall clock that the required ad countdown (`adMinWaitMs`) genuinely elapsed
- * before flipping `ticket.adLocked = false`.
- */
-export function verifyAndCompleteBsaAdGate(
-  req: Request,
-  bsaHash: string,
-  adGateToken: string,
-  authUserId?: string,
-  adVisible = true
-):
-  | { ok: true; serverTimeMs: number }
-  | { ok: false; status: number; code: string; reason: string; remainingMs?: number } {
-  const tid = bsaTicketsByHash.get(bsaHash);
-  if (!tid) {
-    return {
-      ok: false,
-      status: 403,
-      code: 'BSA_HASH_INVALID',
-      reason: 'Invalid or expired video stream session.',
-    };
-  }
-
-  const now = Date.now();
-  const ticket = bsaTicketsById.get(tid);
-  if (!ticket || ticket.revoked || ticket.expiresAt < now) {
-    return {
-      ok: false,
-      status: 403,
-      code: 'BSA_SESSION_EXPIRED',
-      reason: 'Video session expired. Please reload the lesson.',
-    };
-  }
-
-  if (!isNativeAndroidClient(req)) {
-    const cookieTicketId = verifyBsaCookieValue(req.cookies?.[BSA_COOKIE_NAME]);
-    const userMatches = Boolean(authUserId && authUserId === ticket.userId);
-    if (cookieTicketId !== ticket.ticketId && !userMatches) {
-      return {
-        ok: false,
-        status: 403,
-        code: 'BSA_SESSION_MISMATCH',
-        reason: 'Ad verification session mismatch.',
-      };
-    }
-  } else if (authUserId && authUserId !== ticket.userId) {
-    return {
-      ok: false,
-      status: 403,
-      code: 'BSA_USER_MISMATCH',
-      reason: 'Ad verification user mismatch.',
-    };
-  }
-
-  if (ticket.uaHash !== hashUserAgent(req)) {
-    return {
-      ok: false,
-      status: 403,
-      code: 'BSA_CLIENT_MISMATCH',
-      reason: 'Client fingerprint mismatch on ad verification.',
-    };
-  }
-
-  if (!ticket.adLocked) {
-    return { ok: true, serverTimeMs: now };
-  }
-
-  if (!adGateToken || !ticket.adGateToken) {
-    return {
-      ok: false,
-      status: 403,
-      code: 'AD_TOKEN_MISSING',
-      reason: 'Missing server ad verification token.',
-    };
-  }
-
-  const a = Buffer.from(adGateToken, 'utf8');
-  const b = Buffer.from(ticket.adGateToken, 'utf8');
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-    return {
-      ok: false,
-      status: 403,
-      code: 'AD_TOKEN_INVALID',
-      reason: 'Invalid server ad verification token.',
-    };
-  }
-
-  if (ticket.adBlockedFlag || adVisible === false) {
-    ticket.adBlockedFlag = true;
-    return {
-      ok: false,
-      status: 403,
-      code: 'ADBLOCK_DETECTED',
-      reason: 'Ad blocker detected. Please disable ad blocking or upgrade to Ad-Free Pass to watch.',
-    };
-  }
-
-  // On Web browsers, require at least one genuine mid-roll visibility heartbeat so raw curl/scripted
-  // calls cannot simply sleep 5 seconds and call /ads/complete without rendering the ad UI.
-  if (!isNativeAndroidClient(req) && ticket.adHeartbeatAtMs <= 0) {
-    return {
-      ok: false,
-      status: 403,
-      code: 'AD_HEARTBEAT_MISSING',
-      reason: 'Ad playback verification incomplete. Disable any ad blocker and let the ad play.',
-    };
-  }
-
-  const elapsedMs = now - ticket.adIssuedAtMs;
-  // Allow 450ms network jitter tolerance while blocking instant scripted bypasses
-  if (elapsedMs + 450 < ticket.adMinWaitMs) {
-    const remainingMs = Math.max(250, ticket.adMinWaitMs - elapsedMs);
-    return {
-      ok: false,
-      status: 425,
-      code: 'AD_TIMER_PENDING',
-      reason: 'Sponsored ad timer is still active on server.',
-      remainingMs,
-    };
-  }
-
-  ticket.adLocked = false;
-  ticket.expiresAt = Math.max(ticket.expiresAt, now + 600_000);
-  return { ok: true, serverTimeMs: now };
 }
 
 /**

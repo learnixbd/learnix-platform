@@ -921,8 +921,8 @@ public class ProfileSubPageActivity extends AppCompatActivity {
         outerCard.setPadding(dp(16), dp(16), dp(16), dp(20));
 
         Models.SubscriptionSummary sub = data != null ? data.subscription : null;
-        String tier = (sub != null && sub.activeTier != null) ? sub.activeTier : "FREE_ADS";
-        boolean isPremium = "PAID_AD_FREE".equals(tier) || "FREE_TRIAL_7D".equals(tier);
+        String tier = (sub != null && sub.activeTier != null) ? sub.activeTier : "STANDARD";
+        boolean isPremium = "PREMIUM".equals(tier) || "PAID_AD_FREE".equals(tier);
 
         // Royal Purple-Magenta Gradient Card
         LinearLayout hero = new LinearLayout(this);
@@ -952,14 +952,11 @@ public class ProfileSubPageActivity extends AppCompatActivity {
         tvRightStatus.setGravity(Gravity.END);
         tvRightStatus.setTextColor(Color.WHITE);
         tvRightStatus.setTypeface(null, Typeface.BOLD);
-        if ("FREE_TRIAL_7D".equals(tier) && sub != null && sub.remainingDays != null) {
-            tvRightStatus.setText("বাকি আছে " + toBn(sub.remainingDays) + " দিন");
-            tvRightStatus.setTextSize(16f);
-        } else if ("PAID_AD_FREE".equals(tier)) {
-            tvRightStatus.setText("অ্যাড-ফ্রি অ্যাক্টিভ");
+        if (isPremium) {
+            tvRightStatus.setText("প্রিমিয়াম অ্যাক্টিভ");
             tvRightStatus.setTextSize(13.5f);
         } else {
-            tvRightStatus.setText("ফ্রি অ্যাক্সেস প্ল্যান");
+            tvRightStatus.setText("স্ট্যান্ডার্ড অ্যাক্সেস");
             tvRightStatus.setTextSize(13f);
         }
         heroTop.addView(tvRightStatus, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));

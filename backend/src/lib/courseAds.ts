@@ -1,29 +1,7 @@
-export type EnrollmentTier = 'FREE_ADS' | 'FREE_TRIAL_7D' | 'PAID_AD_FREE';
+export type EnrollmentTier = 'PAID_AD_FREE';
 
 export interface EffectiveEnrollmentState {
   effectiveTier: EnrollmentTier;
-  adsEnabled: boolean;
-  canUpgradeAdFree: boolean;
-  trialActive: boolean;
-  trialExpired: boolean;
-  trialExpiresAt: string | null;
-  trialExpiresAtMs: number;
-  trialRemainingSec: number;
-}
-
-export interface AdCampaignPayload {
-  id: string;
-  placement: 'COURSE_ENTRY' | 'VIDEO_PREROLL';
-  badge: string;
-  sponsorName: string;
-  headline: string;
-  subheadline: string;
-  ctaText: string;
-  upgradeText: string;
-  skipAfterSec: number;
-  durationSec: number;
-  paidPriceCents: number;
-  courseSlug: string;
 }
 
 const DEFAULT_PAID_COURSE_PRICE_CENTS = 49900; // ৳499 default course price
@@ -96,22 +74,5 @@ export function resolveEffectiveEnrollmentState(
 ): EffectiveEnrollmentState {
   return {
     effectiveTier: 'PAID_AD_FREE',
-    adsEnabled: false,
-    canUpgradeAdFree: false,
-    trialActive: false,
-    trialExpired: false,
-    trialExpiresAt: null,
-    trialExpiresAtMs: 0,
-    trialRemainingSec: 0,
   };
-}
-
-export function buildCourseAdPayload(_params: {
-  courseTitle: string;
-  courseSlug: string;
-  paidPriceCents: number;
-  placement: 'COURSE_ENTRY' | 'VIDEO_PREROLL';
-  seed?: string;
-}): AdCampaignPayload | null {
-  return null;
 }

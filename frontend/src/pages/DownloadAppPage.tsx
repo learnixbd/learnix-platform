@@ -45,16 +45,16 @@ const COPY = {
     heroTitleTop: 'Learnix — Class 6 to Admission',
     heroTitleAccent: 'All Classes, Notes & Exams in One Flagship App',
     heroDesc:
-      'From Class 6–10 and SSC/HSC batches to University Admission — stream adaptive HD lectures, unlock a 7-day ad-free mobile trial, save offline videos, and practice LaTeX MCQ exams in one ultra-fast native Android app.',
+      'From Class 6–10 and SSC/HSC batches to University Admission — stream adaptive HD lectures, save encrypted offline videos, and practice LaTeX MCQ exams in one ultra-fast native Android app.',
     downloadBtn: 'Download Official APK',
     exploreBtn: 'Explore Web Catalog',
-    subMeta: 'Android 5.0+ · Direct Official APK · 7-Day Free Trial Included',
+    subMeta: 'Android 5.0+ · Direct Official APK · Instant Offline Vault',
     stat1Val: '6–12+',
     stat1Label: 'Classes & Batches',
     stat2Val: '1080p',
     stat2Label: 'Adaptive HD & Offline',
-    stat3Val: '7 Days',
-    stat3Label: 'Ad-Free Mobile Trial',
+    stat3Val: '৳50',
+    stat3Label: 'Refer & Wallet Bonus',
     tutEyebrow: 'NATIVE EXPERIENCE',
     tutTitle: 'Engineered for Speed, Clarity & Offline Study',
     tutSub: 'Instant video startup, background encrypted vault downloads, and distraction-free live MCQ tests.',
@@ -109,8 +109,8 @@ const COPY = {
       },
       {
         num: '02',
-        title: 'Claim 7-Day Ad-Free Trial',
-        desc: 'Sign in with Google, pick your batch, and activate 7 days of 100% ad-free mobile access.',
+        title: 'Sign In With Google',
+        desc: 'Sign in with one tap using Google, select your academic batch, and enroll in your courses.',
         icon: Sparkles,
       },
       {
@@ -137,8 +137,8 @@ const COPY = {
     faqSub: 'Clear answers to the most common questions before installing.',
     faqs: [
       {
-        q: 'How does the 7-Day Free Trial work?',
-        a: 'Every physical Android phone can claim a 7-Day 100% Ad-Free Trial once inside the official Learnix app. You can also enroll for free with short ads or buy the Ad-Free TK Pass anytime.',
+        q: 'How do course enrollment and Refer & Earn work?',
+        a: 'Enroll in any course instantly using bKash, Nagad, or your Learnix Wallet balance (with coupon support). You also earn ৳50 wallet balance for every verified friend who joins through your referral code.',
       },
       {
         q: 'Which classes and batches are covered?',
@@ -163,16 +163,16 @@ const COPY = {
     heroTitleTop: 'Learnix — ক্লাস ৬ থেকে অ্যাডমিশন',
     heroTitleAccent: 'সব ক্লাস, নোট ও পরীক্ষা এক প্রিমিয়াম অ্যাপে',
     heroDesc:
-      '৬ষ্ঠ থেকে ১০ম শ্রেণি, SSC/HSC ব্যাচ এবং বিশ্ববিদ্যালয় ভর্তি প্রস্তুতি — অ্যাডাপ্টিভ HD ভিডিও ক্লাস, ৭ দিনের অ্যাড-ফ্রি মোবাইল ট্রায়াল, অফলাইন ডাউনলোড ও LaTeX মডেল টেস্ট এখন এক অ্যাপেই।',
+      '৬ষ্ঠ থেকে ১০ম শ্রেণি, SSC/HSC ব্যাচ এবং বিশ্ববিদ্যালয় ভর্তি প্রস্তুতি — অ্যাডাপ্টিভ HD ভিডিও ক্লাস, অফলাইন ডাউনলোড ও LaTeX মডেল টেস্ট এখন এক অ্যাপেই।',
     downloadBtn: 'অফিশিয়াল APK ডাউনলোড',
     exploreBtn: 'ওয়েব ক্যাটালগ দেখুন',
-    subMeta: 'অ্যান্ড্রয়েড ৫.০+ · সরাসরি অফিশিয়াল APK · ৭ দিনের ফ্রি ট্রায়ালসহ',
+    subMeta: 'অ্যান্ড্রয়েড ৫.০+ · সরাসরি অফিশিয়াল APK · অফলাইন ভিডিও ভল্ট',
     stat1Val: '৬–১২+',
     stat1Label: 'শ্রেণি ও ব্যাচ',
     stat2Val: '1080p',
     stat2Label: 'HD ও অফলাইন ভল্ট',
-    stat3Val: '৭ দিন',
-    stat3Label: 'অ্যাড-ফ্রি ট্রায়াল',
+    stat3Val: '৳৫০',
+    stat3Label: 'রেফার ওয়ালেট বোনাস',
     tutEyebrow: 'নেটিভ এক্সপেরিয়েন্স',
     tutTitle: 'সুপার ফাস্ট স্ট্রিমিং ও অফলাইন পড়াশোনা',
     tutSub: 'ইনস্ট্যান্ট ভিডিও স্টার্টআপ, ব্যাকগ্রাউন্ড ডাউনলোড এবং ঝামেলাহীন লাইভ MCQ পরীক্ষা।',
@@ -227,8 +227,8 @@ const COPY = {
       },
       {
         num: '০২',
-        title: '৭ দিনের ফ্রি ট্রায়াল চালু করুন',
-        desc: 'Google দিয়ে সাইন ইন করে ব্যাচ সিলেক্ট করুন এবং ৭ দিনের অ্যাড-ফ্রি ট্রায়াল নিন।',
+        title: 'Google দিয়ে সাইন ইন করুন',
+        desc: 'এক ট্যাপে Google দিয়ে সাইন ইন করে নিজের ব্যাচ সিলেক্ট করুন এবং পছন্দের কোর্সে যুক্ত হোন।',
         icon: Sparkles,
       },
       {
@@ -255,8 +255,8 @@ const COPY = {
     faqSub: 'ইনস্টল করার আগে সবচেয়ে বেশি জিজ্ঞাসিত প্রশ্নগুলোর উত্তর।',
     faqs: [
       {
-        q: '৭ দিনের ফ্রি ট্রায়াল কীভাবে কাজ করে?',
-        a: 'প্রতিটি অ্যান্ড্রয়েড ফোনে অফিশিয়াল অ্যাপ থেকে একবার ৭ দিনের সম্পূর্ণ অ্যাড-ফ্রি ট্রায়াল নেওয়া যায়। এছাড়া ফ্রি প্ল্যান (বিজ্ঞাপনসহ) বা TK দিয়ে স্থায়ী অ্যাড-ফ্রি পাস নেওয়ার সুবিধাও রয়েছে।',
+        q: 'কোর্স এনরোলমেন্ট ও রেফার বোনাস কীভাবে কাজ করে?',
+        a: 'bKash, Nagad অথবা প্রোফাইল ওয়ালেট ব্যালেন্স ও কুপন কোড ব্যবহার করে মুহূর্তেই যেকোনো কোর্সে এনরোল করা যায়। এছাড়া প্রতিটি সফল রেফারে ৫০ টাকা ওয়ালেট বোনাস যোগ হয়।',
       },
       {
         q: 'কোন কোন শ্রেণি ও ব্যাচের কোর্স আছে?',

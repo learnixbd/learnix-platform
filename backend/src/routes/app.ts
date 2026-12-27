@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 38;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.37';
-const LATEST_DEFAULT_SIZE_MB = 5.19;
+const LATEST_DEFAULT_VERSION_CODE = 39;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.38';
+const LATEST_DEFAULT_SIZE_MB = 5.18;
+
+const DEFAULT_V1_0_38_NOTES = [
+  '- Pure distraction-free online & offline video player with instant playback',
+  '- Enhanced DRM encrypted video streaming & hardware-verified offline vault protection',
+  '- Redesigned Course Checkout with live offer countdown, coupon code box & bKash/Nagad/Balance selector',
+].join('\n');
 
 const DEFAULT_V1_0_37_NOTES = [
   '- Enhanced DRM encrypted video streaming & hardware-verified offline vault protection',
@@ -70,7 +76,7 @@ const DEFAULT_V1_0_33_NOTES = [
 ].join('\n');
 
 const DEFAULT_V1_0_32_NOTES = [
-  '- Clean price-free course cards with instant 3-option enrollment (7-Day Trial, Ads & TK)',
+  '- Clean price-free course cards with instant course checkout',
   '- Redesigned Courses tab with horizontal My Enrolled banners and compact batch grid',
   '- Crisp Dark Mode readability upgrades across all screens and icons',
 ].join('\n');
@@ -83,19 +89,18 @@ const DEFAULT_V1_0_31_NOTES = [
 
 const DEFAULT_V1_0_30_NOTES = [
   '- New featured banner showcase across Recent & Most Purchased courses with discount pricing',
-  '- Upgraded 3-tier enrollment experience (7-Day Free Trial, Ad-Free TK Pass & Free with Ads)',
+  '- Streamlined course checkout experience with coupon support',
   '- Stronger encrypted stream protection and smoother playback performance',
 ].join('\n');
 
 const DEFAULT_V1_0_29_NOTES = [
-  '- 7-Day Ad-Free Free Trial exclusively on the mobile app (1 time per device)',
-  '- Server-synced ad-supported and ad-free video streaming across app and web',
+  '- Synced encrypted video streaming across app and web',
   '- Enhanced device protection and faster playback performance',
 ].join('\n');
 
 const DEFAULT_V1_0_28_NOTES = [
   '- Instant offline downloaded video playback with zero loading delay',
-  '- Dual course enrollment modes: Free with Ads and Ad-Free TK Pass with instant upgrade',
+  '- Direct course enrollment with coupon & wallet support',
   '- Strict enrollment lock on all unenrolled courses across app and web',
 ].join('\n');
 
@@ -275,7 +280,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_37_NOTES,
+        releaseNotes: DEFAULT_V1_0_38_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -311,7 +316,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_37_NOTES,
+                releaseNotes: DEFAULT_V1_0_38_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),

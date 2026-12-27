@@ -106,14 +106,7 @@ interface CourseDetail {
   features: string[];
   tags: string[];
   isEnrolled: boolean;
-  enrollmentTier?: 'FREE_ADS' | 'FREE_TRIAL_7D' | 'PAID_AD_FREE' | null;
-  adsEnabled?: boolean;
-  canUpgradeAdFree?: boolean;
-  trialActive?: boolean;
-  trialExpired?: boolean;
-  trialRemainingSec?: number;
-  userHasUsedTrial?: boolean;
-  entryAd?: unknown | null;
+  enrollmentTier?: string | null;
   progressPercent: number;
   subjects?: CourseSubjectItem[];
   chapters: CourseChapterItem[];

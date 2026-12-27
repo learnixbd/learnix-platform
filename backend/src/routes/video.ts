@@ -18,7 +18,6 @@ import {
   getCookieOptions,
   isNativeAndroidClient,
   issueBsaTicket,
-  recordBsaAdHeartbeat,
   registerOpaqueResource,
   resolveOpaqueResource,
   revokeBsaTicketByHash,
@@ -26,7 +25,6 @@ import {
   sealDrmEnvelope,
   signBsaCookieValue,
   validateBsaTicketForRequest,
-  verifyAndCompleteBsaAdGate,
 } from '../lib/bsaSecurity';
 import { createPresignedPlaybackUrl, isSecondaryPoolKey, stripPoolPrefix } from '../lib/r2';
 import { buildSignedCdnStreamUrl } from '../lib/hlsCdn';
@@ -285,9 +283,6 @@ router.post(
       const hasFullCourseAccess =
         req.user?.role === 'ADMIN' || access.reason === 'ENROLLED';
       const paidPriceCents = resolvePaidPriceCents(lesson.chapter.course);
-      const adsEnabled = false;
-      const canUpgradeAdFree = false;
-      const adConfig = null;
 
       const bsaTtlSec = Math.max(env.signedUrlTtlSeconds, 3600);
       const ticket = issueBsaTicket({
@@ -301,8 +296,6 @@ router.post(
         sourceTarget,
         mimeType: asset?.mimeType || 'video/mp4',
         ttlSeconds: bsaTtlSec,
-        adLocked: false,
-        adMinWaitMs: 0,
       });
 
       // Bind hidden HttpOnly BSA cookie to browser session so scripts/DevTools cannot read it
@@ -573,16 +566,7 @@ router.post(
         resumePositionSec,
         savedPlaybackRate,
         enrollmentTier: access.enrollmentTier,
-        adsEnabled,
-        adRequired: ticket.adLocked,
-        adGateToken: ticket.adLocked ? ticket.adGateToken : null,
-        canUpgradeAdFree,
-        trialActive: access.effectiveEnrollment?.trialActive ?? false,
-        trialExpired: access.effectiveEnrollment?.trialExpired ?? false,
-        trialExpiresAt: access.effectiveEnrollment?.trialExpiresAt ?? null,
-        trialRemainingSec: access.effectiveEnrollment?.trialRemainingSec ?? 0,
         paidPriceCents,
-        adConfig,
         navigation: { prevLesson, nextLesson },
         playlist: {
           title:
@@ -599,87 +583,6 @@ router.post(
           allLessons: flatLessons,
         },
         materials: lessonResources,
-      });
-    } catch (err) {
-      next(err);
-    }
-  }
-);
-
-/**
- * Step 1.5 (Server-Enforced Sponsored Ad Gate):
- * Called by Web & Android players after the server-configured ad timer (`skipAfterSec`) completes.
- * Until this endpoint verifies the HMAC token AND confirms real wall-clock elapsed time on the server,
- * `/api/video/bsa/unlock` and all manifest/chunk gateways remain hard-locked (403 AD_VERIFICATION_REQUIRED).
- */
-router.post(
-  '/ads/heartbeat',
-  playbackRateLimiter,
-  antiBotStreamGuard,
-  optionalAuth,
-  async (req: AuthRequest, res, next) => {
-    try {
-      const { bsaHash, adGateToken, adVisible } = z
-        .object({
-          bsaHash: z.string().startsWith('bsa_').max(120),
-          adGateToken: z.string().min(16).max(200),
-          adVisible: z.boolean().default(true),
-        })
-        .parse(req.body || {});
-
-      const hb = recordBsaAdHeartbeat(req, bsaHash, adGateToken, adVisible, req.user?.sub);
-      if (!hb.ok) {
-        return res.status(hb.status).json({ code: hb.code, error: hb.reason });
-      }
-      return res.json({ ok: true, serverTimeMs: hb.serverTimeMs });
-    } catch (err) {
-      next(err);
-    }
-  }
-);
-
-router.post(
-  '/ads/complete',
-  playbackRateLimiter,
-  antiBotStreamGuard,
-  optionalAuth,
-  async (req: AuthRequest, res, next) => {
-    try {
-      const vpnCheck = detectVpnOrProxyRequest(req, req.nativeIntegrityState);
-      if (vpnCheck.blocked) {
-        return res.status(403).json({
-          code: 'VPN_PROXY_BLOCKED',
-          error: vpnCheck.reason,
-        });
-      }
-
-      const { bsaHash, adGateToken, adVisible } = z
-        .object({
-          bsaHash: z.string().startsWith('bsa_').max(120),
-          adGateToken: z.string().min(16).max(200),
-          adVisible: z.boolean().optional().default(true),
-        })
-        .parse(req.body || {});
-
-      const gateRes = verifyAndCompleteBsaAdGate(
-        req,
-        bsaHash,
-        adGateToken,
-        req.user?.sub,
-        adVisible
-      );
-      if (!gateRes.ok) {
-        return res.status(gateRes.status).json({
-          code: gateRes.code,
-          error: gateRes.reason,
-          ...(gateRes.remainingMs ? { remainingMs: gateRes.remainingMs } : {}),
-        });
-      }
-
-      return res.json({
-        ok: true,
-        adCleared: true,
-        serverTimeMs: gateRes.serverTimeMs,
       });
     } catch (err) {
       next(err);
@@ -1638,9 +1541,6 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
     const thumbUrl =
       access.lesson.thumbnailUrl || access.lesson.chapter.course.thumbnailUrl || null;
     const dlPaidPriceCents = resolvePaidPriceCents(access.lesson.chapter.course);
-    const dlAdsEnabled = Boolean(
-      access.reason === 'ENROLLED' && access.effectiveEnrollment?.adsEnabled
-    );
 
     return res.status(200).json({
       downloadId: record.id,
@@ -1658,9 +1558,6 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
       expiresAtMs: expiresAt.getTime(),
       fileSizeBytes: asset?.fileSizeBytes || 0,
       enrollmentTier: access.enrollmentTier,
-      adsEnabled: dlAdsEnabled,
-      trialActive: access.effectiveEnrollment?.trialActive ?? false,
-      trialExpiresAtMs: access.effectiveEnrollment?.trialExpiresAtMs ?? 0,
       paidPriceCents: dlPaidPriceCents,
     });
   } catch (err) {

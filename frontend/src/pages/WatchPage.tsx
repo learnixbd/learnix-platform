@@ -13,9 +13,8 @@ import {
   ClipboardEdit,
   CheckCheck,
   ExternalLink,
-  Sparkles,
 } from 'lucide-react';
-import { apiFetch, formatPrice, getDeviceId, resolveApiUrl } from '../lib/api';
+import { apiFetch, getDeviceId, resolveApiUrl } from '../lib/api';
 import { syncServerClock } from '../lib/deviceCrypto';
 import { PremiumVideoPlayer, PlayerSubtitle } from '../components/PremiumVideoPlayer';
 import { LearnixLogo, LearnixWordmark } from '../components/LearnixLogo';
@@ -90,17 +89,8 @@ interface AuthPlaybackResponse {
   };
   resumePositionSec: number;
   savedPlaybackRate: number;
-  enrollmentTier?: 'FREE_ADS' | 'FREE_TRIAL_7D' | 'PAID_AD_FREE' | null;
-  adsEnabled?: boolean;
-  adRequired?: boolean;
-  adGateToken?: string | null;
-  canUpgradeAdFree?: boolean;
-  trialActive?: boolean;
-  trialExpired?: boolean;
-  trialExpiresAt?: string | null;
-  trialRemainingSec?: number;
+  enrollmentTier?: string | null;
   paidPriceCents?: number;
-  adConfig?: unknown | null;
   navigation: {
     prevLesson: { id: string; title: string } | null;
     nextLesson: { id: string; title: string } | null;
@@ -164,8 +154,6 @@ export const WatchPage: React.FC = () => {
   const [data, setData] = useState<AuthPlaybackResponse | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-  const [prerollAdActive, setPrerollAdActive] = useState(false);
-  const [adVerifying, setAdVerifying] = useState(false);
 
   // YouTube-style UI states
   const [descExpanded, setDescExpanded] = useState(false);
@@ -228,8 +216,6 @@ export const WatchPage: React.FC = () => {
           syncServerClock(res.playback.serverTimeMs);
         }
         setData(res);
-        setAdVerifying(false);
-        setPrerollAdActive(Boolean(res.adRequired ?? res.adsEnabled));
         setViewCount(res.lesson.viewCount ?? 1);
         setLikesCount(res.lesson.likesCount ?? 0);
         setLiked(Boolean(res.lesson.likedByMe));
@@ -239,99 +225,6 @@ export const WatchPage: React.FC = () => {
       .catch((err) => setError(err instanceof Error ? err.message : 'Unable to authorize video'))
       .finally(() => setLoading(false));
   }, [lessonId]);
-
-  useEffect(() => {
-    if (!prerollAdActive || !data?.adGateToken || !data?.playback?.bsaHash) return;
-    let active = true;
-    const sendHeartbeat = () => {
-      if (!active) return;
-      const adEl = document.querySelector('[data-lx-ad-overlay="1"]') as HTMLElement | null;
-      const rect = adEl ? adEl.getBoundingClientRect() : null;
-      const style = adEl ? window.getComputedStyle(adEl) : null;
-      const adVisible = Boolean(
-        adEl &&
-          rect &&
-          rect.width > 120 &&
-          rect.height > 80 &&
-          style &&
-          style.display !== 'none' &&
-          style.visibility !== 'hidden' &&
-          parseFloat(style.opacity || '1') > 0.1
-      );
-      apiFetch('/video/ads/heartbeat', {
-        method: 'POST',
-        body: JSON.stringify({
-          bsaHash: data.playback.bsaHash,
-          adGateToken: data.adGateToken,
-          adVisible,
-        }),
-      }).catch(() => {});
-    };
-    const t1 = window.setTimeout(sendHeartbeat, 1500);
-    const t2 = window.setTimeout(sendHeartbeat, 3800);
-    return () => {
-      active = false;
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
-    };
-  }, [prerollAdActive, data?.adGateToken, data?.playback?.bsaHash]);
-
-  const handleCompleteServerAdGate = useCallback(async () => {
-    if (!data) {
-      setPrerollAdActive(false);
-      return;
-    }
-    if (!data.adGateToken || !data.playback?.bsaHash) {
-      setPrerollAdActive(false);
-      return;
-    }
-    if (adVerifying) return;
-    setAdVerifying(true);
-
-    const adEl = document.querySelector('[data-lx-ad-overlay="1"]') as HTMLElement | null;
-    const rect = adEl ? adEl.getBoundingClientRect() : null;
-    const style = adEl ? window.getComputedStyle(adEl) : null;
-    const adVisible = Boolean(
-      adEl &&
-        rect &&
-        rect.width > 120 &&
-        rect.height > 80 &&
-        style &&
-        style.display !== 'none' &&
-        style.visibility !== 'hidden' &&
-        parseFloat(style.opacity || '1') > 0.1
-    );
-
-    const attemptVerify = async (retry = 0): Promise<void> => {
-      try {
-        const res = await apiFetch<{ ok: boolean; adCleared: boolean; serverTimeMs?: number }>(
-          '/video/ads/complete',
-          {
-            method: 'POST',
-            body: JSON.stringify({
-              bsaHash: data.playback.bsaHash,
-              adGateToken: data.adGateToken,
-              adVisible,
-            }),
-          }
-        );
-        if (res.serverTimeMs) {
-          syncServerClock(res.serverTimeMs);
-        }
-        setAdVerifying(false);
-        setPrerollAdActive(false);
-      } catch (err) {
-        if (retry < 3) {
-          await new Promise((r) => window.setTimeout(r, 650));
-          return attemptVerify(retry + 1);
-        }
-        setAdVerifying(false);
-        setError(err instanceof Error ? err.message : 'Sponsored ad verification incomplete. Please reload.');
-      }
-    };
-
-    await attemptVerify(0);
-  }, [data, adVerifying]);
 
   const handleProgressSync = useCallback(
     async (positionSec: number, durationSec: number, rate: number, completed?: boolean) => {
@@ -557,7 +450,7 @@ export const WatchPage: React.FC = () => {
 
   return (
     <div className="mx-auto max-w-5xl px-0 sm:px-6 pt-0 sm:pt-4 pb-24">
-      {/* 1. Pure Ad-Free Video Player */}
+      {/* 1. Video Player */}
       <div className="sm:rounded-2xl overflow-hidden shadow-lg">
         <PremiumVideoPlayer
           bsaHash={data.playback.bsaHash}
@@ -642,23 +535,6 @@ export const WatchPage: React.FC = () => {
             </Link>
 
             <div className="flex items-center gap-2 shrink-0">
-              {data.trialActive && (
-                <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1.5 text-[11px] font-extrabold text-emerald-500">
-                  7-Day Trial · {Math.max(1, Math.ceil((data.trialRemainingSec || 86400) / 86400))}d left
-                </span>
-              )}
-
-              {data.adsEnabled && (
-                <button
-                  type="button"
-                  onClick={() => navigate(`/enroll/${data.lesson.courseSlug}?mode=upgrade`)}
-                  className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-[#1570EF] to-violet-600 px-3 py-2 text-xs font-extrabold text-white shadow-sm hover:brightness-110 transition"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span>Ad-Free · {formatPrice(data.paidPriceCents || 49900)}</span>
-                </button>
-              )}
-
               <button
                 type="button"
                 onClick={handleToggleLike}

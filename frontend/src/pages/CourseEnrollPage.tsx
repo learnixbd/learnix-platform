@@ -605,7 +605,7 @@ export const CourseEnrollPage: React.FC = () => {
                   { icon: Play, label: `${course.totalLessons} Full HD Video Lectures` },
                   { icon: FileText, label: 'Chapter Lecture Sheets & Notes' },
                   { icon: Award, label: 'Live MCQ Exams & Leaderboard' },
-                  { icon: ShieldCheck, label: 'Instant Ad-Free Full Access' },
+                  { icon: ShieldCheck, label: 'Instant Full Course Access' },
                 ].map((feat, idx) => {
                   const Icon = feat.icon;
                   return (

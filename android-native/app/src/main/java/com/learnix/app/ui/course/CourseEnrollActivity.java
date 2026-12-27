@@ -460,7 +460,6 @@ public class CourseEnrollActivity extends AppCompatActivity {
                         }
                         course = data.course;
                         if (course.isEnrolled) {
-                            OfflineVaultManager.markCourseAdFree(CourseEnrollActivity.this, course.slug);
                             openCourseDetailsAndFinish();
                             return;
                         }
@@ -748,8 +747,6 @@ public class CourseEnrollActivity extends AppCompatActivity {
                 new ApiClient.Callback<Models.CheckoutResponse>() {
                     @Override
                     public void onSuccess(Models.CheckoutResponse data) {
-                        OfflineVaultManager.markCourseAdFree(CourseEnrollActivity.this, course.slug);
-                        CourseDetailActivity.clearSessionAdState(course.slug);
                         showSuccessCelebration();
                     }
 

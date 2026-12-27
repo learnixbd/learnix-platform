@@ -55,14 +55,14 @@ const LEGAL_PAGES: Record<LegalPageSlug, LegalPageDoc> = {
         ],
       },
       {
-        heading: '2. Course Enrollment Plans (Trial, Ad-Free TK Pass & Free Plan)',
+        heading: '2. Course Enrollment, Wallet & Referral Balance',
         paragraphs: [
-          'Every course on Learnix offers flexible enrollment options so no student is locked out of learning:',
+          'Learnix offers fast, transparent course enrollment with instant access to all lectures, sheets, and exams:',
         ],
         bullets: [
-          '7-Day Free Trial (Mobile App Exclusive): Enjoy 7 full days of 100% ad-free HD video classes, notes, and offline downloads on the official Learnix Android app (1 time per mobile device).',
-          'Ad-Free Premium Pass (Buy with TK): One-time course enrollment with coupon support for permanent zero-ad video streaming, lecture notes, and model exams.',
-          'Free Enrollment (With Ads): Enroll for ৳0 and unlock lectures and notes supported by short sponsored ads. You can upgrade to Ad-Free anytime.',
+          'Direct Course Checkout: Enroll in any course using bKash, Nagad, or your Learnix Wallet balance with instant promotional coupon support.',
+          'Refer & Earn Wallet: Invite classmates with your referral code to earn ৳50 wallet credit per verified device signup and apply it directly toward courses.',
+          'Full Academic Access: Enrolled courses unlock every HD lecture, downloadable Android offline vault video, lecture note, and model exam.',
         ],
       },
       {
@@ -146,13 +146,13 @@ const LEGAL_PAGES: Record<LegalPageSlug, LegalPageDoc> = {
         bullets: [
           'Sharing a single account across multiple unauthorized users or commercial groups.',
           'Using modified/repackaged APKs, automated scrapers, stream rippers, debugger hooks, or browser tamper extensions.',
-          'Attempting to bypass promotional ad gates, trial hardware limits, or encrypted stream tokens.',
+          'Attempting to bypass hardware security checks, referral device limits, or encrypted stream tokens.',
         ],
       },
       {
-        heading: '4. Pricing, Trials & Upgrades',
+        heading: '4. Pricing, Coupons & Wallet Credits',
         paragraphs: [
-          'Courses may offer a one-time 7-day mobile free trial (limited strictly to one activation per physical mobile device), ad-supported free enrollment, and paid Ad-Free TK Passes. Promotional discounts and coupon codes apply at checkout as displayed.',
+          'Courses are unlocked via one-time course checkout using bKash, Nagad, or Learnix Wallet balance. Promotional discounts and coupon codes apply at checkout as displayed.',
         ],
       },
     ],

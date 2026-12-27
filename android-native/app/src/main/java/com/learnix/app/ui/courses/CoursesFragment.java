@@ -56,10 +56,9 @@ import java.util.List;
  * Courses Page (Android App):
  * - Top Header: App Logo + learnix Wordmark + Search + Notifications
  * - Below Top Bar: Small neat Batch pill (e.g. SSC 27)
- * - Section 1 ("My Enrolled Courses"): Refined compact title + Wide 16:9 Banners scrolling horizontally RIGHT
- *   (prioritizing TK Ad-Free enrolled courses), zero prices.
+ * - Section 1 ("My Enrolled Courses"): Refined compact title + Wide 16:9 Banners scrolling horizontally RIGHT, zero prices.
  * - Section 2 ("<Batch> Courses"): Compact 2-column grid with JUST image & short title, zero prices.
- *   First click on unenrolled course opens 3-option CourseEnrollActivity (7D Trial / Ads / TK).
+ *   First click on unenrolled course opens CourseEnrollActivity.
  */
 public class CoursesFragment extends Fragment {
     private SwipeRefreshLayout swipeRefresh;
@@ -205,7 +204,7 @@ public class CoursesFragment extends Fragment {
             i.putExtra("title", course.title);
             startActivity(i);
         } else {
-            // First-time tap on unenrolled course opens 3-option Enrollment Screen (7D Trial, Ads, TK)
+            // First-time tap on unenrolled course opens Enrollment Screen
             Intent i = new Intent(requireContext(), CourseEnrollActivity.class);
             i.putExtra("slug", course.slug);
             i.putExtra("title", course.title);
@@ -298,8 +297,6 @@ public class CoursesFragment extends Fragment {
             @Override
             public void onSuccess(Models.CoursesSearchResponse data) {
                 enrolledList = (data != null && data.courses != null) ? new ArrayList<>(data.courses) : new ArrayList<>();
-                // Sort TK Ad-Free enrolled courses first, then active 7D trial, then Free enrolled
-                Collections.sort(enrolledList, (a, b) -> Integer.compare(tierRank(a), tierRank(b)));
                 onPartLoaded();
             }
 
@@ -324,13 +321,6 @@ public class CoursesFragment extends Fragment {
                 onPartLoaded();
             }
         });
-    }
-
-    private static int tierRank(Models.CourseCard c) {
-        if (c == null) return 3;
-        if ("PAID_AD_FREE".equalsIgnoreCase(c.enrollmentTier) || (!c.adsEnabled && !c.trialActive)) return 0;
-        if (c.trialActive) return 1;
-        return 2;
     }
 
     private void onPartLoaded() {
@@ -497,9 +487,7 @@ public class CoursesFragment extends Fragment {
         public void onBindViewHolder(@NonNull BannerVH h, int position) {
             Models.CourseCard c = items.get(position);
             h.tvTitle.setText(c.title);
-
-            boolean isPaidAdFree = "PAID_AD_FREE".equalsIgnoreCase(c.enrollmentTier) || (!c.adsEnabled && !c.trialActive);
-            h.tvBadge.setText(isPaidAdFree ? "✓ AD-FREE" : (c.trialActive ? "7D TRIAL" : "ACTIVE"));
+            h.tvBadge.setText("✓ ENROLLED");
 
             if (c.progressPercent > 0) {
                 h.pb.setVisibility(View.VISIBLE);
