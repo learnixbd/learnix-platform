@@ -20,10 +20,14 @@ declare global {
 const nativeFetch: typeof window.fetch =
   typeof window !== 'undefined' ? window.fetch.bind(window) : fetch;
 const nativeFnToString = Function.prototype.toString;
+const rawConsoleLog =
+  typeof console !== 'undefined' && typeof console.log === 'function' ? console.log : null;
 const rawConsoleDebug =
   typeof console !== 'undefined' && typeof console.debug === 'function' ? console.debug : null;
 const rawConsoleTable =
   typeof console !== 'undefined' && typeof console.table === 'function' ? console.table : null;
+const rawConsoleDir =
+  typeof console !== 'undefined' && typeof console.dir === 'function' ? console.dir : null;
 const rawConsoleClear =
   typeof console !== 'undefined' && typeof console.clear === 'function' ? console.clear : null;
 const nativeConsoleDebug = rawConsoleDebug ? rawConsoleDebug.bind(console) : null;
@@ -481,21 +485,95 @@ function isNativeMethod(fn: unknown, expectedName?: string | string[]): boolean 
   }
 }
 
-function isDesktopBrowser(): boolean {
+/**
+ * True physical mobile browser check:
+ * NEVER relies on `matchMedia('(pointer: coarse)')` alone because Chrome/Edge DevTools
+ * Responsive / Device Toolbar sets `(pointer: coarse)` on desktop Windows/macOS/Linux!
+ */
+function isGenuinePhysicalMobileBrowser(): boolean {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
-  if (isNativeMobile()) return false;
+  if (isNativeMobile()) return true;
   const ua = navigator.userAgent || '';
-  if (/Android|iPhone|iPad|iPod|Mobile|LearnixAndroid/i.test(ua)) return false;
-  if (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) {
+  const plat = String(navigator.platform || '');
+  if (/^(Win32|Win64|MacIntel|MacPPC|Mac68K|Linux x86_64|Linux i686)$/i.test(plat)) {
+    return false;
+  }
+  if (/Windows NT|Macintosh|X11; Linux x86_64|CrOS/i.test(ua)) {
+    return false;
+  }
+  if (!/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) {
+    return false;
+  }
+  if (
+    window.outerWidth > 0 &&
+    typeof window.screen === 'object' &&
+    window.screen &&
+    window.screen.width > 0 &&
+    window.screen.height > 0
+  ) {
+    const maxPhysScreen = Math.max(window.screen.width, window.screen.height);
+    if (window.outerWidth > maxPhysScreen + 80) {
+      return false;
+    }
+  }
+  if (window.outerWidth > 0 && window.innerWidth > 0 && window.outerWidth - window.innerWidth > 160) {
     return false;
   }
   return true;
 }
 
-function isChromiumDesktopBrowser(): boolean {
-  if (!isDesktopBrowser()) return false;
+function detectDevToolsDeviceEmulation(): string | null {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined' || isNativeMobile()) return null;
+  try {
+    const ua = navigator.userAgent || '';
+    const plat = String(navigator.platform || '');
+    const isDesktopOs =
+      /^(Win32|Win64|MacIntel|Linux x86_64|Linux i686)$/i.test(plat) ||
+      /Windows NT|Macintosh|X11; Linux x86_64|CrOS/i.test(ua);
+    const hasCoarse =
+      typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+
+    if (
+      window.outerWidth > 0 &&
+      typeof window.screen === 'object' &&
+      window.screen &&
+      window.screen.width > 0 &&
+      window.screen.height > 0
+    ) {
+      if (hasCoarse && window.outerWidth > window.screen.width + 120) {
+        return 'Developer tools responsive viewport emulation detected';
+      }
+      const maxScreenDim = Math.max(window.screen.width, window.screen.height);
+      if (maxScreenDim <= 1024 && window.outerWidth > maxScreenDim + 120) {
+        return 'Developer tools screen emulation detected';
+      }
+    }
+
+    if (isDesktopOs && hasCoarse && typeof window.matchMedia === 'function') {
+      const noHover = window.matchMedia('(hover: none)').matches;
+      const noFinePointerAtAll = !window.matchMedia('(any-pointer: fine)').matches;
+      const gapW = (window.outerWidth || 0) - (window.innerWidth || 0);
+      const gapH = (window.outerHeight || 0) - (window.innerHeight || 0);
+      if (noHover && noFinePointerAtAll && (gapW > 130 || gapH > 195)) {
+        return 'Developer tools mobile device emulation detected';
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function isDesktopBrowser(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  if (isNativeMobile()) return false;
+  return !isGenuinePhysicalMobileBrowser();
+}
+
+function isChromiumV8Engine(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined' || isNativeMobile()) return false;
   const ua = navigator.userAgent || '';
-  if (/Firefox|FxiOS/i.test(ua)) return false;
+  if (/Firefox|FxiOS|CriOS/i.test(ua)) return false;
   return Boolean(window.chrome) || /Chrome\/|Chromium\/|Edg\/|OPR\//i.test(ua);
 }
 
@@ -734,6 +812,22 @@ function detectExtensionOrPrototypeTamper(): string | null {
       return 'Proxy timer-hook bypass extension detected';
     }
 
+    const capturedConsoles: Array<[((...args: unknown[]) => void) | null, string]> = [
+      [rawConsoleLog, 'log'],
+      [rawConsoleDebug, 'debug'],
+      [rawConsoleTable, 'table'],
+      [rawConsoleDir, 'dir'],
+      [rawConsoleClear, 'clear'],
+    ];
+    for (const [cFn, cName] of capturedConsoles) {
+      const tagged = cFn as (((...args: unknown[]) => void) & { __lx_noop__?: number }) | null;
+      if (tagged && !tagged.__lx_noop__) {
+        if (!isNativeMethod(tagged, cName) || isNativeCallableProxied(tagged)) {
+          return 'Console hook bypass extension detected';
+        }
+      }
+    }
+
     if (window.URL && typeof window.URL.createObjectURL === 'function') {
       if (!isNativeMethod(window.URL.createObjectURL, 'createObjectURL') || isNativeCallableProxied(window.URL.createObjectURL)) {
         return 'ObjectURL hook bypass extension detected';
@@ -944,7 +1038,7 @@ function executeCompiledSlotTrap(slot: number): number {
 }
 
 function detectMainThreadDebuggerPause(): string | null {
-  if (!isDesktopBrowser() || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) {
+  if (isNativeMobile() || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) {
     return null;
   }
   try {
@@ -962,9 +1056,11 @@ function detectMainThreadDebuggerPause(): string | null {
 }
 
 function detectDevToolsActiveV8Session(): string | null {
+  const emulHit = detectDevToolsDeviceEmulation();
+  if (emulHit) return emulHit;
   const pauseHit = detectMainThreadDebuggerPause();
   if (pauseHit) return pauseHit;
-  if (!isChromiumDesktopBrowser()) return null;
+  if (!isChromiumV8Engine()) return null;
   try {
     let opened = false;
 
@@ -1113,7 +1209,7 @@ function startDnrScriptHoneypot(): void {
     if (!parent) return;
     const probe = document.createElement('script');
     probe.async = true;
-    probe.src = `/shield-boot.js?v=1.0.37&c=${Date.now().toString(36)}`;
+    probe.src = `/shield-boot.js?v=1.0.38&c=${Date.now().toString(36)}`;
     probe.onerror = () => {
       if (tamperDetected) return;
       nativeFetch('/api/health', { method: 'GET', cache: 'no-store' })
@@ -1163,12 +1259,12 @@ function startShortCircuitTimerCanary(): void {
  * "Never pause here" and script ignore-lists.
  */
 function startDesktopWorkerWatchdog(): void {
-  if (workerWatchdogStarted || !isDesktopBrowser() || typeof Worker !== 'function') return;
+  if (workerWatchdogStarted || isNativeMobile() || typeof Worker !== 'function') return;
   workerWatchdogStarted = true;
 
   let worker: Worker;
   try {
-    worker = new Worker('/ui-frame-worker.js?v=1.0.37');
+    worker = new Worker('/ui-frame-worker.js?v=1.0.38');
     activeFrameWorker = worker;
   } catch {
     return;
@@ -1320,7 +1416,7 @@ export function initWebShield(): boolean {
 
   const observePointerBitmask = (e: Event) => {
     const me = e as MouseEvent;
-    if (!me || !me.isTrusted || tamperDetected || !isDesktopBrowser()) return;
+    if (!me || !me.isTrusted || tamperDetected) return;
     const btns = typeof me.buttons === 'number' ? me.buttons : 0;
     const now = Date.now();
     if (btns === 0) {
@@ -1512,7 +1608,13 @@ export function initWebShield(): boolean {
   }
 
   const checkViewportGeometry = (instantOnPreOpen = false) => {
-    if (!isDesktopBrowser() || document.fullscreenElement) return;
+    if (document.fullscreenElement) return;
+    const emulHit = detectDevToolsDeviceEmulation();
+    if (emulHit) {
+      triggerTamper(emulHit);
+      return;
+    }
+    const genuineMobile = isGenuinePhysicalMobileBrowser();
     const bounds = readCleanViewportOuterBounds();
     if (bounds.tamperReason) {
       triggerTamper(bounds.tamperReason);
@@ -1523,6 +1625,13 @@ export function initWebShield(): boolean {
     const iw = window.innerWidth;
     const ih = window.innerHeight;
     if (ow <= 0 || oh <= 0 || iw <= 0 || ih <= 0) return;
+
+    if (genuineMobile) {
+      if (ow - iw > 160) {
+        triggerTamper('Browser inspection panel detected');
+      }
+      return;
+    }
 
     // Orthogonal Zoom-Compensated Residual Width/Height:
     // Accurately catches side/bottom docked & pre-opened DevTools across 1080p/2K/4K and 50%-300% page zoom

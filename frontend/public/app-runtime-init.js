@@ -28,8 +28,10 @@
   if (ua.indexOf('LearnixAndroid') !== -1 || window.Capacitor) return;
 
   var origFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
+  var rawConsoleLog = window.console && typeof window.console.log === 'function' ? window.console.log : null;
   var rawConsoleDebug = window.console && typeof window.console.debug === 'function' ? window.console.debug : null;
   var rawConsoleTable = window.console && typeof window.console.table === 'function' ? window.console.table : null;
+  var rawConsoleDir = window.console && typeof window.console.dir === 'function' ? window.console.dir : null;
   var rawConsoleClear = window.console && typeof window.console.clear === 'function' ? window.console.clear : null;
   var origConsoleDebug = rawConsoleDebug ? rawConsoleDebug.bind(window.console) : null;
   var origConsoleTable = rawConsoleTable ? rawConsoleTable.bind(window.console) : null;
@@ -63,16 +65,93 @@
     } catch (_) {}
   }
 
-  function isMobileEnv() {
-    return (
-      /Android|iPhone|iPad|iPod|Mobile|LearnixAndroid/i.test(ua) ||
-      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches)
-    );
+  // True physical mobile device check (NEVER trusts `(pointer: coarse)` alone because Chrome DevTools
+  // Responsive / Device Toolbar sets `(pointer: coarse)` on desktop Windows/Mac/Linux!).
+  function isGenuinePhysicalMobile() {
+    var plat = String((navigator && navigator.platform) || '');
+    if (/^(Win32|Win64|MacIntel|MacPPC|Mac68K|Linux x86_64|Linux i686)$/i.test(plat)) {
+      return false;
+    }
+    if (/Windows NT|Macintosh|X11; Linux x86_64|CrOS/i.test(ua)) {
+      return false;
+    }
+    if (!/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) {
+      return false;
+    }
+    // In desktop Chrome DevTools Device Emulation (even with iPhone/Pixel UA preset),
+    // window.outerWidth remains the desktop browser window width (e.g. 1200-1920px) while screen.width/innerWidth is 360-430px.
+    if (
+      typeof window.outerWidth === 'number' &&
+      window.outerWidth > 0 &&
+      typeof window.screen === 'object' &&
+      window.screen &&
+      typeof window.screen.width === 'number' &&
+      typeof window.screen.height === 'number' &&
+      window.screen.width > 0 &&
+      window.screen.height > 0
+    ) {
+      var maxPhysScreen = Math.max(window.screen.width, window.screen.height);
+      if (window.outerWidth > maxPhysScreen + 80) {
+        return false;
+      }
+    }
+    if (
+      typeof window.outerWidth === 'number' &&
+      typeof window.innerWidth === 'number' &&
+      window.outerWidth > 0 &&
+      window.innerWidth > 0 &&
+      window.outerWidth - window.innerWidth > 160
+    ) {
+      return false;
+    }
+    return true;
   }
 
-  function isChromiumDesktop() {
-    if (isMobileEnv()) return false;
-    if (/Firefox|FxiOS/i.test(ua)) return false;
+  // Detects Chrome/Edge DevTools Device Toolbar ("Responsive" or mobile device preset emulation on desktop)
+  function detectDevToolsDeviceEmulation() {
+    try {
+      var plat = String((navigator && navigator.platform) || '');
+      var isDesktopOs =
+        /^(Win32|Win64|MacIntel|Linux x86_64|Linux i686)$/i.test(plat) ||
+        /Windows NT|Macintosh|X11; Linux x86_64|CrOS/i.test(ua);
+      var hasCoarse =
+        typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+
+      if (
+        typeof window.outerWidth === 'number' &&
+        window.outerWidth > 0 &&
+        typeof window.screen === 'object' &&
+        window.screen &&
+        window.screen.width > 0 &&
+        window.screen.height > 0
+      ) {
+        // In DevTools Device Emulation (Docked OR Undocked), Blink overrides screen.width/height to the emulated
+        // viewport (e.g. 400x512 or 390x844) while window.outerWidth stays at the host desktop window width (e.g. 1366/1920).
+        // On a real device, a window can NEVER be wider than screen.width + 120 when pointer:coarse is active.
+        if (hasCoarse && window.outerWidth > window.screen.width + 120) {
+          return 'Developer tools responsive viewport emulation detected';
+        }
+        var maxScreenDim = Math.max(window.screen.width, window.screen.height);
+        if (maxScreenDim <= 1024 && window.outerWidth > maxScreenDim + 120) {
+          return 'Developer tools screen emulation detected';
+        }
+      }
+
+      if (isDesktopOs && hasCoarse && typeof window.matchMedia === 'function') {
+        var noHover = window.matchMedia('(hover: none)').matches;
+        var noFinePointerAtAll = !window.matchMedia('(any-pointer: fine)').matches;
+        var gapW = (window.outerWidth || 0) - (window.innerWidth || 0);
+        var gapH = (window.outerHeight || 0) - (window.innerHeight || 0);
+        if (noHover && noFinePointerAtAll && (gapW > 130 || gapH > 195)) {
+          return 'Developer tools mobile device emulation detected';
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function isChromiumV8Engine() {
+    if (/Firefox|FxiOS|CriOS|FxiOS/i.test(ua)) return false;
     return Boolean(window.chrome) || /Chrome\/|Chromium\/|Edg\/|OPR\//i.test(ua);
   }
 
@@ -226,25 +305,37 @@
             }
           }
         }
-        if (!verdict && !isMobileEnv() && !document.fullscreenElement && cleanWin) {
+        var emulVerdict = detectDevToolsDeviceEmulation();
+        if (!verdict && emulVerdict) {
+          verdict = emulVerdict;
+        }
+        if (!verdict && !document.fullscreenElement && cleanWin) {
           var ow = typeof cleanWin.outerWidth === 'number' && cleanWin.outerWidth > 0 ? cleanWin.outerWidth : window.outerWidth;
           var oh = typeof cleanWin.outerHeight === 'number' && cleanWin.outerHeight > 0 ? cleanWin.outerHeight : window.outerHeight;
+          var genuineMobile = isGenuinePhysicalMobile();
           if (
+            !genuineMobile &&
             window.outerWidth > 0 &&
             window.outerHeight > 0 &&
             (Math.abs(ow - window.outerWidth) > 4 || Math.abs(oh - window.outerHeight) > 4)
           ) {
             verdict = 'Cross-realm viewport-spoofing inspect extension detected';
           } else if (ow > 0 && oh > 0 && window.innerWidth > 0 && window.innerHeight > 0) {
-            // Orthogonal Zoom-Compensated Residual Geometry (catches docked & pre-opened DevTools even on 1080p/2K/4K)
             var iw = window.innerWidth;
             var ih = window.innerHeight;
-            var pEstFromY = Math.max(0.25, Math.max(1, oh - 92) / ih);
-            var pEstFromX = Math.max(0.25, Math.max(1, ow - 16) / iw);
-            var residualSidePx = ow - iw * pEstFromY;
-            var residualBottomPx = oh - 92 - ih * pEstFromX;
-            if ((ow - iw > 160 && residualSidePx > 165) || (oh - ih > 210 && residualBottomPx > 150)) {
-              verdict = 'Docked developer tools panel detected';
+            // Even if pretending to be mobile, a real phone NEVER has outerWidth - innerWidth > 160
+            if (genuineMobile) {
+              if (ow - iw > 160) {
+                verdict = 'Docked developer tools panel detected';
+              }
+            } else {
+              var pEstFromY = Math.max(0.25, Math.max(1, oh - 92) / ih);
+              var pEstFromX = Math.max(0.25, Math.max(1, ow - 16) / iw);
+              var residualSidePx = ow - iw * pEstFromY;
+              var residualBottomPx = oh - 92 - ih * pEstFromX;
+              if ((ow - iw > 160 && residualSidePx > 165) || (oh - ih > 210 && residualBottomPx > 150)) {
+                verdict = 'Docked developer tools panel detected';
+              }
             }
           }
         }
@@ -272,9 +363,7 @@
       var el = document.createElement('div');
       el.setAttribute('data-lx-guard', '1');
       el.setAttribute('aria-hidden', 'true');
-      el.setAttribute('oncontextmenu', 'return false');
-      el.setAttribute('oncopy', 'return false');
-      el.setAttribute('onselectstart', 'return false');
+      el.setAttribute('data-lx-guard-handlers', '1');
       el.textContent = 'lx';
       el.style.cssText =
         'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none;z-index:-1;';
@@ -424,7 +513,7 @@
   }
 
   function detectMainThreadDebuggerPause() {
-    if (isMobileEnv() || document.visibilityState === 'hidden') return null;
+    if (document.visibilityState === 'hidden') return null;
     try {
       dynSeq = (dynSeq + 1) >>> 0 || 1;
       var t0 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
@@ -438,9 +527,11 @@
   }
 
   function detectDevToolsActiveSession() {
+    var emulHit = detectDevToolsDeviceEmulation();
+    if (emulHit) return emulHit;
     var pauseHit = detectMainThreadDebuggerPause();
     if (pauseHit) return pauseHit;
-    if (!isChromiumDesktop()) return null;
+    if (!isChromiumV8Engine()) return null;
     try {
       var opened = false;
 
@@ -524,6 +615,24 @@
         return 'Proxy timer-hook bypass extension detected';
       }
 
+      // Catch Proxy-wrapped console methods (e.g. Copy Enable main.js console probe neutralizer) before production noop runs
+      var rawConsoles = [
+        [rawConsoleLog, 'log'],
+        [rawConsoleDebug, 'debug'],
+        [rawConsoleTable, 'table'],
+        [rawConsoleDir, 'dir'],
+        [rawConsoleClear, 'clear'],
+      ];
+      for (var rc = 0; rc < rawConsoles.length; rc++) {
+        var cFn = rawConsoles[rc][0];
+        var cName = rawConsoles[rc][1];
+        if (cFn && !cFn.__lx_noop__) {
+          if (!isGenuineNativeMethod(cFn, cName) || isNativeCallableProxied(cFn)) {
+            return 'Console hook bypass extension detected';
+          }
+        }
+      }
+
       var iframeProto = window.HTMLIFrameElement && window.HTMLIFrameElement.prototype;
       if (iframeProto) {
         var cwDesc = Object.getOwnPropertyDescriptor(iframeProto, 'contentWindow');
@@ -578,7 +687,7 @@
 
     try {
       if (guardSentinel && guardSentinel.isConnected && guardStyleEl && guardStyleEl.isConnected) {
-        if (!guardSentinel.hasAttribute('oncontextmenu') || !guardSentinel.hasAttribute('oncopy')) {
+        if (!guardSentinel.hasAttribute('data-lx-guard-handlers')) {
           return 'DOM security-stripping extension detected';
         }
         var cs = window.getComputedStyle(guardSentinel);
@@ -775,7 +884,7 @@
       if (!parent) return;
       var s = document.createElement('script');
       s.async = true;
-      s.src = '/shield-boot.js?v=1.0.37&p=' + Date.now().toString(36);
+      s.src = '/shield-boot.js?v=1.0.38&p=' + Date.now().toString(36);
       s.onerror = function () {
         if (lockedReason) return;
         origFetch('/api/health', { method: 'GET', cache: 'no-store' })
@@ -897,7 +1006,7 @@
   window.addEventListener('mousedown', recordRightPress, true);
 
   function observePointerButtonsBitmask(e) {
-    if (!e || !e.isTrusted || lockedReason || isMobileEnv()) return;
+    if (!e || !e.isTrusted || lockedReason) return;
     var btns = typeof e.buttons === 'number' ? e.buttons : 0;
     var now = Date.now();
     if (btns === 0) {
@@ -1049,7 +1158,7 @@
           return;
         }
         if (guardSentinel && guardSentinel.isConnected) {
-          if (!guardSentinel.hasAttribute('oncontextmenu') || !guardSentinel.hasAttribute('oncopy')) {
+          if (!guardSentinel.hasAttribute('data-lx-guard-handlers')) {
             triggerGlobalLockdown('DOM security-stripping extension detected');
             return;
           }
