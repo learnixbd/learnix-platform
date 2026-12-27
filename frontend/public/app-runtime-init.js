@@ -13,9 +13,16 @@
     window.__LX_RUNTIME_INIT__ = 1;
   }
 
-  // 1. CSP-compliant synchronous theme restoration before first paint
+  var ua = String((navigator && navigator.userAgent) || '');
+  var isAppRuntime = ua.indexOf('LearnixAndroid') !== -1 || Boolean(window.Capacitor);
+
+  // 1. CSP-compliant synchronous theme restoration before first paint:
+  //    Website defaults to 'dark'; Mobile App defaults to 'light' (unless explicitly toggled by user).
   try {
-    var savedTheme = window.localStorage.getItem('learnix_theme') === 'dark' ? 'dark' : 'light';
+    var defaultPlatformTheme = isAppRuntime ? 'light' : 'dark';
+    var storedPref = window.localStorage.getItem('learnix_theme_v2');
+    var savedTheme =
+      storedPref === 'light' || storedPref === 'dark' ? storedPref : defaultPlatformTheme;
     var docRoot = document.documentElement;
     if (docRoot) {
       docRoot.dataset.theme = savedTheme;
@@ -24,8 +31,7 @@
     }
   } catch (_) {}
 
-  var ua = String((navigator && navigator.userAgent) || '');
-  if (ua.indexOf('LearnixAndroid') !== -1 || window.Capacitor) return;
+  if (isAppRuntime) return;
 
   var origFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
   var rawConsoleLog = window.console && typeof window.console.log === 'function' ? window.console.log : null;

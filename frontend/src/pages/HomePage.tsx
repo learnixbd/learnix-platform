@@ -1,6 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
 import {
   Sparkles,
   ChevronRight,
@@ -137,6 +136,9 @@ export const HomePage: React.FC = () => {
   const [filteredCourses, setFilteredCourses] = useState<CourseCardData[] | null>(null);
   const [loading, setLoading] = useState<boolean>(() => !home);
   const [heroIndex, setHeroIndex] = useState(0);
+  const [swipeOffset, setSwipeOffset] = useState(0);
+  const touchStartXRef = useRef<number | null>(null);
+  const touchStartYRef = useRef<number | null>(null);
 
   const activeBatch = searchParams.get('batch') || '';
   const activeCategory = searchParams.get('category') || '';
@@ -224,14 +226,14 @@ export const HomePage: React.FC = () => {
   pushHeroGroup(home?.recentlyAdded, 'Recently Added');
   pushHeroGroup(home?.featured, 'Featured Original');
 
-  // Auto-rotate hero carousel across recent & popular courses
+  // Auto-rotate hero carousel every 9s matching the active dot progress bar fill
   useEffect(() => {
     if (heroCourses.length <= 1) return;
-    const timer = setInterval(() => {
+    const timer = window.setTimeout(() => {
       setHeroIndex((i) => (i + 1) % heroCourses.length);
-    }, 5500);
-    return () => clearInterval(timer);
-  }, [heroCourses.length]);
+    }, 9000);
+    return () => window.clearTimeout(timer);
+  }, [heroCourses.length, heroIndex]);
 
   // Fetch flat search grid only when search/category/tier filter is active (batch filters the serial platform rows directly!)
   const isFiltering = Boolean(activeCategory || activeTier || activeQuery);
@@ -262,9 +264,12 @@ export const HomePage: React.FC = () => {
       <div className="pb-16">
         <div
           id="learnix-home-hero"
-          className="-mt-14 md:-mt-16 h-[340px] md:h-[365px] lg:h-[395px] w-full bg-[#090d1e]"
+          className="lx-cf-hero dark-hero -mt-14 md:-mt-16"
         >
-          <div id="learnix-hero-mobile-img" className="w-full aspect-video md:hidden" />
+          <div
+            id="learnix-hero-mobile-img"
+            className="pointer-events-none absolute inset-x-0 top-14 aspect-video md:hidden"
+          />
         </div>
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 space-y-10">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
@@ -303,285 +308,198 @@ export const HomePage: React.FC = () => {
 
   return (
     <div className="pb-20">
-      {/* Seamless Dual-Copy Blended Hero Banner (Static edge polish never flickers on slide change) */}
+      {/* 1:1 CourseFlix Hero Banner: 44px cover-fill blur, 1.88 masked cover-front, 0.7s flow-in copy & 100% pinned Open course button */}
       {heroCourse && !isFiltering && (
         <section
           id="learnix-home-hero"
-          className="dark-hero relative -mt-14 md:-mt-16 w-full overflow-hidden bg-[#070a14]"
+          aria-label="Featured courses"
+          data-moving={heroCourses.length > 1 ? 'true' : undefined}
+          data-swiping={swipeOffset !== 0 ? 'true' : undefined}
+          onTouchStart={(e) => {
+            if (heroCourses.length <= 1) return;
+            touchStartXRef.current = e.touches[0]?.clientX ?? null;
+            touchStartYRef.current = e.touches[0]?.clientY ?? null;
+          }}
+          onTouchMove={(e) => {
+            if (touchStartXRef.current === null || touchStartYRef.current === null) return;
+            const dx = (e.touches[0]?.clientX ?? 0) - touchStartXRef.current;
+            const dy = (e.touches[0]?.clientY ?? 0) - touchStartYRef.current;
+            if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 8) {
+              setSwipeOffset(Math.max(-120, Math.min(120, dx)));
+            }
+          }}
+          onTouchEnd={() => {
+            if (Math.abs(swipeOffset) > 42 && heroCourses.length > 1) {
+              setHeroIndex((prev) =>
+                swipeOffset < 0
+                  ? (prev + 1) % heroCourses.length
+                  : (prev - 1 + heroCourses.length) % heroCourses.length
+              );
+            }
+            touchStartXRef.current = null;
+            touchStartYRef.current = null;
+            setSwipeOffset(0);
+          }}
+          onTouchCancel={() => {
+            touchStartXRef.current = null;
+            touchStartYRef.current = null;
+            setSwipeOffset(0);
+          }}
+          className="lx-cf-hero dark-hero -mt-14 md:-mt-16 select-none"
         >
+          {/* Mobile scroll boundary sentinel for Navbar theme switch right after 16:9 mobile cover */}
           <div
-            className={`relative w-full md:flex md:items-center ${
-              isDark
-                ? 'md:h-[360px] lg:h-[396px]'
-                : 'md:h-[368px] lg:h-[404px]'
-            }`}
-          >
-            {/* Crossfading Image Layers ONLY (overlays & bottom white polish stay 100% static outside AnimatePresence) */}
-            <div className="pointer-events-none absolute inset-0 overflow-hidden">
-              <AnimatePresence initial={false}>
-                <motion.div
-                  key={heroCourse.id}
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1, transition: { duration: 0.65, ease: 'easeOut' } }}
-                  exit={{ opacity: 0, transition: { duration: 0.5, delay: 0.22, ease: 'easeIn' } }}
-                  className="absolute inset-0"
-                >
-                  {/* Copy 1: Full-banner deep blurred ambient color copy */}
-                  <div className="absolute inset-0 overflow-hidden">
-                    <img
-                      src={heroImgSrc}
-                      alt=""
-                      aria-hidden="true"
-                      className="h-full w-full object-cover object-center scale-[1.3] blur-[46px] saturate-[1.55] brightness-[0.52] transform-gpu"
-                    />
-                  </div>
+            id="learnix-hero-mobile-img"
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-14 aspect-video md:hidden"
+          />
 
-                  {/* Copy 2 (Desktop): Ultra-crisp 4K supersampled 16:9 poster anchored right */}
-                  <div
-                    id="learnix-hero-desktop-img"
-                    className="hidden md:flex absolute inset-y-0 right-0 lg:right-[max(0px,calc((100vw-1380px)/2))] md:w-[60%] lg:w-[57%] max-w-[820px] items-center justify-end overflow-hidden"
+          {/* Dual-Layer Crossfading Artwork Container (0.8s smooth opacity crossfade + 14s drift) */}
+          <div className="lx-cf-hero__art" aria-hidden="true">
+            {heroCourses.map((item, idx) => {
+              const isActive = idx === safeHeroIndex;
+              const slideSrc = resolveApiUrl(
+                item.course.coverUrl || item.course.thumbnailUrl || ''
+              );
+              return (
+                <div
+                  key={item.course.id}
+                  className={`lx-cf-hero__slide${isActive ? ' lx-cf-hero__slide--active' : ''}`}
+                >
+                  {slideSrc && (
+                    <>
+                      <span className="lx-cf-cover-fill">
+                        <img
+                          src={slideSrc}
+                          alt=""
+                          width={1920}
+                          height={1080}
+                          loading={idx === 0 ? 'eager' : 'lazy'}
+                          decoding="async"
+                          draggable={false}
+                          className="lx-cf-cover-image"
+                        />
+                      </span>
+                      <span
+                        id={isActive ? 'learnix-hero-desktop-img' : undefined}
+                        className="lx-cf-cover-front"
+                      >
+                        <img
+                          src={slideSrc}
+                          alt=""
+                          width={1920}
+                          height={1080}
+                          loading={idx === 0 ? 'eager' : 'lazy'}
+                          fetchPriority={idx === 0 ? 'high' : 'auto'}
+                          decoding="async"
+                          draggable={false}
+                          className="lx-cf-cover-image"
+                        />
+                      </span>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Static Light-Mode Bottom Edge Polish (Never animates or flickers on slide change) */}
+          {!isDark && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 -bottom-px h-8 md:h-10 z-[6]"
+              style={{
+                background:
+                  'linear-gradient(to top, #ffffff 0%, rgba(255,255,255,0.95) 15%, rgba(255,255,255,0.8) 32%, rgba(255,255,255,0.56) 52%, rgba(255,255,255,0.28) 72%, rgba(255,255,255,0.08) 88%, rgba(255,255,255,0) 100%)',
+              }}
+            />
+          )}
+
+          {/* Bottom-Aligned Content Column: Copy flows upward while "Open course" stays 100% pinned at identical coordinates */}
+          <div
+            className="lx-cf-hero__content"
+            style={
+              swipeOffset !== 0
+                ? { translate: `${Math.round(swipeOffset * 0.25)}px 0` }
+                : undefined
+            }
+          >
+            <div key={heroCourse.id} className="lx-cf-hero__copy">
+              <h1>{heroCourse.title}</h1>
+
+              <div
+                className={`lx-cf-hero__facts${
+                  !heroCourse.subtitle?.trim() ? ' lx-cf-hero__facts--no-desc' : ''
+                }`}
+              >
+                <span className="lx-cf-facts">
+                  <b
+                    className="lx-cf-facts__badge"
                     style={{
-                      WebkitMaskImage:
-                        'linear-gradient(to right, transparent 0%, rgba(0,0,0,0.22) 8%, rgba(0,0,0,0.82) 20%, #000000 31%, #000000 95%, rgba(0,0,0,0.55) 100%)',
-                      maskImage:
-                        'linear-gradient(to right, transparent 0%, rgba(0,0,0,0.22) 8%, rgba(0,0,0,0.82) 20%, #000000 31%, #000000 95%, rgba(0,0,0,0.55) 100%)',
+                      backgroundColor: heroBatchColors.bg,
+                      color: heroBatchColors.text,
                     }}
                   >
-                    <img
-                      src={heroImgSrc}
-                      alt={heroCourse.title}
-                      decoding="sync"
-                      fetchPriority="high"
-                      className="h-full w-full object-cover object-center contrast-[1.04] saturate-[1.05]"
-                    />
-                  </div>
-                </motion.div>
-              </AnimatePresence>
+                    {heroBatchLabel}
+                  </b>
+                  <span>{heroPlatformName}</span>
+                  {heroCourse.totalLessons > 0 && (
+                    <span>
+                      {heroCourse.totalLessons}{' '}
+                      {heroCourse.totalLessons === 1 ? 'lesson' : 'lessons'}
+                    </span>
+                  )}
+                  {heroCourse.totalDurationSec > 0 && (
+                    <span>{formatDuration(heroCourse.totalDurationSec)}</span>
+                  )}
+                </span>
+              </div>
+
+              {Boolean(heroCourse.subtitle?.trim()) && (
+                <p className="lx-cf-hero__description">{heroCourse.subtitle}</p>
+              )}
             </div>
 
-            {/* Copy 2 (Mobile Browser): Fixed 16:9 frame on top with smooth inner crossfade */}
-            <div
-              id="learnix-hero-mobile-img"
-              className="relative z-10 w-full pt-12 md:hidden"
-            >
-              <div
-                className="relative w-full aspect-video overflow-hidden"
-                style={{
-                  WebkitMaskImage:
-                    'linear-gradient(to bottom, rgba(0,0,0,0.72) 0%, #000000 10%, #000000 84%, transparent 100%)',
-                  maskImage:
-                    'linear-gradient(to bottom, rgba(0,0,0,0.72) 0%, #000000 10%, #000000 84%, transparent 100%)',
+            {/* Pinned outside keyed copy so the button never remounts, blinks, or shifts Y position across slides */}
+            <div className="lx-cf-hero__actions">
+              <Link
+                to={heroTargetHref}
+                state={!user && heroCourse ? { course: heroCourse } : undefined}
+                onClick={() => {
+                  if (!user && heroCourse) {
+                    const heroBox =
+                      window.innerWidth < 768
+                        ? document.getElementById('learnix-hero-mobile-img')
+                        : document.getElementById('learnix-hero-desktop-img');
+                    captureCourseMorphOrigin(heroCourse.slug, heroBox, heroImgSrc);
+                  }
                 }}
+                className="lx-cf-hero__btn"
               >
-                <AnimatePresence initial={false}>
-                  <motion.img
-                    key={heroCourse.id}
-                    src={heroImgSrc}
-                    alt={heroCourse.title}
-                    decoding="sync"
-                    fetchPriority="high"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1, transition: { duration: 0.65, ease: 'easeOut' } }}
-                    exit={{ opacity: 0, transition: { duration: 0.5, delay: 0.22, ease: 'easeIn' } }}
-                    className="absolute inset-0 h-full w-full object-cover object-center contrast-[1.04] saturate-[1.05]"
-                  />
-                </AnimatePresence>
-              </div>
-            </div>
-
-            {/* STATIC Readability & Edge Polish Overlays (Never animate or flicker during slide transitions) */}
-            <div
-              className="pointer-events-none hidden md:block absolute inset-0 z-[14]"
-              style={{
-                background:
-                  'linear-gradient(90deg, rgba(6,8,16,0.68) 0%, rgba(6,8,16,0.42) 34%, rgba(6,8,16,0) 52%)',
-              }}
-            />
-            <div
-              className="pointer-events-none absolute inset-x-0 top-0 h-16 z-[14]"
-              style={{
-                background:
-                  'linear-gradient(180deg, rgba(4,6,14,0.42) 0%, rgba(4,6,14,0) 100%)',
-              }}
-            />
-
-            {/* STATIC Seamless Bottom Edge Blend: stays 100% locked even while slides change */}
-            {isDark ? (
-              <div
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-20 md:h-24 z-[15]"
-                style={{
-                  background:
-                    'linear-gradient(to top, #060918 0%, rgba(6,9,24,0.72) 42%, transparent 100%)',
-                }}
-              />
-            ) : (
-              <>
-                <div
-                  className="pointer-events-none absolute inset-x-0 bottom-0 h-16 md:h-20 z-[15]"
-                  style={{
-                    background:
-                      'linear-gradient(to top, rgba(10,13,22,0.42) 18%, rgba(10,13,22,0.14) 58%, rgba(10,13,22,0) 100%)',
-                  }}
-                />
-                <div
-                  className="pointer-events-none absolute inset-x-0 -bottom-px h-7 md:h-9 z-[15]"
-                  style={{
-                    background:
-                      'linear-gradient(to top, #ffffff 0%, rgba(255,255,255,0.96) 14%, rgba(255,255,255,0.84) 29%, rgba(255,255,255,0.64) 46%, rgba(255,255,255,0.41) 63%, rgba(255,255,255,0.2) 79%, rgba(255,255,255,0.06) 91%, rgba(255,255,255,0) 100%)',
-                  }}
-                />
-              </>
-            )}
-
-            {/* Course Info (Mobile: directly below image; Desktop: vertically lifted on left) */}
-            <div
-              className={`relative z-20 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 pt-1 md:pt-10 ${
-                isDark ? 'pb-6 md:pb-4' : 'pb-8 md:pb-7'
-              }`}
-            >
-              <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
-                <AnimatePresence mode="wait" initial={false}>
-                  <motion.div
-                    key={heroCourse.id}
-                    initial={{ opacity: 0, y: 4 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -4 }}
-                    transition={{ duration: 0.24, ease: 'easeOut' }}
-                    className="max-w-xl space-y-2.5 md:space-y-3"
-                  >
-                    <h1
-                      className="font-display text-[24px] sm:text-3xl lg:text-[40px] font-extrabold tracking-tight leading-[1.13] drop-shadow-[0_2px_16px_rgba(0,0,0,0.38)]"
-                      style={{ color: '#FFFFFF' }}
-                    >
-                      {heroCourse.title}
-                    </h1>
-
-                    {/* Colorful Batch Pill + Platform · Lessons · Duration */}
-                    <div className="flex flex-wrap items-center gap-2 text-xs sm:text-[13.5px] font-semibold">
-                      <span
-                        className="inline-flex items-center rounded-[5px] px-2 py-0.5 text-[11px] sm:text-xs font-extrabold tracking-wide shadow-sm"
-                        style={{
-                          backgroundColor: heroBatchColors.bg,
-                          color: heroBatchColors.text,
-                        }}
-                      >
-                        {heroBatchLabel}
-                      </span>
-
-                      <span style={{ color: '#FFFFFF' }} className="font-bold">
-                        {heroPlatformName}
-                      </span>
-
-                      {heroCourse.totalLessons > 0 && (
-                        <>
-                          <span style={{ color: 'rgba(255,255,255,0.55)' }}>·</span>
-                          <span style={{ color: 'rgba(255,255,255,0.92)' }}>
-                            {heroCourse.totalLessons} lessons
-                          </span>
-                        </>
-                      )}
-
-                      {heroCourse.totalDurationSec > 0 && (
-                        <>
-                          <span style={{ color: 'rgba(255,255,255,0.55)' }}>·</span>
-                          <span style={{ color: 'rgba(255,255,255,0.92)' }}>
-                            {formatDuration(heroCourse.totalDurationSec)}
-                          </span>
-                        </>
-                      )}
-                    </div>
-
-                    <p
-                      className="text-[13px] sm:text-[14.5px] leading-relaxed line-clamp-2 max-w-lg"
-                      style={{ color: 'rgba(241,245,249,0.88)' }}
-                    >
-                      {heroCourse.subtitle ||
-                        `Everything for ${heroBatchLabel} in one place: structured lectures, chapter notes, and exam preparation.`}
-                    </p>
-
-                    <div className="pt-1.5 flex items-center justify-between gap-4">
-                      <Link
-                        to={heroTargetHref}
-                        state={!user && heroCourse ? { course: heroCourse } : undefined}
-                        onClick={() => {
-                          if (!user && heroCourse) {
-                            const heroBox =
-                              window.innerWidth < 768
-                                ? document.getElementById('learnix-hero-mobile-img')
-                                : document.getElementById('learnix-hero-desktop-img');
-                            captureCourseMorphOrigin(heroCourse.slug, heroBox, heroImgSrc);
-                          }
-                        }}
-                        className="inline-flex items-center gap-2 rounded-lg px-4.5 py-2 sm:px-5 sm:py-2.5 text-xs sm:text-sm font-bold shadow-[0_8px_22px_rgba(0,0,0,0.3)] hover:opacity-92 active:scale-[0.98] transition-all"
-                        style={{ backgroundColor: '#FFFFFF', color: '#090D16' }}
-                      >
-                        <span>Open course</span>
-                        <ChevronRight className="h-4 w-4 stroke-[2.5]" />
-                      </Link>
-
-                      {/* Mobile Segmented Slide Bars (no pause button) */}
-                      {heroCourses.length > 1 && (
-                        <div className="flex md:hidden items-center gap-1.5">
-                          {heroCourses.map((item, idx) => {
-                            const isCurrent = idx === safeHeroIndex;
-                            return (
-                              <button
-                                key={item.course.id}
-                                type="button"
-                                onClick={() => setHeroIndex(idx)}
-                                aria-label={`Slide ${idx + 1}`}
-                                className="py-2 cursor-pointer"
-                              >
-                                <span
-                                  className={`block h-[3px] rounded-full transition-all duration-300 ${
-                                    isCurrent ? 'w-6' : 'w-2.5'
-                                  }`}
-                                  style={{
-                                    backgroundColor: isCurrent
-                                      ? '#FFFFFF'
-                                      : 'rgba(255,255,255,0.35)',
-                                  }}
-                                />
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  </motion.div>
-                </AnimatePresence>
-
-                {/* Desktop Segmented Slide Bars (Bottom Right, zero pause button) */}
-                {heroCourses.length > 1 && (
-                  <div className="hidden md:flex items-center gap-1.5 self-end pb-1">
-                    {heroCourses.map((item, idx) => {
-                      const isCurrent = idx === safeHeroIndex;
-                      return (
-                        <button
-                          key={item.course.id}
-                          type="button"
-                          onClick={() => setHeroIndex(idx)}
-                          aria-label={`Slide ${idx + 1}`}
-                          className="py-2 cursor-pointer group"
-                        >
-                          <span
-                            className={`block h-[3px] rounded-full transition-all duration-300 ${
-                              isCurrent ? 'w-7' : 'w-3 group-hover:opacity-80'
-                            }`}
-                            style={{
-                              backgroundColor: isCurrent
-                                ? '#FFFFFF'
-                                : 'rgba(255,255,255,0.36)',
-                            }}
-                          />
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+                <span>Open course</span>
+                <ChevronRight className="h-[19px] w-[19px] stroke-[2.3] shrink-0" />
+              </Link>
             </div>
           </div>
+
+          {/* Progress Slide Indicator Dots (Bottom Right, 9s linear fill on active dot, zero pause button) */}
+          {heroCourses.length > 1 && (
+            <div className="lx-cf-hero__controls">
+              {heroCourses.map((item, idx) => {
+                const isCurrent = idx === safeHeroIndex;
+                return (
+                  <button
+                    key={item.course.id}
+                    type="button"
+                    onClick={() => setHeroIndex(idx)}
+                    aria-label={`Show ${item.course.title}`}
+                    aria-current={isCurrent ? 'true' : undefined}
+                    className={`lx-cf-hero__dot${isCurrent ? ' lx-cf-hero__dot--active' : ''}`}
+                  />
+                );
+              })}
+            </div>
+          )}
         </section>
       )}
 

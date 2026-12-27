@@ -933,6 +933,9 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
           where: { isPublished: true },
           include: { _count: { select: { questions: true } } },
         },
+        _count: {
+          select: { enrollments: true },
+        },
       },
     });
 
@@ -1023,6 +1026,7 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
         isPremium: true,
         totalDurationSec: course.totalDurationSec,
         totalLessons,
+        enrollmentCount: course._count.enrollments,
         ratingAvg: course.ratingAvg,
         ratingCount: course.ratingCount,
         features: JSON.parse(course.featuresJson || '[]'),

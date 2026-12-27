@@ -974,7 +974,7 @@ export const CourseDetailsPage: React.FC = () => {
                 type="button"
                 onClick={() => {
                   if (!user) {
-                    navigate(`/auth?redirect=${encodeURIComponent(`/enroll/${course.slug}`)}`);
+                    navigate(`/login?redirect=${encodeURIComponent(`/enroll/${course.slug}`)}`);
                     return;
                   }
                   navigate(`/enroll/${course.slug}`);

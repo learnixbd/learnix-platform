@@ -302,6 +302,373 @@ html:not([data-theme="dark"]) main .dark-hero .glass-panel {
 }
 
 /* ==========================================================================
+   1:1 CourseFlix Home Hero Banner (.lx-cf-hero)
+   - Dual-layer 44px cover-fill blur + 1.88 intersected-mask cover-front
+   - 0.8s crossfade + 14s Ken Burns drift
+   - Staggered 0.7s flow-in text while "Open course" button stays 100% pinned
+   ========================================================================== */
+.lx-cf-hero {
+  --lx-hero-gutter: clamp(20px, 6.7vw, 176px);
+  --lx-hero-top: 104px;
+  --lx-hero-shade: 15, 15, 15;
+  --lx-ease-flow: cubic-bezier(0.22, 1, 0.36, 1);
+
+  isolation: isolate;
+  position: relative;
+  width: 100%;
+  height: min(clamp(540px, 86vh, 920px), 60vw);
+  padding: var(--lx-hero-top) var(--lx-hero-gutter) 88px;
+  background: rgb(var(--lx-hero-shade));
+  color: #ffffff !important;
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+  touch-action: pan-y pinch-zoom;
+}
+
+html[data-theme="dark"] .lx-cf-hero {
+  --lx-hero-shade: 6, 9, 24;
+}
+
+.lx-cf-hero__art {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(0deg, transparent 2px, #000 30%);
+  mask-image: linear-gradient(0deg, transparent 2px, #000 30%);
+}
+
+.lx-cf-hero__art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  background:
+    linear-gradient(to top, rgb(var(--lx-hero-shade)) 0%, rgba(var(--lx-hero-shade), 0.72) 18%, transparent 48%),
+    radial-gradient(ellipse 72% 84% at 0 100%, rgba(var(--lx-hero-shade), 0.96), rgba(var(--lx-hero-shade), 0.72) 55%, transparent),
+    linear-gradient(to bottom, rgba(var(--lx-hero-shade), 0.5), transparent 130px);
+}
+
+.lx-cf-hero__slide {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0.8s ease;
+  pointer-events: none;
+}
+
+.lx-cf-hero__slide--active {
+  opacity: 1;
+  z-index: 2;
+}
+
+.lx-cf-cover-fill {
+  position: absolute;
+  inset: -8%;
+  filter: blur(44px) brightness(0.6) saturate(1.3);
+  backface-visibility: hidden;
+  contain: paint;
+  transform: translateZ(0);
+}
+
+.lx-cf-cover-front {
+  position: absolute;
+  inset: 0 0 0 auto;
+  aspect-ratio: 1.88;
+  max-width: 100%;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%), linear-gradient(#000 55%, transparent);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(90deg, transparent, #000 12%), linear-gradient(#000 55%, transparent);
+  mask-composite: intersect;
+}
+
+.lx-cf-cover-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.lx-cf-hero__content {
+  position: relative;
+  z-index: 10;
+  width: min(100%, 560px);
+  transition: translate 0.25s ease-out;
+}
+
+.lx-cf-hero[data-swiping="true"] .lx-cf-hero__content {
+  transition: none;
+}
+
+.lx-cf-hero__copy > h1 {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-weight: 700;
+  font-size: clamp(2.125rem, 1.4rem + 2.9vw, 3.75rem);
+  line-height: 1;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  margin: 0 0 18px;
+  color: #ffffff !important;
+}
+
+.lx-cf-hero__facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-bottom: 14px;
+}
+
+.lx-cf-hero__facts--no-desc {
+  margin-bottom: 22px;
+}
+
+.lx-cf-facts {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: #ffffff !important;
+}
+
+.lx-cf-facts > span {
+  color: #ffffff !important;
+}
+
+.lx-cf-facts > span:not(:last-child)::after {
+  content: "·";
+  opacity: 0.6;
+  margin: 0 7px;
+}
+
+.lx-cf-facts__badge {
+  display: inline-block;
+  border-radius: 4px;
+  margin-right: 7px;
+  padding: 1px 6px;
+  font-size: 0.92em;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.lx-cf-hero__description {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 0 0 24px;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.82) !important;
+}
+
+.lx-cf-hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.lx-cf-hero__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 0 22px 0 18px;
+  border-radius: 8px;
+  background: #ffffff !important;
+  color: #0f0f0f !important;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none;
+  transition: background-color 0.15s ease, transform 0.35s var(--lx-ease-flow);
+}
+
+.lx-cf-hero__btn * {
+  color: #0f0f0f !important;
+}
+
+@media (hover: hover) {
+  .lx-cf-hero__btn:hover {
+    background: #dcdcdc !important;
+  }
+}
+
+.lx-cf-hero__btn:active {
+  transform: scale(0.96);
+}
+
+.lx-cf-hero__controls {
+  position: absolute;
+  right: var(--lx-hero-gutter);
+  bottom: 78px;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+}
+
+.lx-cf-hero__dot {
+  padding: 12px 5px;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.lx-cf-hero__dot::before {
+  content: "";
+  display: block;
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.35);
+  transition: width 0.3s ease, background-color 0.3s ease;
+}
+
+.lx-cf-hero__dot--active::before {
+  width: 36px;
+  background: #ffffff;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lx-cf-hero__slide--active .lx-cf-cover-front .lx-cf-cover-image {
+    animation: 14s ease-out both lx-cf-drift;
+  }
+
+  .lx-cf-hero__copy > * {
+    animation: lx-cf-flow-in 0.7s var(--lx-ease-flow) backwards;
+  }
+
+  .lx-cf-hero__copy > :nth-child(2) {
+    animation-delay: 70ms;
+  }
+
+  .lx-cf-hero__copy > :nth-child(3) {
+    animation-delay: 140ms;
+  }
+
+  .lx-cf-hero[data-moving="true"] .lx-cf-hero__dot--active::before {
+    background: rgba(255, 255, 255, 0.35) linear-gradient(#ffffff, #ffffff) 0 0 / 0% 100% no-repeat;
+    animation: 9s linear both lx-cf-dot-fill;
+  }
+}
+
+@keyframes lx-cf-flow-in {
+  0% {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+}
+
+@keyframes lx-cf-drift {
+  0% {
+    transform: scale(1.04);
+  }
+}
+
+@keyframes lx-cf-dot-fill {
+  to {
+    background-size: 100% 100%;
+  }
+}
+
+/* Standard Desktop / Laptop Viewports (e.g. 1366x768, 1440x900, 1536x864) */
+@media (min-width: 1200px) and (max-height: 920px) and (hover: hover) and (pointer: fine) {
+  .lx-cf-hero {
+    --lx-hero-top: 84px;
+    height: auto;
+    min-height: clamp(460px, 67vh, 640px);
+    padding-bottom: 60px;
+  }
+
+  .lx-cf-hero__copy > h1 {
+    margin-bottom: 14px;
+    font-size: clamp(2.5rem, 1.2rem + 2.1vw, 3.25rem);
+  }
+
+  .lx-cf-hero__description {
+    margin-bottom: 20px;
+  }
+
+  .lx-cf-hero__facts--no-desc {
+    margin-bottom: 20px;
+  }
+
+  .lx-cf-hero__controls {
+    bottom: 52px;
+  }
+}
+
+/* Mobile Viewports (< 768px) */
+@media (max-width: 767px) {
+  .lx-cf-hero {
+    height: auto;
+    padding-top: calc(28px + 56.25vw);
+    padding-bottom: 84px;
+  }
+
+  .lx-cf-cover-front {
+    inset: 56px 0 auto 0;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    -webkit-mask-image: linear-gradient(transparent, #000 10% 84%, transparent);
+    -webkit-mask-composite: source-over;
+    mask-image: linear-gradient(transparent, #000 10% 84%, transparent);
+    mask-composite: add;
+  }
+
+  .lx-cf-hero__art::after {
+    background: linear-gradient(to top, rgb(var(--lx-hero-shade)), rgba(var(--lx-hero-shade), 0.5) 55%, transparent 72%);
+  }
+
+  .lx-cf-hero__content {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    min-height: 262px;
+  }
+
+  .lx-cf-hero__copy > h1 {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    font-size: 2.125rem;
+    margin-bottom: calc(18px - 0.12em);
+    padding-bottom: 0.12em;
+  }
+
+  .lx-cf-hero__description {
+    -webkit-line-clamp: 2;
+    font-size: 15px;
+    flex: none;
+  }
+
+  .lx-cf-hero__actions .lx-cf-hero__btn {
+    flex: 1 1 0;
+    width: 100%;
+  }
+
+  .lx-cf-hero__controls {
+    bottom: 18px;
+  }
+
+  .lx-cf-hero__dot {
+    padding: 20px 8px 21px;
+  }
+}
+
+/* ==========================================================================
    1:1 Reference Course Signup Screen (.lx-login-screen)
    ========================================================================== */
 .lx-login-screen {

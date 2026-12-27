@@ -1,17 +1,31 @@
 import { useEffect, useState } from 'react';
+import { isNativeMobile } from './nativeSecurity';
 
 export type LearnixTheme = 'light' | 'dark';
 
-const THEME_STORAGE_KEY = 'learnix_theme';
+const THEME_STORAGE_KEY = 'learnix_theme_v2';
 const THEME_EVENT = 'learnix:theme-change';
 
+/**
+ * Platform-aware default theme:
+ * - Website (Desktop & Mobile Web Browsers): defaults to 'dark'
+ * - Mobile App (Native / Capacitor Android): defaults to 'light'
+ */
+export function getDefaultPlatformTheme(): LearnixTheme {
+  return isNativeMobile() ? 'light' : 'dark';
+}
+
 export function getStoredTheme(): LearnixTheme {
-  if (typeof window === 'undefined') return 'light';
+  const fallback = getDefaultPlatformTheme();
+  if (typeof window === 'undefined') return fallback;
   try {
     const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-    return saved === 'dark' ? 'dark' : 'light';
+    if (saved === 'dark' || saved === 'light') {
+      return saved;
+    }
+    return fallback;
   } catch {
-    return 'light';
+    return fallback;
   }
 }
 
@@ -20,9 +34,13 @@ function commitThemeDom(theme: LearnixTheme): void {
   root.dataset.theme = theme;
   root.classList.toggle('dark', theme === 'dark');
   root.style.colorScheme = theme;
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) {
+    metaTheme.setAttribute('content', theme === 'dark' ? '#060918' : '#FFFFFF');
+  }
 }
 
-export function applyTheme(theme: LearnixTheme, animate = false): void {
+export function applyTheme(theme: LearnixTheme, animate = false, persist = false): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
 
@@ -54,11 +72,14 @@ export function applyTheme(theme: LearnixTheme, animate = false): void {
     commitThemeDom(theme);
   }
 
-  try {
-    window.localStorage.setItem(THEME_STORAGE_KEY, theme);
-  } catch {
-    // ignore storage errors
+  if (persist) {
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore storage errors
+    }
   }
+
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent<LearnixTheme>(THEME_EVENT, { detail: theme }));
   }
@@ -66,7 +87,7 @@ export function applyTheme(theme: LearnixTheme, animate = false): void {
 
 export function toggleStoredTheme(): LearnixTheme {
   const next: LearnixTheme = getStoredTheme() === 'dark' ? 'light' : 'dark';
-  applyTheme(next, true);
+  applyTheme(next, true, true);
   return next;
 }
 
