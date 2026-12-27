@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 36;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.35';
-const LATEST_DEFAULT_SIZE_MB = 5.16;
+const LATEST_DEFAULT_VERSION_CODE = 37;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.36';
+const LATEST_DEFAULT_SIZE_MB = 5.18;
+
+const DEFAULT_V1_0_36_NOTES = [
+  '- New ambient blur hero banner with smooth slide motion and pinned Open Course action',
+  '- Redesigned Course Checkout with live offer countdown, coupon code box & bKash/Nagad/Balance selector',
+  '- Streamlined 1-tap Google Sign-In screen with Light default app theme and Dark default web theme',
+].join('\n');
 
 const DEFAULT_V1_0_35_NOTES = [
   '- Redesigned Premium Question Bank & Custom Mock Exam Studio',
@@ -263,7 +269,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_35_NOTES,
+        releaseNotes: DEFAULT_V1_0_36_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -299,7 +305,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_35_NOTES,
+                releaseNotes: DEFAULT_V1_0_36_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),

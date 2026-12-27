@@ -1,24 +1,28 @@
 package com.learnix.app.ui.auth;
 
+import android.animation.ValueAnimator;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.CancellationSignal;
-import android.text.method.HideReturnsTransformationMethod;
-import android.text.method.PasswordTransformationMethod;
+import android.view.Gravity;
 import android.view.View;
-import android.widget.Button;
-import android.widget.EditText;
-import android.widget.ImageButton;
+import android.view.ViewGroup;
+import android.view.animation.LinearInterpolator;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.cardview.widget.CardView;
 import androidx.credentials.Credential;
 import androidx.credentials.CredentialManager;
 import androidx.credentials.CredentialManagerCallback;
@@ -28,6 +32,8 @@ import androidx.credentials.GetCredentialResponse;
 import androidx.credentials.exceptions.GetCredentialCancellationException;
 import androidx.credentials.exceptions.GetCredentialException;
 
+import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption;
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
@@ -41,37 +47,42 @@ import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
 import com.learnix.app.ui.MainActivity;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executors;
 
+/**
+ * Premium Google-Only Login Screen matching the Learnix Web /login showcase:
+ * - Soft aurora ambient backdrop
+ * - 3-rail angled course cover cinema showcase (no floating overlay logo)
+ * - 1-tap Continue with Google authentication via Android Credential Manager
+ */
 public class AuthActivity extends AppCompatActivity {
     public static final String EXTRA_FORCE_GATE = "extra_force_gate";
 
-    private boolean isRegisterMode = false;
-    private boolean isPasswordVisible = false;
-    private boolean isBangla = true;
+    private static final int[][] PLACEHOLDER_GRADIENTS = new int[][]{
+            {Color.parseColor("#1D4ED8"), Color.parseColor("#0F172A")},
+            {Color.parseColor("#6D28D9"), Color.parseColor("#1E1B4B")},
+            {Color.parseColor("#047857"), Color.parseColor("#064E3B")},
+            {Color.parseColor("#B45309"), Color.parseColor("#451A03")},
+            {Color.parseColor("#BE123C"), Color.parseColor("#4C0519")},
+            {Color.parseColor("#0369A1"), Color.parseColor("#082F49")}
+    };
+
+    private boolean isBangla = false;
     private boolean isForceGate = false;
     private String googleClientId = null;
 
-    private TextView tvLangBn;
-    private TextView tvLangEn;
-    private TextView tvAuthTitle;
-    private TextView tvFullNameLabel;
-    private TextView tvEmailLabel;
-    private TextView tvPasswordLabel;
-    private TextView tvOrWith;
-    private TextView tvGoogleSignInLabel;
-    private TextView tvSupportLink;
-    private EditText etFullName;
-    private EditText etEmail;
-    private EditText etPassword;
-    private ImageButton btnTogglePassword;
-    private TextView tvAuthError;
-    private Button btnSubmitAuth;
+    private TextView tvLangBn, tvLangEn;
+    private TextView tvAuthBadge, tvAuthTitle, tvAuthSubtitle, tvGoogleSignInLabel, tvSupportLink, tvAuthError;
     private View btnGoogleSignIn;
     private ProgressBar authProgress;
-    private TextView tvToggleMode;
+    private LinearLayout llCinemaRail1, llCinemaRail2, llCinemaRail3;
+    private ValueAnimator railDriftAnimator;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -81,7 +92,6 @@ public class AuthActivity extends AppCompatActivity {
         LearnixNativeCore.verifyOrDie(this, BuildConfig.DEBUG);
         ForceUpdateManager.setCurrentActivity(this);
 
-        // If already signed in, proceed straight to MainActivity
         if (ApiClient.isLoggedIn()) {
             openMainAndFinish();
             return;
@@ -94,39 +104,33 @@ public class AuthActivity extends AppCompatActivity {
 
         tvLangBn = findViewById(R.id.tvLangBn);
         tvLangEn = findViewById(R.id.tvLangEn);
+        tvAuthBadge = findViewById(R.id.tvAuthBadge);
         tvAuthTitle = findViewById(R.id.tvAuthTitle);
-        tvFullNameLabel = findViewById(R.id.tvFullNameLabel);
-        tvEmailLabel = findViewById(R.id.tvEmailLabel);
-        tvPasswordLabel = findViewById(R.id.tvPasswordLabel);
-        tvOrWith = findViewById(R.id.tvOrWith);
+        tvAuthSubtitle = findViewById(R.id.tvAuthSubtitle);
         tvGoogleSignInLabel = findViewById(R.id.tvGoogleSignInLabel);
         tvSupportLink = findViewById(R.id.tvSupportLink);
-        etFullName = findViewById(R.id.etFullName);
-        etEmail = findViewById(R.id.etEmail);
-        etPassword = findViewById(R.id.etPassword);
-        btnTogglePassword = findViewById(R.id.btnTogglePassword);
         tvAuthError = findViewById(R.id.tvAuthError);
-        btnSubmitAuth = findViewById(R.id.btnSubmitAuth);
         btnGoogleSignIn = findViewById(R.id.btnGoogleSignIn);
         authProgress = findViewById(R.id.authProgress);
-        tvToggleMode = findViewById(R.id.tvToggleMode);
 
-        // Underlines matching reference design
-        tvToggleMode.setPaintFlags(tvToggleMode.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
+        llCinemaRail1 = findViewById(R.id.llCinemaRail1);
+        llCinemaRail2 = findViewById(R.id.llCinemaRail2);
+        llCinemaRail3 = findViewById(R.id.llCinemaRail3);
+
+        styleChrome();
+        populateCinemaRails(null);
+        startCinemaDrift();
+        loadLiveCourseCovers();
+
         tvSupportLink.setPaintFlags(tvSupportLink.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
 
-        // Fallback to Firebase google-services.json default_web_client_id if bundled
         googleClientId = resolveBundledWebClientId();
 
         tvLangBn.setOnClickListener(v -> setLanguage(true));
         tvLangEn.setOnClickListener(v -> setLanguage(false));
-        tvToggleMode.setOnClickListener(v -> toggleMode());
-        btnTogglePassword.setOnClickListener(v -> togglePasswordVisibility());
-        btnSubmitAuth.setOnClickListener(v -> submitEmailAuth());
         btnGoogleSignIn.setOnClickListener(v -> startGoogleSignIn());
         tvSupportLink.setOnClickListener(v -> showSupportDialog());
 
-        // Prevent bypassing the mandatory login gate via hardware Back button
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
@@ -139,9 +143,201 @@ public class AuthActivity extends AppCompatActivity {
         });
 
         applyCopy();
-
-        // Fetch Google Web Client ID dynamically from backend (zero hardcoded secrets)
         fetchAuthConfig(null);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (railDriftAnimator != null && !railDriftAnimator.isRunning()) {
+            railDriftAnimator.start();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (railDriftAnimator != null) {
+            railDriftAnimator.cancel();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (railDriftAnimator != null) {
+            railDriftAnimator.cancel();
+            railDriftAnimator = null;
+        }
+        super.onDestroy();
+    }
+
+    private void styleChrome() {
+        // Soft aurora ambient orbs
+        GradientDrawable orbTop = new GradientDrawable();
+        orbTop.setShape(GradientDrawable.OVAL);
+        orbTop.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+        orbTop.setGradientRadius(dp(160));
+        orbTop.setColors(new int[]{Color.parseColor("#664F46E5"), Color.TRANSPARENT});
+        findViewById(R.id.vAuthAuroraTop).setBackground(orbTop);
+
+        GradientDrawable orbBottom = new GradientDrawable();
+        orbBottom.setShape(GradientDrawable.OVAL);
+        orbBottom.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+        orbBottom.setGradientRadius(dp(170));
+        orbBottom.setColors(new int[]{Color.parseColor("#550284C7"), Color.TRANSPARENT});
+        findViewById(R.id.vAuthAuroraBottom).setBackground(orbBottom);
+
+        // Language track
+        GradientDrawable langTrack = new GradientDrawable();
+        langTrack.setCornerRadius(dp(17));
+        langTrack.setColor(Color.parseColor("#1E293B"));
+        langTrack.setStroke(dp(1), Color.parseColor("#334155"));
+        findViewById(R.id.llLangToggle).setBackground(langTrack);
+
+        // Top & bottom cinema showcase edge fades
+        findViewById(R.id.vCinemaTopFade).setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.parseColor("#090D1D"), Color.TRANSPARENT}
+        ));
+        findViewById(R.id.vCinemaBottomFade).setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.BOTTOM_TOP,
+                new int[]{Color.parseColor("#090D1D"), Color.TRANSPARENT}
+        ));
+
+        // Bottom frosted glass sign-in card
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setCornerRadius(dp(22));
+        cardBg.setColor(Color.parseColor("#E611182C"));
+        cardBg.setStroke(dp(1), Color.parseColor("#3394A3B8"));
+        findViewById(R.id.llAuthActionCard).setBackground(cardBg);
+
+        // Eyebrow badge
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setCornerRadius(dp(8));
+        badgeBg.setColor(Color.parseColor("#263B82F6"));
+        badgeBg.setStroke(dp(1), Color.parseColor("#4060A5FA"));
+        tvAuthBadge.setBackground(badgeBg);
+
+        // Crisp white Google Sign-In pill button
+        GradientDrawable googleBg = new GradientDrawable();
+        googleBg.setCornerRadius(dp(14));
+        googleBg.setColor(Color.WHITE);
+        btnGoogleSignIn.setBackground(googleBg);
+    }
+
+    private void populateCinemaRails(List<String> coverUrls) {
+        buildSingleRail(llCinemaRail1, coverUrls, 0);
+        buildSingleRail(llCinemaRail2, coverUrls, 2);
+        buildSingleRail(llCinemaRail3, coverUrls, 4);
+    }
+
+    private void buildSingleRail(LinearLayout rail, List<String> urls, int offset) {
+        if (rail == null) return;
+        rail.removeAllViews();
+        int cardW = dp(152);
+        int cardH = dp(86);
+
+        for (int i = 0; i < 6; i++) {
+            CardView cv = new CardView(this);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(cardW, cardH);
+            if (i > 0) lp.setMarginStart(dp(10));
+            cv.setLayoutParams(lp);
+            cv.setRadius(dp(12));
+            cv.setCardElevation(0f);
+            cv.setCardBackgroundColor(Color.parseColor("#151F34"));
+
+            int idx = offset + i;
+            if (urls != null && !urls.isEmpty()) {
+                String url = urls.get(idx % urls.size());
+                ImageView iv = new ImageView(this);
+                iv.setLayoutParams(new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                Glide.with(this)
+                        .load(url)
+                        .diskCacheStrategy(DiskCacheStrategy.ALL)
+                        .centerCrop()
+                        .into(iv);
+                cv.addView(iv);
+            } else {
+                FrameLayout placeholder = new FrameLayout(this);
+                placeholder.setLayoutParams(new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                int[] pal = PLACEHOLDER_GRADIENTS[idx % PLACEHOLDER_GRADIENTS.length];
+                GradientDrawable gd = new GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR, pal);
+                placeholder.setBackground(gd);
+
+                TextView label = new TextView(this);
+                FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.BOTTOM | Gravity.START);
+                tlp.setMargins(dp(10), 0, dp(10), dp(8));
+                label.setLayoutParams(tlp);
+                String[] tags = new String[]{"HSC 27 · Physics", "SSC 27 · Final Batch", "Admission · Engineering",
+                        "HSC 28 · Math & ICT", "SSC 28 · Academic", "Medical · Masterclass"};
+                label.setText(tags[idx % tags.length]);
+                label.setTextColor(Color.parseColor("#E2E8F0"));
+                label.setTextSize(10.5f);
+                label.setTypeface(Typeface.DEFAULT_BOLD);
+                placeholder.addView(label);
+                cv.addView(placeholder);
+            }
+            rail.addView(cv);
+        }
+    }
+
+    private void startCinemaDrift() {
+        railDriftAnimator = ValueAnimator.ofFloat(0f, 1f);
+        railDriftAnimator.setDuration(14000L);
+        railDriftAnimator.setRepeatCount(ValueAnimator.INFINITE);
+        railDriftAnimator.setRepeatMode(ValueAnimator.REVERSE);
+        railDriftAnimator.setInterpolator(new LinearInterpolator());
+        railDriftAnimator.addUpdateListener(anim -> {
+            float t = (float) anim.getAnimatedValue();
+            float shift = dp(56) * (t - 0.5f);
+            if (llCinemaRail1 != null) llCinemaRail1.setTranslationX(-shift);
+            if (llCinemaRail2 != null) llCinemaRail2.setTranslationX(shift);
+            if (llCinemaRail3 != null) llCinemaRail3.setTranslationX(-shift * 0.8f);
+        });
+        railDriftAnimator.start();
+    }
+
+    private void loadLiveCourseCovers() {
+        ApiClient.get("/courses/home", Models.HomeResponse.class, new ApiClient.Callback<Models.HomeResponse>() {
+            @Override
+            public void onSuccess(Models.HomeResponse data) {
+                if (isFinishing() || isDestroyed() || data == null) return;
+                List<String> urls = new ArrayList<>();
+                Set<String> seen = new HashSet<>();
+                collectCovers(data.recentlyAdded, urls, seen);
+                collectCovers(data.popular, urls, seen);
+                collectCovers(data.featured, urls, seen);
+                collectCovers(data.premium, urls, seen);
+                if (!urls.isEmpty()) {
+                    populateCinemaRails(urls);
+                }
+            }
+
+            @Override
+            public void onError(String message, int statusCode) {
+                // Keep clean gradient showcase tiles
+            }
+        });
+    }
+
+    private void collectCovers(List<Models.CourseCard> list, List<String> out, Set<String> seen) {
+        if (list == null) return;
+        for (Models.CourseCard c : list) {
+            if (c == null) continue;
+            String raw = (c.coverUrl != null && !c.coverUrl.isEmpty()) ? c.coverUrl : c.thumbnailUrl;
+            if (raw != null && !raw.isEmpty()) {
+                String full = ApiClient.resolveUrl(raw);
+                if (seen.add(full)) {
+                    out.add(full);
+                }
+            }
+        }
     }
 
     private void setLanguage(boolean bangla) {
@@ -151,53 +347,37 @@ public class AuthActivity extends AppCompatActivity {
     }
 
     private void applyCopy() {
+        GradientDrawable activePill = new GradientDrawable();
+        activePill.setCornerRadius(dp(14));
+        activePill.setColor(Color.WHITE);
+
         if (isBangla) {
-            tvLangBn.setBackgroundResource(R.drawable.bg_lang_toggle_active);
-            tvLangBn.setTextColor(Color.parseColor("#111827"));
+            tvLangBn.setBackground(activePill);
+            tvLangBn.setTextColor(Color.parseColor("#0F172A"));
             tvLangBn.setTypeface(null, Typeface.BOLD);
             tvLangEn.setBackground(null);
-            tvLangEn.setTextColor(Color.parseColor("#6B7280"));
+            tvLangEn.setTextColor(Color.parseColor("#CBD5E1"));
             tvLangEn.setTypeface(null, Typeface.NORMAL);
 
-            tvAuthTitle.setText("লগইন/রেজিস্টার");
-            tvFullNameLabel.setText("পূর্ণ নাম");
-            etFullName.setHint("তোমার নাম লেখো");
-            tvEmailLabel.setText("ইমেইল");
-            etEmail.setHint("you@example.com");
-            tvPasswordLabel.setText("পাসওয়ার্ড");
-            btnSubmitAuth.setText(isRegisterMode ? "রেজিস্টার করো" : "এগিয়ে যাও");
-            tvOrWith.setText("Login / Registration with");
-            tvGoogleSignInLabel.setText("Google");
-            tvToggleMode.setText(isRegisterMode
-                    ? "ইতিমধ্যেই অ্যাকাউন্ট আছে? লগইন করো"
-                    : "নতুন অ্যাকাউন্ট তৈরি করো");
+            tvAuthBadge.setText("LEARNIX প্রিমিয়াম লার্নিং");
+            tvAuthTitle.setText("তোমার শেখার যাত্রা শুরু করো");
+            tvAuthSubtitle.setText("ক্লাস ৬ থেকে অ্যাডমিশন — প্রিমিয়াম এইচডি ক্লাস, নোট ও মডেল টেস্ট আনলক করতে Google দিয়ে সাইন ইন করো।");
+            tvGoogleSignInLabel.setText("Google দিয়ে এগিয়ে যাও");
             tvSupportLink.setText("সাহায্য দরকার? সাপোর্টে জানাও");
         } else {
-            tvLangEn.setBackgroundResource(R.drawable.bg_lang_toggle_active);
-            tvLangEn.setTextColor(Color.parseColor("#111827"));
+            tvLangEn.setBackground(activePill);
+            tvLangEn.setTextColor(Color.parseColor("#0F172A"));
             tvLangEn.setTypeface(null, Typeface.BOLD);
             tvLangBn.setBackground(null);
-            tvLangBn.setTextColor(Color.parseColor("#6B7280"));
+            tvLangBn.setTextColor(Color.parseColor("#CBD5E1"));
             tvLangBn.setTypeface(null, Typeface.NORMAL);
 
-            tvAuthTitle.setText("Login / Register");
-            tvFullNameLabel.setText("Full Name");
-            etFullName.setHint("Enter your full name");
-            tvEmailLabel.setText("Email");
-            etEmail.setHint("you@example.com");
-            tvPasswordLabel.setText("Password");
-            btnSubmitAuth.setText(isRegisterMode ? "Create Account" : "Continue");
-            tvOrWith.setText("Login / Registration with");
-            tvGoogleSignInLabel.setText("Google");
-            tvToggleMode.setText(isRegisterMode
-                    ? "Already have an account? Sign in"
-                    : "Create a new account");
+            tvAuthBadge.setText("LEARNIX STUDENT PORTAL");
+            tvAuthTitle.setText("Your Next Binge is a Course");
+            tvAuthSubtitle.setText("Sign in with Google to stream adaptive HD classes, save offline videos, and practice live MCQ exams.");
+            tvGoogleSignInLabel.setText("Continue with Google");
             tvSupportLink.setText("Need help? Contact support");
         }
-
-        int regVis = isRegisterMode ? View.VISIBLE : View.GONE;
-        tvFullNameLabel.setVisibility(regVis);
-        etFullName.setVisibility(regVis);
     }
 
     private void showSupportDialog() {
@@ -257,118 +437,15 @@ public class AuthActivity extends AppCompatActivity {
         });
     }
 
-    private void togglePasswordVisibility() {
-        isPasswordVisible = !isPasswordVisible;
-        int cursorPos = etPassword.getSelectionEnd();
-        if (isPasswordVisible) {
-            etPassword.setTransformationMethod(HideReturnsTransformationMethod.getInstance());
-            btnTogglePassword.setImageResource(R.drawable.ic_eye_open);
-            btnTogglePassword.setContentDescription("Hide password");
-        } else {
-            etPassword.setTransformationMethod(PasswordTransformationMethod.getInstance());
-            btnTogglePassword.setImageResource(R.drawable.ic_eye_off);
-            btnTogglePassword.setContentDescription("Show password");
-        }
-        if (cursorPos >= 0 && cursorPos <= etPassword.getText().length()) {
-            etPassword.setSelection(cursorPos);
-        } else {
-            etPassword.setSelection(etPassword.getText().length());
-        }
-    }
-
-    private void toggleMode() {
-        isRegisterMode = !isRegisterMode;
-        tvAuthError.setVisibility(View.GONE);
-        applyCopy();
-    }
-
     private void setLoading(boolean loading) {
         authProgress.setVisibility(loading ? View.VISIBLE : View.GONE);
-        btnSubmitAuth.setEnabled(!loading);
-        btnSubmitAuth.setAlpha(loading ? 0.65f : 1.0f);
         btnGoogleSignIn.setEnabled(!loading);
-        btnGoogleSignIn.setAlpha(loading ? 0.65f : 1.0f);
+        btnGoogleSignIn.setAlpha(loading ? 0.72f : 1.0f);
     }
 
     private void showError(String msg) {
         tvAuthError.setText(msg);
         tvAuthError.setVisibility(View.VISIBLE);
-    }
-
-    private void submitEmailAuth() {
-        String email = etEmail.getText().toString().trim();
-        String password = etPassword.getText().toString();
-        String fullName = etFullName.getText().toString().trim();
-
-        if (email.isEmpty() || password.isEmpty()) {
-            showError(isBangla
-                    ? "ইমেইল এবং পাসওয়ার্ড দিন।"
-                    : "Please enter your email and password.");
-            return;
-        }
-        if (isRegisterMode && fullName.length() < 2) {
-            showError(isBangla
-                    ? "কমপক্ষে ২ অক্ষরের পূর্ণ নাম লিখুন।"
-                    : "Please enter your full name (at least 2 characters).");
-            return;
-        }
-
-        tvAuthError.setVisibility(View.GONE);
-        setLoading(true);
-
-        // Step 1: Request single-use cryptographic challenge from server
-        ApiClient.post("/auth/device-challenge", null, Models.DeviceChallengeResponse.class,
-                new ApiClient.Callback<Models.DeviceChallengeResponse>() {
-                    @Override
-                    public void onSuccess(Models.DeviceChallengeResponse ch) {
-                        try {
-                            ApiClient.syncServerClock(ch.serverTimeMs);
-                            Map<String, Object> proof = new HashMap<>();
-                            proof.put("challengeId", ch.challengeId);
-                            proof.put("publicKeySpkiB64", DeviceCrypto.getPublicKeySpkiB64());
-                            proof.put("signatureB64", DeviceCrypto.signBindingChallenge(ch.challengeId, ch.challenge));
-
-                            Map<String, Object> payload = new HashMap<>();
-                            payload.put("email", email);
-                            payload.put("password", password);
-                            payload.put("deviceName", DeviceCrypto.getDeviceLabel());
-                            payload.put("deviceProof", proof);
-                            if (isRegisterMode) {
-                                payload.put("fullName", fullName);
-                            }
-
-                            String endpoint = isRegisterMode ? "/auth/register" : "/auth/login";
-                            ApiClient.post(endpoint, payload, Models.AuthResponse.class, new ApiClient.Callback<Models.AuthResponse>() {
-                                @Override
-                                public void onSuccess(Models.AuthResponse resp) {
-                                    setLoading(false);
-                                    if (resp != null && resp.user != null) {
-                                        ApiClient.saveSession(resp.user, resp.accessToken, resp.refreshToken);
-                                        setResult(RESULT_OK);
-                                        openMainAndFinish();
-                                    } else {
-                                        showError(isBangla ? "সার্ভার থেকে সঠিক তথ্য আসেনি।" : "Unexpected server response.");
-                                    }
-                                }
-
-                                @Override
-                                public void onError(String message, int statusCode) {
-                                    setLoading(false);
-                                    showError(message);
-                                }
-                            });
-                        } catch (Exception e) {
-                            setLoading(false);
-                            showError(isBangla ? "লগইন সম্পন্ন করা যায়নি। আবার চেষ্টা করো।" : "Unable to sign in right now. Please try again.");
-                        }
-                    }
-
-                    @Override
-                    public void onError(String message, int statusCode) {
-                        setLoading(false);
-                        showError(message);
-                    }
-                });
     }
 
     private void startGoogleSignIn() {
@@ -379,8 +456,8 @@ public class AuthActivity extends AppCompatActivity {
                 if (googleClientId == null || googleClientId.isEmpty()) {
                     setLoading(false);
                     showError(isBangla
-                            ? "Google সাইন-ইন সাময়িকভাবে বন্ধ আছে। ইমেইল দিয়ে লগইন করো।"
-                            : "Google Sign-In is temporarily unavailable. Please sign in with email and password.");
+                            ? "Google সাইন-ইন সাময়িকভাবে পাওয়া যাচ্ছে না। কিছুক্ষণ পর আবার চেষ্টা করো।"
+                            : "Google Sign-In is temporarily unavailable. Please try again in a moment.");
                 } else {
                     launchGoogleCredentialFlow(true);
                 }
@@ -438,7 +515,6 @@ public class AuthActivity extends AppCompatActivity {
                                     setLoading(false);
                                     return;
                                 }
-                                // Fallback to GetGoogleIdOption if button flow fails on older Play Services
                                 if (useSignInButtonFlow) {
                                     launchGoogleCredentialFlow(false);
                                     return;
@@ -507,5 +583,9 @@ public class AuthActivity extends AppCompatActivity {
                         showError(message);
                     }
                 });
+    }
+
+    private int dp(float value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 }
