@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import fs from 'fs';
 import path from 'path';
@@ -13,11 +13,14 @@ import {
 } from '../lib/crypto';
 import {
   BSA_COOKIE_NAME,
+  activateSingleUseWebSessionSecret,
   antiBotStreamGuard,
   createLxSeg1StreamCipher,
+  createLxp1ResponseCipher,
   getBsaCookieOptions,
   isNativeAndroidClient,
   issueBsaTicket,
+  parseLxr1BinaryRequest,
   registerOpaqueResource,
   resolveOpaqueResource,
   revokeBsaTicketByHash,
@@ -27,6 +30,7 @@ import {
   sealSwEnclaveEnvelope,
   signBsaCookieValue,
   validateBsaTicketForRequest,
+  validateLxp1TelemetryRequest,
 } from '../lib/bsaSecurity';
 import { parseEcP256PublicKey } from '../lib/deviceGuard';
 import { createPresignedPlaybackUrl, isSecondaryPoolKey, stripPoolPrefix } from '../lib/r2';
@@ -59,7 +63,7 @@ const playbackRateLimiter = rateLimit({
 const bsaChunkRateLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 260,
-  standardHeaders: true,
+  standardHeaders: false,
   legacyHeaders: false,
   skip: (req) => isNativeAndroidClient(req) && Boolean(req.headers['x-learnix-native-sig']),
   message: { error: 'Stream rate limit exceeded.' },
@@ -636,6 +640,13 @@ router.post(
  */
 router.post('/bsa/unlock', playbackRateLimiter, antiBotStreamGuard, async (req, res, next) => {
   try {
+    if (!isNativeAndroidClient(req)) {
+      revokeBsaTicketFromRequest(req);
+      return res.status(403).json({
+        code: 'LEGACY_WEB_GATEWAY_DISABLED',
+        error: 'Direct web stream unlock is permanently disabled.',
+      });
+    }
     const vpnCheck = detectVpnOrProxyRequest(req, req.nativeIntegrityState);
     if (vpnCheck.blocked) {
       return res.status(403).json({
@@ -719,6 +730,13 @@ router.post('/bsa/unlock', playbackRateLimiter, antiBotStreamGuard, async (req, 
  */
 router.get('/bsa/m/:hash', bsaChunkRateLimiter, antiBotStreamGuard, async (req, res) => {
   try {
+    if (!isNativeAndroidClient(req)) {
+      revokeBsaTicketFromRequest(req);
+      return res.status(403).json({
+        code: 'LEGACY_WEB_GATEWAY_DISABLED',
+        error: 'Direct web manifest gateway is permanently disabled.',
+      });
+    }
     const entry = resolveOpaqueResource(String(req.params.hash));
     if (!entry || entry.kind !== 'MANIFEST') {
       return res.status(403).json({ error: 'Invalid or expired manifest hash' });
@@ -849,6 +867,13 @@ router.get('/bsa/m/:hash', bsaChunkRateLimiter, antiBotStreamGuard, async (req, 
  */
 router.get('/bsa/c/:hash', bsaChunkRateLimiter, antiBotStreamGuard, async (req, res) => {
   try {
+    if (!isNativeAndroidClient(req)) {
+      revokeBsaTicketFromRequest(req);
+      return res.status(403).json({
+        code: 'LEGACY_WEB_GATEWAY_DISABLED',
+        error: 'Direct web media chunk gateway is permanently disabled.',
+      });
+    }
     const chunkHash = String(req.params.hash);
     const entry = resolveOpaqueResource(chunkHash);
     if (!entry || (entry.kind !== 'CHUNK' && entry.kind !== 'KEY')) {
@@ -972,6 +997,270 @@ router.get('/bsa/c/:hash', bsaChunkRateLimiter, antiBotStreamGuard, async (req, 
     return res.status(403).json({ error: 'Chunk authorization failed' });
   }
 });
+
+/**
+ * Headerless Encrypted Binary Web Media Enclave Transport (`POST /api/courses/telemetry`)
+ * - Request & Response are pure `application/octet-stream` binary frames (`LXR1` / `LXP1`).
+ * - Emits ZERO `X-Lx-*`, `Content-Range`, `video/*`, or `.mp4`/`.m3u8` URL/header signatures,
+ *   making `chrome.webRequest` video-capture extensions completely blind (`0` videos detected).
+ * - Requires single-use unlock handshake + rotating `sessionSecret` + RAM-only SW ECDSA signature.
+ */
+export async function handleEncryptedVideoTelemetry(req: Request, res: Response) {
+  try {
+    const vpnCheck = detectVpnOrProxyRequest(req);
+    if (vpnCheck.blocked) {
+      return res.status(403).end();
+    }
+
+    const payload = parseLxr1BinaryRequest(req.body);
+    if (!payload) {
+      revokeBsaTicketFromRequest(req);
+      return res.status(403).end();
+    }
+
+    const check = validateLxp1TelemetryRequest(req, payload);
+    if (!check.ok) {
+      return res.status(check.status).end();
+    }
+
+    const { ticket, entry, activeSecret } = check;
+
+    const sendBufferFrame = (meta: { m: string; r: string | null }, plainBuf: Buffer) => {
+      const { headerBuf, encryptedMetaPrefix, cipher, overheadBytes } = createLxp1ResponseCipher(
+        activeSecret,
+        payload.h,
+        payload.n,
+        meta
+      );
+      const encBody = Buffer.concat([cipher.update(plainBuf), cipher.final()]);
+      res.status(200);
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      res.setHeader('Content-Length', String(overheadBytes + encBody.length));
+      return res.end(Buffer.concat([headerBuf, encryptedMetaPrefix, encBody]));
+    };
+
+    // 1. Single-Use Enclave Unlock (`op === 'U'`)
+    if (payload.op === 'U') {
+      let resolvedUpstream = ticket.sourceTarget;
+      if (ticket.sourceMode === 'R2' && isR2Configured) {
+        const internalEdge =
+          isCdnEdgeConfigured && !isSecondaryPoolKey(ticket.sourceTarget)
+            ? buildSignedCdnStreamUrl(ticket.sourceTarget)
+            : null;
+        if (internalEdge) {
+          resolvedUpstream = internalEdge.url;
+        } else {
+          const signed = await createPresignedPlaybackUrl(ticket.sourceTarget, 3600);
+          if (!signed) return res.status(503).end();
+          resolvedUpstream = signed;
+        }
+      }
+
+      const rootHash =
+        ticket.streamType === 'HLS'
+          ? registerOpaqueResource(
+              ticket.ticketId,
+              resolvedUpstream,
+              'MANIFEST',
+              3600_000,
+              ticket.sourceMode === 'R2' ? ticket.sourceTarget : undefined
+            )
+          : registerOpaqueResource(ticket.ticketId, resolvedUpstream, 'CHUNK', 3600_000);
+
+      const { unlockSalt } = activateSingleUseWebSessionSecret(ticket);
+      const bodyJson = JSON.stringify({
+        rootHash,
+        streamType: ticket.streamType,
+        unlockSalt,
+      });
+      return sendBufferFrame({ m: 'application/octet-stream', r: null }, Buffer.from(bodyJson, 'utf8'));
+    }
+
+    // 2. Opaque HLS Manifest Fetch (`op === 'M'`)
+    if (payload.op === 'M' && entry) {
+      let manifestText = '';
+      let baseUrl = entry.targetUrl;
+
+      if (ticket.sourceMode === 'LOCAL' && !entry.targetUrl.startsWith('http')) {
+        const localFile = path.join(env.localStorageDir, entry.targetUrl);
+        if (!fs.existsSync(localFile)) return res.status(404).end();
+        manifestText = fs.readFileSync(localFile, 'utf8');
+        baseUrl = `file://${localFile}`;
+      } else {
+        const upstream = await fetch(entry.targetUrl, {
+          headers: { 'User-Agent': 'Learnix-BSA-Gateway/1.0' },
+        });
+        if (!upstream.ok) return res.status(502).end();
+        manifestText = await upstream.text();
+      }
+
+      if (ticket.sourceMode === 'R2' && isR2Configured && entry.r2ObjectKey) {
+        const { prefix: poolPrefix, rawKey: rawParentKey } = stripPoolPrefix(entry.r2ObjectKey);
+        const parentDir = path.posix.dirname(rawParentKey);
+
+        const resolveR2ChildKey = (relUri: string): string => {
+          const cleanRel = relUri.split('?')[0].trim();
+          const joined = cleanRel.startsWith('/')
+            ? cleanRel.replace(/^\/+/, '')
+            : parentDir === '.'
+            ? cleanRel
+            : path.posix.normalize(`${parentDir}/${cleanRel}`);
+          return poolPrefix ? `${poolPrefix}${joined}` : joined;
+        };
+
+        const registerR2Node = async (
+          uri: string,
+          forceKind?: 'MANIFEST' | 'CHUNK' | 'KEY'
+        ): Promise<string> => {
+          if (/^https?:\/\//i.test(uri)) {
+            const isSub = uri.split('?')[0].toLowerCase().endsWith('.m3u8');
+            const kind = forceKind || (isSub ? 'MANIFEST' : 'CHUNK');
+            const h = registerOpaqueResource(ticket.ticketId, uri, kind, 7200_000);
+            return kind === 'MANIFEST' ? `lxm://${h}` : `lxc://${h}`;
+          }
+          const childKey = resolveR2ChildKey(uri);
+          const isSub = childKey.toLowerCase().endsWith('.m3u8');
+          const kind = forceKind || (isSub ? 'MANIFEST' : 'CHUNK');
+          const signedChild = await createPresignedPlaybackUrl(childKey, 7200);
+          if (!signedChild) return uri;
+          const h = registerOpaqueResource(
+            ticket.ticketId,
+            signedChild,
+            kind,
+            7200_000,
+            isSub ? childKey : undefined
+          );
+          return kind === 'MANIFEST' ? `lxm://${h}` : `lxc://${h}`;
+        };
+
+        const lines = manifestText.split(/\r?\n/);
+        const outLines: string[] = [];
+        for (const rawLine of lines) {
+          const trimmed = rawLine.trim();
+          if (!trimmed) {
+            outLines.push(rawLine);
+            continue;
+          }
+          if (trimmed.startsWith('#')) {
+            if (trimmed.includes('URI="')) {
+              const matches = Array.from(rawLine.matchAll(/URI="([^"]+)"/g));
+              let updatedLine = rawLine;
+              for (const m of matches) {
+                const origUri = m[1];
+                const isKey = trimmed.startsWith('#EXT-X-KEY');
+                const isSub = origUri.split('?')[0].toLowerCase().endsWith('.m3u8');
+                const kind = isKey ? 'KEY' : isSub ? 'MANIFEST' : 'CHUNK';
+                const route = await registerR2Node(origUri, kind);
+                updatedLine = updatedLine.replace(`URI="${origUri}"`, `URI="${route}"`);
+              }
+              outLines.push(updatedLine);
+            } else {
+              outLines.push(rawLine);
+            }
+            continue;
+          }
+          outLines.push(await registerR2Node(trimmed));
+        }
+
+        return sendBufferFrame(
+          { m: 'application/octet-stream', r: null },
+          Buffer.from(outLines.join('\n'), 'utf8')
+        );
+      }
+
+      const rewritten = rewriteHlsManifest(manifestText, baseUrl, ticket.ticketId)
+        .replace(/\/api\/video\/bsa\/m\//g, 'lxm://')
+        .replace(/\/api\/video\/bsa\/c\//g, 'lxc://');
+      return sendBufferFrame(
+        { m: 'application/octet-stream', r: null },
+        Buffer.from(rewritten, 'utf8')
+      );
+    }
+
+    // 3. Opaque <= 2 MB Media Chunk / AES Key Streaming Pipe (`op === 'C'`)
+    if (payload.op === 'C' && entry) {
+      if (ticket.sourceMode === 'LOCAL' && !entry.targetUrl.startsWith('http')) {
+        const localFile = path.join(env.localStorageDir, entry.targetUrl);
+        if (!fs.existsSync(localFile)) return res.status(404).end();
+        const stat = fs.statSync(localFile);
+        const rawRange = payload.r || `bytes=0-${Math.min(MAX_WEB_STREAM_CHUNK_BYTES - 1, stat.size - 1)}`;
+        const parts = rawRange.replace(/bytes=/i, '').split('-');
+        const start = Math.max(0, parseInt(parts[0], 10) || 0);
+        const reqEnd = parts[1] ? parseInt(parts[1], 10) : start + MAX_WEB_STREAM_CHUNK_BYTES - 1;
+        const end = Math.min(stat.size - 1, start + MAX_WEB_STREAM_CHUNK_BYTES - 1, reqEnd);
+        const chunkSize = end - start + 1;
+
+        const { headerBuf, encryptedMetaPrefix, cipher, overheadBytes } = createLxp1ResponseCipher(
+          activeSecret,
+          payload.h,
+          payload.n,
+          {
+            m: ticket.mimeType || 'video/mp4',
+            r: `bytes ${start}-${end}/${stat.size}`,
+          }
+        );
+
+        res.writeHead(200, {
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': overheadBytes + chunkSize,
+          'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+        });
+        res.write(headerBuf);
+        res.write(encryptedMetaPrefix);
+        return fs.createReadStream(localFile, { start, end }).pipe(cipher).pipe(res);
+      }
+
+      const upstreamHeaders: Record<string, string> = {
+        'User-Agent': 'Learnix-BSA-Gateway/1.0',
+      };
+      if (ticket.streamType === 'MP4' || Boolean(payload.r)) {
+        const rawRange = payload.r || `bytes=0-${MAX_WEB_STREAM_CHUNK_BYTES - 1}`;
+        const m = /^bytes=(\d+)-(\d*)$/i.exec(rawRange.trim());
+        const start = m ? Math.max(0, parseInt(m[1], 10) || 0) : 0;
+        const reqEnd = m && m[2] ? parseInt(m[2], 10) : start + MAX_WEB_STREAM_CHUNK_BYTES - 1;
+        const cappedEnd = Math.min(reqEnd, start + MAX_WEB_STREAM_CHUNK_BYTES - 1);
+        upstreamHeaders.Range = `bytes=${start}-${cappedEnd}`;
+      }
+
+      const upstream = await fetch(entry.targetUrl, { headers: upstreamHeaders });
+      if (!upstream.ok && upstream.status !== 206) {
+        return res.status(502).end();
+      }
+
+      const ct = upstream.headers.get('content-type') || ticket.mimeType || 'video/mp4';
+      const cl = upstream.headers.get('content-length');
+      const cr = upstream.headers.get('content-range');
+
+      const { headerBuf, encryptedMetaPrefix, cipher, overheadBytes } = createLxp1ResponseCipher(
+        activeSecret,
+        payload.h,
+        payload.n,
+        { m: ct, r: cr || null }
+      );
+
+      res.status(200);
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      if (cl && /^\d+$/.test(cl)) {
+        res.setHeader('Content-Length', String(overheadBytes + Number(cl)));
+      }
+      res.write(headerBuf);
+      res.write(encryptedMetaPrefix);
+
+      if (!upstream.body) {
+        res.write(cipher.final());
+        return res.end();
+      }
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return Readable.fromWeb(upstream.body as any).pipe(cipher).pipe(res);
+    }
+
+    return res.status(403).end();
+  } catch {
+    return res.status(403).end();
+  }
+}
 
 /**
  * Immediate BSA session revocation (triggered by web anti-inspect shield or logout).

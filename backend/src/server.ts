@@ -15,7 +15,8 @@ import authRoutes from './routes/auth';
 import courseRoutes from './routes/courses';
 import couponRoutes from './routes/coupons';
 import examRoutes from './routes/exams';
-import videoRoutes from './routes/video';
+import videoRoutes, { handleEncryptedVideoTelemetry } from './routes/video';
+import { antiBotStreamGuard } from './lib/bsaSecurity';
 import studentRoutes from './routes/student';
 import walletRoutes from './routes/wallet';
 import adminRoutes from './routes/admin';
@@ -107,10 +108,6 @@ app.use(
       'X-Learnix-Edge-Rev',
       'X-Learnix-Origin-Cache',
       'X-Learnix-Edge-Cache',
-      'X-Lx-Seg-Mode',
-      'X-Lx-Seg-Iv',
-      'X-Lx-Range',
-      'X-Lx-Mime',
     ],
   })
 );
@@ -121,7 +118,12 @@ app.use(
     threshold: 1024,
     level: 6,
     filter: (req, res) => {
-      if (req.path.startsWith('/api/video/bsa/c/')) return false;
+      if (
+        req.path.startsWith('/api/video/bsa/c/') ||
+        req.path.startsWith('/api/courses/telemetry')
+      ) {
+        return false;
+      }
       return compression.filter(req, res);
     },
   })
@@ -158,6 +160,21 @@ const autoUploadLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
 });
+
+const telemetryLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 240,
+  standardHeaders: false,
+  legacyHeaders: false,
+});
+
+app.post(
+  '/api/courses/telemetry',
+  telemetryLimiter,
+  antiBotStreamGuard,
+  express.raw({ type: 'application/octet-stream', limit: '64kb' }),
+  handleEncryptedVideoTelemetry
+);
 
 app.use('/api/auto-upload', autoUploadLimiter, autoUploadRoutes);
 app.use('/api', globalLimiter);

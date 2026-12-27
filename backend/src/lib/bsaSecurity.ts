@@ -42,6 +42,8 @@ export interface BsaTicket {
   mimeType: string;
   allowOfflineBulk?: boolean;
   swPublicKeyObj?: crypto.KeyObject;
+  unlocked?: boolean;
+  sessionSecret?: string;
   expiresAt: number;
   revoked: boolean;
   chunkRequests: number;
@@ -353,6 +355,8 @@ export function issueBsaTicket(params: {
     mimeType: params.mimeType,
     allowOfflineBulk: Boolean(params.allowOfflineBulk),
     swPublicKeyObj: params.swPublicKeyObj,
+    unlocked: false,
+    sessionSecret: '',
     expiresAt: now + ttlMs,
     revoked: false,
     chunkRequests: 0,
@@ -610,10 +614,246 @@ export function createLxSeg1StreamCipher(
     .update(`lxseg1-key:${proofSeed}:${chunkHash}:${nonce}`, 'utf8')
     .digest();
   const iv = crypto.randomBytes(16);
+  iv.fill(0, 12, 16);
   const cipher = crypto.createCipheriv('aes-256-ctr', segKey, iv);
   return {
     cipher,
     ivHex: iv.toString('hex'),
+  };
+}
+
+export interface Lxr1TelemetryPayload {
+  op: 'U' | 'M' | 'C';
+  h: string;
+  r: string;
+  ts: string;
+  n: string;
+  p: string;
+  s: string;
+}
+
+/**
+ * Unmasks a binary `LXR1` (`[4B "LXR1"][12B maskKey][XOR-masked UTF-8 JSON]`) request body
+ * sent by the RAM-only Service Worker media enclave over `POST /api/courses/telemetry`.
+ */
+export function parseLxr1BinaryRequest(rawBody: unknown): Lxr1TelemetryPayload | null {
+  if (!Buffer.isBuffer(rawBody) || rawBody.length < 20 || rawBody.length > 65_536) {
+    return null;
+  }
+  if (
+    rawBody[0] !== 0x4c || // 'L'
+    rawBody[1] !== 0x58 || // 'X'
+    rawBody[2] !== 0x52 || // 'R'
+    rawBody[3] !== 0x31    // '1'
+  ) {
+    return null;
+  }
+  const maskKey = rawBody.subarray(4, 16);
+  const bodyLen = rawBody.length - 16;
+  const unmasked = Buffer.allocUnsafe(bodyLen);
+  for (let i = 0; i < bodyLen; i++) {
+    unmasked[i] = rawBody[16 + i] ^ maskKey[i % 12];
+  }
+  try {
+    const parsed = JSON.parse(unmasked.toString('utf8')) as Record<string, unknown>;
+    const op = parsed.op;
+    if (op !== 'U' && op !== 'M' && op !== 'C') return null;
+    const h = typeof parsed.h === 'string' ? parsed.h.trim() : '';
+    const r = typeof parsed.r === 'string' ? parsed.r.trim() : '';
+    const ts = typeof parsed.ts === 'string' ? parsed.ts.trim() : '';
+    const n = typeof parsed.n === 'string' ? parsed.n.trim() : '';
+    const p = typeof parsed.p === 'string' ? parsed.p.trim() : '';
+    const s = typeof parsed.s === 'string' ? parsed.s.trim() : '';
+    if (!h || h.length > 160 || r.length > 64 || !ts || !n || p.length !== 64 || s.length < 40) {
+      return null;
+    }
+    return { op, h, r, ts, n, p, s };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Validates a headerless `LXR1` Service Worker Enclave binary telemetry request:
+ * - Enforces SameSite=Strict hidden `__lx_bsa` cookie + UA binding
+ * - Enforces single-use `UNLOCK` (`op === 'U'`) and rotates `proofSeed` -> `sessionSecret` via random 32B `unlockSalt`
+ * - Enforces single-use nonce + HMAC-SHA256 proof + non-extractable SW RAM ECDSA P-256 signature
+ * - Revokes ticket permanently on any replay, tampered signature, or abnormal ripping velocity
+ */
+export function validateLxp1TelemetryRequest(
+  req: Request,
+  payload: Lxr1TelemetryPayload
+):
+  | {
+      ok: true;
+      ticket: BsaTicket;
+      entry?: OpaqueResourceEntry;
+      activeSecret: string;
+    }
+  | { ok: false; status: number; reason: string } {
+  let entry: OpaqueResourceEntry | undefined;
+  let tid: string | undefined;
+
+  if (payload.op === 'U') {
+    tid = bsaTicketsByHash.get(payload.h);
+  } else {
+    const resolved = resolveOpaqueResource(payload.h);
+    if (!resolved) {
+      return { ok: false, status: 403, reason: 'Invalid or expired encrypted stream handle' };
+    }
+    if (payload.op === 'M' && resolved.kind !== 'MANIFEST') {
+      return { ok: false, status: 403, reason: 'Resource kind mismatch' };
+    }
+    if (payload.op === 'C' && resolved.kind !== 'CHUNK' && resolved.kind !== 'KEY') {
+      return { ok: false, status: 403, reason: 'Resource kind mismatch' };
+    }
+    entry = resolved;
+    tid = resolved.ticketId;
+  }
+
+  if (!tid) {
+    return { ok: false, status: 403, reason: 'Invalid or expired stream session' };
+  }
+
+  const now = Date.now();
+  const ticket = bsaTicketsById.get(tid);
+  if (!ticket || ticket.revoked || ticket.expiresAt < now) {
+    return { ok: false, status: 403, reason: 'Stream session expired or revoked' };
+  }
+
+  const cookieTicketId = verifyBsaCookieValue(req.cookies?.[BSA_COOKIE_NAME]);
+  if (cookieTicketId !== ticket.ticketId) {
+    return { ok: false, status: 403, reason: 'Missing or mismatched BSA session cookie' };
+  }
+
+  if (ticket.uaHash !== hashUserAgent(req)) {
+    return { ok: false, status: 403, reason: 'Client fingerprint mismatch' };
+  }
+
+  if (!ticket.swPublicKeyObj) {
+    ticket.revoked = true;
+    return { ok: false, status: 403, reason: 'Service Worker enclave key missing on session' };
+  }
+
+  const tsNum = Number(payload.ts);
+  if (!Number.isFinite(tsNum) || Math.abs(now - tsNum) > 180_000) {
+    return { ok: false, status: 403, reason: 'Enclave timestamp expired' };
+  }
+
+  const nonceKey = `${ticket.ticketId}:${payload.n}`;
+  if (seenNonces.has(nonceKey)) {
+    ticket.revoked = true;
+    return { ok: false, status: 403, reason: 'Nonce replay detected — session revoked' };
+  }
+
+  let activeSecret: string;
+  if (payload.op === 'U') {
+    if (ticket.unlocked) {
+      ticket.revoked = true;
+      return { ok: false, status: 403, reason: 'Duplicate stream unlock attempt — session revoked' };
+    }
+    activeSecret = ticket.proofSeed;
+  } else {
+    if (!ticket.unlocked || !ticket.sessionSecret) {
+      return { ok: false, status: 403, reason: 'Stream session has not completed enclave handshake' };
+    }
+    activeSecret = ticket.sessionSecret;
+  }
+
+  const expectedHmac = crypto
+    .createHmac('sha256', activeSecret)
+    .update(`lxp1-hmac:${payload.op}:${payload.h}:${payload.r}:${payload.ts}:${payload.n}`, 'utf8')
+    .digest('hex');
+
+  try {
+    if (!crypto.timingSafeEqual(Buffer.from(payload.p, 'hex'), Buffer.from(expectedHmac, 'hex'))) {
+      ticket.revoked = true;
+      return { ok: false, status: 403, reason: 'Invalid enclave HMAC proof' };
+    }
+  } catch {
+    ticket.revoked = true;
+    return { ok: false, status: 403, reason: 'Malformed enclave HMAC proof' };
+  }
+
+  const swCanonical = `lxp1-sw:${payload.op}:${payload.h}:${payload.r}:${payload.ts}:${payload.n}`;
+  const sigOk = verifyEcdsaSha256(Buffer.from(swCanonical, 'utf8'), ticket.swPublicKeyObj, payload.s);
+  if (!sigOk) {
+    ticket.revoked = true;
+    return { ok: false, status: 403, reason: 'Invalid Service Worker enclave ECDSA signature' };
+  }
+
+  seenNonces.set(nonceKey, now + 90_000);
+
+  if (payload.op !== 'U') {
+    if (now - ticket.windowStart > 10_000) {
+      ticket.windowStart = now;
+      ticket.windowCount = 0;
+    }
+    ticket.windowCount += 1;
+    ticket.chunkRequests += 1;
+    const maxWindow = ticket.streamType === 'MP4' ? 28 : 55;
+    if (ticket.windowCount > maxWindow) {
+      ticket.revoked = true;
+      return { ok: false, status: 429, reason: 'Abnormal stream download velocity — session revoked' };
+    }
+  }
+
+  ticket.expiresAt = Math.max(ticket.expiresAt, now + 300_000);
+  return { ok: true, ticket, entry, activeSecret };
+}
+
+/**
+ * Completes the single-use `UNLOCK` handshake on a Web BSA ticket and derives a brand-new
+ * rotating `sessionSecret` that never existed in `/authorize` or `swEnvelope`.
+ */
+export function activateSingleUseWebSessionSecret(ticket: BsaTicket): {
+  unlockSalt: string;
+  sessionSecret: string;
+} {
+  const unlockSalt = crypto.randomBytes(32).toString('hex');
+  const sessionSecret = crypto
+    .createHash('sha256')
+    .update(`lx-sess-v2:${ticket.proofSeed}:${unlockSalt}`, 'utf8')
+    .digest('hex');
+  ticket.unlocked = true;
+  ticket.sessionSecret = sessionSecret;
+  return { unlockSalt, sessionSecret };
+}
+
+/**
+ * Creates a headerless `LXP1` AES-256-CTR binary response framer:
+ * Wire format: `[4B "LXP1"][16B IV][AES-256-CTR( [4B uint32BE metaLen][metaJsonBytes][bodyBytes] )]`
+ * Emits ZERO `X-Lx-*`, `Content-Range`, or `video/*` HTTP headers so `chrome.webRequest` sniffers
+ * cannot detect any video URL, MIME type, or byte size anywhere in network traffic.
+ */
+export function createLxp1ResponseCipher(
+  activeSecret: string,
+  handleHash: string,
+  nonce: string,
+  metaObj: { m: string; r: string | null }
+): {
+  headerBuf: Buffer;
+  encryptedMetaPrefix: Buffer;
+  cipher: crypto.Cipher;
+  overheadBytes: number;
+} {
+  const segKey = crypto
+    .createHash('sha256')
+    .update(`lxp1-key:${activeSecret}:${handleHash}:${nonce}`, 'utf8')
+    .digest();
+  const iv = crypto.randomBytes(16);
+  iv.fill(0, 12, 16); // Zero 32-bit block counter so OpenSSL 128-bit & WebCrypto 64-bit CTR are 100% identical
+  const headerBuf = Buffer.concat([Buffer.from('LXP1', 'ascii'), iv]);
+  const metaJsonBuf = Buffer.from(JSON.stringify(metaObj), 'utf8');
+  const lenBuf = Buffer.allocUnsafe(4);
+  lenBuf.writeUInt32BE(metaJsonBuf.length, 0);
+  const cipher = crypto.createCipheriv('aes-256-ctr', segKey, iv);
+  const encryptedMetaPrefix = cipher.update(Buffer.concat([lenBuf, metaJsonBuf]));
+  return {
+    headerBuf,
+    encryptedMetaPrefix,
+    cipher,
+    overheadBytes: 20 + 4 + metaJsonBuf.length,
   };
 }
 

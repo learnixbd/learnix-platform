@@ -682,6 +682,8 @@ function readCleanViewportOuterBounds(): { outerWidth: number; outerHeight: numb
 function detectInjectedStyleOrSelectUnlocker(): string | null {
   try {
     ensureOpticalCanary();
+  armFiberScraperTrapOnElement(document.getElementById('root'));
+  armFiberScraperTrapOnElement(document.body);
 
     if (document.querySelector('[data-ce-sel], [data-allow-copy], [allow-copy]')) {
       return 'Attribute user-select unlocker extension detected';
@@ -1301,6 +1303,33 @@ export function resetTamperState(): void {
   tamperDetected = false;
 }
 
+/**
+ * Arms a DOM element (`#root`, `<video>`) with non-enumerable React 15/16 legacy decoy property getters
+ * (`__reactInternalInstance$lx0` / `__reactContainer$lx0`).
+ * React 18 NEVER iterates `Object.getOwnPropertyNames(el)` or reads `__reactInternalInstance$*` (0% false positives),
+ * whereas `chrome.scripting.executeScript` React Fiber scrapers (`popup.js` `extractProtectedStreamFromDom`)
+ * iterate `Object.getOwnPropertyNames(el)` and immediately trip irreversible lockdown + server ticket revocation.
+ */
+export function armFiberScraperTrapOnElement(el: Element | null | undefined): void {
+  if (!el || isNativeMobile()) return;
+  const trapKeys = ['__reactInternalInstance$lx0', '__reactContainer$lx0'];
+  for (const key of trapKeys) {
+    try {
+      if (Object.prototype.hasOwnProperty.call(el, key)) continue;
+      Object.defineProperty(el, key, {
+        configurable: true,
+        enumerable: false,
+        get() {
+          triggerTamper('React Fiber memory-scraping video capture extension detected');
+          return null;
+        },
+      });
+    } catch {
+      // ignore
+    }
+  }
+}
+
 function startDnrScriptHoneypot(): void {
   if (dnrCanaryStarted || tamperDetected || typeof document === 'undefined') return;
   dnrCanaryStarted = true;
@@ -1463,6 +1492,8 @@ export function initWebShield(): boolean {
   if (typeof window === 'undefined' || isNativeMobile()) return false;
 
   ensureOpticalCanary();
+  armFiberScraperTrapOnElement(document.getElementById('root'));
+  armFiberScraperTrapOnElement(document.body);
 
   const immediateTamper = detectExtensionOrPrototypeTamper() || detectDevToolsActiveV8Session();
   if (immediateTamper) {

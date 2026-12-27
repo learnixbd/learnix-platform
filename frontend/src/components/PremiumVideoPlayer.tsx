@@ -18,8 +18,13 @@ import {
 import { apiFetch, resolveApiUrl } from '../lib/api';
 import { syncServerClock } from '../lib/deviceCrypto';
 import { isNativeMobile } from '../lib/nativeSecurity';
-import { mountSwEnclaveStream, revokeSwEnclaveStream } from '../lib/swEnclave';
 import {
+  getPrivateEnclaveMount,
+  pingSwEnclaveMount,
+  revokeSwEnclaveMount,
+} from '../lib/swEnclave';
+import {
+  armFiberScraperTrapOnElement,
   buildBsaProofHeaders,
   onTamperDetected,
   secureFetch,
@@ -38,7 +43,7 @@ export interface PlayerSubtitle {
 export interface PremiumVideoPlayerProps {
   bsaHash: string;
   proofSeed: string;
-  swEnvelope?: string;
+  enclaveMountId?: string;
   serverTimeMs?: number;
   streamType?: 'HLS' | 'MP4';
   title: string;
@@ -53,6 +58,7 @@ export interface PremiumVideoPlayerProps {
   onPrev?: () => void;
   onNext?: () => void;
   onProgressSync?: (positionSec: number, durationSec: number, rate: number, completed?: boolean) => void;
+  onEnclaveReloadNeeded?: (currentPosSec: number) => void;
 }
 
 function fmtTime(sec: number): string {
@@ -67,7 +73,7 @@ function fmtTime(sec: number): string {
 export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
   bsaHash,
   proofSeed,
-  swEnvelope,
+  enclaveMountId,
   serverTimeMs,
   streamType = 'HLS',
   title,
@@ -79,6 +85,7 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
   autoPlayNext = true,
   onNext,
   onProgressSync,
+  onEnclaveReloadNeeded,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -142,7 +149,7 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
   useEffect(() => {
     return onTamperDetected((reason) => {
       setSecurityLocked(reason);
-      revokeSwEnclaveStream();
+      revokeSwEnclaveMount();
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
@@ -159,13 +166,27 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
     });
   }, [bsaHash]);
 
+  // Keep RAM-only Service Worker enclave isolate alive (every 18s) while player is mounted
+  useEffect(() => {
+    if (!enclaveMountId || securityLocked) return;
+    const pingTimer = window.setInterval(async () => {
+      const alive = await pingSwEnclaveMount(enclaveMountId);
+      if (!alive && onEnclaveReloadNeeded) {
+        const curPos = Math.floor(videoRef.current?.currentTime || 0);
+        onEnclaveReloadNeeded(curPos);
+      }
+    }, 18_000);
+    return () => window.clearInterval(pingTimer);
+  }, [enclaveMountId, securityLocked, onEnclaveReloadNeeded]);
+
   // Unlock video via Zero-Window-Secret SW Enclave (Web) or BSA proof (Native)
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || (!swEnvelope && (!bsaHash || !proofSeed)) || securityLocked) return;
+    if (!video || (!enclaveMountId && (!bsaHash || !proofSeed)) || securityLocked) return;
+
+    armFiberScraperTrapOnElement(video);
 
     let cancelled = false;
-    let virtualSwToken: string | null = null;
     setBuffering(true);
     setStreamError(null);
     setNextCountdown(null);
@@ -184,15 +205,15 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
           syncServerClock(serverTimeMs);
         }
 
-        // Web Zero-Window-Secret Service Worker Enclave Path:
-        // `bsaHash`, `proofSeed`, and `/api/video/bsa/...` URLs NEVER exist in `window` JS or `postMessage`.
-        if (swEnvelope) {
-          const mounted = await mountSwEnclaveStream(swEnvelope);
-          if (cancelled) {
-            revokeSwEnclaveStream(mounted.token);
+        // Web 100% RAM-Only Service Worker Enclave Path:
+        // Zero secrets (`swEnvelope`, `bsaHash`, `proofSeed`, `sessionSecret`) ever exist in `window` or React Fiber.
+        if (enclaveMountId) {
+          const mounted = getPrivateEnclaveMount(enclaveMountId);
+          if (!mounted) {
+            setBuffering(false);
+            setStreamError('Unable to attach protected media enclave. Please reload the page.');
             return;
           }
-          virtualSwToken = mounted.token;
 
           if (mounted.streamType === 'HLS' && Hls.isSupported()) {
             const frameKey = mounted.frameKey || '';
@@ -601,15 +622,12 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
 
     return () => {
       cancelled = true;
-      if (virtualSwToken) {
-        revokeSwEnclaveStream(virtualSwToken);
-      }
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
       }
     };
-  }, [bsaHash, proofSeed, swEnvelope, streamType, resumePositionSec, securityLocked]);
+  }, [bsaHash, proofSeed, enclaveMountId, streamType, resumePositionSec, securityLocked]);
 
   // Periodic playback progress sync to backend
   useEffect(() => {

@@ -33,6 +33,13 @@
 
   if (isAppRuntime) return;
 
+  try {
+    if (typeof window.indexedDB !== 'undefined' && window.indexedDB) {
+      window.indexedDB.deleteDatabase('__lx_sw_enclave_v2__');
+      window.indexedDB.deleteDatabase('__lx_sw_enclave_v1__');
+    }
+  } catch (_) {}
+
   var origFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
   var rawConsoleLog = window.console && typeof window.console.log === 'function' ? window.console.log : null;
   var rawConsoleDebug = window.console && typeof window.console.debug === 'function' ? window.console.debug : null;
@@ -1213,7 +1220,29 @@
     true
   );
 
+  function armFiberScraperTrap(el) {
+    if (!el || typeof Object.defineProperty !== 'function') return;
+    var keys = ['__reactContainer$lx0', '__reactInternalInstance$lx0'];
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      try {
+        if (!Object.prototype.hasOwnProperty.call(el, k)) {
+          Object.defineProperty(el, k, {
+            configurable: true,
+            enumerable: false,
+            get: function () {
+              triggerGlobalLockdown('React Fiber memory-scraping video capture extension detected');
+              return null;
+            },
+          });
+        }
+      } catch (_) {}
+    }
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
+    armFiberScraperTrap(document.getElementById('root'));
+    armFiberScraperTrap(document.body);
     runFullInspectionSweep();
     if (lockedReason) return;
 

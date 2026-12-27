@@ -17,7 +17,7 @@ import {
 import { apiFetch, getDeviceId, resolveApiUrl } from '../lib/api';
 import { syncServerClock } from '../lib/deviceCrypto';
 import { isNativeMobile } from '../lib/nativeSecurity';
-import { getSwEnclavePublicKeys } from '../lib/swEnclave';
+import { authorizeLessonViaSwEnclave, revokeSwEnclaveMount } from '../lib/swEnclave';
 import { PremiumVideoPlayer, PlayerSubtitle } from '../components/PremiumVideoPlayer';
 import { LearnixLogo, LearnixWordmark } from '../components/LearnixLogo';
 import { useAuth } from '../context/AuthContext';
@@ -80,7 +80,6 @@ interface AuthPlaybackResponse {
   playback: {
     bsaHash: string;
     proofSeed: string;
-    swEnvelope?: string;
     serverTimeMs?: number;
     unlockEndpoint: string;
     streamType: 'HLS' | 'MP4';
@@ -155,6 +154,9 @@ export const WatchPage: React.FC = () => {
   const isDark = theme === 'dark';
 
   const [data, setData] = useState<AuthPlaybackResponse | null>(null);
+  const [enclaveMountId, setEnclaveMountId] = useState<string>('');
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const [overrideResumeSec, setOverrideResumeSec] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
@@ -201,36 +203,46 @@ export const WatchPage: React.FC = () => {
   useEffect(() => {
     if (!lessonId) return;
     let active = true;
+    let createdMountId = '';
     setLoading(true);
     setError('');
-    setDescExpanded(false);
-    setCommentsOpen(false);
-    setCommentsList([]);
-    setMaterialNotice('');
+    if (reloadNonce === 0) {
+      setDescExpanded(false);
+      setCommentsOpen(false);
+      setCommentsList([]);
+      setMaterialNotice('');
+      setOverrideResumeSec(null);
+    }
 
     (async () => {
       try {
-        const enclaveKeys = isNativeMobile() ? null : await getSwEnclavePublicKeys();
-        if (!active) return;
+        let res: AuthPlaybackResponse;
+        if (isNativeMobile()) {
+          res = await apiFetch<AuthPlaybackResponse>(`/video/lessons/${lessonId}/authorize`, {
+            method: 'POST',
+            body: JSON.stringify({
+              deviceId: getDeviceId(),
+              riskSignals: { isRooted: false, isDebuggerAttached: false },
+            }),
+          });
+        } else {
+          const enclaveRes = await authorizeLessonViaSwEnclave<AuthPlaybackResponse>(
+            lessonId,
+            getDeviceId()
+          );
+          res = enclaveRes.data;
+          createdMountId = enclaveRes.mountId;
+        }
 
-        const res = await apiFetch<AuthPlaybackResponse>(`/video/lessons/${lessonId}/authorize`, {
-          method: 'POST',
-          body: JSON.stringify({
-            deviceId: getDeviceId(),
-            riskSignals: { isRooted: false, isDebuggerAttached: false },
-            ...(enclaveKeys
-              ? {
-                  swEcdhPubHex: enclaveKeys.ecdhPubHex,
-                  swEcdsaPubSpkiB64: enclaveKeys.ecdsaPubSpkiB64,
-                }
-              : {}),
-          }),
-        });
-        if (!active) return;
+        if (!active) {
+          if (createdMountId) revokeSwEnclaveMount(createdMountId);
+          return;
+        }
 
         if (res.playback?.serverTimeMs) {
           syncServerClock(res.playback.serverTimeMs);
         }
+        setEnclaveMountId(createdMountId);
         setData(res);
         setViewCount(res.lesson.viewCount ?? 1);
         setLikesCount(res.lesson.likesCount ?? 0);
@@ -247,8 +259,11 @@ export const WatchPage: React.FC = () => {
 
     return () => {
       active = false;
+      if (createdMountId) {
+        revokeSwEnclaveMount(createdMountId);
+      }
     };
-  }, [lessonId]);
+  }, [lessonId, reloadNonce]);
 
   const handleProgressSync = useCallback(
     async (positionSec: number, durationSec: number, rate: number, completed?: boolean) => {
@@ -479,13 +494,17 @@ export const WatchPage: React.FC = () => {
         <PremiumVideoPlayer
           bsaHash={data.playback.bsaHash}
           proofSeed={data.playback.proofSeed}
-          swEnvelope={data.playback.swEnvelope}
+          enclaveMountId={enclaveMountId}
           serverTimeMs={data.playback.serverTimeMs}
           streamType={data.playback.streamType}
           title={data.lesson.title}
           courseTitle={data.lesson.courseTitle}
           subtitleTrack={data.playback.subtitles}
-          resumePositionSec={data.resumePositionSec}
+          resumePositionSec={overrideResumeSec ?? data.resumePositionSec}
+          onEnclaveReloadNeeded={(posSec) => {
+            setOverrideResumeSec(posSec);
+            setReloadNonce((n) => n + 1);
+          }}
           initialPlaybackRate={data.savedPlaybackRate}
           watermarkText={data.playback.protectionPolicy.watermarkText}
           hasPrev={Boolean(data.navigation.prevLesson)}
