@@ -19,12 +19,25 @@ interface HomeCatalogPreview {
   }>;
 }
 
+type ShowcaseTile =
+  | { type: 'image'; key: string; src: string }
+  | {
+      type: 'fallback';
+      key: string;
+      badge: string;
+      title: string;
+      subtitle: string;
+      gradient: string;
+      accent: string;
+    };
+
 const HOME_CATALOG_ENDPOINT = '/courses/home';
 
-const FALLBACK_FEED_PALETTES: Array<{
+const FALLBACK_SHOWCASE_TILES: Array<{
   id: string;
   badge: string;
   title: string;
+  subtitle: string;
   gradient: string;
   accent: string;
 }> = [
@@ -32,29 +45,49 @@ const FALLBACK_FEED_PALETTES: Array<{
     id: 'fb-1',
     badge: 'SSC & HSC',
     title: 'FINAL REVISION BATCH',
-    gradient: 'linear-gradient(135deg, #1d103f 0%, #3b1378 52%, #120a2a 100%)',
-    accent: '#a855f7',
+    subtitle: 'Complete Board Mastery',
+    gradient: 'linear-gradient(135deg, #1f1147 0%, #431887 52%, #110926 100%)',
+    accent: '#c084fc',
   },
   {
     id: 'fb-2',
     badge: 'ADMISSION',
     title: 'ENGINEERING & VARSITY',
-    gradient: 'linear-gradient(135deg, #0b243b 0%, #10456e 54%, #071526 100%)',
+    subtitle: 'Concept to Question Bank',
+    gradient: 'linear-gradient(135deg, #0c2340 0%, #134b7a 54%, #071426 100%)',
     accent: '#38bdf8',
   },
   {
     id: 'fb-3',
-    badge: 'ACADEMIC',
-    title: 'FULL SYLLABUS MASTERY',
-    gradient: 'linear-gradient(135deg, #1c2814 0%, #2f4d19 52%, #0e160a 100%)',
-    accent: '#84cc16',
+    badge: 'SCIENCE',
+    title: 'ACADEMIC FULL TRACK',
+    subtitle: 'Physics · Chemistry · Math',
+    gradient: 'linear-gradient(135deg, #112924 0%, #155e54 52%, #081715 100%)',
+    accent: '#2dd4bf',
   },
   {
     id: 'fb-4',
     badge: 'MEDICAL',
     title: 'PRE-MEDICAL INTENSIVE',
-    gradient: 'linear-gradient(135deg, #331024 0%, #631942 52%, #190812 100%)',
+    subtitle: 'Biology & GK Precision',
+    gradient: 'linear-gradient(135deg, #34112b 0%, #6b1d4f 52%, #170713 100%)',
     accent: '#f472b6',
+  },
+  {
+    id: 'fb-5',
+    badge: 'FOUNDATION',
+    title: 'SMART EXAM PRACTICE',
+    subtitle: 'Live MCQ & Analytics',
+    gradient: 'linear-gradient(135deg, #1b1d3a 0%, #312e81 54%, #0d0f22 100%)',
+    accent: '#818cf8',
+  },
+  {
+    id: 'fb-6',
+    badge: 'PREMIUM',
+    title: 'CRASH COURSE SERIES',
+    subtitle: 'Structured HD Lectures',
+    gradient: 'linear-gradient(135deg, #271739 0%, #581c87 52%, #12091d 100%)',
+    accent: '#e879f9',
   },
 ];
 
@@ -103,59 +136,6 @@ function MaterialArrowForwardSvg() {
   );
 }
 
-/**
- * 3D Faceted Architectural Brand Monolith (`viewBox="0 0 432 658"`).
- * Matches the extruded geometric portal silhouette so the 16:9 course cover stream
- * emerges cleanly through its right-facing aperture.
- */
-function LearnixPortalMonolithSvg() {
-  return (
-    <svg
-      viewBox="0 0 432 658"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-      className="lx-cover-feed__mark"
-    >
-      <defs>
-        <linearGradient id="lxMonolithInnerBevel" x1="0" y1="0" x2="156" y2="658" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#6D28D9" />
-          <stop offset="50%" stopColor="#5B21B6" />
-          <stop offset="100%" stopColor="#4C1D95" />
-        </linearGradient>
-        <linearGradient id="lxMonolithTopArm" x1="0" y1="0" x2="432" y2="224" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#8B5CF6" />
-          <stop offset="55%" stopColor="#7C3AED" />
-          <stop offset="100%" stopColor="#6D28D9" />
-        </linearGradient>
-        <linearGradient id="lxMonolithBottomArm" x1="0" y1="434" x2="432" y2="658" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#8B5CF6" />
-          <stop offset="60%" stopColor="#7C3AED" />
-          <stop offset="100%" stopColor="#6D28D9" />
-        </linearGradient>
-      </defs>
-
-      {/* Upper 3D faceted arm with inner notch */}
-      <path
-        d="M0 0H432V224H274V148H156L0 0Z"
-        fill="url(#lxMonolithTopArm)"
-      />
-
-      {/* Lower 3D faceted arm with inner notch and subtle architectural base curve */}
-      <path
-        d="M156 496H274V434H432V624Q216 628 0 658L156 496Z"
-        fill="url(#lxMonolithBottomArm)"
-      />
-
-      {/* Left recessed 3D perspective bevel pillar */}
-      <path
-        d="M0 0L156 148V496L0 658V0Z"
-        fill="url(#lxMonolithInnerBevel)"
-      />
-    </svg>
-  );
-}
-
 function extractCoverUrls(catalog: HomeCatalogPreview | null): string[] {
   if (!catalog) return [];
   const seen = new Set<string>();
@@ -181,6 +161,45 @@ function extractCoverUrls(catalog: HomeCatalogPreview | null): string[] {
     }
   }
   return urls;
+}
+
+function renderShowcaseTile(tile: ShowcaseTile & { loopKey: string }) {
+  return (
+    <span key={tile.loopKey} className="lx-showcase-card">
+      {tile.type === 'image' ? (
+        <img
+          src={tile.src}
+          alt=""
+          width={1920}
+          height={1080}
+          loading="eager"
+          decoding="async"
+          draggable={false}
+          className="lx-cover-image"
+        />
+      ) : (
+        <span
+          className="flex h-full w-full flex-col justify-between p-3.5 sm:p-4"
+          style={{ background: tile.gradient }}
+        >
+          <span
+            className="inline-flex w-fit rounded-md px-2 py-0.5 text-[9.5px] font-extrabold tracking-wider text-slate-950"
+            style={{ backgroundColor: tile.accent }}
+          >
+            {tile.badge}
+          </span>
+          <span className="block">
+            <span className="block text-xs sm:text-[13.5px] font-extrabold tracking-tight text-white leading-tight">
+              {tile.title}
+            </span>
+            <span className="mt-0.5 block text-[10.5px] font-medium text-white/65">
+              {tile.subtitle}
+            </span>
+          </span>
+        </span>
+      )}
+    </span>
+  );
 }
 
 export const AuthPage: React.FC = () => {
@@ -257,46 +276,66 @@ export const AuthPage: React.FC = () => {
     };
   }, []);
 
-  // Build an 8-item base strip and duplicate it (16 tiles total) so `translate3d(-50%,0,0)` loops seamlessly
-  const baseFeedTiles = useMemo(() => {
+  // Build 3 distinct staggered rails so each row showcases varied course covers cleanly
+  const rails = useMemo(() => {
+    const pool: ShowcaseTile[] = [];
     if (coverUrls.length > 0) {
-      const targetCount = Math.max(8, coverUrls.length);
-      const list: Array<{ type: 'image'; key: string; src: string }> = [];
-      for (let i = 0; i < targetCount; i += 1) {
-        const src = coverUrls[i % coverUrls.length];
-        list.push({ type: 'image', key: `img-${i}`, src });
+      const minLen = Math.max(6, coverUrls.length);
+      for (let i = 0; i < minLen; i += 1) {
+        pool.push({
+          type: 'image',
+          key: `real-${i}`,
+          src: coverUrls[i % coverUrls.length],
+        });
       }
-      return list;
+      // Interleave subtle rich editorial cards if catalog currently has very few courses so rows look varied & lush
+      if (coverUrls.length < 4) {
+        for (let i = 0; i < 3; i += 1) {
+          const fb = FALLBACK_SHOWCASE_TILES[i];
+          pool.splice(i * 2 + 1, 0, {
+            type: 'fallback',
+            key: `mix-${fb.id}`,
+            badge: fb.badge,
+            title: fb.title,
+            subtitle: fb.subtitle,
+            gradient: fb.gradient,
+            accent: fb.accent,
+          });
+        }
+      }
+    } else {
+      for (let i = 0; i < FALLBACK_SHOWCASE_TILES.length; i += 1) {
+        const fb = FALLBACK_SHOWCASE_TILES[i];
+        pool.push({
+          type: 'fallback',
+          key: fb.id,
+          badge: fb.badge,
+          title: fb.title,
+          subtitle: fb.subtitle,
+          gradient: fb.gradient,
+          accent: fb.accent,
+        });
+      }
     }
-    const fallbackList: Array<{
-      type: 'fallback';
-      key: string;
-      badge: string;
-      title: string;
-      gradient: string;
-      accent: string;
-    }> = [];
-    for (let i = 0; i < 8; i += 1) {
-      const item = FALLBACK_FEED_PALETTES[i % FALLBACK_FEED_PALETTES.length];
-      fallbackList.push({
-        type: 'fallback',
-        key: `${item.id}-${i}`,
-        badge: item.badge,
-        title: item.title,
-        gradient: item.gradient,
-        accent: item.accent,
-      });
-    }
-    return fallbackList;
-  }, [coverUrls]);
 
-  const loopedFeedTiles = useMemo(
-    () => [
-      ...baseFeedTiles.map((t) => ({ ...t, loopKey: `a-${t.key}` })),
-      ...baseFeedTiles.map((t) => ({ ...t, loopKey: `b-${t.key}` })),
-    ],
-    [baseFeedTiles]
-  );
+    const buildLoopedRow = (offset: number, rowId: string) => {
+      const rowBase: ShowcaseTile[] = [];
+      const len = Math.max(6, pool.length);
+      for (let i = 0; i < len; i += 1) {
+        rowBase.push(pool[(i + offset) % pool.length]);
+      }
+      return [
+        ...rowBase.map((t, idx) => ({ ...t, loopKey: `${rowId}-a-${idx}` })),
+        ...rowBase.map((t, idx) => ({ ...t, loopKey: `${rowId}-b-${idx}` })),
+      ];
+    };
+
+    return [
+      buildLoopedRow(0, 'r0'),
+      buildLoopedRow(1, 'r1'),
+      buildLoopedRow(2, 'r2'),
+    ];
+  }, [coverUrls]);
 
   const switchHref = useMemo(() => {
     const nextQuery = new URLSearchParams();
@@ -341,6 +380,14 @@ export const AuthPage: React.FC = () => {
 
   return (
     <div className="lx-login-screen lx-login-screen--feed select-none">
+      {/* Gorgeous Soft Aurora & Micro-Grid Ambient Backdrop */}
+      <div className="lx-auth-ambient" aria-hidden="true">
+        <span className="lx-auth-ambient__aurora lx-auth-ambient__aurora--one" />
+        <span className="lx-auth-ambient__aurora lx-auth-ambient__aurora--two" />
+        <span className="lx-auth-ambient__aurora lx-auth-ambient__aurora--three" />
+        <span className="lx-auth-ambient__grid" />
+      </div>
+
       {/* Top-Left Brand Home Link */}
       {nativeApp ? (
         <div className="lx-login-screen__home">
@@ -357,45 +404,36 @@ export const AuthPage: React.FC = () => {
         </Link>
       )}
 
-      {/* Right-Side 3D Monolith Portal & Continuous Course Cover Stream */}
-      <div className="lx-cover-feed" aria-hidden="true">
-        <div className="lx-cover-feed__strip">
-          <div className="lx-cover-feed__track">
-            {loopedFeedTiles.map((tile) => (
-              <span key={tile.loopKey} className="lx-cover-feed__cover">
-                {tile.type === 'image' ? (
-                  <img
-                    src={tile.src}
-                    alt=""
-                    width={1920}
-                    height={1080}
-                    loading="eager"
-                    decoding="async"
-                    draggable={false}
-                    className="lx-cover-image"
-                  />
-                ) : (
-                  <span
-                    className="flex h-full w-full flex-col justify-end p-4"
-                    style={{ background: tile.gradient }}
-                  >
-                    <span
-                      className="mb-1.5 inline-flex w-fit rounded px-2 py-0.5 text-[10px] font-extrabold tracking-wider text-black"
-                      style={{ backgroundColor: tile.accent }}
-                    >
-                      {tile.badge}
-                    </span>
-                    <span className="text-sm font-extrabold tracking-tight text-white/95 leading-snug">
-                      {tile.title}
-                    </span>
-                  </span>
-                )}
-              </span>
-            ))}
+      {/* Original Learnix Orbital Glass & Multi-Rail Cinema Showcase (No "C" Monolith) */}
+      <div className="lx-showcase" aria-hidden="true">
+        <div className="lx-showcase__stage">
+          <div className="lx-showcase__planes">
+            <div className="lx-showcase__rail lx-showcase__rail--slow">
+              {rails[0].map(renderShowcaseTile)}
+            </div>
+            <div className="lx-showcase__rail lx-showcase__rail--reverse">
+              {rails[1].map(renderShowcaseTile)}
+            </div>
+            <div className="lx-showcase__rail lx-showcase__rail--med lx-showcase__rail--desktop-only">
+              {rails[2].map(renderShowcaseTile)}
+            </div>
           </div>
         </div>
 
-        <LearnixPortalMonolithSvg />
+        {/* Floating Frosted-Glass Orbital Core Medallion Featuring Official Learnix Emblem */}
+        <div className="lx-showcase__core">
+          <span className="lx-showcase__halo" />
+          <span className="lx-showcase__orbit lx-showcase__orbit--outer">
+            <span className="lx-showcase__orbit-node lx-showcase__orbit-node--top" />
+            <span className="lx-showcase__orbit-node lx-showcase__orbit-node--bottom" />
+          </span>
+          <span className="lx-showcase__orbit lx-showcase__orbit--inner" />
+          <div className="lx-showcase__medallion">
+            <div className="lx-showcase__medallion-inner">
+              <LearnixLogo size={74} className="lx-showcase__brand-logo" />
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Left Google-Only Authentication Panel */}
@@ -411,9 +449,9 @@ export const AuthPage: React.FC = () => {
           <h1>{isSignupMode ? 'Create your account' : 'Welcome back'}</h1>
 
           {incomingRef && (
-            <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-1 text-xs font-semibold text-emerald-300">
+            <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-violet-400/30 bg-violet-500/12 px-3.5 py-1 text-xs font-semibold text-violet-200">
               <span>Referral code active:</span>
-              <strong className="font-bold tracking-wide text-emerald-200">{incomingRef}</strong>
+              <strong className="font-bold tracking-wide text-white">{incomingRef}</strong>
             </div>
           )}
 

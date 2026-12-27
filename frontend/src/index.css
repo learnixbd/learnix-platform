@@ -513,63 +513,267 @@ html:not([data-theme="dark"]) main .dark-hero .glass-panel {
   }
 }
 
-/* Standalone /login & /signup 3D Monolith + Scrolling Course Cover Strip */
-.lx-cover-feed {
-  --mark: min(76vh, 46vw);
-  position: absolute;
-  inset: 0 0 0 calc(var(--gutter) + 440px + 5vw);
-  pointer-events: none;
+/* ==========================================================================
+   Gorgeous Ambient Aurora Backdrop + Custom Learnix Orbital Cinema Showcase
+   ========================================================================== */
+.lx-login-screen.lx-login-screen--feed {
+  background: radial-gradient(125% 100% at 12% 10%, #130f26 0%, #0b0c16 48%, #080811 100%) !important;
 }
 
-.lx-cover-feed__mark {
-  width: auto;
-  height: var(--mark);
-  max-width: none;
+.lx-auth-ambient {
   position: absolute;
-  top: 50%;
-  left: 0;
-  transform: translateY(-50%);
-  z-index: 2;
-  filter: drop-shadow(0 24px 54px rgba(0, 0, 0, 0.55));
-}
-
-.lx-cover-feed__strip {
-  position: absolute;
-  top: 50%;
-  right: 0;
-  left: calc(var(--mark) * 0.14);
-  height: calc(var(--mark) * 0.27);
+  inset: 0;
   overflow: hidden;
-  transform: translateY(-50%);
-  z-index: 1;
+  pointer-events: none;
+  z-index: 0;
 }
 
-.lx-cover-feed__track {
-  width: max-content;
-  height: 100%;
+.lx-auth-ambient__aurora {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(80px);
+  transform: translateZ(0);
+}
+
+.lx-auth-ambient__aurora--one {
+  width: min(56vw, 680px);
+  height: min(56vw, 680px);
+  left: -10%;
+  top: -16%;
+  background: radial-gradient(circle, rgba(124, 58, 237, 0.23) 0%, rgba(79, 70, 229, 0.08) 52%, transparent 75%);
+  animation: 16s ease-in-out infinite alternate lx-aurora-float;
+}
+
+.lx-auth-ambient__aurora--two {
+  width: min(60vw, 760px);
+  height: min(60vw, 760px);
+  right: -8%;
+  top: 12%;
+  background: radial-gradient(circle, rgba(139, 92, 246, 0.26) 0%, rgba(56, 189, 248, 0.11) 46%, transparent 74%);
+  animation: 20s ease-in-out infinite alternate-reverse lx-aurora-float;
+}
+
+.lx-auth-ambient__aurora--three {
+  width: min(46vw, 540px);
+  height: min(46vw, 540px);
+  left: 24%;
+  bottom: -22%;
+  background: radial-gradient(circle, rgba(99, 102, 241, 0.16) 0%, rgba(217, 70, 239, 0.07) 50%, transparent 76%);
+}
+
+.lx-auth-ambient__grid {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.085) 1px, transparent 1px);
+  background-size: 28px 28px;
+  -webkit-mask-image: radial-gradient(ellipse 78% 74% at 60% 48%, #000 18%, transparent 82%);
+  mask-image: radial-gradient(ellipse 78% 74% at 60% 48%, #000 18%, transparent 82%);
+  opacity: 0.65;
+}
+
+@keyframes lx-aurora-float {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(24px, -18px, 0) scale(1.06);
+  }
+}
+
+.lx-showcase {
+  position: absolute;
+  inset: 0 0 0 calc(var(--gutter) + 420px + 3vw);
+  pointer-events: none;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+}
+
+.lx-showcase__stage {
+  position: absolute;
+  inset: -6% -8% -6% -4%;
+  overflow: hidden;
   display: flex;
-  will-change: transform;
-  animation: 76s linear infinite lx-cover-feed-scroll;
+  align-items: center;
+  justify-content: center;
+  -webkit-mask-image:
+    radial-gradient(ellipse 84% 78% at 58% 50%, #000 36%, transparent 94%),
+    linear-gradient(90deg, transparent 0%, #000 22%, #000 92%, transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    radial-gradient(ellipse 84% 78% at 58% 50%, #000 36%, transparent 94%),
+    linear-gradient(90deg, transparent 0%, #000 22%, #000 92%, transparent 100%);
+  mask-composite: intersect;
 }
 
-.lx-cover-feed__cover {
+.lx-showcase__planes {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  transform: rotate(-8deg) scale(1.04);
+  transform-origin: center center;
+}
+
+.lx-showcase__rail {
+  display: flex;
+  width: max-content;
+  gap: 16px;
+  will-change: transform;
+}
+
+.lx-showcase__rail--slow {
+  animation: 64s linear infinite lx-rail-left;
+}
+
+.lx-showcase__rail--reverse {
+  animation: 56s linear infinite lx-rail-right;
+}
+
+.lx-showcase__rail--med {
+  animation: 72s linear infinite lx-rail-left;
+}
+
+.lx-showcase-card {
+  width: clamp(210px, 19.5vw, 292px);
   aspect-ratio: 16 / 9;
-  background: #1b1b1f;
-  border-radius: 8px;
-  height: 100%;
-  margin-right: 10px;
+  border-radius: 14px;
   overflow: hidden;
   flex-shrink: 0;
+  background: rgba(20, 22, 38, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.72);
+  opacity: 0.86;
 }
 
-@keyframes lx-cover-feed-scroll {
-  to {
+@keyframes lx-rail-left {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
     transform: translate3d(-50%, 0, 0);
   }
 }
 
+@keyframes lx-rail-right {
+  0% {
+    transform: translate3d(-50%, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* Central Floating Glassmorphic Learnix Orbital Emblem */
+.lx-showcase__core {
+  position: relative;
+  z-index: 5;
+  width: 248px;
+  height: 248px;
+  display: grid;
+  place-items: center;
+}
+
+.lx-showcase__halo {
+  position: absolute;
+  inset: 12px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(124, 58, 237, 0.52) 0%, rgba(79, 70, 229, 0.22) 52%, transparent 75%);
+  filter: blur(26px);
+  animation: 5.5s ease-in-out infinite alternate lx-core-pulse;
+}
+
+.lx-showcase__orbit {
+  position: absolute;
+  border-radius: 9999px;
+}
+
+.lx-showcase__orbit--outer {
+  inset: 0;
+  border: 1px solid rgba(196, 181, 253, 0.22);
+  box-shadow: inset 0 0 28px rgba(139, 92, 246, 0.12);
+  animation: 26s linear infinite lx-orbit-spin;
+}
+
+.lx-showcase__orbit--inner {
+  inset: 28px;
+  border: 1px dashed rgba(167, 139, 250, 0.28);
+  animation: 34s linear infinite reverse lx-orbit-spin;
+}
+
+.lx-showcase__orbit-node {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: #e9d5ff;
+  box-shadow: 0 0 14px 3px rgba(168, 85, 247, 0.9);
+}
+
+.lx-showcase__orbit-node--top {
+  top: -4px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.lx-showcase__orbit-node--bottom {
+  bottom: -4px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #7dd3fc;
+  box-shadow: 0 0 14px 3px rgba(56, 189, 248, 0.85);
+}
+
+.lx-showcase__medallion {
+  position: relative;
+  width: 142px;
+  height: 142px;
+  border-radius: 40px;
+  padding: 1px;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.34), rgba(139, 92, 246, 0.24) 48%, rgba(56, 189, 248, 0.22));
+  box-shadow:
+    0 26px 60px -12px rgba(7, 6, 18, 0.88),
+    0 0 42px -6px rgba(124, 58, 237, 0.45);
+  backdrop-filter: blur(22px) saturate(1.75);
+  -webkit-backdrop-filter: blur(22px) saturate(1.75);
+}
+
+.lx-showcase__medallion-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 39px;
+  background: linear-gradient(160deg, rgba(20, 18, 40, 0.82) 0%, rgba(11, 12, 26, 0.92) 100%);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.22);
+  display: grid;
+  place-items: center;
+}
+
+.lx-showcase__brand-logo {
+  box-shadow: 0 12px 30px rgba(124, 58, 237, 0.48) !important;
+}
+
+@keyframes lx-orbit-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes lx-core-pulse {
+  0% {
+    opacity: 0.72;
+    transform: scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .lx-cover-feed__track {
+  .lx-showcase__rail,
+  .lx-showcase__orbit--outer,
+  .lx-showcase__orbit--inner,
+  .lx-auth-ambient__aurora--one,
+  .lx-auth-ambient__aurora--two {
     animation: none;
   }
 }
@@ -588,14 +792,62 @@ html:not([data-theme="dark"]) main .dark-hero .glass-panel {
     display: grid;
     align-items: end;
     justify-content: stretch;
-    padding: calc(84px + min(74vw, 40vh) + 36px) var(--gutter) 48px;
+    padding: calc(74px + min(54vw, 240px) + 28px) var(--gutter) 44px;
     gap: 0;
   }
 
-  .lx-cover-feed {
-    --mark: min(74vw, 40vh);
-    inset: 84px 0 auto var(--gutter);
-    height: var(--mark);
+  .lx-showcase {
+    inset: 72px 0 auto 0;
+    height: min(54vw, 240px);
+  }
+
+  .lx-showcase__stage {
+    inset: 0;
+    -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 18%, #000 80%, transparent 100%);
+    mask-image: linear-gradient(180deg, transparent 0%, #000 18%, #000 80%, transparent 100%);
+  }
+
+  .lx-showcase__planes {
+    gap: 10px;
+    transform: rotate(-6deg) scale(1);
+  }
+
+  .lx-showcase__rail {
+    gap: 10px;
+  }
+
+  .lx-showcase__rail--desktop-only {
+    display: none;
+  }
+
+  .lx-showcase-card {
+    width: clamp(152px, 42vw, 204px);
+    border-radius: 10px;
+  }
+
+  .lx-showcase__core {
+    width: 154px;
+    height: 154px;
+  }
+
+  .lx-showcase__orbit--inner {
+    inset: 18px;
+  }
+
+  .lx-showcase__medallion {
+    width: 96px;
+    height: 96px;
+    border-radius: 28px;
+  }
+
+  .lx-showcase__medallion-inner {
+    border-radius: 27px;
+  }
+
+  .lx-showcase__brand-logo {
+    width: 52px !important;
+    height: 52px !important;
+    border-radius: 17px !important;
   }
 
   .lx-login-screen--feed .lx-sign-in,
