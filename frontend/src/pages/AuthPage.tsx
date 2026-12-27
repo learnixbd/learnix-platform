@@ -1,48 +1,226 @@
-import React, { useEffect, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Eye, EyeOff } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { AnimatePresence, motion } from 'framer-motion';
 import { LearnixLogo, LearnixWordmark } from '../components/LearnixLogo';
+import { CourseCardData } from '../components/CourseCard';
 import { useAuth } from '../context/AuthContext';
-import { apiFetch } from '../lib/api';
+import { resolveApiUrl } from '../lib/api';
+import { fetchWithClientEdgeCache, peekClientEdgeCache } from '../lib/edgeCache';
 import { signInWithDeviceGoogle } from '../lib/googleAuth';
 import { isNativeMobile } from '../lib/nativeSecurity';
 
+interface HomeCatalogPreview {
+  featuredCourses?: CourseCardData[];
+  recentCourses?: CourseCardData[];
+  platformSections?: Array<{
+    id: string;
+    title: string;
+    courses: CourseCardData[];
+  }>;
+}
+
+const HOME_CATALOG_ENDPOINT = '/courses/home';
+
+const FALLBACK_FEED_PALETTES: Array<{
+  id: string;
+  badge: string;
+  title: string;
+  gradient: string;
+  accent: string;
+}> = [
+  {
+    id: 'fb-1',
+    badge: 'SSC & HSC',
+    title: 'FINAL REVISION BATCH',
+    gradient: 'linear-gradient(135deg, #1d103f 0%, #3b1378 52%, #120a2a 100%)',
+    accent: '#a855f7',
+  },
+  {
+    id: 'fb-2',
+    badge: 'ADMISSION',
+    title: 'ENGINEERING & VARSITY',
+    gradient: 'linear-gradient(135deg, #0b243b 0%, #10456e 54%, #071526 100%)',
+    accent: '#38bdf8',
+  },
+  {
+    id: 'fb-3',
+    badge: 'ACADEMIC',
+    title: 'FULL SYLLABUS MASTERY',
+    gradient: 'linear-gradient(135deg, #1c2814 0%, #2f4d19 52%, #0e160a 100%)',
+    accent: '#84cc16',
+  },
+  {
+    id: 'fb-4',
+    badge: 'MEDICAL',
+    title: 'PRE-MEDICAL INTENSIVE',
+    gradient: 'linear-gradient(135deg, #331024 0%, #631942 52%, #190812 100%)',
+    accent: '#f472b6',
+  },
+];
+
+function GoogleLogoSvg() {
+  return (
+    <svg
+      className="lx-login-google-button__brand-svg"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+    >
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.87-3c-1.07.72-2.45 1.14-4.08 1.14-3.14 0-5.8-2.12-6.75-4.97H1.25v3.1A12 12 0 0 0 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.25 14.26A7.2 7.2 0 0 1 4.88 12c0-.79.14-1.55.37-2.26V6.64H1.25A12 12 0 0 0 0 12c0 1.94.46 3.77 1.25 5.36l4-3.1z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.77c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.25 6.64l4 3.1C6.2 6.89 8.86 4.77 12 4.77z"
+      />
+    </svg>
+  );
+}
+
+function MaterialArrowForwardSvg() {
+  return (
+    <svg
+      width="20"
+      height="20"
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <path
+        d="M5 12h13.17l-4.88-4.88a1 1 0 0 1 1.42-1.41l6.59 6.59a1 1 0 0 1 0 1.41l-6.59 6.59a1 1 0 0 1-1.42-1.41L18.17 13H5a1 1 0 1 1 0-2z"
+        fill="#0f0f0f"
+      />
+    </svg>
+  );
+}
+
+/**
+ * 3D Faceted Architectural Brand Monolith (`viewBox="0 0 432 658"`).
+ * Matches the extruded geometric portal silhouette so the 16:9 course cover stream
+ * emerges cleanly through its right-facing aperture.
+ */
+function LearnixPortalMonolithSvg() {
+  return (
+    <svg
+      viewBox="0 0 432 658"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+      className="lx-cover-feed__mark"
+    >
+      <defs>
+        <linearGradient id="lxMonolithInnerBevel" x1="0" y1="0" x2="156" y2="658" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#6D28D9" />
+          <stop offset="50%" stopColor="#5B21B6" />
+          <stop offset="100%" stopColor="#4C1D95" />
+        </linearGradient>
+        <linearGradient id="lxMonolithTopArm" x1="0" y1="0" x2="432" y2="224" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#8B5CF6" />
+          <stop offset="55%" stopColor="#7C3AED" />
+          <stop offset="100%" stopColor="#6D28D9" />
+        </linearGradient>
+        <linearGradient id="lxMonolithBottomArm" x1="0" y1="434" x2="432" y2="658" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#8B5CF6" />
+          <stop offset="60%" stopColor="#7C3AED" />
+          <stop offset="100%" stopColor="#6D28D9" />
+        </linearGradient>
+      </defs>
+
+      {/* Upper 3D faceted arm with inner notch */}
+      <path
+        d="M0 0H432V224H274V148H156L0 0Z"
+        fill="url(#lxMonolithTopArm)"
+      />
+
+      {/* Lower 3D faceted arm with inner notch and subtle architectural base curve */}
+      <path
+        d="M156 496H274V434H432V624Q216 628 0 658L156 496Z"
+        fill="url(#lxMonolithBottomArm)"
+      />
+
+      {/* Left recessed 3D perspective bevel pillar */}
+      <path
+        d="M0 0L156 148V496L0 658V0Z"
+        fill="url(#lxMonolithInnerBevel)"
+      />
+    </svg>
+  );
+}
+
+function extractCoverUrls(catalog: HomeCatalogPreview | null): string[] {
+  if (!catalog) return [];
+  const seen = new Set<string>();
+  const urls: string[] = [];
+
+  const collect = (items?: CourseCardData[]) => {
+    if (!Array.isArray(items)) return;
+    for (const c of items) {
+      const raw = c?.coverUrl || c?.thumbnailUrl || '';
+      const resolved = raw ? resolveApiUrl(raw) : '';
+      if (resolved && !seen.has(resolved)) {
+        seen.add(resolved);
+        urls.push(resolved);
+      }
+    }
+  };
+
+  collect(catalog.recentCourses);
+  collect(catalog.featuredCourses);
+  if (Array.isArray(catalog.platformSections)) {
+    for (const sec of catalog.platformSections) {
+      collect(sec?.courses);
+    }
+  }
+  return urls;
+}
+
 export const AuthPage: React.FC = () => {
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { login, loginWithGoogle, register } = useAuth();
+  const { loginWithGoogle } = useAuth();
 
-  const [lang, setLang] = useState<'bn' | 'en'>('bn');
-  const [mode, setMode] = useState<'login' | 'register' | 'forgot'>(
-    searchParams.get('mode') === 'register' || searchParams.get('mode') === 'signup'
-      ? 'register'
-      : 'login'
+  const isSignupMode = useMemo(() => {
+    if (location.pathname === '/signup') return true;
+    if (location.pathname === '/login') return false;
+    const m = (searchParams.get('mode') || '').toLowerCase();
+    return m === 'register' || m === 'signup';
+  }, [location.pathname, searchParams]);
+
+  const [error, setError] = useState('');
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [coverUrls, setCoverUrls] = useState<string[]>(() =>
+    extractCoverUrls(peekClientEdgeCache<HomeCatalogPreview>(HOME_CATALOG_ENDPOINT))
   );
 
-  useEffect(() => {
-    const m = searchParams.get('mode');
-    if (m === 'register' || m === 'signup') {
-      setMode('register');
-    } else if (m === 'login') {
-      setMode('login');
-    }
-  }, [searchParams]);
-  const [fullName, setFullName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [googleLoading, setGoogleLoading] = useState(false);
-  const [showSupport, setShowSupport] = useState(false);
   const nativeApp = isNativeMobile();
   const incomingRef = (searchParams.get('ref') || '').trim().toUpperCase();
-  const rawRedirect = searchParams.get('redirect') || '';
+  const rawRedirect = searchParams.get('redirect') || searchParams.get('callbackUrl') || '';
   const safeRedirect =
-    rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') && !rawRedirect.startsWith('/auth')
+    rawRedirect.startsWith('/') &&
+    !rawRedirect.startsWith('//') &&
+    !rawRedirect.startsWith('/auth') &&
+    !rawRedirect.startsWith('/login') &&
+    !rawRedirect.startsWith('/signup')
       ? rawRedirect
       : '';
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [isSignupMode]);
+
+  useEffect(() => {
+    setError('');
+  }, [isSignupMode]);
 
   useEffect(() => {
     if (incomingRef) {
@@ -54,323 +232,232 @@ export const AuthPage: React.FC = () => {
     }
   }, [incomingRef]);
 
-  const isBn = lang === 'bn';
+  useEffect(() => {
+    let active = true;
+    fetchWithClientEdgeCache<HomeCatalogPreview>(HOME_CATALOG_ENDPOINT, {
+      ttlMs: 60_000,
+      onRevalidated: (fresh) => {
+        if (active) {
+          const next = extractCoverUrls(fresh);
+          if (next.length > 0) setCoverUrls(next);
+        }
+      },
+    })
+      .then((data) => {
+        if (!active) return;
+        const next = extractCoverUrls(data);
+        if (next.length > 0) setCoverUrls(next);
+      })
+      .catch(() => {
+        // Fallback artwork tiles remain seamlessly active
+      });
 
-  const handleGoogleSignIn = async () => {
-    setError('');
-    setNotice('');
-    setGoogleLoading(true);
-    try {
-      const idToken = await signInWithDeviceGoogle();
-      const user = await loginWithGoogle(idToken);
-      navigate(safeRedirect || (user.role === 'ADMIN' ? '/admin' : '/'), { replace: true });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Google Sign-In failed');
-    } finally {
-      setGoogleLoading(false);
-    }
-  };
+    return () => {
+      active = false;
+    };
+  }, []);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setNotice('');
-    setSubmitting(true);
-    try {
-      if (mode === 'login') {
-        const user = await login(email, password);
-        navigate(safeRedirect || (user.role === 'ADMIN' ? '/admin' : '/'), { replace: true });
-      } else if (mode === 'register') {
-        await register(fullName, email, password);
-        navigate(safeRedirect || '/', { replace: true });
-      } else {
-        const res = await apiFetch<{ message: string; devResetToken?: string }>('/auth/forgot-password', {
-          method: 'POST',
-          body: JSON.stringify({ email }),
-        });
-        setNotice(
-          res.devResetToken
-            ? `${res.message} (Dev reset token: ${res.devResetToken})`
-            : res.message
-        );
+  // Build an 8-item base strip and duplicate it (16 tiles total) so `translate3d(-50%,0,0)` loops seamlessly
+  const baseFeedTiles = useMemo(() => {
+    if (coverUrls.length > 0) {
+      const targetCount = Math.max(8, coverUrls.length);
+      const list: Array<{ type: 'image'; key: string; src: string }> = [];
+      for (let i = 0; i < targetCount; i += 1) {
+        const src = coverUrls[i % coverUrls.length];
+        list.push({ type: 'image', key: `img-${i}`, src });
       }
+      return list;
+    }
+    const fallbackList: Array<{
+      type: 'fallback';
+      key: string;
+      badge: string;
+      title: string;
+      gradient: string;
+      accent: string;
+    }> = [];
+    for (let i = 0; i < 8; i += 1) {
+      const item = FALLBACK_FEED_PALETTES[i % FALLBACK_FEED_PALETTES.length];
+      fallbackList.push({
+        type: 'fallback',
+        key: `${item.id}-${i}`,
+        badge: item.badge,
+        title: item.title,
+        gradient: item.gradient,
+        accent: item.accent,
+      });
+    }
+    return fallbackList;
+  }, [coverUrls]);
+
+  const loopedFeedTiles = useMemo(
+    () => [
+      ...baseFeedTiles.map((t) => ({ ...t, loopKey: `a-${t.key}` })),
+      ...baseFeedTiles.map((t) => ({ ...t, loopKey: `b-${t.key}` })),
+    ],
+    [baseFeedTiles]
+  );
+
+  const switchHref = useMemo(() => {
+    const nextQuery = new URLSearchParams();
+    if (safeRedirect) nextQuery.set('redirect', safeRedirect);
+    if (incomingRef) nextQuery.set('ref', incomingRef);
+    const qs = nextQuery.toString();
+    const targetPath = isSignupMode ? '/login' : '/signup';
+    return qs ? `${targetPath}?${qs}` : targetPath;
+  }, [isSignupMode, safeRedirect, incomingRef]);
+
+  const handleContinueWithGoogle = async () => {
+    setError('');
+    setGoogleBusy(true);
+    if (safeRedirect) {
+      try {
+        sessionStorage.setItem('learnix_post_onboarding_redirect', safeRedirect);
+      } catch {
+        // ignore storage restrictions
+      }
+    }
+    try {
+      const credential = await signInWithDeviceGoogle();
+      const signedInUser = await loginWithGoogle(credential);
+      if (signedInUser.role !== 'ADMIN' && signedInUser.onboardingCompleted === false) {
+        navigate('/onboarding', { replace: true });
+        return;
+      }
+      try {
+        sessionStorage.removeItem('learnix_post_onboarding_redirect');
+      } catch {
+        // ignore
+      }
+      navigate(safeRedirect || (signedInUser.role === 'ADMIN' ? '/admin' : '/'), {
+        replace: true,
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Authentication failed');
+      setError(err instanceof Error ? err.message : 'Google Sign-In could not complete.');
     } finally {
-      setSubmitting(false);
+      setGoogleBusy(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-white text-[#111827] flex flex-col items-center px-6 pt-5 pb-8">
-      <div className="w-full max-w-md flex flex-col flex-1">
-        {/* Top Bar: Website Back Link (Guest Browsing) + Language Toggle (বাং | Eng) */}
-        <div className="flex items-center justify-between">
-          {!nativeApp ? (
-            <Link
-              to="/"
-              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              <span>{isBn ? 'হোমে ফিরে যাও' : 'Browse Website'}</span>
-            </Link>
-          ) : (
-            <span />
-          )}
-
-          <div className="inline-flex items-center rounded-[10px] border border-[#E5E7EB] bg-[#F1F3F5] p-[3px]">
-            <button
-              type="button"
-              onClick={() => setLang('bn')}
-              className={`min-w-[46px] rounded-[8px] px-3 py-1.5 text-xs transition ${
-                isBn
-                  ? 'bg-white text-[#111827] font-bold shadow-sm border border-[#E2E8F0]'
-                  : 'text-[#6B7280] font-medium'
-              }`}
-            >
-              বাং
-            </button>
-            <button
-              type="button"
-              onClick={() => setLang('en')}
-              className={`min-w-[46px] rounded-[8px] px-3 py-1.5 text-xs transition ${
-                !isBn
-                  ? 'bg-white text-[#111827] font-bold shadow-sm border border-[#E2E8F0]'
-                  : 'text-[#6B7280] font-medium'
-              }`}
-            >
-              Eng
-            </button>
-          </div>
+    <div className="lx-login-screen lx-login-screen--feed select-none">
+      {/* Top-Left Brand Home Link */}
+      {nativeApp ? (
+        <div className="lx-login-screen__home">
+          <LearnixLogo size={32} />
+          <LearnixWordmark height={19} isDark />
         </div>
+      ) : (
+        <Link to="/" aria-label="Learnix home" className="lx-login-screen__home group">
+          <LearnixLogo
+            size={32}
+            className="transition-transform duration-200 group-hover:scale-105"
+          />
+          <LearnixWordmark height={19} isDark />
+        </Link>
+      )}
 
-        {/* Center Brand Logo + Official Wordmark + Title */}
-        <div className="mt-7 flex flex-col items-center text-center">
-          <LearnixLogo size={72} />
-          <LearnixWordmark height={22} isDark={false} className="mt-3" />
-          <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-[#111827]">
-            {mode === 'forgot'
-              ? isBn
-                ? 'পাসওয়ার্ড রিসেট'
-                : 'Reset Password'
-              : isBn
-              ? 'লগইন/রেজিস্টার'
-              : 'Login / Register'}
-          </h1>
-          {incomingRef && (
-            <p className="mt-2 inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700">
-              Referral Code: {incomingRef}
-            </p>
-          )}
-        </div>
-
-        {/* Email + Password Form (No Phone Number) */}
-        <form onSubmit={handleSubmit} className="mt-8 space-y-4">
-          {mode === 'register' && (
-            <div className="space-y-1.5">
-              <label className="block text-sm font-semibold text-[#374151]">
-                {isBn ? 'পূর্ণ নাম' : 'Full Name'}
-              </label>
-              <input
-                type="text"
-                required
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder={isBn ? 'তোমার নাম লেখো' : 'Enter your full name'}
-                className="w-full h-[52px] rounded-xl border border-[#E2E8F0] bg-white px-4 text-[15px] text-[#111827] placeholder-[#9CA3AF] outline-none focus:border-[#0D7A48] transition"
-              />
-            </div>
-          )}
-
-          <div className="space-y-1.5">
-            <label className="block text-sm font-semibold text-[#374151]">
-              {isBn ? 'ইমেইল' : 'Email'}
-            </label>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@example.com"
-              className="w-full h-[52px] rounded-xl border border-[#E2E8F0] bg-white px-4 text-[15px] text-[#111827] placeholder-[#9CA3AF] outline-none focus:border-[#0D7A48] transition"
-            />
-          </div>
-
-          {mode !== 'forgot' && (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label className="block text-sm font-semibold text-[#374151]">
-                  {isBn ? 'পাসওয়ার্ড' : 'Password'}
-                </label>
-                {mode === 'login' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setError('');
-                      setNotice('');
-                      setMode('forgot');
-                    }}
-                    className="text-xs font-medium text-[#0D7A48] hover:underline"
+      {/* Right-Side 3D Monolith Portal & Continuous Course Cover Stream */}
+      <div className="lx-cover-feed" aria-hidden="true">
+        <div className="lx-cover-feed__strip">
+          <div className="lx-cover-feed__track">
+            {loopedFeedTiles.map((tile) => (
+              <span key={tile.loopKey} className="lx-cover-feed__cover">
+                {tile.type === 'image' ? (
+                  <img
+                    src={tile.src}
+                    alt=""
+                    width={1920}
+                    height={1080}
+                    loading="eager"
+                    decoding="async"
+                    draggable={false}
+                    className="lx-cover-image"
+                  />
+                ) : (
+                  <span
+                    className="flex h-full w-full flex-col justify-end p-4"
+                    style={{ background: tile.gradient }}
                   >
-                    {isBn ? 'পাসওয়ার্ড ভুলে গেছো?' : 'Forgot password?'}
-                  </button>
+                    <span
+                      className="mb-1.5 inline-flex w-fit rounded px-2 py-0.5 text-[10px] font-extrabold tracking-wider text-black"
+                      style={{ backgroundColor: tile.accent }}
+                    >
+                      {tile.badge}
+                    </span>
+                    <span className="text-sm font-extrabold tracking-tight text-white/95 leading-snug">
+                      {tile.title}
+                    </span>
+                  </span>
                 )}
-              </div>
-              <div className="relative">
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  minLength={8}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full h-[52px] rounded-xl border border-[#E2E8F0] bg-white pl-4 pr-12 text-[15px] text-[#111827] placeholder-[#9CA3AF] outline-none focus:border-[#0D7A48] transition"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  className="absolute right-3.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#6B7280] hover:text-[#111827] transition"
-                >
-                  {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {error && (
-            <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
-              {error}
-            </div>
-          )}
-          {notice && (
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-700">
-              {notice}
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={submitting || googleLoading}
-            className="w-full h-[52px] rounded-xl bg-[#0D7A48] hover:bg-[#0A643B] active:scale-[0.99] text-white text-base font-bold transition disabled:opacity-60"
-          >
-            {submitting
-              ? isBn
-                ? 'অপেক্ষা করো...'
-                : 'Please wait...'
-              : mode === 'login'
-              ? isBn
-                ? 'এগিয়ে যাও'
-                : 'Continue'
-              : mode === 'register'
-              ? isBn
-                ? 'রেজিস্টার করো'
-                : 'Create Account'
-              : isBn
-              ? 'রিসেট লিংক পাঠাও'
-              : 'Send Reset Link'}
-          </button>
-        </form>
-
-        {/* Divider + Google Sign-In */}
-        {mode !== 'forgot' && (
-          <>
-            <div className="mt-7 border-t border-[#E5E7EB]" />
-            <p className="mt-4 text-center text-sm text-[#374151]">Login / Registration with</p>
-            <button
-              type="button"
-              onClick={handleGoogleSignIn}
-              disabled={googleLoading || submitting}
-              className="mt-3.5 flex w-full h-[52px] items-center justify-center gap-3 rounded-xl border border-[#E2E8F0] bg-white text-[#1F2937] text-base font-bold transition hover:bg-[#F9FAFB] active:scale-[0.99] disabled:opacity-60"
-            >
-              <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="#4285F4"
-                  d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.29v3.09A12 12 0 0 0 12 24z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.28 14.29a7.2 7.2 0 0 1 0-4.58V6.62H1.29a12 12 0 0 0 0 10.76l3.99-3.09z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.62l3.99 3.09c.95-2.84 3.6-4.96 6.72-4.96z"
-                />
-              </svg>
-              <span>
-                {googleLoading ? (isBn ? 'কানেক্ট হচ্ছে...' : 'Connecting...') : 'Google'}
               </span>
-            </button>
-          </>
-        )}
-
-        {/* Mode toggle underline link */}
-        <div className="mt-6 text-center">
-          <button
-            type="button"
-            onClick={() => {
-              setError('');
-              setNotice('');
-              setMode(mode === 'login' ? 'register' : 'login');
-            }}
-            className="text-sm text-[#374151] underline underline-offset-4 hover:text-[#111827]"
-          >
-            {mode === 'login'
-              ? isBn
-                ? 'নতুন অ্যাকাউন্ট তৈরি করো'
-                : 'Create a new account'
-              : isBn
-              ? 'ইতিমধ্যেই অ্যাকাউন্ট আছে? লগইন করো'
-              : 'Already have an account? Sign in'}
-          </button>
+            ))}
+          </div>
         </div>
 
-        {/* Push support link to bottom */}
-        <div className="flex-1 min-h-[32px]" />
-
-        <div className="text-center pt-4">
-          <button
-            type="button"
-            onClick={() => setShowSupport(true)}
-            className="text-sm text-[#374151] underline underline-offset-4 hover:text-[#111827]"
-          >
-            {isBn ? 'সাহায্য দরকার? সাপোর্টে জানাও' : 'Need help? Contact support'}
-          </button>
-        </div>
+        <LearnixPortalMonolithSvg />
       </div>
 
-      {/* Support Dialog */}
-      {showSupport && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4"
-          onClick={() => setShowSupport(false)}
+      {/* Left Google-Only Authentication Panel */}
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.section
+          key={isSignupMode ? 'signup' : 'login'}
+          initial={{ opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -10 }}
+          transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+          className="lx-login-screen__panel"
         >
-          <div
-            className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl border border-[#E5E7EB]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h2 className="text-lg font-bold text-[#111827]">{isBn ? 'সাপোর্ট' : 'Support'}</h2>
-            <p className="mt-2 text-sm text-[#4B5563] whitespace-pre-line">
-              {isBn
-                ? 'Learnix হেল্প ডেস্ক\nইমেইল: support@learnix.app\nসময়: প্রতিদিন সকাল ৯টা - রাত ১০টা'
-                : 'Learnix Help Desk\nEmail: support@learnix.app\nHours: Daily 9:00 AM - 10:00 PM'}
-            </p>
-            <div className="mt-5 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setShowSupport(false)}
-                className="rounded-xl bg-[#0D7A48] px-5 py-2 text-sm font-semibold text-white hover:bg-[#0A643B]"
-              >
-                {isBn ? 'ঠিক আছে' : 'OK'}
-              </button>
+          <h1>{isSignupMode ? 'Create your account' : 'Welcome back'}</h1>
+
+          {incomingRef && (
+            <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-1 text-xs font-semibold text-emerald-300">
+              <span>Referral code active:</span>
+              <strong className="font-bold tracking-wide text-emerald-200">{incomingRef}</strong>
             </div>
+          )}
+
+          <p className="lx-login-screen__lead">
+            {isSignupMode
+              ? 'Your Google account is all you need. There is no password to make up.'
+              : 'Sign in with the Google account you signed up with.'}
+          </p>
+
+          <div className="lx-sign-in">
+            <button
+              type="button"
+              disabled={googleBusy}
+              onClick={handleContinueWithGoogle}
+              className="lx-login-google-button"
+            >
+              <span className="lx-login-google-button__brand" aria-hidden="true">
+                <GoogleLogoSvg />
+              </span>
+              <span className="lx-login-google-button__copy">
+                <span className="lx-login-google-button__title">
+                  {googleBusy ? 'Connecting Google...' : 'Continue with Google'}
+                </span>
+              </span>
+              {googleBusy ? (
+                <span className="lx-login-google-button__spinner" aria-hidden="true" />
+              ) : (
+                <MaterialArrowForwardSvg />
+              )}
+            </button>
           </div>
-        </div>
-      )}
+
+          {error && (
+            <p className="mt-3.5 text-sm font-medium text-rose-400">{error}</p>
+          )}
+
+          <p className="lx-login-screen__switch">
+            {isSignupMode ? 'Already have an account? ' : 'New to Learnix? '}
+            <Link to={switchHref}>
+              {isSignupMode ? 'Sign in' : 'Sign up'}
+            </Link>
+          </p>
+        </motion.section>
+      </AnimatePresence>
     </div>
   );
 };

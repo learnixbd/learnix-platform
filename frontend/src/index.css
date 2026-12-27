@@ -497,6 +497,83 @@ html:not([data-theme="dark"]) main .dark-hero .glass-panel {
   text-decoration: underline;
 }
 
+.lx-login-google-button__spinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid rgba(15, 15, 15, 0.2);
+  border-top-color: #0f0f0f;
+  flex-shrink: 0;
+  animation: 0.85s linear infinite lx-login-spin;
+}
+
+@keyframes lx-login-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Standalone /login & /signup 3D Monolith + Scrolling Course Cover Strip */
+.lx-cover-feed {
+  --mark: min(76vh, 46vw);
+  position: absolute;
+  inset: 0 0 0 calc(var(--gutter) + 440px + 5vw);
+  pointer-events: none;
+}
+
+.lx-cover-feed__mark {
+  width: auto;
+  height: var(--mark);
+  max-width: none;
+  position: absolute;
+  top: 50%;
+  left: 0;
+  transform: translateY(-50%);
+  z-index: 2;
+  filter: drop-shadow(0 24px 54px rgba(0, 0, 0, 0.55));
+}
+
+.lx-cover-feed__strip {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  left: calc(var(--mark) * 0.14);
+  height: calc(var(--mark) * 0.27);
+  overflow: hidden;
+  transform: translateY(-50%);
+  z-index: 1;
+}
+
+.lx-cover-feed__track {
+  width: max-content;
+  height: 100%;
+  display: flex;
+  will-change: transform;
+  animation: 76s linear infinite lx-cover-feed-scroll;
+}
+
+.lx-cover-feed__cover {
+  aspect-ratio: 16 / 9;
+  background: #1b1b1f;
+  border-radius: 8px;
+  height: 100%;
+  margin-right: 10px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+@keyframes lx-cover-feed-scroll {
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lx-cover-feed__track {
+    animation: none;
+  }
+}
+
 @media (max-width: 899px) {
   .lx-login-screen {
     display: flex;
@@ -505,6 +582,26 @@ html:not([data-theme="dark"]) main .dark-hero .glass-panel {
     justify-content: center;
     padding: 84px var(--gutter) 48px;
     gap: 26px;
+  }
+
+  .lx-login-screen.lx-login-screen--feed {
+    display: grid;
+    align-items: end;
+    justify-content: stretch;
+    padding: calc(84px + min(74vw, 40vh) + 36px) var(--gutter) 48px;
+    gap: 0;
+  }
+
+  .lx-cover-feed {
+    --mark: min(74vw, 40vh);
+    inset: 84px 0 auto var(--gutter);
+    height: var(--mark);
+  }
+
+  .lx-login-screen--feed .lx-sign-in,
+  .lx-login-screen--feed .lx-login-google-button {
+    width: 100%;
+    justify-content: center;
   }
 
   .lx-login-screen__cover {

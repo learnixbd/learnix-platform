@@ -39,9 +39,7 @@ export interface UserProfile {
 interface AuthContextValue {
   user: UserProfile | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<UserProfile>;
   loginWithGoogle: (credential: string | GoogleAuthCredential) => Promise<UserProfile>;
-  register: (fullName: string, email: string, password: string) => Promise<UserProfile>;
   completeOnboarding: (profile: AcademicProfile) => Promise<UserProfile>;
   markCommunityJoined: () => void;
   logout: () => Promise<void>;
@@ -71,29 +69,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     refreshUser();
   }, [refreshUser]);
 
-  const login = async (email: string, password: string) => {
-    const deviceProof = await createSignedDeviceProof();
-    const data = await apiFetch<{
-      user: UserProfile;
-      accessToken?: string;
-      refreshToken?: string;
-    }>('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({
-        email,
-        password,
-        deviceName: navigator.userAgent.slice(0, 80),
-        deviceProof,
-      }),
-    });
-    setAuthTokens(data.accessToken, data.refreshToken);
-    setUser(data.user);
-    return data.user;
-  };
-
   const loginWithGoogle = async (credential: string | GoogleAuthCredential) => {
     const deviceProof = await createSignedDeviceProof();
-    const payload = typeof credential === 'string' ? { idToken: credential } : credential;
+    const bodyPayload = typeof credential === 'string' ? { idToken: credential } : credential;
     const data = await apiFetch<{
       user: UserProfile;
       accessToken?: string;
@@ -101,28 +79,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }>('/auth/google', {
       method: 'POST',
       body: JSON.stringify({
-        ...payload,
-        deviceName: navigator.userAgent.slice(0, 80),
-        deviceProof,
-      }),
-    });
-    setAuthTokens(data.accessToken, data.refreshToken);
-    setUser(data.user);
-    return data.user;
-  };
-
-  const register = async (fullName: string, email: string, password: string) => {
-    const deviceProof = await createSignedDeviceProof();
-    const data = await apiFetch<{
-      user: UserProfile;
-      accessToken?: string;
-      refreshToken?: string;
-    }>('/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({
-        fullName,
-        email,
-        password,
+        ...bodyPayload,
         deviceName: navigator.userAgent.slice(0, 80),
         deviceProof,
       }),
@@ -161,9 +118,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       value={{
         user,
         loading,
-        login,
         loginWithGoogle,
-        register,
         completeOnboarding,
         markCommunityJoined,
         logout,

@@ -224,7 +224,7 @@ export const WalletReferralSubView: React.FC<{
 
   const referralCode = summary?.referralCode || '';
   const referralLink = referralCode
-    ? `${window.location.origin}/auth?mode=register&ref=${encodeURIComponent(referralCode)}`
+    ? `${window.location.origin}/signup?ref=${encodeURIComponent(referralCode)}`
     : '';
 
   const handleCopyRef = async (kind: 'code' | 'link') => {

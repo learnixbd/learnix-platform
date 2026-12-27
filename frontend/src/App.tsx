@@ -70,7 +70,10 @@ const AppShell: React.FC = () => {
   const { user, loading } = useAuth();
   const [theme] = useLearnixTheme();
   const isDark = theme === 'dark';
-  const isAuthPage = location.pathname === '/auth';
+  const isAuthPage =
+    location.pathname === '/auth' ||
+    location.pathname === '/login' ||
+    location.pathname === '/signup';
   const isJoinGatePage = location.pathname.startsWith('/join/');
   const isOnboardingPage = location.pathname === '/onboarding';
   const isPublicLegalPage =
@@ -86,7 +89,7 @@ const AppShell: React.FC = () => {
   const isNotificationsPage = location.pathname === '/notifications';
   const isProfilePage = location.pathname === '/dashboard';
   const isStudyPage = /\/exams\/[^/]+\/study/.test(location.pathname);
-  const isLightFullScreen = isAuthPage || isOnboardingPage || isNotificationsPage || isProfilePage || isStudyPage;
+  const isLightFullScreen = isOnboardingPage || isNotificationsPage || isProfilePage || isStudyPage;
   const needsOnboarding = Boolean(user && user.role !== 'ADMIN' && user.onboardingCompleted === false);
   const nativeApp = isNativeMobile();
 
@@ -110,7 +113,7 @@ const AppShell: React.FC = () => {
   // Website: guests can freely browse Home, Courses, Creators, Course Details, Checkout preview & Get App.
   if (!user && !isAuthPage && !isPublicDownloadPage) {
     if (nativeApp) {
-      return <Navigate to="/auth" replace />;
+      return <Navigate to="/login" replace />;
     }
     const directCourseMatch = location.pathname.match(/^\/(?:courses|enroll)\/([^/]+)$/);
     if (directCourseMatch?.[1]) {
@@ -118,7 +121,7 @@ const AppShell: React.FC = () => {
     }
     if (isProtectedWebRoute) {
       const returnTo = `${location.pathname}${location.search}`;
-      return <Navigate to={`/auth?redirect=${encodeURIComponent(returnTo)}`} replace />;
+      return <Navigate to={`/login?redirect=${encodeURIComponent(returnTo)}`} replace />;
     }
   }
 
@@ -128,7 +131,11 @@ const AppShell: React.FC = () => {
     }
     const rawRedirect = new URLSearchParams(location.search).get('redirect') || '';
     const safeRedirect =
-      rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') && !rawRedirect.startsWith('/auth')
+      rawRedirect.startsWith('/') &&
+      !rawRedirect.startsWith('//') &&
+      !rawRedirect.startsWith('/auth') &&
+      !rawRedirect.startsWith('/login') &&
+      !rawRedirect.startsWith('/signup')
         ? rawRedirect
         : '';
     return <Navigate to={safeRedirect || (user.role === 'ADMIN' ? '/admin' : '/')} replace />;
@@ -153,17 +160,19 @@ const AppShell: React.FC = () => {
   }
 
   return (
-      <div className={`min-h-screen transition-colors ${(isDark && !isLightFullScreen) || isJoinGatePage ? 'bg-[#060918] text-slate-100' : isDark && isProfilePage ? 'bg-[#0B1120] text-[#F8FAFC]' : 'bg-white text-[#0F172A]'} ${!user || isAuthPage || isOnboardingPage || isJoinGatePage ? '' : 'pb-24 md:pb-0'}`}>
+      <div className={`min-h-screen transition-colors ${isAuthPage || isJoinGatePage ? 'bg-[#0f0f0f] text-slate-100' : isDark && !isLightFullScreen ? 'bg-[#060918] text-slate-100' : isDark && isProfilePage ? 'bg-[#0B1120] text-[#F8FAFC]' : 'bg-white text-[#0F172A]'} ${!user || isAuthPage || isOnboardingPage || isJoinGatePage ? '' : 'pb-24 md:pb-0'}`}>
       {Boolean(user) && !isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && <AnnouncementBanner />}
-      {!isDistractionFreeExam && !isLightFullScreen && !isJoinGatePage && <Navbar />}
+      {!isDistractionFreeExam && !isLightFullScreen && !isAuthPage && !isJoinGatePage && <Navbar />}
       <main>
-        <Suspense fallback={<RouteFallback light={(!isDark || isLightFullScreen) && !isJoinGatePage} />}>
+        <Suspense fallback={<RouteFallback light={!isDark && !isAuthPage && !isJoinGatePage || isLightFullScreen} />}>
           <Routes>
             <Route path="/" element={<HomePage />} />
             <Route path="/courses" element={<CoursesPage />} />
             <Route path="/creators/:creatorSlug" element={<CreatorDetailsPage />} />
             <Route path="/join/:slug" element={<CourseAuthGatePage />} />
             <Route path="/auth" element={<AuthPage />} />
+            <Route path="/login" element={<AuthPage />} />
+            <Route path="/signup" element={<AuthPage />} />
             <Route path="/onboarding" element={<OnboardingPage />} />
             <Route path="/notifications" element={<NotificationsPage />} />
             <Route path="/courses/:slug" element={<CourseDetailsPage />} />

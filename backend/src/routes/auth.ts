@@ -54,21 +54,6 @@ const deviceProofSchema = z.object({
   signatureB64: z.string().min(48).max(512),
 });
 
-const registerSchema = z.object({
-  email: z.string().email().max(160),
-  password: z.string().min(8).max(128),
-  fullName: z.string().min(2).max(120),
-  deviceName: z.string().max(120).optional(),
-  deviceProof: deviceProofSchema,
-});
-
-const loginSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(1),
-  deviceName: z.string().max(120).optional(),
-  deviceProof: deviceProofSchema,
-});
-
 export interface AcademicProfile {
   stream: string;
   level?: string;
@@ -322,142 +307,18 @@ router.post('/device-challenge', (_req, res) => {
   return res.json(issueDeviceBindingChallenge());
 });
 
-router.post('/register', async (req, res, next) => {
-  try {
-    const data = registerSchema.parse(req.body);
-    const proofCheck = verifyDeviceBindingProof(req, data.deviceProof);
-    if (!proofCheck.ok) {
-      return res.status(403).json({ code: 'DEVICE_PROOF_INVALID', error: proofCheck.reason });
-    }
-
-    const email = data.email.toLowerCase().trim();
-    const existing = await prisma.user.findUnique({ where: { email } });
-    if (existing) {
-      return res.status(409).json({ error: 'An account with this email already exists' });
-    }
-
-    const studentRole = await prisma.role.upsert({
-      where: { name: 'STUDENT' },
-      update: {},
-      create: { name: 'STUDENT', description: 'Standard Learnix learner account' },
-    });
-
-    const passwordHash = await bcrypt.hash(data.password, 12);
-    const verifyToken = generateOpaqueToken(24);
-
-    const user = await prisma.user.create({
-      data: {
-        email,
-        passwordHash,
-        fullName: data.fullName.trim(),
-        roleId: studentRole.id,
-        emailVerified: false,
-        emailVerifyToken: sha256(verifyToken),
-      },
-      include: { role: true },
-    });
-
-    await prisma.notification.create({
-      data: {
-        userId: user.id,
-        title: 'Welcome to Learnix',
-        message: 'Your account is cryptographically bound to this device. Sign out before switching devices.',
-        type: 'SYSTEM',
-        linkUrl: '/dashboard',
-      },
-    });
-
-    const deviceName = data.deviceName || (proofCheck.identity.platform === 'APK' ? 'Android Device' : 'Web Browser');
-    const bound = await bindSingleDeviceSession(
-      user,
-      proofCheck.identity,
-      deviceName,
-      req.headers['user-agent'],
-      req.ip
-    );
-    if (!bound.ok) {
-      return res.status(bound.status).json(bound);
-    }
-
-    attachHiddenAuthCookies(req, res, bound.accessToken, bound.refreshToken);
-    const native = isNativeAndroidClient(req);
-
-    return res.status(201).json({
-      user: serializeUser({
-        ...user,
-        boundPlatform: proofCheck.identity.platform,
-        boundExpiresAt: bound.boundExpiresAt,
-      }),
-      deviceKeyHash: proofCheck.identity.deviceKeyHash,
-      ...(native ? { accessToken: bound.accessToken, refreshToken: bound.refreshToken } : {}),
-      ...(env.nodeEnv !== 'production' ? { devEmailVerifyToken: verifyToken } : {}),
-    });
-  } catch (err) {
-    next(err);
-  }
+router.post('/register', (_req, res) => {
+  return res.status(403).json({
+    code: 'EMAIL_AUTH_DISABLED',
+    error: 'Email sign-up has been disabled. Please continue with Google.',
+  });
 });
 
-router.post('/login', async (req, res, next) => {
-  try {
-    const data = loginSchema.parse(req.body);
-    const proofCheck = verifyDeviceBindingProof(req, data.deviceProof);
-    if (!proofCheck.ok) {
-      return res.status(403).json({ code: 'DEVICE_PROOF_INVALID', error: proofCheck.reason });
-    }
-
-    const email = data.email.toLowerCase().trim();
-    const user = await prisma.user.findUnique({
-      where: { email },
-      include: { role: true },
-    });
-
-    if (!user || !user.isActive || !user.passwordHash) {
-      return res.status(401).json({
-        error: user && !user.passwordHash
-          ? 'This account uses Google Sign-In. Please continue with Google.'
-          : 'Invalid email or password',
-      });
-    }
-
-    const valid = await bcrypt.compare(data.password, user.passwordHash);
-    if (!valid) {
-      return res.status(401).json({ error: 'Invalid email or password' });
-    }
-
-    const deviceName = data.deviceName || (proofCheck.identity.platform === 'APK' ? 'Android Device' : 'Web Browser');
-    const bound = await bindSingleDeviceSession(
-      user,
-      proofCheck.identity,
-      deviceName,
-      req.headers['user-agent'],
-      req.ip
-    );
-
-    if (!bound.ok) {
-      return res.status(bound.status).json({
-        code: bound.code,
-        error: bound.error,
-        boundPlatform: bound.boundPlatform,
-        boundDeviceName: bound.boundDeviceName,
-        boundExpiresAt: bound.boundExpiresAt,
-      });
-    }
-
-    attachHiddenAuthCookies(req, res, bound.accessToken, bound.refreshToken);
-    const native = isNativeAndroidClient(req);
-
-    return res.json({
-      user: serializeUser({
-        ...user,
-        boundPlatform: proofCheck.identity.platform,
-        boundExpiresAt: bound.boundExpiresAt,
-      }),
-      deviceKeyHash: proofCheck.identity.deviceKeyHash,
-      ...(native ? { accessToken: bound.accessToken, refreshToken: bound.refreshToken } : {}),
-    });
-  } catch (err) {
-    next(err);
-  }
+router.post('/login', (_req, res) => {
+  return res.status(403).json({
+    code: 'EMAIL_AUTH_DISABLED',
+    error: 'Email sign-in has been disabled. Please continue with Google.',
+  });
 });
 
 router.get('/config', (_req, res) => {
@@ -563,6 +424,10 @@ router.post('/google', async (req, res, next) => {
       avatarUrl = userInfo.picture || null;
     }
 
+    const isConfiguredAdminEmail = Boolean(
+      env.adminEmail && email === env.adminEmail.toLowerCase().trim()
+    );
+
     let user = await prisma.user.findFirst({
       where: { OR: [{ googleId }, { email }] },
       include: { role: true },
@@ -572,22 +437,38 @@ router.post('/google', async (req, res, next) => {
       if (!user.isActive) {
         return res.status(403).json({ error: 'Account has been deactivated' });
       }
-      if (!user.googleId || (!user.avatarUrl && avatarUrl)) {
+      let adminRoleIdToApply: string | undefined;
+      if (isConfiguredAdminEmail && user.role.name !== 'ADMIN') {
+        const adminRole = await prisma.role.upsert({
+          where: { name: 'ADMIN' },
+          update: {},
+          create: { name: 'ADMIN', description: 'Learnix platform administrator' },
+        });
+        adminRoleIdToApply = adminRole.id;
+      }
+      if (!user.googleId || (!user.avatarUrl && avatarUrl) || adminRoleIdToApply) {
         user = await prisma.user.update({
           where: { id: user.id },
           data: {
             googleId,
             emailVerified: true,
             ...(avatarUrl && !user.avatarUrl ? { avatarUrl } : {}),
+            ...(adminRoleIdToApply ? { roleId: adminRoleIdToApply } : {}),
           },
           include: { role: true },
         });
       }
     } else {
-      const studentRole = await prisma.role.upsert({
-        where: { name: 'STUDENT' },
+      const targetRoleName = isConfiguredAdminEmail ? 'ADMIN' : 'STUDENT';
+      const assignedRole = await prisma.role.upsert({
+        where: { name: targetRoleName },
         update: {},
-        create: { name: 'STUDENT', description: 'Learnix student account' },
+        create: {
+          name: targetRoleName,
+          description: isConfiguredAdminEmail
+            ? 'Learnix platform administrator'
+            : 'Learnix student account',
+        },
       });
 
       user = await prisma.user.create({
@@ -597,7 +478,7 @@ router.post('/google', async (req, res, next) => {
           authProvider: 'GOOGLE',
           fullName,
           avatarUrl,
-          roleId: studentRole.id,
+          roleId: assignedRole.id,
           emailVerified: true,
           isActive: true,
         },
@@ -807,79 +688,18 @@ router.post('/verify-email', async (req, res, next) => {
   }
 });
 
-router.post('/forgot-password', async (req, res, next) => {
-  try {
-    const { email } = z.object({ email: z.string().email() }).parse(req.body);
-    const user = await prisma.user.findUnique({ where: { email: email.toLowerCase().trim() } });
-
-    let devResetToken: string | undefined;
-    if (user) {
-      const rawToken = generateOpaqueToken(24);
-      devResetToken = rawToken;
-      await prisma.user.update({
-        where: { id: user.id },
-        data: {
-          passwordResetToken: sha256(rawToken),
-          passwordResetExpiry: new Date(Date.now() + 60 * 60 * 1000),
-        },
-      });
-    }
-
-    return res.json({
-      message: 'If an account with that email exists, a password reset link has been issued.',
-      ...(env.nodeEnv !== 'production' && devResetToken ? { devResetToken } : {}),
-    });
-  } catch (err) {
-    next(err);
-  }
+router.post('/forgot-password', (_req, res) => {
+  return res.status(403).json({
+    code: 'EMAIL_AUTH_DISABLED',
+    error: 'Password reset is disabled because Learnix uses Google Sign-In exclusively.',
+  });
 });
 
-router.post('/reset-password', async (req, res, next) => {
-  try {
-    const { token, newPassword } = z
-      .object({ token: z.string().min(8), newPassword: z.string().min(8).max(128) })
-      .parse(req.body);
-
-    const user = await prisma.user.findUnique({
-      where: { passwordResetToken: sha256(token) },
-    });
-
-    if (!user || !user.passwordResetExpiry || user.passwordResetExpiry < new Date()) {
-      return res.status(400).json({ error: 'Invalid or expired password reset token' });
-    }
-
-    const passwordHash = await bcrypt.hash(newPassword, 12);
-    await prisma.$transaction([
-      prisma.user.update({
-        where: { id: user.id },
-        data: {
-          passwordHash,
-          passwordResetToken: null,
-          passwordResetExpiry: null,
-          boundDeviceKeyHash: null,
-          boundDevicePublicKey: null,
-          boundPlatform: null,
-          boundDeviceName: null,
-          boundAt: null,
-          boundExpiresAt: null,
-          sessionVersion: { increment: 1 },
-        },
-      }),
-      prisma.userSession.updateMany({
-        where: { userId: user.id, revokedAt: null },
-        data: { revokedAt: new Date() },
-      }),
-    ]);
-
-    invalidateSessionCacheByUserId(user.id);
-    revokeAllBsaTicketsForUser(user.id);
-
-    return res.json({
-      message: 'Password updated. All previous sessions and device locks have been cleared.',
-    });
-  } catch (err) {
-    next(err);
-  }
+router.post('/reset-password', (_req, res) => {
+  return res.status(403).json({
+    code: 'EMAIL_AUTH_DISABLED',
+    error: 'Password reset is disabled because Learnix uses Google Sign-In exclusively.',
+  });
 });
 
 router.get('/me', requireAuth, async (req: AuthRequest, res, next) => {

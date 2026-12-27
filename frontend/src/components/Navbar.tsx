@@ -183,7 +183,7 @@ export const Navbar: React.FC = () => {
                 <span>{getAppLabel}</span>
               </Link>
               <Link
-                to="/auth?mode=login"
+                to="/login"
                 className="inline-flex h-8 sm:h-9 items-center justify-center rounded-[8px] px-2.5 sm:px-4 text-xs sm:text-sm font-semibold transition-all duration-150 active:scale-[0.97]"
                 style={{
                   backgroundColor: useDarkChrome ? 'rgba(38, 38, 38, 0.92)' : '#262626',
@@ -193,10 +193,10 @@ export const Navbar: React.FC = () => {
                 Sign in
               </Link>
               <Link
-                to="/auth?mode=register"
+                to="/signup"
                 className="inline-flex h-8 sm:h-9 items-center justify-center rounded-[8px] px-2.5 sm:px-4 text-xs sm:text-sm font-semibold transition-all duration-150 hover:brightness-110 active:scale-[0.97]"
                 style={{
-                  backgroundColor: '#E5202C',
+                  backgroundColor: '#7C3AED',
                   color: '#FFFFFF',
                 }}
               >

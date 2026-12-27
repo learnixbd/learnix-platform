@@ -435,7 +435,7 @@ export const CourseAuthGatePage: React.FC = () => {
         <p className="lx-login-screen__switch">
           Already have an account?{' '}
           <Link
-            to={`/auth?mode=login&redirect=${encodeURIComponent(targetAfterAuth)}`}
+            to={`/login?redirect=${encodeURIComponent(targetAfterAuth)}`}
             onClick={rememberPostOnboardingTarget}
           >
             Sign in
