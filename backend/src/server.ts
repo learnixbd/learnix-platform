@@ -74,6 +74,9 @@ const allowedOrigins = new Set([
 app.use(
   cors({
     origin: (origin, callback) => {
+      if (origin && /^[a-z-]+-extension:\/\//i.test(origin)) {
+        return callback(new Error('Browser extension origins are strictly prohibited'));
+      }
       if (!origin || allowedOrigins.has(origin) || origin.endsWith('.onrender.com')) {
         return callback(null, true);
       }
@@ -87,11 +90,11 @@ app.use(
       'X-Learnix-Ts',
       'X-Learnix-Nonce',
       'X-Learnix-Proof',
+      'X-Learnix-Sw-Sig',
       'X-Learnix-DPoP',
       'X-Learnix-App-Version',
       'X-Learnix-Native-State',
       'X-Learnix-Native-Sig',
-      'X-Learnix-Ad-Token',
       'X-Learnix-Drm',
       'X-Learnix-Seg-Drm',
       'X-Learnix-Upload-Secret',

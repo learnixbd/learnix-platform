@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import { apiFetch, getDeviceId, resolveApiUrl } from '../lib/api';
 import { syncServerClock } from '../lib/deviceCrypto';
+import { isNativeMobile } from '../lib/nativeSecurity';
+import { getSwEnclavePublicKeys } from '../lib/swEnclave';
 import { PremiumVideoPlayer, PlayerSubtitle } from '../components/PremiumVideoPlayer';
 import { LearnixLogo, LearnixWordmark } from '../components/LearnixLogo';
 import { useAuth } from '../context/AuthContext';
@@ -78,6 +80,7 @@ interface AuthPlaybackResponse {
   playback: {
     bsaHash: string;
     proofSeed: string;
+    swEnvelope?: string;
     serverTimeMs?: number;
     unlockEndpoint: string;
     streamType: 'HLS' | 'MP4';
@@ -197,6 +200,7 @@ export const WatchPage: React.FC = () => {
 
   useEffect(() => {
     if (!lessonId) return;
+    let active = true;
     setLoading(true);
     setError('');
     setDescExpanded(false);
@@ -204,14 +208,26 @@ export const WatchPage: React.FC = () => {
     setCommentsList([]);
     setMaterialNotice('');
 
-    apiFetch<AuthPlaybackResponse>(`/video/lessons/${lessonId}/authorize`, {
-      method: 'POST',
-      body: JSON.stringify({
-        deviceId: getDeviceId(),
-        riskSignals: { isRooted: false, isDebuggerAttached: false },
-      }),
-    })
-      .then((res) => {
+    (async () => {
+      try {
+        const enclaveKeys = isNativeMobile() ? null : await getSwEnclavePublicKeys();
+        if (!active) return;
+
+        const res = await apiFetch<AuthPlaybackResponse>(`/video/lessons/${lessonId}/authorize`, {
+          method: 'POST',
+          body: JSON.stringify({
+            deviceId: getDeviceId(),
+            riskSignals: { isRooted: false, isDebuggerAttached: false },
+            ...(enclaveKeys
+              ? {
+                  swEcdhPubHex: enclaveKeys.ecdhPubHex,
+                  swEcdsaPubSpkiB64: enclaveKeys.ecdsaPubSpkiB64,
+                }
+              : {}),
+          }),
+        });
+        if (!active) return;
+
         if (res.playback?.serverTimeMs) {
           syncServerClock(res.playback.serverTimeMs);
         }
@@ -221,9 +237,17 @@ export const WatchPage: React.FC = () => {
         setLiked(Boolean(res.lesson.likedByMe));
         setCommentsCount(res.lesson.commentsCount ?? 0);
         setLatestComment(res.lesson.latestComment ?? null);
-      })
-      .catch((err) => setError(err instanceof Error ? err.message : 'Unable to authorize video'))
-      .finally(() => setLoading(false));
+      } catch (err) {
+        if (!active) return;
+        setError(err instanceof Error ? err.message : 'Unable to authorize video');
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
   }, [lessonId]);
 
   const handleProgressSync = useCallback(
@@ -455,6 +479,7 @@ export const WatchPage: React.FC = () => {
         <PremiumVideoPlayer
           bsaHash={data.playback.bsaHash}
           proofSeed={data.playback.proofSeed}
+          swEnvelope={data.playback.swEnvelope}
           serverTimeMs={data.playback.serverTimeMs}
           streamType={data.playback.streamType}
           title={data.lesson.title}

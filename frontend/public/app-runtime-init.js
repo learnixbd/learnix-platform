@@ -576,16 +576,33 @@
     return null;
   }
 
+  function isUnpatchedNativeFn(fn) {
+    if (typeof fn !== 'function') return true;
+    try {
+      if ('prototype' in fn || Object.getOwnPropertyDescriptor(fn, 'prototype') !== undefined) {
+        return false;
+      }
+      return fnToString.call(fn).indexOf('[native code]') !== -1;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function detectBypassExtension() {
     try {
       if (
+        '__vlPageHookInstalled' in window ||
+        Object.getOwnPropertyDescriptor(window, '__vlPageHookInstalled') ||
+        '__catCatch__' in window ||
+        '__fetchv__' in window ||
+        '__videoDownloader__' in window ||
         '__copyEnablePatched' in window ||
         Object.getOwnPropertyDescriptor(window, '__copyEnablePatched') ||
         '__allowCopy__' in window ||
         '_copy_enable_' in window ||
         '__rightToCopy__' in window
       ) {
-        return 'Browser bypass extension detected';
+        return 'Video capture or security-bypass browser extension detected';
       }
     } catch (_) {}
 
@@ -661,6 +678,49 @@
       }
       if (window.Function && window.Function.prototype && window.Function.prototype.constructor !== window.Function) {
         return 'Function constructor hook bypass extension detected';
+      }
+
+      // Detect video-sniffer / stream-ripper MAIN-world hooks (e.g. Main Video Link Capture page_hook.js, Cat-Catch, FetchV, Stream Recorder)
+      var syncMediaProtos = [
+        window.ServiceWorker && window.ServiceWorker.prototype && window.ServiceWorker.prototype.postMessage,
+        window.MessagePort && window.MessagePort.prototype && window.MessagePort.prototype.postMessage,
+        window.XMLHttpRequest && window.XMLHttpRequest.prototype && window.XMLHttpRequest.prototype.open,
+        window.XMLHttpRequest && window.XMLHttpRequest.prototype && window.XMLHttpRequest.prototype.send,
+        window.MediaSource && window.MediaSource.prototype && window.MediaSource.prototype.addSourceBuffer,
+        window.SourceBuffer && window.SourceBuffer.prototype && window.SourceBuffer.prototype.appendBuffer,
+      ];
+      for (var sm = 0; sm < syncMediaProtos.length; sm++) {
+        var sFn = syncMediaProtos[sm];
+        if (sFn && (!isUnpatchedNativeFn(sFn) || isNativeCallableProxied(sFn))) {
+          return 'Video link capture extension hook detected';
+        }
+      }
+
+      var asyncMediaProtos = [
+        window.fetch,
+        window.postMessage,
+        window.Response && window.Response.prototype && window.Response.prototype.arrayBuffer,
+        window.Response && window.Response.prototype && window.Response.prototype.text,
+        window.Response && window.Response.prototype && window.Response.prototype.json,
+        window.HTMLMediaElement && window.HTMLMediaElement.prototype && window.HTMLMediaElement.prototype.play,
+        window.HTMLMediaElement && window.HTMLMediaElement.prototype && window.HTMLMediaElement.prototype.load,
+        window.crypto && window.crypto.subtle && window.crypto.subtle.importKey,
+        window.crypto && window.crypto.subtle && window.crypto.subtle.decrypt,
+        window.crypto && window.crypto.subtle && window.crypto.subtle.deriveBits,
+        window.crypto && window.crypto.subtle && window.crypto.subtle.sign,
+      ];
+      for (var am = 0; am < asyncMediaProtos.length; am++) {
+        var aFn = asyncMediaProtos[am];
+        if (aFn && !isUnpatchedNativeFn(aFn)) {
+          return 'Stream capture network/crypto hook extension detected';
+        }
+      }
+
+      if (window.HTMLMediaElement && window.HTMLMediaElement.prototype) {
+        var mediaSrcDesc = Object.getOwnPropertyDescriptor(window.HTMLMediaElement.prototype, 'src');
+        if (mediaSrcDesc && mediaSrcDesc.set && (!isUnpatchedNativeFn(mediaSrcDesc.set) || isNativeCallableProxied(mediaSrcDesc.set))) {
+          return 'Media element src-capture extension detected';
+        }
       }
     } catch (_) {}
 
@@ -803,7 +863,7 @@
     var desc = document.createElement('p');
     desc.style.cssText = 'margin:0 0 22px;font-size:13.5px;line-height:1.65;color:#cbd5e1;';
     desc.textContent =
-      'Please disable browser inspect / copy-unlocker extensions (such as Copy Enable or Allow Copy) and close Developer Tools, then reload Learnix to continue.';
+      'Please disable browser video-capture, inspect, or copy-unlocker extensions (such as Main Video Link Capture, Copy Enable, or Stream Recorder) and close Developer Tools, then reload Learnix to continue.';
 
     var btn = document.createElement('button');
     btn.type = 'button';
@@ -1232,6 +1292,27 @@
       });
     }
   });
+
+  window.addEventListener(
+    'message',
+    function (e) {
+      if (lockedReason) return;
+      try {
+        var d = e && e.data;
+        if (
+          d &&
+          typeof d === 'object' &&
+          (d.__vl_capture ||
+            d.__cat_catch ||
+            d.type === 'LX_STREAM_FOUND' ||
+            d.type === 'LX_REGISTER_STREAM')
+        ) {
+          triggerGlobalLockdown('Video stream capture extension broadcast detected');
+        }
+      } catch (_) {}
+    },
+    true
+  );
 
   window.addEventListener('resize', function () {
     if (lockedReason) return;

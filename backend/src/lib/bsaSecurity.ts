@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { Request, Response, NextFunction } from 'express';
 import { env } from '../config/env';
+import { verifyEcdsaSha256 } from './deviceGuard';
 
 /**
  * Learnix BSA (Bound Session Attestation) Video Security Engine
@@ -40,6 +41,7 @@ export interface BsaTicket {
   sourceTarget: string; // Real R2 key, local file key, or upstream HLS manifest URL (NEVER leaves server)
   mimeType: string;
   allowOfflineBulk?: boolean;
+  swPublicKeyObj?: crypto.KeyObject;
   expiresAt: number;
   revoked: boolean;
   chunkRequests: number;
@@ -167,7 +169,41 @@ export function getCookieOptions(req: Request, maxAgeMs: number) {
 }
 
 /**
- * Anti-bot, anti-downloader, anti-server-scraper middleware for all stream & video endpoints.
+ * Strict Same-Origin cookie policy exclusively for `__lx_bsa` media stream binding.
+ * Using `SameSite=Strict` in production prevents `chrome-extension://<id>/downloader.html`
+ * and any cross-context fetcher from ever attaching the hidden BSA stream cookie.
+ */
+export function getBsaCookieOptions(req: Request, maxAgeMs: number) {
+  const isHttps =
+    req.secure ||
+    req.headers['x-forwarded-proto'] === 'https' ||
+    env.nodeEnv === 'production';
+  const reqHost = String(req.get('host') || '').toLowerCase();
+  const isLocalDev = reqHost.startsWith('localhost') || reqHost.startsWith('127.0.0.1');
+  return {
+    httpOnly: true,
+    secure: isHttps,
+    sameSite: (!isLocalDev && isHttps ? 'strict' : 'lax') as 'strict' | 'lax',
+    path: '/',
+    maxAge: maxAgeMs,
+  };
+}
+
+export function revokeBsaTicketFromRequest(req: Request): boolean {
+  const cookieTicketId = verifyBsaCookieValue(req.cookies?.[BSA_COOKIE_NAME]);
+  if (!cookieTicketId) return false;
+  const t = bsaTicketsById.get(cookieTicketId);
+  if (t) {
+    t.revoked = true;
+    bsaTicketsById.delete(cookieTicketId);
+    bsaTicketsByHash.delete(t.bsaHash);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Anti-bot, anti-downloader, anti-extension-downloader, anti-server-scraper middleware for all stream & video endpoints.
  */
 export function antiBotStreamGuard(req: Request, res: Response, next: NextFunction) {
   const ua = String(req.headers['user-agent'] || '');
@@ -183,6 +219,20 @@ export function antiBotStreamGuard(req: Request, res: Response, next: NextFuncti
     }
   }
 
+  // Immediately detect and kill any browser extension origin (`chrome-extension://`, `moz-extension://`, etc.)
+  const origin = String(req.headers.origin || '').trim();
+  const referer = String(req.headers.referer || '').trim();
+  if (
+    /^[a-z-]+-extension:\/\//i.test(origin) ||
+    /^[a-z-]+-extension:\/\//i.test(referer)
+  ) {
+    revokeBsaTicketFromRequest(req);
+    return res.status(403).json({
+      code: 'EXTENSION_STREAM_CAPTURE_BLOCKED',
+      error: 'Browser extension stream capture and downloading are permanently blocked.',
+    });
+  }
+
   // Block direct address-bar navigation / "Open in new tab" on stream endpoints
   const secFetchDest = String(req.headers['sec-fetch-dest'] || '').toLowerCase();
   const secFetchMode = String(req.headers['sec-fetch-mode'] || '').toLowerCase();
@@ -190,14 +240,54 @@ export function antiBotStreamGuard(req: Request, res: Response, next: NextFuncti
     return res.status(403).json({ error: 'Direct stream navigation is disabled' });
   }
 
-  // On web browsers, enforce same-origin / same-site or verified Origin/Referer
+  // On web browsers, strictly enforce Chromium/Gecko/WebKit Fetch-Metadata `Sec-Fetch-Site: same-origin`
+  // and exact same-host Referer so extension pages (`chrome-extension://<id>/downloader.html` or background workers,
+  // which Chromium C++ network stack permanently stamps with `Sec-Fetch-Site: none` / `cross-site` and empty Referer)
+  // are 100% blocked at the HTTP boundary and immediately revoke the active ticket.
   if (!nativeApp) {
+    const reqHost = String(req.get('host') || '').trim().toLowerCase();
+    const isLocalDev =
+      reqHost.startsWith('localhost') ||
+      reqHost.startsWith('127.0.0.1') ||
+      origin.startsWith('http://localhost:');
     const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
-    if (secFetchSite === 'cross-site' && env.nodeEnv === 'production') {
-      const origin = String(req.headers.origin || '');
-      const allowed = origin === env.clientUrl || origin.endsWith('.onrender.com');
-      if (!allowed) {
-        return res.status(403).json({ error: 'Cross-site stream hotlinking blocked' });
+
+    if (!isLocalDev && env.nodeEnv === 'production') {
+      if (origin) {
+        let originHost = '';
+        try {
+          originHost = new URL(origin).host.toLowerCase();
+        } catch {
+          originHost = '';
+        }
+        if (!originHost || originHost !== reqHost) {
+          revokeBsaTicketFromRequest(req);
+          return res.status(403).json({ error: 'Cross-origin or extension stream request blocked' });
+        }
+      }
+
+      if (secFetchSite && secFetchSite !== 'same-origin') {
+        revokeBsaTicketFromRequest(req);
+        return res.status(403).json({
+          code: 'NON_SAME_ORIGIN_CONTEXT_BLOCKED',
+          error: 'Extension background/downloader context blocked (`Sec-Fetch-Site` must be `same-origin`).',
+        });
+      }
+
+      if (secFetchSite === 'same-origin' || referer) {
+        let refererHost = '';
+        try {
+          refererHost = referer ? new URL(referer).host.toLowerCase() : '';
+        } catch {
+          refererHost = '';
+        }
+        if (!refererHost || refererHost !== reqHost) {
+          revokeBsaTicketFromRequest(req);
+          return res.status(403).json({
+            code: 'MISSING_SAME_ORIGIN_REFERER',
+            error: 'Missing or mismatched same-origin Referer on protected media request.',
+          });
+        }
       }
     }
   }
@@ -226,8 +316,7 @@ export function issueBsaTicket(params: {
   mimeType: string;
   ttlSeconds?: number;
   allowOfflineBulk?: boolean;
-  adLocked?: boolean;
-  adMinWaitMs?: number;
+  swPublicKeyObj?: crypto.KeyObject;
 }): BsaTicket {
   const key = `${params.userId}:${params.deviceId}`;
   const existingId = activeTicketByUserDevice.get(key);
@@ -263,6 +352,7 @@ export function issueBsaTicket(params: {
     sourceTarget: params.sourceTarget,
     mimeType: params.mimeType,
     allowOfflineBulk: Boolean(params.allowOfflineBulk),
+    swPublicKeyObj: params.swPublicKeyObj,
     expiresAt: now + ttlMs,
     revoked: false,
     chunkRequests: 0,
@@ -370,8 +460,58 @@ export function verifyRequestProof(req: Request, ticket: BsaTicket): { ok: boole
     return { ok: false, reason: 'Malformed BSA proof' };
   }
 
+  // When ticket is bound to a Service Worker non-extractable ECDSA P-256 Enclave key (100% of Web streams),
+  // require every single /bsa/unlock, /bsa/m/:hash, and /bsa/c/:hash request to carry a valid ECDSA signature
+  // over `sw-v1:${METHOD}:${canonicalPath}:${tsStr}:${nonce}:${rangeHeader}`.
+  // Because the private key lives inside ServiceWorkerGlobalScope with `extractable: false`, MAIN-world hooks
+  // and extension downloader pages (`chrome-extension://.../downloader.html`) can NEVER forge this signature.
+  if (ticket.swPublicKeyObj) {
+    const swSigB64 = String(req.headers['x-learnix-sw-sig'] || '').trim();
+    if (!swSigB64) {
+      ticket.revoked = true;
+      return { ok: false, reason: 'Missing Service Worker enclave cryptographic signature' };
+    }
+    const rangeHdr = String(req.headers.range || '').trim();
+    const swCanonical = `sw-v1:${req.method.toUpperCase()}:${canonicalPath}:${tsStr}:${nonce}:${rangeHdr}`;
+    const sigOk = verifyEcdsaSha256(Buffer.from(swCanonical, 'utf8'), ticket.swPublicKeyObj, swSigB64);
+    if (!sigOk) {
+      ticket.revoked = true;
+      return { ok: false, reason: 'Invalid Service Worker enclave cryptographic signature' };
+    }
+  }
+
   seenNonces.set(nonceKey, now + 60_000);
   return { ok: true };
+}
+
+/**
+ * Encrypts `{ bsaHash, proofSeed, ... }` using ephemeral ECDH P-256 + AES-256-GCM against the
+ * Service Worker's non-extractable (`extractable: false`) ECDH P-256 public key (`LXSW1`).
+ * The main `window` JavaScript context NEVER receives `proofSeed` or `bsaHash` in plaintext.
+ */
+export function sealSwEnclaveEnvelope(
+  clientEcdhPubHex: string,
+  payloadObj: Record<string, unknown>
+): string {
+  const cleanHex = clientEcdhPubHex.trim();
+  if (!/^04[0-9a-fA-F]{128}$/.test(cleanHex)) {
+    throw new Error('Invalid Service Worker ECDH P-256 public key');
+  }
+  const serverEcdh = crypto.createECDH('prime256v1');
+  serverEcdh.generateKeys();
+  const serverPubHex = serverEcdh.getPublicKey('hex', 'uncompressed');
+  const sharedSecret = serverEcdh.computeSecret(Buffer.from(cleanHex, 'hex'));
+  const aesKey = crypto
+    .createHash('sha256')
+    .update(`lx-sw-enclave-v1:${sharedSecret.toString('hex')}`, 'utf8')
+    .digest();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', aesKey, iv);
+  const plaintext = Buffer.from(JSON.stringify(payloadObj), 'utf8');
+  const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  const combinedHex = Buffer.concat([encrypted, authTag]).toString('hex');
+  return `LXSW1.${serverPubHex}.${iv.toString('hex')}.${combinedHex}`;
 }
 
 export function validateBsaTicketForRequest(

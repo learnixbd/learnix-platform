@@ -8,6 +8,7 @@ declare global {
     __LX_SB_ALIVE__?: number;
     __LX_RUNTIME_INIT__?: number;
     __copyEnablePatched?: boolean;
+    __vlPageHookInstalled?: boolean;
     chrome?: unknown;
   }
 }
@@ -365,7 +366,7 @@ function renderSelfContainedLockdownOverlay(): void {
   const desc = document.createElement('p');
   desc.style.cssText = 'margin:0 0 22px;font-size:13.5px;line-height:1.65;color:#cbd5e1;';
   desc.textContent =
-    'Please disable browser inspect / copy-unlocker extensions (such as Copy Enable or Allow Copy) and close Developer Tools, then reload Learnix to continue.';
+    'Please disable browser video-capture, inspect, or copy-unlocker extensions (such as Main Video Link Capture, Copy Enable, or Stream Recorder) and close Developer Tools, then reload Learnix to continue.';
 
   const btn = document.createElement('button');
   btn.type = 'button';
@@ -761,13 +762,18 @@ function detectExtensionOrPrototypeTamper(): string | null {
 
   try {
     if (
+      '__vlPageHookInstalled' in window ||
+      Boolean(Object.getOwnPropertyDescriptor(window, '__vlPageHookInstalled')) ||
+      '__catCatch__' in window ||
+      '__fetchv__' in window ||
+      '__videoDownloader__' in window ||
       '__copyEnablePatched' in window ||
       Boolean(Object.getOwnPropertyDescriptor(window, '__copyEnablePatched')) ||
       '__allowCopy__' in window ||
       '_copy_enable_' in window ||
       '__rightToCopy__' in window
     ) {
-      return 'Security-bypass browser extension detected';
+      return 'Video-capture or security-bypass browser extension detected';
     }
   } catch {
     // ignore
@@ -878,6 +884,61 @@ function detectExtensionOrPrototypeTamper(): string | null {
     }
     if (window.Function && window.Function.prototype && window.Function.prototype.constructor !== window.Function) {
       return 'Function constructor hook bypass extension detected';
+    }
+
+    const isUnpatchedNative = (fn: unknown): boolean => {
+      if (typeof fn !== 'function') return true;
+      try {
+        if ('prototype' in fn || Object.getOwnPropertyDescriptor(fn, 'prototype') !== undefined) {
+          return false;
+        }
+        return nativeFnToString.call(fn).includes('[native code]');
+      } catch {
+        return false;
+      }
+    };
+
+    const syncMediaHooks: unknown[] = [
+      typeof ServiceWorker !== 'undefined' ? ServiceWorker.prototype?.postMessage : undefined,
+      typeof MessagePort !== 'undefined' ? MessagePort.prototype?.postMessage : undefined,
+      typeof XMLHttpRequest !== 'undefined' ? XMLHttpRequest.prototype?.open : undefined,
+      typeof XMLHttpRequest !== 'undefined' ? XMLHttpRequest.prototype?.send : undefined,
+      typeof MediaSource !== 'undefined' ? MediaSource.prototype?.addSourceBuffer : undefined,
+      typeof SourceBuffer !== 'undefined' ? SourceBuffer.prototype?.appendBuffer : undefined,
+    ];
+    for (const sFn of syncMediaHooks) {
+      if (typeof sFn === 'function' && (!isUnpatchedNative(sFn) || isNativeCallableProxied(sFn))) {
+        return 'Video link capture extension hook detected';
+      }
+    }
+
+    const asyncMediaHooks: unknown[] = [
+      window.fetch,
+      window.postMessage,
+      typeof Response !== 'undefined' ? Response.prototype?.arrayBuffer : undefined,
+      typeof Response !== 'undefined' ? Response.prototype?.text : undefined,
+      typeof Response !== 'undefined' ? Response.prototype?.json : undefined,
+      typeof HTMLMediaElement !== 'undefined' ? HTMLMediaElement.prototype?.play : undefined,
+      typeof HTMLMediaElement !== 'undefined' ? HTMLMediaElement.prototype?.load : undefined,
+      window.crypto?.subtle?.importKey,
+      window.crypto?.subtle?.decrypt,
+      window.crypto?.subtle?.deriveBits,
+      window.crypto?.subtle?.sign,
+    ];
+    for (const aFn of asyncMediaHooks) {
+      if (typeof aFn === 'function' && !isUnpatchedNative(aFn)) {
+        return 'Stream capture network/crypto hook extension detected';
+      }
+    }
+
+    if (typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype) {
+      const srcDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
+      if (
+        srcDesc?.set &&
+        (!isUnpatchedNative(srcDesc.set) || isNativeCallableProxied(srcDesc.set))
+      ) {
+        return 'Media element src-capture extension detected';
+      }
     }
     if (window.Blob) {
       if (window.Blob.prototype && window.Blob.prototype.constructor !== window.Blob) {
@@ -1504,6 +1565,29 @@ export function initWebShield(): boolean {
   window.addEventListener('pointerdown', verifyPostInteractionIntegrity, { capture: true });
   window.addEventListener('mousedown', verifyPostInteractionIntegrity, { capture: true });
   window.addEventListener('touchstart', verifyPostInteractionIntegrity, { capture: true });
+
+  window.addEventListener(
+    'message',
+    (e: MessageEvent) => {
+      if (tamperDetected) return;
+      try {
+        const d = e?.data as Record<string, unknown> | null;
+        if (
+          d &&
+          typeof d === 'object' &&
+          (d.__vl_capture ||
+            d.__cat_catch ||
+            d.type === 'LX_STREAM_FOUND' ||
+            d.type === 'LX_REGISTER_STREAM')
+        ) {
+          triggerTamper('Video stream capture extension broadcast detected');
+        }
+      } catch {
+        // ignore
+      }
+    },
+    { capture: true }
+  );
 
   window.addEventListener(
     'contextmenu',

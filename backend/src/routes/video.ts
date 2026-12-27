@@ -15,17 +15,20 @@ import {
   BSA_COOKIE_NAME,
   antiBotStreamGuard,
   createLxSeg1StreamCipher,
-  getCookieOptions,
+  getBsaCookieOptions,
   isNativeAndroidClient,
   issueBsaTicket,
   registerOpaqueResource,
   resolveOpaqueResource,
   revokeBsaTicketByHash,
+  revokeBsaTicketFromRequest,
   rewriteHlsManifest,
   sealDrmEnvelope,
+  sealSwEnclaveEnvelope,
   signBsaCookieValue,
   validateBsaTicketForRequest,
 } from '../lib/bsaSecurity';
+import { parseEcP256PublicKey } from '../lib/deviceGuard';
 import { createPresignedPlaybackUrl, isSecondaryPoolKey, stripPoolPrefix } from '../lib/r2';
 import { buildSignedCdnStreamUrl } from '../lib/hlsCdn';
 import {
@@ -214,6 +217,11 @@ router.post(
               screenCaptureActive: z.boolean().optional(),
             })
             .optional(),
+          swEcdhPubHex: z
+            .string()
+            .regex(/^04[0-9a-fA-F]{128}$/)
+            .optional(),
+          swEcdsaPubSpkiB64: z.string().min(60).max(400).optional(),
         })
         .parse(req.body || {});
 
@@ -283,6 +291,26 @@ router.post(
       const hasFullCourseAccess =
         req.user?.role === 'ADMIN' || access.reason === 'ENROLLED';
       const paidPriceCents = resolvePaidPriceCents(lesson.chapter.course);
+      const nativeClient = isNativeAndroidClient(req);
+
+      let swPublicKeyObj: import('crypto').KeyObject | undefined;
+      if (!nativeClient) {
+        if (!body.swEcdhPubHex || !body.swEcdsaPubSpkiB64) {
+          return res.status(403).json({
+            code: 'SW_ENCLAVE_REQUIRED',
+            error:
+              'Protected Service Worker media enclave is required. Disable private/incognito restrictions or use the official Learnix Android app.',
+          });
+        }
+        try {
+          swPublicKeyObj = parseEcP256PublicKey(body.swEcdsaPubSpkiB64).keyObj;
+        } catch {
+          return res.status(403).json({
+            code: 'SW_ENCLAVE_KEY_INVALID',
+            error: 'Invalid Service Worker enclave cryptographic key.',
+          });
+        }
+      }
 
       const bsaTtlSec = Math.max(env.signedUrlTtlSeconds, 3600);
       const ticket = issueBsaTicket({
@@ -296,13 +324,14 @@ router.post(
         sourceTarget,
         mimeType: asset?.mimeType || 'video/mp4',
         ttlSeconds: bsaTtlSec,
+        swPublicKeyObj,
       });
 
-      // Bind hidden HttpOnly BSA cookie to browser session so scripts/DevTools cannot read it
+      // Bind hidden HttpOnly SameSite=Strict BSA cookie to browser session so extensions/scripts cannot replay it
       res.cookie(
         BSA_COOKIE_NAME,
         signBsaCookieValue(ticket.ticketId),
-        getCookieOptions(req, bsaTtlSec * 1000)
+        getBsaCookieOptions(req, bsaTtlSec * 1000)
       );
 
       let resumePositionSec = 0;
@@ -535,9 +564,20 @@ router.post(
             : null,
         },
         playback: {
-          // Opaque BSA unlock hash — real stream ID & R2 object key NEVER leave the backend
-          bsaHash: ticket.bsaHash,
-          proofSeed: ticket.proofSeed,
+          // On Web browsers, `bsaHash` & `proofSeed` are NEVER exposed to `window` JS:
+          // they are ECDH-sealed exclusively for the Service Worker's non-extractable private key (`swEnvelope`).
+          bsaHash: nativeClient ? ticket.bsaHash : '',
+          proofSeed: nativeClient ? ticket.proofSeed : '',
+          ...(nativeClient
+            ? {}
+            : {
+                swEnvelope: sealSwEnclaveEnvelope(body.swEcdhPubHex!, {
+                  bsaHash: ticket.bsaHash,
+                  proofSeed: ticket.proofSeed,
+                  streamType: ticket.streamType,
+                  serverTimeMs: Date.now(),
+                }),
+              }),
           serverTimeMs: Date.now(),
           unlockEndpoint: '/api/video/bsa/unlock',
           streamType: ticket.streamType,
@@ -941,7 +981,8 @@ router.post('/bsa/revoke', async (req, res) => {
   if (bsaHash) {
     revokeBsaTicketByHash(bsaHash);
   }
-  res.clearCookie(BSA_COOKIE_NAME, getCookieOptions(req, 0));
+  revokeBsaTicketFromRequest(req);
+  res.clearCookie(BSA_COOKIE_NAME, getBsaCookieOptions(req, 0));
   return res.json({ revoked: true });
 });
 

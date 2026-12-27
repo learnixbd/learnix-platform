@@ -16,8 +16,9 @@ import {
   Shield,
 } from 'lucide-react';
 import { apiFetch, resolveApiUrl } from '../lib/api';
-import { getSyncedTimestampMs, syncServerClock } from '../lib/deviceCrypto';
+import { syncServerClock } from '../lib/deviceCrypto';
 import { isNativeMobile } from '../lib/nativeSecurity';
+import { mountSwEnclaveStream, revokeSwEnclaveStream } from '../lib/swEnclave';
 import {
   buildBsaProofHeaders,
   onTamperDetected,
@@ -25,65 +26,6 @@ import {
   unsealDrmEnvelope,
   unsealLxSeg1Buffer,
 } from '../lib/webShield';
-
-async function ensureStreamServiceWorker(): Promise<ServiceWorker | null> {
-  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
-    return null;
-  }
-  try {
-    const reg = await navigator.serviceWorker.register('/lx-stream-sw.js', { scope: '/' });
-    if (navigator.serviceWorker.controller) {
-      return navigator.serviceWorker.controller;
-    }
-    const sw = reg.active || reg.waiting || reg.installing;
-    if (!sw) return null;
-    if (sw.state === 'activated') return sw;
-    await new Promise<void>((resolve) => {
-      const timeout = window.setTimeout(resolve, 1800);
-      sw.addEventListener('statechange', () => {
-        if (sw.state === 'activated') {
-          window.clearTimeout(timeout);
-          resolve();
-        }
-      });
-    });
-    return navigator.serviceWorker.controller || reg.active || null;
-  } catch {
-    return null;
-  }
-}
-
-async function registerVirtualStreamToken(
-  sw: ServiceWorker,
-  token: string,
-  gatewayUrl: string,
-  proofSeed: string,
-  clockOffsetMs: number
-): Promise<boolean> {
-  return new Promise<boolean>((resolve) => {
-    const channel = new MessageChannel();
-    const timer = window.setTimeout(() => resolve(false), 1200);
-    channel.port1.onmessage = () => {
-      window.clearTimeout(timer);
-      resolve(true);
-    };
-    try {
-      sw.postMessage(
-        {
-          type: 'LX_REGISTER_STREAM',
-          token,
-          gatewayUrl,
-          proofSeed,
-          clockOffsetMs,
-        },
-        [channel.port2]
-      );
-    } catch {
-      window.clearTimeout(timer);
-      resolve(false);
-    }
-  });
-}
 
 const SPEED_OPTIONS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
 
@@ -96,6 +38,7 @@ export interface PlayerSubtitle {
 export interface PremiumVideoPlayerProps {
   bsaHash: string;
   proofSeed: string;
+  swEnvelope?: string;
   serverTimeMs?: number;
   streamType?: 'HLS' | 'MP4';
   title: string;
@@ -124,6 +67,7 @@ function fmtTime(sec: number): string {
 export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
   bsaHash,
   proofSeed,
+  swEnvelope,
   serverTimeMs,
   streamType = 'HLS',
   title,
@@ -194,15 +138,11 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
     }
   }, [settingsMenu]);
 
-  // Anti-Inspect / Tamper listener: immediately kills MSE buffer, revokes SW virtual stream & revokes BSA hash on server
+  // Anti-Inspect / Tamper listener: immediately kills MSE buffer, revokes SW enclave & revokes BSA cookie ticket on server
   useEffect(() => {
     return onTamperDetected((reason) => {
       setSecurityLocked(reason);
-      try {
-        navigator.serviceWorker?.controller?.postMessage({ type: 'LX_REVOKE_STREAM' });
-      } catch {
-        // ignore
-      }
+      revokeSwEnclaveStream();
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
@@ -212,22 +152,19 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
         videoRef.current.removeAttribute('src');
         videoRef.current.load();
       }
-      if (bsaHash) {
-        apiFetch('/video/bsa/revoke', {
-          method: 'POST',
-          body: JSON.stringify({ bsaHash }),
-        }).catch(() => {});
-      }
+      apiFetch('/video/bsa/revoke', {
+        method: 'POST',
+        body: JSON.stringify({ bsaHash: bsaHash || '' }),
+      }).catch(() => {});
     });
   }, [bsaHash]);
 
-  // Unlock video via BSA hash & attach authenticated HLS.js MSE loader
+  // Unlock video via Zero-Window-Secret SW Enclave (Web) or BSA proof (Native)
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !bsaHash || !proofSeed || securityLocked) return;
+    if (!video || (!swEnvelope && (!bsaHash || !proofSeed)) || securityLocked) return;
 
     let cancelled = false;
-    let objectBlobUrl: string | null = null;
     let virtualSwToken: string | null = null;
     setBuffering(true);
     setStreamError(null);
@@ -245,6 +182,179 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
       try {
         if (serverTimeMs) {
           syncServerClock(serverTimeMs);
+        }
+
+        // Web Zero-Window-Secret Service Worker Enclave Path:
+        // `bsaHash`, `proofSeed`, and `/api/video/bsa/...` URLs NEVER exist in `window` JS or `postMessage`.
+        if (swEnvelope) {
+          const mounted = await mountSwEnclaveStream(swEnvelope);
+          if (cancelled) {
+            revokeSwEnclaveStream(mounted.token);
+            return;
+          }
+          virtualSwToken = mounted.token;
+
+          if (mounted.streamType === 'HLS' && Hls.isSupported()) {
+            const frameKey = mounted.frameKey || '';
+            const BaseLoader = Hls.DefaultConfig.loader;
+            class EnclaveVirtualLoader extends BaseLoader {
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              load(context: any, _config: any, callbacks: any) {
+                const hdrs: Record<string, string> = {
+                  'X-Lx-Frame': frameKey,
+                };
+                if (context.rangeStart !== undefined && context.rangeEnd !== undefined) {
+                  hdrs.Range = `bytes=${context.rangeStart}-${context.rangeEnd - 1}`;
+                }
+                const startTime = performance.now();
+                secureFetch(context.url, {
+                  method: 'GET',
+                  credentials: 'same-origin',
+                  cache: 'no-store',
+                  headers: hdrs,
+                })
+                  .then(async (resp) => {
+                    if (!resp.ok) {
+                      callbacks.onError(
+                        { code: resp.status, text: `Stream error (${resp.status})` },
+                        context,
+                        resp
+                      );
+                      return;
+                    }
+                    const data: ArrayBuffer | string =
+                      context.responseType === 'arraybuffer'
+                        ? await resp.arrayBuffer()
+                        : await resp.text();
+                    const loaded =
+                      data instanceof ArrayBuffer ? data.byteLength : new Blob([data]).size;
+                    const now = performance.now();
+                    callbacks.onSuccess(
+                      { url: context.url, data },
+                      {
+                        aborted: false,
+                        loaded,
+                        total: loaded,
+                        chunkCount: 1,
+                        bwEstimate: 0,
+                        loading: { start: startTime, first: now, end: now },
+                        parsing: { start: now, end: now },
+                        buffering: { start: 0, first: 0, end: 0 },
+                      },
+                      context,
+                      resp
+                    );
+                  })
+                  .catch((err) => {
+                    callbacks.onError(
+                      { code: 0, text: err instanceof Error ? err.message : 'Network error' },
+                      context,
+                      null
+                    );
+                  });
+              }
+            }
+
+            const hls = new Hls({
+              enableWorker: false,
+              lowLatencyMode: false,
+              startLevel: -1,
+              startFragPrefetch: true,
+              capLevelToPlayerSize: true,
+              abrEwmaDefaultEstimate: 2_500_000,
+              abrBandWidthFactor: 0.92,
+              abrBandWidthUpFactor: 0.75,
+              maxBufferLength: 45,
+              maxMaxBufferLength: 90,
+              backBufferLength: 45,
+              maxBufferHole: 0.4,
+              nudgeMaxRetry: 5,
+              fragLoadingMaxRetry: 6,
+              fragLoadingRetryDelay: 500,
+              manifestLoadingMaxRetry: 5,
+              levelLoadingMaxRetry: 5,
+              loader: EnclaveVirtualLoader as unknown as typeof Hls.DefaultConfig.loader,
+            });
+            hlsRef.current = hls;
+            hls.loadSource(mounted.playPath);
+            hls.attachMedia(video);
+
+            let networkRecoveries = 0;
+            hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
+              networkRecoveries = 0;
+              const seenHeights = new Set<number>();
+              const parsedLevels = data.levels
+                .map((lvl, idx) => ({
+                  index: idx,
+                  height: lvl.height || 0,
+                  label: lvl.height ? `${lvl.height}p` : `Level ${idx + 1}`,
+                }))
+                .sort((a, b) => b.height - a.height)
+                .filter((lvl) => {
+                  if (lvl.height === 0) return true;
+                  if (seenHeights.has(lvl.height)) return false;
+                  seenHeights.add(lvl.height);
+                  return true;
+                });
+              setQualities([{ index: -1, label: 'Auto', height: 0 }, ...parsedLevels]);
+              setActiveQuality(-1);
+              if (resumePositionSec > 2) {
+                video.currentTime = resumePositionSec;
+              }
+              video.playbackRate = playbackRate;
+              setBuffering(false);
+            });
+
+            hls.on(Hls.Events.LEVEL_SWITCHED, (_evt, data) => {
+              const lvl = hls.levels[data.level];
+              if (lvl?.height) {
+                setAutoResolutionLabel(`${lvl.height}p`);
+              }
+            });
+
+            hls.on(Hls.Events.ERROR, (_evt, data) => {
+              if (data.fatal) {
+                if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoveries < 5) {
+                  networkRecoveries += 1;
+                  const delayMs = Math.min(4000, 500 * networkRecoveries);
+                  window.setTimeout(() => {
+                    if (!cancelled && hlsRef.current) hlsRef.current.startLoad();
+                  }, delayMs);
+                } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+                  hls.recoverMediaError();
+                } else {
+                  setBuffering(false);
+                  setStreamError('Connection interrupted. Please check your network and retry.');
+                }
+              }
+            });
+            return;
+          }
+
+          // MP4 Extensionless Virtual Stream (`/__lx_v__/raw/<token>`):
+          video.removeAttribute('crossorigin');
+          video.src = mounted.playPath;
+          video.load();
+          video.onloadedmetadata = () => {
+            if (video.videoHeight > 0) {
+              const hLabel = `${video.videoHeight}p`;
+              setAutoResolutionLabel(hLabel);
+              setQualities([
+                { index: -1, label: 'Auto', height: 0 },
+                { index: 0, label: hLabel, height: video.videoHeight },
+              ]);
+            }
+            if (resumePositionSec > 2) video.currentTime = resumePositionSec;
+            video.playbackRate = playbackRate;
+            setBuffering(false);
+          };
+          video.onerror = () => {
+            if (!cancelled) {
+              setBuffering(false);
+              setStreamError('Unable to stream protected video. Please refresh or check your connection.');
+            }
+          };
+          return;
         }
         const unlockPath = '/api/video/bsa/unlock';
         const attemptUnlock = async () => {
@@ -478,59 +588,8 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
             }
           };
         } else {
-          // MP4 Encrypted Virtual Stream via Service Worker (`/__lx_v__/<ephemeralToken>.mp4`):
-          // - Real gateway URL NEVER enters <video src>
-          // - Every <= 2 MB Range request is signed with a single-use HMAC proof & decrypted from LXSEG1 AES-256-CTR in RAM
-          // - Copying <video src> into another tab, IDM, curl, or console fetch() returns HTTP 403 immediately
-          const sw = await ensureStreamServiceWorker();
-          if (cancelled) return;
-          if (!sw) {
-            setBuffering(false);
-            setStreamError('Protected media worker unavailable in this browser mode. Disable private/incognito restrictions or use the Learnix Android app.');
-            return;
-          }
-          const randBytes = new Uint8Array(16);
-          crypto.getRandomValues(randBytes);
-          const token = Array.from(randBytes)
-            .map((b) => b.toString(16).padStart(2, '0'))
-            .join('');
-          const clockOffsetMs = getSyncedTimestampMs() - Date.now();
-          const registered = await registerVirtualStreamToken(
-            sw,
-            token,
-            gatewayUrl,
-            proofSeed,
-            clockOffsetMs
-          );
-          if (cancelled) return;
-          if (!registered) {
-            setBuffering(false);
-            setStreamError('Unable to initialize encrypted media channel. Please refresh the page.');
-            return;
-          }
-          virtualSwToken = token;
-          video.removeAttribute('crossorigin');
-          video.src = `/__lx_v__/${token}.mp4`;
-          video.load();
-          video.onloadedmetadata = () => {
-            if (video.videoHeight > 0) {
-              const hLabel = `${video.videoHeight}p`;
-              setAutoResolutionLabel(hLabel);
-              setQualities([
-                { index: -1, label: 'Auto', height: 0 },
-                { index: 0, label: hLabel, height: video.videoHeight },
-              ]);
-            }
-            if (resumePositionSec > 2) video.currentTime = resumePositionSec;
-            video.playbackRate = playbackRate;
-            setBuffering(false);
-          };
-          video.onerror = () => {
-            if (!cancelled) {
-              setBuffering(false);
-              setStreamError('Unable to stream protected video. Please refresh or check your connection.');
-            }
-          };
+          setBuffering(false);
+          setStreamError('Protected media worker is required to play this lesson.');
         }
       } catch (err) {
         if (!cancelled) {
@@ -543,22 +602,14 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
     return () => {
       cancelled = true;
       if (virtualSwToken) {
-        try {
-          navigator.serviceWorker?.controller?.postMessage({
-            type: 'LX_REVOKE_STREAM',
-            token: virtualSwToken,
-          });
-        } catch {
-          // ignore
-        }
+        revokeSwEnclaveStream(virtualSwToken);
       }
-      if (objectBlobUrl) URL.revokeObjectURL(objectBlobUrl);
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
       }
     };
-  }, [bsaHash, proofSeed, streamType, resumePositionSec, securityLocked]);
+  }, [bsaHash, proofSeed, swEnvelope, streamType, resumePositionSec, securityLocked]);
 
   // Periodic playback progress sync to backend
   useEffect(() => {
