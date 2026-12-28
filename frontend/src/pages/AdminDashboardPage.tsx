@@ -590,7 +590,6 @@ export const AdminDashboardPage: React.FC = () => {
     usedPercent: number;
     objectCount: number;
     maxSingleFileRemainingBytes?: number;
-    hiddenPoolCount?: number;
     buckets?: Array<{
       poolId: string;
       label: string;
@@ -606,20 +605,7 @@ export const AdminDashboardPage: React.FC = () => {
       objectCount: number;
       isFull: boolean;
       isActiveTarget: boolean;
-      isDynamic?: boolean;
-      errorStatus?: string;
     }>;
-  } | null>(null);
-  const [showAddStorageForm, setShowAddStorageForm] = useState(false);
-  const [cfApiToken, setCfApiToken] = useState('');
-  const [cfGlobalKey, setCfGlobalKey] = useState('');
-  const [cfEmail, setCfEmail] = useState('');
-  const [cfBucketName, setCfBucketName] = useState('');
-  const [cfPoolLabel, setCfPoolLabel] = useState('');
-  const [addingStoragePool, setAddingStoragePool] = useState(false);
-  const [storagePoolFeedback, setStoragePoolFeedback] = useState<{
-    ok: boolean;
-    text: string;
   } | null>(null);
   const [releaseHistory, setReleaseHistory] = useState<
     Array<{
@@ -1565,85 +1551,6 @@ export const AdminDashboardPage: React.FC = () => {
       setFeedback(err?.message || 'Failed to update app release settings.');
     } finally {
       setSavingRelease(false);
-    }
-  };
-
-  const handleAddCloudflarePool = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const hasToken = Boolean(cfApiToken.trim());
-    const hasGlobal = Boolean(cfGlobalKey.trim() && cfEmail.trim());
-    if (!hasToken && !hasGlobal) {
-      setStoragePoolFeedback({
-        ok: false,
-        text: 'Provide either a Cloudflare API Token OR your Global API Key + Cloudflare Email.',
-      });
-      return;
-    }
-    setAddingStoragePool(true);
-    setStoragePoolFeedback(null);
-    try {
-      const res = await apiFetch<{
-        message: string;
-        usage: typeof storageUsage;
-      }>('/admin/storage-pools', {
-        method: 'POST',
-        body: JSON.stringify({
-          ...(cfApiToken.trim() ? { apiToken: cfApiToken.trim() } : {}),
-          ...(cfGlobalKey.trim() ? { globalApiKey: cfGlobalKey.trim() } : {}),
-          ...(cfEmail.trim() ? { email: cfEmail.trim() } : {}),
-          ...(cfBucketName.trim() ? { bucketName: cfBucketName.trim() } : {}),
-          ...(cfPoolLabel.trim() ? { label: cfPoolLabel.trim() } : {}),
-        }),
-      });
-      if (res.usage) setStorageUsage(res.usage);
-      setStoragePoolFeedback({ ok: true, text: res.message || 'Cloudflare R2 pool added!' });
-      setCfApiToken('');
-      setCfGlobalKey('');
-      setCfEmail('');
-      setCfBucketName('');
-      setCfPoolLabel('');
-      setShowAddStorageForm(false);
-      setFeedback(res.message || 'New Cloudflare R2 storage pool connected.');
-    } catch (err) {
-      setStoragePoolFeedback({
-        ok: false,
-        text: err instanceof Error ? err.message : 'Failed to connect Cloudflare R2 storage.',
-      });
-    } finally {
-      setAddingStoragePool(false);
-    }
-  };
-
-  const handleRemoveCloudflarePool = async (poolId: string, label: string) => {
-    if (
-      !window.confirm(
-        `Remove "${label}" from active storage pools? Existing files inside Cloudflare R2 remain untouched.`
-      )
-    ) {
-      return;
-    }
-    try {
-      const res = await apiFetch<{ message: string; usage: typeof storageUsage }>(
-        `/admin/storage-pools/${encodeURIComponent(poolId)}`,
-        { method: 'DELETE' }
-      );
-      if (res.usage) setStorageUsage(res.usage);
-      setFeedback(res.message || 'Storage pool removed.');
-    } catch (err) {
-      setFeedback(err instanceof Error ? err.message : 'Failed to remove storage pool.');
-    }
-  };
-
-  const handleRestoreHiddenPools = async () => {
-    try {
-      const res = await apiFetch<{ message: string; usage: typeof storageUsage }>(
-        '/admin/storage-pools/restore-hidden',
-        { method: 'POST' }
-      );
-      if (res.usage) setStorageUsage(res.usage);
-      setFeedback(res.message || 'Hidden storage pools restored.');
-    } catch (err) {
-      setFeedback(err instanceof Error ? err.message : 'Failed to restore hidden pools.');
     }
   };
 
@@ -5394,147 +5301,13 @@ export const AdminDashboardPage: React.FC = () => {
                             </div>
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-3">
-                            <div className={`text-xs font-semibold tabular-nums ${bodyText}`}>
-                              {storageUsage.usedGb.toFixed(2)} GB used ·{' '}
-                              <span className={isDark ? 'text-emerald-400' : 'text-emerald-600'}>
-                                {storageUsage.remainingGb.toFixed(2)} GB available
-                              </span>
-                            </div>
-                            {(storageUsage.hiddenPoolCount ?? 0) > 0 && (
-                              <button
-                                type="button"
-                                onClick={handleRestoreHiddenPools}
-                                className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition ${subtleSurface} ${bodyText}`}
-                              >
-                                Restore Hidden ({storageUsage.hiddenPoolCount})
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setShowAddStorageForm((v) => !v);
-                                setStoragePoolFeedback(null);
-                              }}
-                              className="inline-flex items-center gap-1.5 rounded-xl bg-[#1570EF] px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-[#175CD3] transition"
-                            >
-                              <Plus className="h-3.5 w-3.5" />
-                              <span>{showAddStorageForm ? 'Close' : 'Add Cloudflare Storage'}</span>
-                            </button>
+                          <div className={`text-xs font-semibold tabular-nums ${bodyText}`}>
+                            {storageUsage.usedGb.toFixed(2)} GB used ·{' '}
+                            <span className={isDark ? 'text-emerald-400' : 'text-emerald-600'}>
+                              {storageUsage.remainingGb.toFixed(2)} GB available
+                            </span>
                           </div>
                         </div>
-
-                        {storagePoolFeedback && (
-                          <div
-                            className={`rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
-                              storagePoolFeedback.ok
-                                ? isDark
-                                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                                  : 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                                : isDark
-                                  ? 'border-rose-500/30 bg-rose-500/10 text-rose-300'
-                                  : 'border-rose-200 bg-rose-50 text-rose-700'
-                            }`}
-                          >
-                            {storagePoolFeedback.text}
-                          </div>
-                        )}
-
-                        {showAddStorageForm && (
-                          <form
-                            onSubmit={handleAddCloudflarePool}
-                            className={`rounded-xl border p-4 space-y-3 ${subtleSurface}`}
-                          >
-                            <div className="space-y-1">
-                              <h4 className={`text-xs font-bold ${headingText}`}>
-                                Connect New Cloudflare R2 Account (9.5 GB Free Pool)
-                              </h4>
-                              <p className={`text-[11px] leading-relaxed ${mutedText}`}>
-                                Connect using <span className="font-semibold">either</span> a Cloudflare{' '}
-                                <span className="font-semibold">API Token</span> (with R2 Object Read &amp; Write) <span className="font-semibold">OR</span> your{' '}
-                                <span className="font-semibold">Global API Key + Cloudflare Email</span> (Learnix will auto-generate the R2 token, create the bucket, and configure CORS automatically).
-                              </p>
-                            </div>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                              <div className="sm:col-span-2">
-                                <label className={`block text-[11px] font-semibold mb-1 ${bodyText}`}>
-                                  Option A — Cloudflare API Token (leave blank if using Global Key + Email below)
-                                </label>
-                                <input
-                                  type="password"
-                                  value={cfApiToken}
-                                  onChange={(e) => setCfApiToken(e.target.value)}
-                                  placeholder="cfut_..."
-                                  className={`w-full rounded-xl border px-3 py-2 text-xs outline-none transition ${inputClass}`}
-                                />
-                              </div>
-                              <div>
-                                <label className={`block text-[11px] font-semibold mb-1 ${bodyText}`}>
-                                  Option B — Global API Key
-                                </label>
-                                <input
-                                  type="password"
-                                  value={cfGlobalKey}
-                                  onChange={(e) => setCfGlobalKey(e.target.value)}
-                                  placeholder="cfk_... (auto-creates R2 token)"
-                                  className={`w-full rounded-xl border px-3 py-2 text-xs outline-none transition ${inputClass}`}
-                                />
-                              </div>
-                              <div>
-                                <label className={`block text-[11px] font-semibold mb-1 ${bodyText}`}>
-                                  Cloudflare Email (Required with Global Key)
-                                </label>
-                                <input
-                                  type="email"
-                                  value={cfEmail}
-                                  onChange={(e) => setCfEmail(e.target.value)}
-                                  placeholder="account@example.com"
-                                  className={`w-full rounded-xl border px-3 py-2 text-xs outline-none transition ${inputClass}`}
-                                />
-                              </div>
-                              <div>
-                                <label className={`block text-[11px] font-semibold mb-1 ${bodyText}`}>
-                                  Pool Label (Optional)
-                                </label>
-                                <input
-                                  type="text"
-                                  value={cfPoolLabel}
-                                  onChange={(e) => setCfPoolLabel(e.target.value)}
-                                  placeholder="e.g. Cloudflare R2 (Account 8)"
-                                  className={`w-full rounded-xl border px-3 py-2 text-xs outline-none transition ${inputClass}`}
-                                />
-                              </div>
-                              <div>
-                                <label className={`block text-[11px] font-semibold mb-1 ${bodyText}`}>
-                                  Bucket Name (Optional, auto-created)
-                                </label>
-                                <input
-                                  type="text"
-                                  value={cfBucketName}
-                                  onChange={(e) => setCfBucketName(e.target.value)}
-                                  placeholder="Auto-detect or learnix-private-media-8"
-                                  className={`w-full rounded-xl border px-3 py-2 text-xs outline-none transition ${inputClass}`}
-                                />
-                              </div>
-                            </div>
-                            <div className="flex justify-end gap-2 pt-1">
-                              <button
-                                type="button"
-                                onClick={() => setShowAddStorageForm(false)}
-                                className={`rounded-xl border px-3.5 py-2 text-xs font-semibold ${subtleSurface} ${bodyText}`}
-                              >
-                                Cancel
-                              </button>
-                              <button
-                                type="submit"
-                                disabled={addingStoragePool}
-                                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-60 transition"
-                              >
-                                {addingStoragePool ? 'Connecting & Verifying...' : 'Verify & Add Storage'}
-                              </button>
-                            </div>
-                          </form>
-                        )}
 
                         <div
                           className={`h-2.5 w-full rounded-full overflow-hidden ${
@@ -5553,7 +5326,7 @@ export const AdminDashboardPage: React.FC = () => {
                           />
                         </div>
 
-                        {storageUsage.buckets && storageUsage.buckets.length >= 1 && (
+                        {storageUsage.buckets && storageUsage.buckets.length > 1 && (
                           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
                             {storageUsage.buckets.map((b, idx) => (
                               <div
@@ -5561,44 +5334,27 @@ export const AdminDashboardPage: React.FC = () => {
                                 className={`rounded-xl border p-3 space-y-1.5 ${subtleSurface}`}
                               >
                                 <div className="flex items-center justify-between gap-2 text-xs">
-                                  <span className={`font-semibold truncate ${headingText}`}>
+                                  <span className={`font-semibold ${headingText}`}>
                                     Storage Pool #{idx + 1}
                                   </span>
-                                  <div className="flex items-center gap-1.5 shrink-0">
-                                    <span
-                                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                                        b.isFull
+                                  <span
+                                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                      b.isFull
+                                        ? isDark
+                                          ? 'bg-rose-500/15 text-rose-300'
+                                          : 'bg-rose-50 text-rose-700'
+                                        : b.isActiveTarget
                                           ? isDark
-                                            ? 'bg-rose-500/15 text-rose-300'
-                                            : 'bg-rose-50 text-rose-700'
-                                          : b.isActiveTarget
-                                            ? isDark
-                                              ? 'bg-emerald-500/15 text-emerald-300'
-                                              : 'bg-emerald-50 text-emerald-700'
-                                            : isDark
-                                              ? 'bg-slate-800 text-slate-400'
-                                              : 'bg-slate-200/80 text-slate-600'
-                                      }`}
-                                    >
-                                      {b.errorStatus ? 'Error / Banned' : b.isFull ? 'Full' : b.isActiveTarget ? 'First-Fit Active' : 'Standby'}
-                                    </span>
-                                    {(b.isDynamic || (b.poolId !== 'primary' && Boolean(b.errorStatus))) && (
-                                      <button
-                                        type="button"
-                                        title={b.isDynamic ? 'Disconnect dynamic pool' : 'Hide broken/banned secondary pool'}
-                                        onClick={() => handleRemoveCloudflarePool(b.poolId, b.label)}
-                                        className="rounded-lg p-1 text-rose-400 hover:bg-rose-500/15 transition"
-                                      >
-                                        <Trash2 className="h-3.5 w-3.5" />
-                                      </button>
-                                    )}
-                                  </div>
+                                            ? 'bg-emerald-500/15 text-emerald-300'
+                                            : 'bg-emerald-50 text-emerald-700'
+                                          : isDark
+                                            ? 'bg-slate-800 text-slate-400'
+                                            : 'bg-slate-200/80 text-slate-600'
+                                    }`}
+                                  >
+                                    {b.isFull ? 'Full' : b.isActiveTarget ? 'First-Fit Active' : 'Standby'}
+                                  </span>
                                 </div>
-                                {b.errorStatus && (
-                                  <p className="text-[10px] font-medium text-rose-400 truncate" title={b.errorStatus}>
-                                    {b.errorStatus}
-                                  </p>
-                                )}
                                 <div className={`flex items-center justify-between text-[11px] tabular-nums ${mutedText}`}>
                                   <span>{b.objectCount} files</span>
                                   <span>

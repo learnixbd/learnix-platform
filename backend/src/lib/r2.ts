@@ -11,10 +11,8 @@ import {
   ListObjectsV2Command,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { prisma } from './prisma';
 import {
   env,
   isR2Configured,
@@ -34,8 +32,7 @@ export type R2PoolId =
   | 'overflow4'
   | 'overflow5'
   | 'overflow6'
-  | 'overflow7'
-  | `dyn${number}`;
+  | 'overflow7';
 
 export const OVERFLOW_KEY_PREFIX = 'r2p2::';
 export const OVERFLOW3_KEY_PREFIX = 'r2p3::';
@@ -43,22 +40,6 @@ export const OVERFLOW4_KEY_PREFIX = 'r2p4::';
 export const OVERFLOW5_KEY_PREFIX = 'r2p5::';
 export const OVERFLOW6_KEY_PREFIX = 'r2p6::';
 export const OVERFLOW7_KEY_PREFIX = 'r2p7::';
-
-const DYNAMIC_POOLS_META_KEY = 'r2_dynamic_pools_v1';
-const DISABLED_STATIC_POOLS_META_KEY = 'r2_disabled_static_pools_v1';
-
-export interface DynamicR2PoolConfig {
-  poolNum: number; // >= 8
-  poolId: `dyn${number}`;
-  prefix: `r2p${number}::`;
-  label: string;
-  accountId: string;
-  bucketName: string;
-  accessKeyId: string;
-  secretAccessKey: string;
-  maxStorageBytes: number;
-  createdAt: string;
-}
 
 let primaryClient: S3Client | null = null;
 let overflowClient: S3Client | null = null;
@@ -68,138 +49,40 @@ let overflow5Client: S3Client | null = null;
 let overflow6Client: S3Client | null = null;
 let overflow7Client: S3Client | null = null;
 
-const dynamicPools: DynamicR2PoolConfig[] = [];
-const dynamicClients = new Map<string, S3Client>();
-const disabledStaticPools = new Set<string>();
-let dynamicPoolsLoaded = false;
-
-function getPoolEncKey(): Buffer {
-  return crypto
-    .createHash('sha256')
-    .update(`lx-r2-dyn-pool-v1:${env.sessionEncryptionSecret}:${env.videoSigningSecret}`, 'utf8')
-    .digest();
-}
-
-function encryptDynamicPoolsJson(jsonStr: string): string {
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', getPoolEncKey(), iv);
-  const enc = Buffer.concat([cipher.update(jsonStr, 'utf8'), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return `LXR2P1.${iv.toString('hex')}.${enc.toString('hex')}.${tag.toString('hex')}`;
-}
-
-function decryptDynamicPoolsJson(raw: string): DynamicR2PoolConfig[] {
-  if (!raw || !raw.startsWith('LXR2P1.')) return [];
-  const parts = raw.split('.');
-  if (parts.length !== 4) return [];
-  const [, ivHex, encHex, tagHex] = parts;
-  const decipher = crypto.createDecipheriv(
-    'aes-256-gcm',
-    getPoolEncKey(),
-    Buffer.from(ivHex, 'hex')
-  );
-  decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
-  const plain = Buffer.concat([
-    decipher.update(Buffer.from(encHex, 'hex')),
-    decipher.final(),
-  ]).toString('utf8');
-  const parsed = JSON.parse(plain);
-  return Array.isArray(parsed) ? parsed : [];
-}
-
-export async function loadDynamicR2PoolsFromDb(): Promise<void> {
-  try {
-    const [row, disabledRow] = await Promise.all([
-      prisma.systemMeta.findUnique({ where: { key: DYNAMIC_POOLS_META_KEY } }),
-      prisma.systemMeta.findUnique({ where: { key: DISABLED_STATIC_POOLS_META_KEY } }),
-    ]);
-    dynamicPools.length = 0;
-    dynamicClients.clear();
-    disabledStaticPools.clear();
-    if (row?.value) {
-      const loaded = decryptDynamicPoolsJson(row.value);
-      for (const p of loaded) {
-        if (p && typeof p.poolNum === 'number' && p.poolNum >= 8 && p.accountId && p.bucketName) {
-          dynamicPools.push({
-            ...p,
-            poolId: `dyn${p.poolNum}`,
-            prefix: `r2p${p.poolNum}::`,
-          });
-        }
-      }
-      dynamicPools.sort((a, b) => a.poolNum - b.poolNum);
-    }
-    if (disabledRow?.value) {
-      try {
-        const parsed = JSON.parse(disabledRow.value);
-        if (Array.isArray(parsed)) {
-          for (const id of parsed) {
-            if (typeof id === 'string' && id !== 'primary') {
-              disabledStaticPools.add(id);
-            }
-          }
-        }
-      } catch {
-        // ignore malformed disabled pool list
-      }
-    }
-    dynamicPoolsLoaded = true;
-  } catch (err) {
-    console.warn('[Storage] Failed loading dynamic R2 pools from DB:', err);
-  }
-}
-
-async function persistDisabledStaticPools(): Promise<void> {
-  const json = JSON.stringify(Array.from(disabledStaticPools));
-  await prisma.systemMeta.upsert({
-    where: { key: DISABLED_STATIC_POOLS_META_KEY },
-    update: { value: json },
-    create: { key: DISABLED_STATIC_POOLS_META_KEY, value: json },
-  });
-}
-
-async function persistDynamicR2Pools(): Promise<void> {
-  const sealed = encryptDynamicPoolsJson(JSON.stringify(dynamicPools));
-  await prisma.systemMeta.upsert({
-    where: { key: DYNAMIC_POOLS_META_KEY },
-    update: { value: sealed },
-    create: { key: DYNAMIC_POOLS_META_KEY, value: sealed },
-  });
-}
-
-function getAllActivePoolIds(): R2PoolId[] {
-  const staticIds: R2PoolId[] = [
-    'primary',
-    'overflow',
-    'overflow3',
-    'overflow4',
-    'overflow5',
-    'overflow6',
-    'overflow7',
-  ];
-  return [
-    ...staticIds.filter((id) => id === 'primary' || !disabledStaticPools.has(id)),
-    ...dynamicPools.map((p) => p.poolId),
-  ];
-}
-
 export function isSecondaryPoolKey(objectKey: string): boolean {
-  return /^r2p\d+::/.test(objectKey);
+  return (
+    objectKey.startsWith(OVERFLOW_KEY_PREFIX) ||
+    objectKey.startsWith(OVERFLOW3_KEY_PREFIX) ||
+    objectKey.startsWith(OVERFLOW4_KEY_PREFIX) ||
+    objectKey.startsWith(OVERFLOW5_KEY_PREFIX) ||
+    objectKey.startsWith(OVERFLOW6_KEY_PREFIX) ||
+    objectKey.startsWith(OVERFLOW7_KEY_PREFIX)
+  );
 }
 
 export function stripPoolPrefix(objectKey: string): { prefix: string; rawKey: string } {
-  const dynMatch = /^(r2p\d+::)(.*)$/s.exec(objectKey);
-  if (dynMatch) {
-    return { prefix: dynMatch[1], rawKey: dynMatch[2] };
+  if (objectKey.startsWith(OVERFLOW7_KEY_PREFIX)) {
+    return { prefix: OVERFLOW7_KEY_PREFIX, rawKey: objectKey.slice(OVERFLOW7_KEY_PREFIX.length) };
+  }
+  if (objectKey.startsWith(OVERFLOW6_KEY_PREFIX)) {
+    return { prefix: OVERFLOW6_KEY_PREFIX, rawKey: objectKey.slice(OVERFLOW6_KEY_PREFIX.length) };
+  }
+  if (objectKey.startsWith(OVERFLOW5_KEY_PREFIX)) {
+    return { prefix: OVERFLOW5_KEY_PREFIX, rawKey: objectKey.slice(OVERFLOW5_KEY_PREFIX.length) };
+  }
+  if (objectKey.startsWith(OVERFLOW4_KEY_PREFIX)) {
+    return { prefix: OVERFLOW4_KEY_PREFIX, rawKey: objectKey.slice(OVERFLOW4_KEY_PREFIX.length) };
+  }
+  if (objectKey.startsWith(OVERFLOW3_KEY_PREFIX)) {
+    return { prefix: OVERFLOW3_KEY_PREFIX, rawKey: objectKey.slice(OVERFLOW3_KEY_PREFIX.length) };
+  }
+  if (objectKey.startsWith(OVERFLOW_KEY_PREFIX)) {
+    return { prefix: OVERFLOW_KEY_PREFIX, rawKey: objectKey.slice(OVERFLOW_KEY_PREFIX.length) };
   }
   return { prefix: '', rawKey: objectKey };
 }
 
 export function getBucketNameForPool(poolId: R2PoolId): string {
-  if (poolId.startsWith('dyn')) {
-    const dp = dynamicPools.find((p) => p.poolId === poolId);
-    if (dp) return dp.bucketName;
-  }
   if (poolId === 'overflow7') return env.r2Overflow7.bucketName;
   if (poolId === 'overflow6') return env.r2Overflow6.bucketName;
   if (poolId === 'overflow5') return env.r2Overflow5.bucketName;
@@ -210,23 +93,6 @@ export function getBucketNameForPool(poolId: R2PoolId): string {
 }
 
 export function getR2Client(poolId: R2PoolId = 'primary'): S3Client | null {
-  if (poolId.startsWith('dyn')) {
-    const dp = dynamicPools.find((p) => p.poolId === poolId);
-    if (!dp) return null;
-    let client = dynamicClients.get(poolId);
-    if (!client) {
-      client = new S3Client({
-        region: 'auto',
-        endpoint: `https://${dp.accountId}.r2.cloudflarestorage.com`,
-        credentials: {
-          accessKeyId: dp.accessKeyId,
-          secretAccessKey: dp.secretAccessKey,
-        },
-      });
-      dynamicClients.set(poolId, client);
-    }
-    return client;
-  }
   if (poolId === 'overflow7') {
     if (!isR2Overflow7Configured) return null;
     if (!overflow7Client) {
@@ -333,10 +199,6 @@ export function getR2Client(poolId: R2PoolId = 'primary'): S3Client | null {
 
 export function encodePoolObjectKey(poolId: R2PoolId, rawKey: string): string {
   const { rawKey: clean } = stripPoolPrefix(rawKey);
-  if (poolId.startsWith('dyn')) {
-    const num = poolId.slice(3);
-    return `r2p${num}::${clean}`;
-  }
   if (poolId === 'overflow7') return `${OVERFLOW7_KEY_PREFIX}${clean}`;
   if (poolId === 'overflow6') return `${OVERFLOW6_KEY_PREFIX}${clean}`;
   if (poolId === 'overflow5') return `${OVERFLOW5_KEY_PREFIX}${clean}`;
@@ -352,20 +214,6 @@ export function resolveR2Target(objectKey: string): {
   bucketName: string;
   rawKey: string;
 } {
-  const dynMatch = /^r2p(\d+)::(.*)$/s.exec(objectKey);
-  if (dynMatch) {
-    const num = Number(dynMatch[1]);
-    if (num >= 8) {
-      const poolId = `dyn${num}` as R2PoolId;
-      const dp = dynamicPools.find((p) => p.poolId === poolId);
-      return {
-        poolId,
-        client: getR2Client(poolId),
-        bucketName: dp?.bucketName || '',
-        rawKey: dynMatch[2],
-      };
-    }
-  }
   if (objectKey.startsWith(OVERFLOW7_KEY_PREFIX)) {
     return {
       poolId: 'overflow7',
@@ -443,8 +291,6 @@ export interface BucketUsageItem {
   objectCount: number;
   isFull: boolean;
   isActiveTarget: boolean;
-  isDynamic?: boolean;
-  errorStatus?: string;
 }
 
 export interface StorageUsageSummary {
@@ -460,7 +306,6 @@ export interface StorageUsageSummary {
   usedPercent: number;
   objectCount: number;
   maxSingleFileRemainingBytes: number;
-  hiddenPoolCount?: number;
   buckets: BucketUsageItem[];
 }
 
@@ -493,30 +338,23 @@ export function recordPoolBytesDelta(poolId: R2PoolId, deltaBytes: number, delta
   bucket.isFull = bucket.remainingBytes <= 0;
 
   for (const b of summary.buckets) b.isActiveTarget = false;
-  const healthy = summary.buckets.filter((b) => !b.errorStatus);
-  const activeBucket =
-    healthy.find((b) => !b.isFull) ||
-    healthy[healthy.length - 1] ||
-    summary.buckets[0];
+  const activeBucket = summary.buckets.find((b) => !b.isFull) || summary.buckets[summary.buckets.length - 1];
   if (activeBucket) {
     activeBucket.isActiveTarget = true;
     summary.bucketName = activeBucket.bucketName;
     summary.activePoolId = activeBucket.poolId;
   }
 
-  const metricBuckets = healthy.length > 0 ? healthy : summary.buckets;
-  summary.usedBytes = metricBuckets.reduce((acc, b) => acc + b.usedBytes, 0);
-  summary.limitBytes = metricBuckets.reduce((acc, b) => acc + b.limitBytes, 0);
-  summary.remainingBytes = metricBuckets.reduce((acc, b) => acc + b.remainingBytes, 0);
+  summary.usedBytes = summary.buckets.reduce((acc, b) => acc + b.usedBytes, 0);
+  summary.remainingBytes = summary.buckets.reduce((acc, b) => acc + b.remainingBytes, 0);
   summary.usedGb = toGb(summary.usedBytes);
-  summary.limitGb = toGb(summary.limitBytes);
   summary.remainingGb = toGb(summary.remainingBytes);
   summary.usedPercent =
     summary.limitBytes > 0
       ? Number(Math.min(100, (summary.usedBytes / summary.limitBytes) * 100).toFixed(2))
       : 0;
-  summary.objectCount = metricBuckets.reduce((acc, b) => acc + b.objectCount, 0);
-  summary.maxSingleFileRemainingBytes = metricBuckets.reduce(
+  summary.objectCount = summary.buckets.reduce((acc, b) => acc + b.objectCount, 0);
+  summary.maxSingleFileRemainingBytes = summary.buckets.reduce(
     (max, b) => Math.max(max, b.remainingBytes),
     0
   );
@@ -570,9 +408,6 @@ const toGb = (b: number) => Number((b / (1024 * 1024 * 1024)).toFixed(3));
  * strictly preserving deterministic first-to-last pool scan order (Pool 1 -> Pool 7).
  */
 export async function getStorageUsage(forceRefresh = false): Promise<StorageUsageSummary> {
-  if (!dynamicPoolsLoaded) {
-    await loadDynamicR2PoolsFromDb();
-  }
   const now = Date.now();
   if (!forceRefresh && cachedUsage && cachedUsage.expiresAt > now) {
     return cachedUsage.data;
@@ -585,7 +420,6 @@ export async function getStorageUsage(forceRefresh = false): Promise<StorageUsag
     bucketName: string;
     limitBytes: number;
     allowLocalFallback?: boolean;
-    isDynamic?: boolean;
   }> = [
     {
       poolId: 'primary',
@@ -637,24 +471,12 @@ export async function getStorageUsage(forceRefresh = false): Promise<StorageUsag
       bucketName: env.r2Overflow7.bucketName,
       limitBytes: env.r2Overflow7.maxStorageBytes,
     },
-    ...dynamicPools.map((dp) => ({
-      poolId: dp.poolId,
-      label: dp.label,
-      client: getR2Client(dp.poolId),
-      bucketName: dp.bucketName,
-      limitBytes: dp.maxStorageBytes,
-      isDynamic: true,
-    })),
   ];
 
-  const visiblePoolSpecs = orderedPoolSpecs.filter(
-    (spec) => spec.poolId === 'primary' || spec.isDynamic || !disabledStaticPools.has(spec.poolId)
-  );
-  const hiddenPoolCount = orderedPoolSpecs.length - visiblePoolSpecs.length;
   const primary = orderedPoolSpecs[0].client;
 
   const measured = await Promise.all(
-    visiblePoolSpecs.map(async (spec): Promise<BucketUsageItem | null> => {
+    orderedPoolSpecs.map(async (spec): Promise<BucketUsageItem | null> => {
       if (spec.client) {
         try {
           const stats = await measureR2Bucket(spec.client, spec.bucketName);
@@ -677,28 +499,24 @@ export async function getStorageUsage(forceRefresh = false): Promise<StorageUsag
             objectCount: stats.count,
             isFull: remainingBytes <= 0,
             isActiveTarget: false,
-            ...(spec.isDynamic ? { isDynamic: true } : {}),
           };
         } catch (err) {
           console.warn(`[Storage] Pool ${spec.poolId} scan warning:`, err);
-          const errMsg = err instanceof Error ? err.message : 'Storage scan error';
           return {
             poolId: spec.poolId,
             label: spec.label,
             provider: 'R2',
             bucketName: spec.bucketName,
-            usedBytes: 0,
+            usedBytes: spec.limitBytes,
             limitBytes: spec.limitBytes,
             remainingBytes: 0,
-            usedGb: 0,
+            usedGb: toGb(spec.limitBytes),
             limitGb: toGb(spec.limitBytes),
             remainingGb: 0,
             usedPercent: 100,
             objectCount: 0,
             isFull: true,
             isActiveTarget: false,
-            errorStatus: errMsg,
-            ...(spec.isDynamic ? { isDynamic: true } : {}),
           };
         }
       }
@@ -732,31 +550,21 @@ export async function getStorageUsage(forceRefresh = false): Promise<StorageUsag
   );
 
   const buckets = measured.filter((b): b is BucketUsageItem => b !== null);
-  const healthyBuckets = buckets.filter((b) => !b.errorStatus);
 
-  // Pick default active target: scan strictly from Storage 1 onward for first healthy, non-full pool
-  const activeBucket =
-    healthyBuckets.find((b) => !b.isFull) ||
-    healthyBuckets[healthyBuckets.length - 1] ||
-    buckets[0];
-  if (activeBucket) {
-    activeBucket.isActiveTarget = true;
-  }
+  // Pick default active target: scan strictly from Storage 1 onward for first non-full pool
+  const activeBucket = buckets.find((b) => !b.isFull) || buckets[buckets.length - 1];
+  activeBucket.isActiveTarget = true;
 
-  const metricBuckets = healthyBuckets.length > 0 ? healthyBuckets : buckets;
-  const totalUsedBytes = metricBuckets.reduce((acc, b) => acc + b.usedBytes, 0);
-  const totalLimitBytes = metricBuckets.reduce((acc, b) => acc + b.limitBytes, 0);
-  const totalRemainingBytes = metricBuckets.reduce((acc, b) => acc + b.remainingBytes, 0);
-  const totalObjects = metricBuckets.reduce((acc, b) => acc + b.objectCount, 0);
-  const maxSingleFileRemainingBytes = metricBuckets.reduce(
-    (max, b) => Math.max(max, b.remainingBytes),
-    0
-  );
+  const totalUsedBytes = buckets.reduce((acc, b) => acc + b.usedBytes, 0);
+  const totalLimitBytes = buckets.reduce((acc, b) => acc + b.limitBytes, 0);
+  const totalRemainingBytes = buckets.reduce((acc, b) => acc + b.remainingBytes, 0);
+  const totalObjects = buckets.reduce((acc, b) => acc + b.objectCount, 0);
+  const maxSingleFileRemainingBytes = buckets.reduce((max, b) => Math.max(max, b.remainingBytes), 0);
 
   const summary: StorageUsageSummary = {
     provider: primary ? 'R2' : 'LOCAL',
-    bucketName: activeBucket?.bucketName || env.r2.bucketName,
-    activePoolId: activeBucket?.poolId || 'primary',
+    bucketName: activeBucket.bucketName,
+    activePoolId: activeBucket.poolId,
     usedBytes: totalUsedBytes,
     limitBytes: totalLimitBytes,
     remainingBytes: totalRemainingBytes,
@@ -769,7 +577,6 @@ export async function getStorageUsage(forceRefresh = false): Promise<StorageUsag
         : 0,
     objectCount: totalObjects,
     maxSingleFileRemainingBytes,
-    hiddenPoolCount,
     buckets,
   };
 
@@ -800,7 +607,7 @@ export async function selectUploadPool(
   const usage = await getStorageUsage(!isSmallPayload);
 
   for (const b of usage.buckets) {
-    if (!b.errorStatus && !b.isFull && b.usedBytes + incoming <= b.limitBytes) {
+    if (b.usedBytes + incoming <= b.limitBytes) {
       return { poolId: b.poolId, bucketName: b.bucketName, usage };
     }
   }
@@ -809,7 +616,7 @@ export async function selectUploadPool(
   if (isSmallPayload) {
     const freshUsage = await getStorageUsage(true);
     for (const b of freshUsage.buckets) {
-      if (!b.errorStatus && !b.isFull && b.usedBytes + incoming <= b.limitBytes) {
+      if (b.usedBytes + incoming <= b.limitBytes) {
         return { poolId: b.poolId, bucketName: b.bucketName, usage: freshUsage };
       }
     }
@@ -1045,7 +852,7 @@ export async function findLatestApkObjectKey(preferredKey?: string): Promise<str
     }
   }
 
-  const pools: R2PoolId[] = getAllActivePoolIds();
+  const pools: R2PoolId[] = ['primary', 'overflow', 'overflow3', 'overflow4', 'overflow5', 'overflow6', 'overflow7'];
   let newest: { key: string; lastModified: number } | null = null;
 
   for (const poolId of pools) {
@@ -1268,7 +1075,7 @@ export async function uploadSmallDataFirstFit(params: {
 
   for (let idx = 0; idx < usage.buckets.length; idx++) {
     const b = usage.buckets[idx];
-    if (b.errorStatus || b.isFull || b.usedBytes + size > b.limitBytes) {
+    if (b.usedBytes + size > b.limitBytes) {
       continue;
     }
 
@@ -1637,7 +1444,7 @@ export async function cleanupOldApkReleases(keepObjectKey: string): Promise<stri
   const deleted: string[] = [];
   const keepTarget = resolveR2Target(keepObjectKey);
 
-  const pools: R2PoolId[] = getAllActivePoolIds();
+  const pools: R2PoolId[] = ['primary', 'overflow', 'overflow3', 'overflow4', 'overflow5', 'overflow6', 'overflow7'];
   for (const poolId of pools) {
     const client = getR2Client(poolId);
     if (!client) continue;
@@ -1688,342 +1495,4 @@ export async function cleanupOldApkReleases(keepObjectKey: string): Promise<stri
     invalidateStorageUsageCache();
   }
   return deleted;
-}
-
-/**
- * Dynamically provisions and attaches a new Cloudflare R2 storage pool directly from the Admin Panel.
- * Supports EITHER:
- *  1) Cloudflare API Token (`apiToken`, e.g. `cfut_...`) alone, OR
- *  2) Cloudflare Global API Key (`globalApiKey`, e.g. `cfk_...`) + `email` alone (automatically mints
- *     a dedicated R2 Storage Read/Write API Token via Cloudflare REST API!), OR
- *  3) Both together.
- */
-export async function provisionAndAddCloudflareR2Pool(params: {
-  apiToken?: string;
-  globalApiKey?: string;
-  email?: string;
-  bucketName?: string;
-  label?: string;
-}): Promise<{ pool: BucketUsageItem; usage: StorageUsageSummary }> {
-  if (!dynamicPoolsLoaded) {
-    await loadDynamicR2PoolsFromDb();
-  }
-
-  let token = (params.apiToken || '').trim();
-  const globalKey = (params.globalApiKey || '').trim();
-  const email = (params.email || '').trim();
-  const hasGlobalAuth = Boolean(globalKey && email);
-
-  if (!token && !hasGlobalAuth) {
-    throw new Error(
-      'Provide either a Cloudflare API Token OR your Cloudflare Global API Key + Email.'
-    );
-  }
-  if (!token && globalKey && !email) {
-    throw new Error('Cloudflare Email is required when authenticating with Global API Key.');
-  }
-
-  const cfFetch = async (urlPath: string, init?: RequestInit, forceGlobalAuth = false) => {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    if ((forceGlobalAuth || !token) && hasGlobalAuth) {
-      headers['X-Auth-Email'] = email;
-      headers['X-Auth-Key'] = globalKey;
-    } else {
-      headers.Authorization = `Bearer ${token}`;
-    }
-    const resp = await fetch(`https://api.cloudflare.com/client/v4${urlPath}`, {
-      ...init,
-      headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) },
-    });
-    const json = (await resp.json().catch(() => ({}))) as {
-      success?: boolean;
-      result?: unknown;
-      errors?: Array<{ message?: string; code?: number }>;
-    };
-    return { ok: resp.ok && json.success !== false, status: resp.status, json };
-  };
-
-  // 1. Discover Cloudflare Account ID first (works with either API Token or Global Key + Email)
-  let accRes = await cfFetch('/accounts?per_page=10', undefined, !token && hasGlobalAuth);
-  if (
-    (!accRes.ok || !Array.isArray(accRes.json.result) || accRes.json.result.length === 0) &&
-    hasGlobalAuth
-  ) {
-    accRes = await cfFetch('/accounts?per_page=10', undefined, true);
-  }
-  const accounts = Array.isArray(accRes.json.result)
-    ? (accRes.json.result as Array<{ id: string; name?: string }>)
-    : [];
-  if (!accRes.ok || accounts.length === 0 || !accounts[0]?.id) {
-    const errMsg = accRes.json.errors?.[0]?.message || 'Unable to list Cloudflare accounts.';
-    throw new Error(
-      hasGlobalAuth && !token
-        ? `Cloudflare Global API Key authentication failed: ${errMsg}`
-        : `${errMsg} Make sure your API Token has Account > R2 Storage:Edit (or provide Global API Key + Email).`
-    );
-  }
-  const accountId = accounts[0].id;
-  const nextNum = Math.max(8, ...dynamicPools.map((p) => p.poolNum + 1));
-
-  // 2. Verify provided API Token OR automatically mint an R2 Storage API Token using Global Key + Email
-  let tokenId = '';
-  if (token) {
-    const verifyRes = await cfFetch('/user/tokens/verify');
-    tokenId =
-      verifyRes.ok &&
-      verifyRes.json.result &&
-      typeof (verifyRes.json.result as { id?: string }).id === 'string'
-        ? (verifyRes.json.result as { id: string }).id.trim()
-        : '';
-    if (!tokenId && !hasGlobalAuth) {
-      const msg = verifyRes.json.errors?.[0]?.message || 'Invalid Cloudflare API Token.';
-      throw new Error(`Cloudflare API Token verification failed: ${msg}`);
-    }
-  }
-
-  if (!tokenId && hasGlobalAuth) {
-    // Check R2 health via Global Key before minting token so banned accounts surface 10003 immediately
-    const precheckR2 = await cfFetch(`/accounts/${accountId}/r2/buckets`, undefined, true);
-    if (!precheckR2.ok) {
-      const cfCode = precheckR2.json.errors?.[0]?.code;
-      const cfMsg = precheckR2.json.errors?.[0]?.message || 'R2 access denied on this account.';
-      if (cfCode === 10003 || /banned/i.test(cfMsg)) {
-        throw new Error(
-          `Cloudflare R2 is suspended on this Cloudflare account (${email}) — Cloudflare error 10003: "${cfMsg}". Even with Global API Key, Cloudflare blocks R2 until the account is unbanned or a healthy Cloudflare account is used.`
-        );
-      }
-      throw new Error(`Cloudflare R2 check failed via Global Key: ${cfMsg}`);
-    }
-
-    // Discover official R2 Storage Read/Write permission groups dynamically (with known IDs fallback)
-    const pgRes = await cfFetch('/user/tokens/permission_groups', undefined, true);
-    const pgList = Array.isArray(pgRes.json.result)
-      ? (pgRes.json.result as Array<{ id: string; name?: string }>)
-      : [];
-    const findPg = (pattern: RegExp, fallbackId: string) =>
-      pgList.find((g) => g?.id && g?.name && pattern.test(g.name))?.id || fallbackId;
-
-    const permissionGroups = [
-      { id: findPg(/^Account Settings Read$/i, 'c1fde68c7bcc44588cbb6ddbc16d6480') },
-      { id: findPg(/^Workers R2 Storage Read$/i, 'b4992e1108244f5d8bfbd5744320c2e1') },
-      { id: findPg(/^Workers R2 Storage Write$/i, 'bf7481a1826f439697cb59a20b22293e') },
-    ];
-
-    const mintRes = await cfFetch(
-      '/user/tokens',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          name: `Learnix-R2-Pool-${nextNum}-${Date.now().toString(36)}`,
-          policies: [
-            {
-              effect: 'allow',
-              resources: { [`com.cloudflare.api.account.${accountId}`]: '*' },
-              permission_groups: permissionGroups,
-            },
-          ],
-        }),
-      },
-      true
-    );
-
-    const minted = mintRes.json.result as { id?: string; value?: string } | undefined;
-    if (!mintRes.ok || !minted?.id || !minted?.value) {
-      const errMsg =
-        mintRes.json.errors?.[0]?.message || 'Unable to auto-create R2 API Token from Global Key.';
-      throw new Error(`Global API Key R2 token provisioning failed: ${errMsg}`);
-    }
-    tokenId = minted.id.trim();
-    token = minted.value.trim();
-  }
-
-  // Cloudflare R2 S3 Secret Access Key = SHA-256 hex digest of the API Token
-  const accessKeyId = tokenId;
-  const secretAccessKey = crypto.createHash('sha256').update(token, 'utf8').digest('hex');
-
-  // 3. List or create R2 bucket (prefer Global Key when available so bucket creation/CORS always has full account scope)
-  const bucketsRes = await cfFetch(`/accounts/${accountId}/r2/buckets`, undefined, hasGlobalAuth);
-  if (!bucketsRes.ok) {
-    const cfCode = bucketsRes.json.errors?.[0]?.code;
-    const cfMsg = bucketsRes.json.errors?.[0]?.message || 'Unable to access Cloudflare R2 buckets.';
-    if (cfCode === 10003 || /banned/i.test(cfMsg)) {
-      throw new Error(
-        `Cloudflare R2 is suspended on this Cloudflare account — Cloudflare error 10003: "${cfMsg}". Please connect an active Cloudflare account with R2 enabled.`
-      );
-    }
-    throw new Error(`Cloudflare R2 bucket listing failed: ${cfMsg}`);
-  }
-  const rawBuckets =
-    bucketsRes.ok &&
-    bucketsRes.json.result &&
-    Array.isArray((bucketsRes.json.result as { buckets?: unknown[] }).buckets)
-      ? (bucketsRes.json.result as { buckets: Array<{ name: string }> }).buckets
-      : Array.isArray(bucketsRes.json.result)
-        ? (bucketsRes.json.result as Array<{ name: string }>)
-        : [];
-
-  let chosenBucket = (params.bucketName || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9-]/g, '-');
-
-  if (!chosenBucket) {
-    const existingLearnix = rawBuckets.find((b) => b.name.startsWith('learnix'));
-    if (existingLearnix) {
-      chosenBucket = existingLearnix.name;
-    } else if (rawBuckets.length > 0 && rawBuckets[0]?.name) {
-      chosenBucket = rawBuckets[0].name;
-    } else {
-      chosenBucket = `learnix-private-media-${nextNum}`;
-    }
-  }
-
-  const bucketAlreadyExists = rawBuckets.some((b) => b.name === chosenBucket);
-  if (!bucketAlreadyExists) {
-    const createRes = await cfFetch(
-      `/accounts/${accountId}/r2/buckets`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ name: chosenBucket }),
-      },
-      hasGlobalAuth
-    );
-    if (!createRes.ok) {
-      const errMsg =
-        createRes.json.errors?.[0]?.message || `Failed to create bucket ${chosenBucket}`;
-      throw new Error(`Cloudflare R2 bucket setup failed: ${errMsg}`);
-    }
-  }
-
-  // Check for duplicate active pool (ignore hidden static pools so they can be replaced cleanly)
-  const staticChecks: Array<{ id: string; cfg: { accountId: string; bucketName: string } }> = [
-    { id: 'primary', cfg: env.r2 },
-    { id: 'overflow', cfg: env.r2Overflow },
-    { id: 'overflow3', cfg: env.r2Overflow3 },
-    { id: 'overflow4', cfg: env.r2Overflow4 },
-    { id: 'overflow5', cfg: env.r2Overflow5 },
-    { id: 'overflow6', cfg: env.r2Overflow6 },
-    { id: 'overflow7', cfg: env.r2Overflow7 },
-  ];
-  const duplicateStatic = staticChecks.some(
-    (s) =>
-      !disabledStaticPools.has(s.id) &&
-      s.cfg.accountId === accountId &&
-      s.cfg.bucketName === chosenBucket
-  );
-  const duplicateDyn = dynamicPools.some(
-    (p) => p.accountId === accountId && p.bucketName === chosenBucket
-  );
-  if (duplicateStatic || duplicateDyn) {
-    throw new Error(`This Cloudflare R2 bucket (${chosenBucket}) is already connected.`);
-  }
-
-  // 4. Configure CORS for browser direct/multipart uploads (non-fatal if already configured)
-  await cfFetch(
-    `/accounts/${accountId}/r2/buckets/${encodeURIComponent(chosenBucket)}/cors`,
-    {
-      method: 'PUT',
-      body: JSON.stringify({
-        rules: [
-          {
-            allowed: {
-              origins: ['*'],
-              methods: ['GET', 'PUT', 'POST', 'HEAD', 'DELETE'],
-              headers: ['*'],
-            },
-            exposeHeaders: ['ETag', 'Content-Length', 'Content-Range'],
-            maxAgeSeconds: 86400,
-          },
-        ],
-      }),
-    },
-    hasGlobalAuth
-  ).catch(() => {});
-
-  // 5. Verify real S3 R2 access before saving
-  const testClient = new S3Client({
-    region: 'auto',
-    endpoint: `https://${accountId}.r2.cloudflarestorage.com`,
-    credentials: { accessKeyId, secretAccessKey },
-  });
-  try {
-    await testClient.send(new ListObjectsV2Command({ Bucket: chosenBucket, MaxKeys: 1 }));
-  } catch (s3Err) {
-    const msg = s3Err instanceof Error ? s3Err.message : 'S3 authentication failed';
-    throw new Error(
-      `R2 S3 verification failed (${msg}). Ensure the API Token has "Object Read & Write" (Workers R2 Storage:Edit) permission.`
-    );
-  }
-
-  const newPool: DynamicR2PoolConfig = {
-    poolNum: nextNum,
-    poolId: `dyn${nextNum}`,
-    prefix: `r2p${nextNum}::`,
-    label: (params.label || '').trim() || `Cloudflare R2 (Account ${nextNum})`,
-    accountId,
-    bucketName: chosenBucket,
-    accessKeyId,
-    secretAccessKey,
-    maxStorageBytes: Math.floor(9.5 * 1024 * 1024 * 1024),
-    createdAt: new Date().toISOString(),
-  };
-
-  dynamicPools.push(newPool);
-  dynamicClients.set(newPool.poolId, testClient);
-  await persistDynamicR2Pools();
-  invalidateStorageUsageCache();
-
-  const usage = await getStorageUsage(true);
-  const addedBucket = usage.buckets.find((b) => b.poolId === newPool.poolId);
-  if (!addedBucket) {
-    throw new Error('Storage pool saved but failed to appear in usage scan.');
-  }
-
-  return { pool: addedBucket, usage };
-}
-
-export async function removeDynamicR2Pool(poolId: string): Promise<StorageUsageSummary> {
-  if (!dynamicPoolsLoaded) {
-    await loadDynamicR2PoolsFromDb();
-  }
-  if (poolId === 'primary') {
-    throw new Error('Primary Storage Pool #1 holds active course files and cannot be removed.');
-  }
-  const idx = dynamicPools.findIndex((p) => p.poolId === poolId);
-  if (idx !== -1) {
-    dynamicPools.splice(idx, 1);
-    dynamicClients.delete(poolId);
-    await persistDynamicR2Pools();
-    invalidateStorageUsageCache();
-    return getStorageUsage(true);
-  }
-
-  const validStaticSecondary = [
-    'overflow',
-    'overflow3',
-    'overflow4',
-    'overflow5',
-    'overflow6',
-    'overflow7',
-  ];
-  if (validStaticSecondary.includes(poolId)) {
-    disabledStaticPools.add(poolId);
-    await persistDisabledStaticPools();
-    invalidateStorageUsageCache();
-    return getStorageUsage(true);
-  }
-
-  throw new Error('Storage pool not found.');
-}
-
-export async function restoreHiddenStaticR2Pools(): Promise<StorageUsageSummary> {
-  if (!dynamicPoolsLoaded) {
-    await loadDynamicR2PoolsFromDb();
-  }
-  disabledStaticPools.clear();
-  await persistDisabledStaticPools();
-  invalidateStorageUsageCache();
-  return getStorageUsage(true);
 }

@@ -1,7 +1,6 @@
 import bcrypt from 'bcryptjs';
 import { prisma } from './lib/prisma';
 import { env } from './config/env';
-import { loadDynamicR2PoolsFromDb } from './lib/r2';
 
 /**
  * Production-safe database bootstrap.
@@ -44,8 +43,6 @@ export async function bootstrapProduction(): Promise<void> {
       console.log(`[Learnix Bootstrap] Initial ADMIN account provisioned for ${email}`);
     }
   }
-
-  await loadDynamicR2PoolsFromDb();
 
   // Ensure published premium courses that were previously zeroed carry a valid paid price (default ৳499)
   const restored = await prisma.course.updateMany({
