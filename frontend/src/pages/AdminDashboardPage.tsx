@@ -605,7 +605,16 @@ export const AdminDashboardPage: React.FC = () => {
       objectCount: number;
       isFull: boolean;
       isActiveTarget: boolean;
+      isDynamic?: boolean;
+      errorStatus?: string;
     }>;
+  } | null>(null);
+  const [showAddStorageForm, setShowAddStorageForm] = useState(false);
+  const [cfApiToken, setCfApiToken] = useState('');
+  const [addingStoragePool, setAddingStoragePool] = useState(false);
+  const [storagePoolFeedback, setStoragePoolFeedback] = useState<{
+    ok: boolean;
+    text: string;
   } | null>(null);
   const [releaseHistory, setReleaseHistory] = useState<
     Array<{
@@ -1551,6 +1560,58 @@ export const AdminDashboardPage: React.FC = () => {
       setFeedback(err?.message || 'Failed to update app release settings.');
     } finally {
       setSavingRelease(false);
+    }
+  };
+
+  const handleAddCloudflarePool = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const token = cfApiToken.trim();
+    if (!token) {
+      setStoragePoolFeedback({ ok: false, text: 'Cloudflare API Token is required.' });
+      return;
+    }
+    setAddingStoragePool(true);
+    setStoragePoolFeedback(null);
+    try {
+      const res = await apiFetch<{
+        message: string;
+        usage: typeof storageUsage;
+      }>('/admin/storage-pools', {
+        method: 'POST',
+        body: JSON.stringify({ apiToken: token }),
+      });
+      if (res.usage) setStorageUsage(res.usage);
+      setStoragePoolFeedback({ ok: true, text: res.message || 'Cloudflare R2 storage added!' });
+      setCfApiToken('');
+      setShowAddStorageForm(false);
+      setFeedback(res.message || 'New Cloudflare R2 storage pool connected.');
+    } catch (err) {
+      setStoragePoolFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Failed to connect Cloudflare R2 storage.',
+      });
+    } finally {
+      setAddingStoragePool(false);
+    }
+  };
+
+  const handleRemoveCloudflarePool = async (poolId: string, label: string) => {
+    if (
+      !window.confirm(
+        `Disconnect "${label}" from Learnix? Existing files inside Cloudflare R2 stay untouched.`
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await apiFetch<{ message: string; usage: typeof storageUsage }>(
+        `/admin/storage-pools/${encodeURIComponent(poolId)}`,
+        { method: 'DELETE' }
+      );
+      if (res.usage) setStorageUsage(res.usage);
+      setFeedback(res.message || 'Storage pool disconnected.');
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to disconnect storage pool.');
     }
   };
 
@@ -5301,13 +5362,75 @@ export const AdminDashboardPage: React.FC = () => {
                             </div>
                           </div>
 
-                          <div className={`text-xs font-semibold tabular-nums ${bodyText}`}>
-                            {storageUsage.usedGb.toFixed(2)} GB used ·{' '}
-                            <span className={isDark ? 'text-emerald-400' : 'text-emerald-600'}>
-                              {storageUsage.remainingGb.toFixed(2)} GB available
-                            </span>
+                          <div className="flex flex-wrap items-center gap-3">
+                            <div className={`text-xs font-semibold tabular-nums ${bodyText}`}>
+                              {storageUsage.usedGb.toFixed(2)} GB used ·{' '}
+                              <span className={isDark ? 'text-emerald-400' : 'text-emerald-600'}>
+                                {storageUsage.remainingGb.toFixed(2)} GB available
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowAddStorageForm((v) => !v);
+                                setStoragePoolFeedback(null);
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-[#1570EF] px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-[#175CD3] transition"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              <span>{showAddStorageForm ? 'Close' : 'Add Storage'}</span>
+                            </button>
                           </div>
                         </div>
+
+                        {storagePoolFeedback && (
+                          <div
+                            className={`rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+                              storagePoolFeedback.ok
+                                ? isDark
+                                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                                  : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                : isDark
+                                  ? 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                                  : 'border-rose-200 bg-rose-50 text-rose-700'
+                            }`}
+                          >
+                            {storagePoolFeedback.text}
+                          </div>
+                        )}
+
+                        {showAddStorageForm && (
+                          <form
+                            onSubmit={handleAddCloudflarePool}
+                            className={`rounded-xl border p-4 space-y-3 ${subtleSurface}`}
+                          >
+                            <div className="space-y-1">
+                              <h4 className={`text-xs font-bold ${headingText}`}>
+                                Connect Cloudflare R2 via API Token (9.5 GB Pool)
+                              </h4>
+                              <p className={`text-[11px] leading-relaxed ${mutedText}`}>
+                                Paste your Cloudflare <span className="font-semibold">API Token</span> (with R2 Object Read &amp; Write permission). Bucket, CORS, and S3 connection are configured automatically.
+                              </p>
+                            </div>
+                            <div className="flex flex-col sm:flex-row gap-2.5">
+                              <input
+                                type="password"
+                                value={cfApiToken}
+                                onChange={(e) => setCfApiToken(e.target.value)}
+                                placeholder="cfut_..."
+                                required
+                                className={`flex-1 rounded-xl border px-3 py-2 text-xs outline-none transition ${inputClass}`}
+                              />
+                              <button
+                                type="submit"
+                                disabled={addingStoragePool}
+                                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-60 transition shrink-0"
+                              >
+                                {addingStoragePool ? 'Connecting...' : 'Verify & Add'}
+                              </button>
+                            </div>
+                          </form>
+                        )}
 
                         <div
                           className={`h-2.5 w-full rounded-full overflow-hidden ${
@@ -5334,27 +5457,44 @@ export const AdminDashboardPage: React.FC = () => {
                                 className={`rounded-xl border p-3 space-y-1.5 ${subtleSurface}`}
                               >
                                 <div className="flex items-center justify-between gap-2 text-xs">
-                                  <span className={`font-semibold ${headingText}`}>
+                                  <span className={`font-semibold truncate ${headingText}`}>
                                     Storage Pool #{idx + 1}
                                   </span>
-                                  <span
-                                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                                      b.isFull
-                                        ? isDark
-                                          ? 'bg-rose-500/15 text-rose-300'
-                                          : 'bg-rose-50 text-rose-700'
-                                        : b.isActiveTarget
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <span
+                                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                        b.isFull
                                           ? isDark
-                                            ? 'bg-emerald-500/15 text-emerald-300'
-                                            : 'bg-emerald-50 text-emerald-700'
-                                          : isDark
-                                            ? 'bg-slate-800 text-slate-400'
-                                            : 'bg-slate-200/80 text-slate-600'
-                                    }`}
-                                  >
-                                    {b.isFull ? 'Full' : b.isActiveTarget ? 'First-Fit Active' : 'Standby'}
-                                  </span>
+                                            ? 'bg-rose-500/15 text-rose-300'
+                                            : 'bg-rose-50 text-rose-700'
+                                          : b.isActiveTarget
+                                            ? isDark
+                                              ? 'bg-emerald-500/15 text-emerald-300'
+                                              : 'bg-emerald-50 text-emerald-700'
+                                            : isDark
+                                              ? 'bg-slate-800 text-slate-400'
+                                              : 'bg-slate-200/80 text-slate-600'
+                                      }`}
+                                    >
+                                      {b.errorStatus ? 'Error / Banned' : b.isFull ? 'Full' : b.isActiveTarget ? 'First-Fit Active' : 'Standby'}
+                                    </span>
+                                    {b.isDynamic && (
+                                      <button
+                                        type="button"
+                                        title="Disconnect storage pool"
+                                        onClick={() => handleRemoveCloudflarePool(b.poolId, b.label)}
+                                        className="rounded-lg p-1 text-rose-400 hover:bg-rose-500/15 transition"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
                                 </div>
+                                {b.errorStatus && (
+                                  <p className="text-[10px] font-medium text-rose-400 truncate" title={b.errorStatus}>
+                                    {b.errorStatus}
+                                  </p>
+                                )}
                                 <div className={`flex items-center justify-between text-[11px] tabular-nums ${mutedText}`}>
                                   <span>{b.objectCount} files</span>
                                   <span>

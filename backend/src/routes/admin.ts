@@ -45,6 +45,8 @@ import {
   getStorageUsage,
   initiateMultipartUpload,
   invalidateStorageUsageCache,
+  provisionAndAddCloudflareR2Pool,
+  removeDynamicR2Pool,
   selectUploadPool,
   StorageQuotaExceededError,
   uploadSmallDataFirstFit,
@@ -898,6 +900,47 @@ router.get('/storage-usage', async (_req, res, next) => {
     return res.json({ usage });
   } catch (err) {
     next(err);
+  }
+});
+
+router.post('/storage-pools', async (req, res) => {
+  try {
+    const body = z
+      .object({
+        apiToken: z.string().trim().min(10, 'Cloudflare API Token is required'),
+        globalApiKey: z.string().trim().optional(),
+        email: z.string().trim().optional(),
+        bucketName: z.string().trim().max(63).optional(),
+        label: z.string().trim().max(80).optional(),
+      })
+      .parse(req.body || {});
+
+    const result = await provisionAndAddCloudflareR2Pool(body);
+    return res.status(201).json({
+      message: `Connected ${result.pool.label} (${result.pool.bucketName}) successfully.`,
+      pool: result.pool,
+      usage: result.usage,
+    });
+  } catch (err) {
+    const msg =
+      err instanceof z.ZodError
+        ? err.errors[0]?.message || 'Invalid Cloudflare storage input'
+        : err instanceof Error
+          ? err.message
+          : 'Failed to connect Cloudflare R2 storage pool';
+    return res.status(400).json({ error: msg });
+  }
+});
+
+router.delete('/storage-pools/:poolId', async (req, res) => {
+  try {
+    const poolId = String(req.params.poolId || '').trim();
+    const usage = await removeDynamicR2Pool(poolId);
+    return res.json({ message: 'Dynamic storage pool removed.', usage });
+  } catch (err) {
+    return res.status(400).json({
+      error: err instanceof Error ? err.message : 'Unable to remove storage pool',
+    });
   }
 });
 
