@@ -590,6 +590,7 @@ export const AdminDashboardPage: React.FC = () => {
     usedPercent: number;
     objectCount: number;
     maxSingleFileRemainingBytes?: number;
+    hiddenPoolCount?: number;
     buckets?: Array<{
       poolId: string;
       label: string;
@@ -1569,8 +1570,13 @@ export const AdminDashboardPage: React.FC = () => {
 
   const handleAddCloudflarePool = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!cfApiToken.trim()) {
-      setStoragePoolFeedback({ ok: false, text: 'Cloudflare API Token is required.' });
+    const hasToken = Boolean(cfApiToken.trim());
+    const hasGlobal = Boolean(cfGlobalKey.trim() && cfEmail.trim());
+    if (!hasToken && !hasGlobal) {
+      setStoragePoolFeedback({
+        ok: false,
+        text: 'Provide either a Cloudflare API Token OR your Global API Key + Cloudflare Email.',
+      });
       return;
     }
     setAddingStoragePool(true);
@@ -1582,7 +1588,7 @@ export const AdminDashboardPage: React.FC = () => {
       }>('/admin/storage-pools', {
         method: 'POST',
         body: JSON.stringify({
-          apiToken: cfApiToken.trim(),
+          ...(cfApiToken.trim() ? { apiToken: cfApiToken.trim() } : {}),
           ...(cfGlobalKey.trim() ? { globalApiKey: cfGlobalKey.trim() } : {}),
           ...(cfEmail.trim() ? { email: cfEmail.trim() } : {}),
           ...(cfBucketName.trim() ? { bucketName: cfBucketName.trim() } : {}),
@@ -1609,7 +1615,11 @@ export const AdminDashboardPage: React.FC = () => {
   };
 
   const handleRemoveCloudflarePool = async (poolId: string, label: string) => {
-    if (!window.confirm(`Disconnect "${label}" from Learnix? Existing files inside Cloudflare R2 will stay untouched, but they will no longer be routed.`)) {
+    if (
+      !window.confirm(
+        `Remove "${label}" from active storage pools? Existing files inside Cloudflare R2 remain untouched.`
+      )
+    ) {
       return;
     }
     try {
@@ -1618,9 +1628,22 @@ export const AdminDashboardPage: React.FC = () => {
         { method: 'DELETE' }
       );
       if (res.usage) setStorageUsage(res.usage);
-      setFeedback(res.message || 'Storage pool disconnected.');
+      setFeedback(res.message || 'Storage pool removed.');
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : 'Failed to disconnect storage pool.');
+      setFeedback(err instanceof Error ? err.message : 'Failed to remove storage pool.');
+    }
+  };
+
+  const handleRestoreHiddenPools = async () => {
+    try {
+      const res = await apiFetch<{ message: string; usage: typeof storageUsage }>(
+        '/admin/storage-pools/restore-hidden',
+        { method: 'POST' }
+      );
+      if (res.usage) setStorageUsage(res.usage);
+      setFeedback(res.message || 'Hidden storage pools restored.');
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to restore hidden pools.');
     }
   };
 
@@ -5378,6 +5401,15 @@ export const AdminDashboardPage: React.FC = () => {
                                 {storageUsage.remainingGb.toFixed(2)} GB available
                               </span>
                             </div>
+                            {(storageUsage.hiddenPoolCount ?? 0) > 0 && (
+                              <button
+                                type="button"
+                                onClick={handleRestoreHiddenPools}
+                                className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition ${subtleSurface} ${bodyText}`}
+                              >
+                                Restore Hidden ({storageUsage.hiddenPoolCount})
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => {
@@ -5418,20 +5450,45 @@ export const AdminDashboardPage: React.FC = () => {
                                 Connect New Cloudflare R2 Account (9.5 GB Free Pool)
                               </h4>
                               <p className={`text-[11px] leading-relaxed ${mutedText}`}>
-                                Only a Cloudflare <span className="font-semibold">API Token</span> (with R2 Object Read &amp; Write permission) is required. Global API Key is optional and only needed if your token cannot list accounts.
+                                Connect using <span className="font-semibold">either</span> a Cloudflare{' '}
+                                <span className="font-semibold">API Token</span> (with R2 Object Read &amp; Write) <span className="font-semibold">OR</span> your{' '}
+                                <span className="font-semibold">Global API Key + Cloudflare Email</span> (Learnix will auto-generate the R2 token, create the bucket, and configure CORS automatically).
                               </p>
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                               <div className="sm:col-span-2">
                                 <label className={`block text-[11px] font-semibold mb-1 ${bodyText}`}>
-                                  Cloudflare API Token *
+                                  Option A — Cloudflare API Token (leave blank if using Global Key + Email below)
                                 </label>
                                 <input
                                   type="password"
                                   value={cfApiToken}
                                   onChange={(e) => setCfApiToken(e.target.value)}
                                   placeholder="cfut_..."
-                                  required
+                                  className={`w-full rounded-xl border px-3 py-2 text-xs outline-none transition ${inputClass}`}
+                                />
+                              </div>
+                              <div>
+                                <label className={`block text-[11px] font-semibold mb-1 ${bodyText}`}>
+                                  Option B — Global API Key
+                                </label>
+                                <input
+                                  type="password"
+                                  value={cfGlobalKey}
+                                  onChange={(e) => setCfGlobalKey(e.target.value)}
+                                  placeholder="cfk_... (auto-creates R2 token)"
+                                  className={`w-full rounded-xl border px-3 py-2 text-xs outline-none transition ${inputClass}`}
+                                />
+                              </div>
+                              <div>
+                                <label className={`block text-[11px] font-semibold mb-1 ${bodyText}`}>
+                                  Cloudflare Email (Required with Global Key)
+                                </label>
+                                <input
+                                  type="email"
+                                  value={cfEmail}
+                                  onChange={(e) => setCfEmail(e.target.value)}
+                                  placeholder="account@example.com"
                                   className={`w-full rounded-xl border px-3 py-2 text-xs outline-none transition ${inputClass}`}
                                 />
                               </div>
@@ -5456,30 +5513,6 @@ export const AdminDashboardPage: React.FC = () => {
                                   value={cfBucketName}
                                   onChange={(e) => setCfBucketName(e.target.value)}
                                   placeholder="Auto-detect or learnix-private-media-8"
-                                  className={`w-full rounded-xl border px-3 py-2 text-xs outline-none transition ${inputClass}`}
-                                />
-                              </div>
-                              <div>
-                                <label className={`block text-[11px] font-semibold mb-1 ${bodyText}`}>
-                                  Global API Key (Optional)
-                                </label>
-                                <input
-                                  type="password"
-                                  value={cfGlobalKey}
-                                  onChange={(e) => setCfGlobalKey(e.target.value)}
-                                  placeholder="cfk_... (optional)"
-                                  className={`w-full rounded-xl border px-3 py-2 text-xs outline-none transition ${inputClass}`}
-                                />
-                              </div>
-                              <div>
-                                <label className={`block text-[11px] font-semibold mb-1 ${bodyText}`}>
-                                  Cloudflare Email (Only if using Global Key)
-                                </label>
-                                <input
-                                  type="email"
-                                  value={cfEmail}
-                                  onChange={(e) => setCfEmail(e.target.value)}
-                                  placeholder="account@example.com (optional)"
                                   className={`w-full rounded-xl border px-3 py-2 text-xs outline-none transition ${inputClass}`}
                                 />
                               </div>
@@ -5549,10 +5582,10 @@ export const AdminDashboardPage: React.FC = () => {
                                     >
                                       {b.errorStatus ? 'Error / Banned' : b.isFull ? 'Full' : b.isActiveTarget ? 'First-Fit Active' : 'Standby'}
                                     </span>
-                                    {b.isDynamic && (
+                                    {(b.isDynamic || (b.poolId !== 'primary' && Boolean(b.errorStatus))) && (
                                       <button
                                         type="button"
-                                        title="Disconnect dynamic pool"
+                                        title={b.isDynamic ? 'Disconnect dynamic pool' : 'Hide broken/banned secondary pool'}
                                         onClick={() => handleRemoveCloudflarePool(b.poolId, b.label)}
                                         className="rounded-lg p-1 text-rose-400 hover:bg-rose-500/15 transition"
                                       >
