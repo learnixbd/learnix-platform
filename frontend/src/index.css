@@ -66,11 +66,27 @@
   }
 }
 
-/* Zero-jank View Transition & instant atomic theme swap */
+/* Asymmetric bidirectional circular Dark <-> Light View Transition */
 ::view-transition-old(root),
 ::view-transition-new(root) {
-  animation-duration: 150ms;
-  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+html[data-vt-dir="to-light"]::view-transition-old(root) {
+  z-index: 9999;
+}
+
+html[data-vt-dir="to-light"]::view-transition-new(root) {
+  z-index: 1;
+}
+
+html[data-vt-dir="to-dark"]::view-transition-new(root) {
+  z-index: 9999;
+}
+
+html[data-vt-dir="to-dark"]::view-transition-old(root) {
+  z-index: 1;
 }
 
 html.theme-switching *,

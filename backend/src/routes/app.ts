@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 40;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.39';
-const LATEST_DEFAULT_SIZE_MB = 5.19;
+const LATEST_DEFAULT_VERSION_CODE = 41;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.40';
+const LATEST_DEFAULT_SIZE_MB = 5.20;
+
+const DEFAULT_V1_0_40_NOTES = [
+  '- Smooth circular Dark-to-Light & Light-to-Dark theme reveal animation anchored to the theme icon',
+  '- Built-in protected PDF & DOCX reader for Class Slides, Lecture Slides & Practice Sheets',
+  '- Dedicated bKash & Nagad Secure Payment Gateway verification screen on course checkout',
+].join('\n');
 
 const DEFAULT_V1_0_39_NOTES = [
   '- Built-in protected PDF & DOCX reader for Class Slides, Lecture Slides & Practice Sheets',
@@ -286,7 +292,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_39_NOTES,
+        releaseNotes: DEFAULT_V1_0_40_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -322,7 +328,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_39_NOTES,
+                releaseNotes: DEFAULT_V1_0_40_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),

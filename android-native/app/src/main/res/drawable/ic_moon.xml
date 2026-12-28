@@ -4,11 +4,15 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+    <!-- Sleek crescent moon + top-right 4-point sparkle star matching the video icon -->
     <path
         android:fillColor="@android:color/transparent"
-        android:pathData="M21,12.79A9,9 0,1 1,11.21 3,7 7,0 0,0 21,12.79z"
+        android:pathData="M20.35,14.85A8.5,8.5 0,1 1,10.15 4.65,6.6 6.6,0 0,0 20.35,14.85z"
         android:strokeColor="@color/text_primary"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:strokeWidth="2" />
+        android:strokeWidth="1.95" />
+    <path
+        android:fillColor="@color/text_primary"
+        android:pathData="M18.2,3.1L18.85,4.95L20.7,5.6L18.85,6.25L18.2,8.1L17.55,6.25L15.7,5.6L17.55,4.95Z" />
 </vector>

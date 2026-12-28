@@ -14,6 +14,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -35,6 +36,10 @@ import com.learnix.app.ui.MainActivity;
 import com.learnix.app.ui.auth.AuthActivity;
 
 public class ProfileFragment extends Fragment {
+    private static final String STATE_SCROLL_Y = "profile_scroll_y";
+    private static Models.DashboardResponse sLastDashboardCache;
+
+    private ScrollView profileScrollView;
     private LinearLayout guestBox;
     private LinearLayout contentBox;
     private LinearLayout menuContainer;
@@ -66,6 +71,7 @@ public class ProfileFragment extends Fragment {
         UiInsets.applyTopInset(view.findViewById(R.id.profileTopBar));
 
         guestBox = view.findViewById(R.id.profileGuestBox);
+        profileScrollView = view.findViewById(R.id.profileScrollView);
         contentBox = view.findViewById(R.id.profileContentBox);
         menuContainer = view.findViewById(R.id.profileMenuContainer);
         avatarWrap = view.findViewById(R.id.profileAvatarWrap);
@@ -104,11 +110,21 @@ public class ProfileFragment extends Fragment {
             }
         });
         boolean isDark = ThemeManager.isDarkMode(requireContext());
-        btnTheme.setImageResource(isDark ? R.drawable.ic_sun : R.drawable.ic_moon);
+        btnTheme.setImageResource(isDark ? R.drawable.ic_moon : R.drawable.ic_sun);
+        if (ThemeManager.consumeIconAnimationFlag()) {
+            btnTheme.setRotation(isDark ? -65f : 65f);
+            btnTheme.setScaleX(0.78f);
+            btnTheme.setScaleY(0.78f);
+            btnTheme.animate()
+                    .rotation(0f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(360L)
+                    .start();
+        }
         btnTheme.setOnClickListener(v -> {
             if (getActivity() != null) {
-                boolean nextDark = ThemeManager.toggleTheme(getActivity());
-                btnTheme.setImageResource(nextDark ? R.drawable.ic_sun : R.drawable.ic_moon);
+                ThemeManager.toggleTheme(getActivity(), v);
             }
         });
         btnLogin.setOnClickListener(v -> startActivity(new Intent(requireContext(), AuthActivity.class)));
@@ -126,6 +142,26 @@ public class ProfileFragment extends Fragment {
             boolean hasPh = currentPhone != null && currentPhone.trim().length() >= 10;
             openEditProfile(hasPh && !currentInstitution.isEmpty() ? "academic" : "personal");
         });
+
+        // Synchronously hydrate cached profile UI before first draw so circular theme reveal has 0ms blank layout
+        if (dashboardData == null && sLastDashboardCache != null) {
+            dashboardData = sLastDashboardCache;
+        }
+        hydrateCachedProfileUi();
+        if (savedInstanceState != null && profileScrollView != null) {
+            final int savedY = savedInstanceState.getInt(STATE_SCROLL_Y, 0);
+            if (savedY > 0) {
+                profileScrollView.post(() -> profileScrollView.scrollTo(0, savedY));
+            }
+        }
+    }
+
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (profileScrollView != null) {
+            outState.putInt(STATE_SCROLL_Y, profileScrollView.getScrollY());
+        }
     }
 
     @Override
@@ -154,12 +190,12 @@ public class ProfileFragment extends Fragment {
         startActivity(i);
     }
 
-    private void refreshState() {
+    private boolean hydrateCachedProfileUi() {
         Models.User user = ApiClient.getCachedUser();
         if (user == null) {
             guestBox.setVisibility(View.VISIBLE);
             contentBox.setVisibility(View.GONE);
-            return;
+            return false;
         }
         guestBox.setVisibility(View.GONE);
         contentBox.setVisibility(View.VISIBLE);
@@ -201,12 +237,21 @@ public class ProfileFragment extends Fragment {
                 : "প্রোফাইল সম্পূর্ণ করো");
 
         renderMenuRows(hasPhone);
+        return true;
+    }
+
+    private void refreshState() {
+        if (!hydrateCachedProfileUi()) {
+            return;
+        }
+        final boolean hasPhone = currentPhone != null && currentPhone.trim().length() >= 10;
 
         ApiClient.get("/student/dashboard", Models.DashboardResponse.class, new ApiClient.Callback<Models.DashboardResponse>() {
             @Override
             public void onSuccess(Models.DashboardResponse data) {
                 if (!isAdded()) return;
                 dashboardData = data;
+                sLastDashboardCache = data;
                 renderMenuRows(hasPhone);
             }
 

@@ -155,6 +155,7 @@ public class ProfileSubPageActivity extends AppCompatActivity {
         }
         hydrateFromUser(user);
         buildRootScaffold();
+        ThemeManager.attachPendingRevealIfAny(this);
     }
 
     @Override
@@ -1289,10 +1290,7 @@ public class ProfileSubPageActivity extends AppCompatActivity {
                 isDark ? Color.parseColor("#0F2D2A") : Color.parseColor("#E6F7F3"),
                 0, 0, 10
         ));
-        btnThemePill.setOnClickListener(v -> {
-            ThemeManager.toggleTheme(this);
-            recreate();
-        });
+        btnThemePill.setOnClickListener(v -> ThemeManager.toggleTheme(this, v));
         themeRow.addView(btnThemePill);
         card.addView(themeRow);
 

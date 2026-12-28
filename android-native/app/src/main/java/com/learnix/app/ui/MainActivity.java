@@ -111,6 +111,8 @@ public class MainActivity extends AppCompatActivity {
             currentTab = restoredTab;
             updateNavPillVisuals(restoredTab);
         }
+
+        ThemeManager.attachPendingRevealIfAny(this);
     }
 
     @Override

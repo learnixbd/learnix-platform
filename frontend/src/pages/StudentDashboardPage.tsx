@@ -34,6 +34,8 @@ import {
   Mail,
   Sparkles,
   GraduationCap,
+  MoonStar,
+  Sun,
   Wallet,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
@@ -356,7 +358,7 @@ export const StudentDashboardPage: React.FC = () => {
   const [searchParams] = useSearchParams();
 
   const [lang, setLang] = useLearnixLanguage();
-  const [theme] = useLearnixTheme();
+  const [theme, toggleTheme] = useLearnixTheme();
   const [soundPrefs, updateSoundPrefs] = useLearnixSoundPrefs();
 
   const [data, setData] = useState<DashboardData | null>(null);
@@ -900,13 +902,29 @@ export const StudentDashboardPage: React.FC = () => {
           type="button"
           onClick={handleBack}
           aria-label="Back"
-          className={`inline-flex items-center gap-2 rounded-full px-3 py-2 text-sm font-semibold transition-colors ${
+          className={`inline-flex items-center gap-2 rounded-full px-3 py-2 text-sm font-semibold transition-colors cursor-pointer ${
             isDark ? 'text-slate-100 hover:bg-slate-800' : 'text-[#111827] hover:bg-slate-200/70'
           }`}
         >
           <ArrowLeft className="h-5 w-5" strokeWidth={2.1} />
           {activeView && activeView !== 'avatar' && (
             <span>{lang === 'bn' ? 'প্রোফাইলে ফিরে যাও' : 'Back to Profile'}</span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          data-lx-theme-toggle="true"
+          onClick={(e) => toggleTheme(e)}
+          aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+          className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors cursor-pointer ${
+            isDark ? 'text-slate-100 hover:bg-slate-800' : 'text-[#111827] hover:bg-slate-200/70'
+          }`}
+        >
+          {isDark ? (
+            <MoonStar className="h-[21px] w-[21px]" strokeWidth={2} />
+          ) : (
+            <Sun className="h-[21px] w-[21px]" strokeWidth={2} />
           )}
         </button>
       </header>

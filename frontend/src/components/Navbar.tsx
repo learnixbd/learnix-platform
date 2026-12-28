@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Bell, Moon, Search, ShieldCheck, Sun, X } from 'lucide-react';
+import { Bell, MoonStar, Search, ShieldCheck, Sun, X } from 'lucide-react';
 import { LearnixLogo, LearnixWordmark } from './LearnixLogo';
 import {
   AppHomeIcon,
@@ -292,21 +292,22 @@ export const Navbar: React.FC = () => {
 
               <button
                 type="button"
-                onClick={toggleTheme}
+                data-lx-theme-toggle="true"
+                onClick={(e) => toggleTheme(e)}
                 aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
                 title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-                className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-2xl border transition-colors ${
+                className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-2xl border transition-colors cursor-pointer ${
                   overHero
-                    ? 'border-white/15 bg-black/30 text-amber-300 hover:bg-black/45'
+                    ? 'border-white/15 bg-black/30 text-white hover:bg-black/45'
                     : isDark
-                      ? 'border-white/10 bg-[#151828] text-amber-400 hover:bg-[#1e2338]'
+                      ? 'border-white/10 bg-[#151828] text-slate-100 hover:bg-[#1e2338]'
                       : 'border-slate-200/90 bg-[#F4F7FC] text-[#0F172A] hover:bg-slate-200/70'
                 }`}
               >
                 {isDark ? (
-                  <Sun className="h-[19px] w-[19px]" />
+                  <MoonStar className="h-[19px] w-[19px]" />
                 ) : (
-                  <Moon className="h-[19px] w-[19px]" />
+                  <Sun className="h-[19px] w-[19px]" />
                 )}
               </button>
 

@@ -3,6 +3,12 @@ import { isNativeMobile } from './nativeSecurity';
 
 export type LearnixTheme = 'light' | 'dark';
 
+export interface ThemeOriginEventLike {
+  clientX?: number;
+  clientY?: number;
+  currentTarget?: EventTarget | null;
+}
+
 const THEME_STORAGE_KEY = '__ui_cm_pref__';
 const LEGACY_THEME_KEY = 'learnix_theme_v2';
 const THEME_EVENT = 'learnix:theme-change';
@@ -49,11 +55,52 @@ function commitThemeDom(theme: LearnixTheme): void {
   }
 }
 
-export function applyTheme(theme: LearnixTheme, animate = false, persist = false): void {
+function resolveToggleOriginPoint(origin?: ThemeOriginEventLike): { x: number; y: number } {
+  if (typeof window === 'undefined') return { x: 0, y: 0 };
+
+  const targetEl =
+    origin?.currentTarget && origin.currentTarget instanceof Element
+      ? origin.currentTarget
+      : typeof document !== 'undefined'
+        ? document.querySelector('[data-lx-theme-toggle="true"]')
+        : null;
+
+  if (targetEl) {
+    const rect = targetEl.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      return {
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+      };
+    }
+  }
+
+  if (
+    origin &&
+    typeof origin.clientX === 'number' &&
+    typeof origin.clientY === 'number' &&
+    (origin.clientX > 0 || origin.clientY > 0)
+  ) {
+    return { x: origin.clientX, y: origin.clientY };
+  }
+
+  return {
+    x: Math.max(24, window.innerWidth - 36),
+    y: 28,
+  };
+}
+
+export function applyTheme(
+  theme: LearnixTheme,
+  animate = false,
+  persist = false,
+  origin?: ThemeOriginEventLike
+): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
+  const prevTheme: LearnixTheme = root.dataset.theme === 'light' ? 'light' : 'dark';
 
-  const update = () => {
+  const updateImmediate = () => {
     root.classList.add('theme-switching');
     commitThemeDom(theme);
     requestAnimationFrame(() => {
@@ -64,19 +111,72 @@ export function applyTheme(theme: LearnixTheme, animate = false, persist = false
   };
 
   const docWithVT = document as Document & {
-    startViewTransition?: (cb: () => void) => { finished: Promise<void> };
+    startViewTransition?: (cb: () => void) => {
+      ready: Promise<void>;
+      finished: Promise<void>;
+    };
   };
 
-  if (animate && typeof docWithVT.startViewTransition === 'function') {
+  const prefersReducedMotion =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  if (
+    animate &&
+    prevTheme !== theme &&
+    !prefersReducedMotion &&
+    typeof docWithVT.startViewTransition === 'function' &&
+    typeof root.animate === 'function'
+  ) {
     try {
-      docWithVT.startViewTransition(() => {
+      const { x: cx, y: cy } = resolveToggleOriginPoint(origin);
+      const maxDx = Math.max(cx, window.innerWidth - cx);
+      const maxDy = Math.max(cy, window.innerHeight - cy);
+      const maxRadius = Math.hypot(maxDx, maxDy);
+      const fromDarkToLight = prevTheme === 'dark' && theme === 'light';
+
+      root.dataset.vtDir = fromDarkToLight ? 'to-light' : 'to-dark';
+      root.classList.add('theme-switching');
+
+      const vt = docWithVT.startViewTransition(() => {
         commitThemeDom(theme);
       });
+
+      vt.ready
+        .then(() => {
+          root.animate(
+            {
+              clipPath: fromDarkToLight
+                ? [`circle(${maxRadius}px at ${cx}px ${cy}px)`, `circle(0px at ${cx}px ${cy}px)`]
+                : [`circle(0px at ${cx}px ${cy}px)`, `circle(${maxRadius}px at ${cx}px ${cy}px)`],
+            },
+            {
+              duration: 460,
+              easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+              fill: 'forwards',
+              pseudoElement: fromDarkToLight
+                ? '::view-transition-old(root)'
+                : '::view-transition-new(root)',
+            }
+          );
+        })
+        .catch(() => {
+          // ignore cancelled view transition
+        });
+
+      vt.finished
+        .catch(() => {})
+        .finally(() => {
+          delete root.dataset.vtDir;
+          root.classList.remove('theme-switching');
+        });
     } catch {
-      update();
+      delete root.dataset.vtDir;
+      updateImmediate();
     }
   } else if (animate) {
-    update();
+    updateImmediate();
   } else {
     commitThemeDom(theme);
   }
@@ -94,13 +194,16 @@ export function applyTheme(theme: LearnixTheme, animate = false, persist = false
   }
 }
 
-export function toggleStoredTheme(): LearnixTheme {
+export function toggleStoredTheme(origin?: ThemeOriginEventLike): LearnixTheme {
   const next: LearnixTheme = getStoredTheme() === 'dark' ? 'light' : 'dark';
-  applyTheme(next, true, true);
+  applyTheme(next, true, true, origin);
   return next;
 }
 
-export function useLearnixTheme(): [LearnixTheme, () => LearnixTheme] {
+export function useLearnixTheme(): [
+  LearnixTheme,
+  (origin?: ThemeOriginEventLike) => LearnixTheme,
+] {
   const [theme, setTheme] = useState<LearnixTheme>(() => getStoredTheme());
 
   useEffect(() => {
@@ -116,8 +219,8 @@ export function useLearnixTheme(): [LearnixTheme, () => LearnixTheme] {
     return () => window.removeEventListener(THEME_EVENT, onThemeChange);
   }, []);
 
-  const toggle = () => {
-    const next = toggleStoredTheme();
+  const toggle = (origin?: ThemeOriginEventLike) => {
+    const next = toggleStoredTheme(origin);
     setTheme(next);
     return next;
   };
