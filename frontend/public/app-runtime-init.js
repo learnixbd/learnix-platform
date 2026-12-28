@@ -2,7 +2,6 @@
   'use strict';
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
-  // Stamp pre-bundle survival token so main bundle detects if any DNR/filter rule blocked app-runtime-init.js
   try {
     Object.defineProperty(window, '__LX_RUNTIME_INIT__', {
       value: 1,
@@ -28,7 +27,7 @@
     }
   } catch (_) {}
 
-  // 1. CSP-compliant synchronous theme restoration + fingerprint-key scrubbing (`learnix_theme_v2` -> `__ui_cm_pref__`)
+  // 1. CSP-compliant synchronous theme restoration
   try {
     var defaultPlatformTheme = isAppRuntime ? 'light' : 'dark';
     var storedPref = window.localStorage.getItem('__ui_cm_pref__');
@@ -89,12 +88,45 @@
     }
   } catch (_) {}
 
+  /**
+   * Reliable mobile / tablet / in-app WebView detector:
+   * Covers Android Chrome, Samsung Internet, Brave/Opera/Firefox Mobile, Xiaomi/Vivo/Oppo browsers,
+   * iOS Safari, iOS Chrome (CriOS), iOS Edge/Firefox, iPadOS Safari (MacIntel + maxTouchPoints >= 2),
+   * and Facebook / Messenger / Instagram / WhatsApp / Telegram in-app browsers — including "Desktop site" mode on phones.
+   */
+  function isMobileOrTabletBrowser() {
+    try {
+      if (navigator && navigator.userAgentData && navigator.userAgentData.mobile === true) {
+        return true;
+      }
+      if (
+        /Android|iPhone|iPad|iPod|Mobile|Tablet|CriOS|FxiOS|EdgiOS|OPiOS|SamsungBrowser|UCBrowser|MiuiBrowser|VivoBrowser|HeyTapBrowser|HuaweiBrowser|FBAN|FBAV|Instagram|WhatsApp|Line\/|Telegram|wv\)/i.test(
+          ua
+        )
+      ) {
+        return true;
+      }
+      var plat = String((navigator && navigator.platform) || '');
+      if (/^(Android|iPhone|iPad|iPod|Linux arm|Linux aarch64)/i.test(plat)) {
+        return true;
+      }
+      // iPadOS 13+ Safari reports MacIntel with multi-touch screen
+      var touchPts = Number((navigator && navigator.maxTouchPoints) || 0);
+      if (/Macintosh|MacIntel/i.test(ua + ' ' + plat) && touchPts >= 2) {
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  var isMobileEnv = isMobileOrTabletBrowser();
   var origFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
-  var rawConsoleLog = window.console && typeof window.console.log === 'function' ? window.console.log : null;
-  var rawConsoleDebug = window.console && typeof window.console.debug === 'function' ? window.console.debug : null;
-  var rawConsoleTable = window.console && typeof window.console.table === 'function' ? window.console.table : null;
-  var rawConsoleDir = window.console && typeof window.console.dir === 'function' ? window.console.dir : null;
-  var rawConsoleClear = window.console && typeof window.console.clear === 'function' ? window.console.clear : null;
+  var rawConsoleDebug =
+    window.console && typeof window.console.debug === 'function' ? window.console.debug : null;
+  var rawConsoleTable =
+    window.console && typeof window.console.table === 'function' ? window.console.table : null;
+  var rawConsoleClear =
+    window.console && typeof window.console.clear === 'function' ? window.console.clear : null;
   var origConsoleDebug = rawConsoleDebug ? rawConsoleDebug.bind(window.console) : null;
   var origConsoleTable = rawConsoleTable ? rawConsoleTable.bind(window.console) : null;
   var origConsoleClear = rawConsoleClear ? rawConsoleClear.bind(window.console) : null;
@@ -105,143 +137,18 @@
   var guardStyleEl = null;
   var dynamicGuardEl = null;
   var dynamicGuardStyleEl = null;
-  var dynamicGuardClass = 'lx_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
-  var timerCanaryScheduled = false;
-  var shortCircuitTimerScheduled = false;
-  var blobCanaryScheduled = false;
-  var dnrProbeScheduled = false;
-  var nativeHasOwnStack = false;
-  var nativeStackIsDataProp = false;
-  var lastRightDownAt = 0;
-  var lastInPageZeroButtonMoveAt = 0;
-  var swallowedRightButtonStrike = 0;
+  var dynamicGuardClass =
+    'lx_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+  var inspectorStrikeCount = 0;
+  var debuggerPauseStrikeCount = 0;
 
-  try {
-    (null).x;
-  } catch (baseErr) {
-    try {
-      void baseErr.stack;
-      var baseStackDesc = Object.getOwnPropertyDescriptor(baseErr, 'stack');
-      nativeHasOwnStack = Boolean(baseStackDesc);
-      nativeStackIsDataProp = Boolean(baseStackDesc && 'value' in baseStackDesc);
-    } catch (_) {}
-  }
-
-  // True physical mobile device check (NEVER trusts `(pointer: coarse)` alone because Chrome DevTools
-  // Responsive / Device Toolbar sets `(pointer: coarse)` on desktop Windows/Mac/Linux!).
-  function isGenuinePhysicalMobile() {
-    var plat = String((navigator && navigator.platform) || '');
-    if (/^(Win32|Win64|MacIntel|MacPPC|Mac68K|Linux x86_64|Linux i686)$/i.test(plat)) {
-      return false;
-    }
-    if (/Windows NT|Macintosh|X11; Linux x86_64|CrOS/i.test(ua)) {
-      return false;
-    }
-    if (!/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) {
-      return false;
-    }
-    // In desktop Chrome DevTools Device Emulation (even with iPhone/Pixel UA preset),
-    // window.outerWidth remains the desktop browser window width (e.g. 1200-1920px) while screen.width/innerWidth is 360-430px.
-    if (
-      typeof window.outerWidth === 'number' &&
-      window.outerWidth > 0 &&
-      typeof window.screen === 'object' &&
-      window.screen &&
-      typeof window.screen.width === 'number' &&
-      typeof window.screen.height === 'number' &&
-      window.screen.width > 0 &&
-      window.screen.height > 0
-    ) {
-      var maxPhysScreen = Math.max(window.screen.width, window.screen.height);
-      if (window.outerWidth > maxPhysScreen + 80) {
-        return false;
-      }
-    }
-    if (
-      typeof window.outerWidth === 'number' &&
-      typeof window.innerWidth === 'number' &&
-      window.outerWidth > 0 &&
-      window.innerWidth > 0 &&
-      window.outerWidth - window.innerWidth > 160
-    ) {
-      return false;
-    }
-    return true;
-  }
-
-  // Detects Chrome/Edge DevTools Device Toolbar ("Responsive" or mobile device preset emulation on desktop)
-  function detectDevToolsDeviceEmulation() {
-    try {
-      var plat = String((navigator && navigator.platform) || '');
-      var isDesktopOs =
-        /^(Win32|Win64|MacIntel|Linux x86_64|Linux i686)$/i.test(plat) ||
-        /Windows NT|Macintosh|X11; Linux x86_64|CrOS/i.test(ua);
-      var hasCoarse =
-        typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
-
-      if (
-        typeof window.outerWidth === 'number' &&
-        window.outerWidth > 0 &&
-        typeof window.screen === 'object' &&
-        window.screen &&
-        window.screen.width > 0 &&
-        window.screen.height > 0
-      ) {
-        // In DevTools Device Emulation (Docked OR Undocked), Blink overrides screen.width/height to the emulated
-        // viewport (e.g. 400x512 or 390x844) while window.outerWidth stays at the host desktop window width (e.g. 1366/1920).
-        // On a real device, a window can NEVER be wider than screen.width + 120 when pointer:coarse is active.
-        if (hasCoarse && window.outerWidth > window.screen.width + 120) {
-          return 'Developer tools responsive viewport emulation detected';
-        }
-        var maxScreenDim = Math.max(window.screen.width, window.screen.height);
-        if (maxScreenDim <= 1024 && window.outerWidth > maxScreenDim + 120) {
-          return 'Developer tools screen emulation detected';
-        }
-      }
-
-      if (isDesktopOs && hasCoarse && typeof window.matchMedia === 'function') {
-        var noHover = window.matchMedia('(hover: none)').matches;
-        var noFinePointerAtAll = !window.matchMedia('(any-pointer: fine)').matches;
-        var gapW = (window.outerWidth || 0) - (window.innerWidth || 0);
-        var gapH = (window.outerHeight || 0) - (window.innerHeight || 0);
-        if (noHover && noFinePointerAtAll && (gapW > 130 || gapH > 195)) {
-          return 'Developer tools mobile device emulation detected';
-        }
-      }
-    } catch (_) {}
-    return null;
-  }
-
-  function isChromiumV8Engine() {
-    if (/Firefox|FxiOS|CriOS|FxiOS/i.test(ua)) return false;
-    return Boolean(window.chrome) || /Chrome\/|Chromium\/|Edg\/|OPR\//i.test(ua);
-  }
-
-  function hasExtensionStackFrame(err) {
-    try {
-      var stack = String((err && err.stack) || '');
-      if (
-        stack.indexOf('chrome-extension://') !== -1 ||
-        stack.indexOf('moz-extension://') !== -1 ||
-        stack.indexOf('safari-web-extension://') !== -1 ||
-        stack.indexOf('edge-extension://') !== -1
-      ) {
-        return true;
-      }
-      if (err && typeof err === 'object') {
-        var desc = Object.getOwnPropertyDescriptor(err, 'stack');
-        if (desc) {
-          if (!nativeHasOwnStack) return true;
-          if (!nativeStackIsDataProp && 'value' in desc) return true;
-          if (typeof desc.get === 'function' && fnToString.call(desc.get).indexOf('[native code]') === -1) {
-            return true;
-          }
-        }
-      }
-      return false;
-    } catch (_) {
-      return false;
-    }
+  function isDesktopChromiumV8() {
+    if (isMobileEnv) return false;
+    if (/Firefox|FxiOS|CriOS|EdgiOS|OPiOS/i.test(ua)) return false;
+    // Exclude Safari (which lacks window.chrome and has Apple vendor)
+    var vendor = String((navigator && navigator.vendor) || '');
+    if (/Apple Computer/i.test(vendor) && !window.chrome) return false;
+    return Boolean(window.chrome) && /Chrome\/|Chromium\/|Edg\/|OPR\//i.test(ua);
   }
 
   function isGenuineNativeMethod(fn, expectedName) {
@@ -262,35 +169,8 @@
     }
   }
 
-  function isToStringTampered() {
-    try {
-      var ts = Function.prototype.toString;
-      if (!isGenuineNativeMethod(ts, 'toString')) return true;
-      var threw = false;
-      try {
-        ts.call(null);
-      } catch (err) {
-        threw = true;
-        var stack = String((err && err.stack) || '');
-        if (
-          stack.indexOf('chrome-extension://') !== -1 ||
-          stack.indexOf('moz-extension://') !== -1 ||
-          stack.indexOf('safari-web-extension://') !== -1
-        ) {
-          return true;
-        }
-        var frameLines = stack.split('\n').slice(1).join('\n');
-        var toStringFrames = frameLines.match(/\btoString\b/g);
-        if (toStringFrames && toStringFrames.length >= 2) return true;
-      }
-      if (!threw) return true;
-    } catch (_) {
-      return true;
-    }
-    return false;
-  }
-
   function isNativeCallableProxied(callableFn) {
+    if (!isDesktopChromiumV8()) return false;
     if (typeof callableFn !== 'function' || typeof Error !== 'function') return false;
     var prevPrepare = Error.prepareStackTrace;
     var capturedFrames = null;
@@ -343,79 +223,13 @@
     return false;
   }
 
-  function checkCrossRealmAndViewportGeometry() {
-    try {
-      var parent = document.head || document.documentElement;
-      if (!parent) return null;
-      var ifr = document.createElement('iframe');
-      ifr.setAttribute('aria-hidden', 'true');
-      ifr.tabIndex = -1;
-      ifr.style.cssText = 'display:none!important;width:0!important;height:0!important;border:0!important;position:fixed!important;';
-      parent.appendChild(ifr);
-      var verdict = null;
-      try {
-        var cleanDoc = ifr.contentDocument;
-        var cleanWin = cleanDoc && cleanDoc.defaultView;
-        if (cleanWin && cleanWin.Function && cleanWin.Function.prototype) {
-          var cleanTs = cleanWin.Function.prototype.toString;
-          if ('prototype' in cleanTs) {
-            verdict = 'Cross-frame prototype tamper extension detected';
-          } else {
-            var realToStringSrc = cleanTs.call(window.Function.prototype.toString);
-            if (realToStringSrc.indexOf('[native code]') === -1) {
-              verdict = 'Stealth native-masking extension detected';
-            }
-          }
-        }
-        var emulVerdict = detectDevToolsDeviceEmulation();
-        if (!verdict && emulVerdict) {
-          verdict = emulVerdict;
-        }
-        if (!verdict && !document.fullscreenElement && cleanWin) {
-          var ow = typeof cleanWin.outerWidth === 'number' && cleanWin.outerWidth > 0 ? cleanWin.outerWidth : window.outerWidth;
-          var oh = typeof cleanWin.outerHeight === 'number' && cleanWin.outerHeight > 0 ? cleanWin.outerHeight : window.outerHeight;
-          var genuineMobile = isGenuinePhysicalMobile();
-          if (
-            !genuineMobile &&
-            window.outerWidth > 0 &&
-            window.outerHeight > 0 &&
-            (Math.abs(ow - window.outerWidth) > 4 || Math.abs(oh - window.outerHeight) > 4)
-          ) {
-            verdict = 'Cross-realm viewport-spoofing inspect extension detected';
-          } else if (ow > 0 && oh > 0 && window.innerWidth > 0 && window.innerHeight > 0) {
-            var iw = window.innerWidth;
-            var ih = window.innerHeight;
-            // Even if pretending to be mobile, a real phone NEVER has outerWidth - innerWidth > 160
-            if (genuineMobile) {
-              if (ow - iw > 160) {
-                verdict = 'Docked developer tools panel detected';
-              }
-            } else {
-              var pEstFromY = Math.max(0.25, Math.max(1, oh - 92) / ih);
-              var pEstFromX = Math.max(0.25, Math.max(1, ow - 16) / iw);
-              var residualSidePx = ow - iw * pEstFromY;
-              var residualBottomPx = oh - 92 - ih * pEstFromX;
-              if ((ow - iw > 160 && residualSidePx > 165) || (oh - ih > 210 && residualBottomPx > 150)) {
-                verdict = 'Docked developer tools panel detected';
-              }
-            }
-          }
-        }
-      } finally {
-        if (ifr.parentNode) ifr.parentNode.removeChild(ifr);
-      }
-      return verdict;
-    } catch (_) {
-      return null;
-    }
-  }
-
   function ensureSentinel() {
     var rootNode = document.head || document.documentElement;
     if (rootNode && (!guardStyleEl || !guardStyleEl.isConnected)) {
       var st = document.createElement('style');
       st.setAttribute('data-lx-guard-style', '1');
-      st.textContent = '[data-lx-guard="1"]{-webkit-user-select:none;user-select:none;}';
+      st.textContent =
+        '#root,[data-lx-guard="1"]{-webkit-user-select:none;user-select:none;}input,textarea,[contenteditable="true"],[data-lx-selectable="true"]{-webkit-user-select:text;user-select:text;}';
       guardStyleEl = st;
       rootNode.appendChild(st);
     }
@@ -433,8 +247,6 @@
       bodyOrRoot.appendChild(el);
     }
 
-    // Visible 2x2 optical canary (no aria-hidden, no data-lx-guard, opacity > 0, width > 1)
-    // catches chrome.scripting.insertCSS & smart `:not([aria-hidden="true"])` user-select unlockers
     if (rootNode && (!dynamicGuardStyleEl || !dynamicGuardStyleEl.isConnected)) {
       var dst = document.createElement('style');
       dst.setAttribute('data-lx-guard-style', '2');
@@ -454,11 +266,34 @@
     }
   }
 
-  function hasInjectedUserSelectStyles() {
+  function hasExplicitCopyUnlockerInjection() {
+    if (isMobileEnv) return null;
     try {
       if (document.querySelector('[data-ce-sel], [data-allow-copy], [allow-copy]')) {
-        return 'Attribute-based user-select unlocker extension detected';
+        return 'Attribute-based copy-unlocker extension detected';
       }
+
+      // Check both dedicated hidden canaries (never false-triggers before external Vite CSS loads!)
+      if (
+        guardSentinel &&
+        guardSentinel.isConnected &&
+        guardStyleEl &&
+        guardStyleEl.isConnected &&
+        dynamicGuardEl &&
+        dynamicGuardEl.isConnected &&
+        dynamicGuardStyleEl &&
+        dynamicGuardStyleEl.isConnected &&
+        window.getComputedStyle
+      ) {
+        var cs1 = window.getComputedStyle(guardSentinel);
+        var us1 = String((cs1 && (cs1.userSelect || cs1.webkitUserSelect)) || '').toLowerCase();
+        var cs2 = window.getComputedStyle(dynamicGuardEl);
+        var us2 = String((cs2 && (cs2.userSelect || cs2.webkitUserSelect)) || '').toLowerCase();
+        if (us1 === 'text' || us1 === 'all' || us2 === 'text' || us2 === 'all') {
+          return 'Global CSS copy-unlocker extension detected';
+        }
+      }
+
       if ('adoptedStyleSheets' in document && Array.isArray(document.adoptedStyleSheets)) {
         for (var a = 0; a < document.adoptedStyleSheets.length; a++) {
           var sheet = document.adoptedStyleSheets[a];
@@ -466,61 +301,25 @@
           try {
             var rules = sheet.cssRules || [];
             for (var r = 0; r < rules.length; r++) {
-              var ruleTxt = String(rules[r].cssText || '').replace(/\s+/g, '').toLowerCase();
+              var ruleTxt = String(rules[r].cssText || '')
+                .replace(/\s+/g, '')
+                .toLowerCase();
               if (
-                ruleTxt.indexOf('user-select:text!important') !== -1 ||
-                ruleTxt.indexOf('-webkit-user-select:text!important') !== -1
+                (ruleTxt.indexOf('*:not(') !== -1 || ruleTxt.indexOf('*{') !== -1) &&
+                (ruleTxt.indexOf('user-select:text!important') !== -1 ||
+                  ruleTxt.indexOf('-webkit-user-select:text!important') !== -1)
               ) {
-                return 'Adopted-stylesheet user-select unlocker extension detected';
+                return 'Adopted-stylesheet copy-unlocker extension detected';
               }
             }
           } catch (_) {}
-        }
-      }
-
-      var styles = document.querySelectorAll('style');
-      for (var s = 0; s < styles.length; s++) {
-        var stEl = styles[s];
-        if (stEl === guardStyleEl || stEl === dynamicGuardStyleEl || stEl.hasAttribute('data-lx-guard-style')) continue;
-        var txt = String(stEl.textContent || '').replace(/\s+/g, '').toLowerCase();
-        if (
-          txt.indexOf('user-select:text!important') !== -1 ||
-          txt.indexOf('-webkit-user-select:text!important') !== -1
-        ) {
-          return 'Injected style user-select unlocker extension detected';
-        }
-      }
-
-      var rootEl = document.getElementById('root');
-      if (rootEl && window.getComputedStyle) {
-        var inlineUs = rootEl.style && (rootEl.style.getPropertyValue('user-select') || rootEl.style.getPropertyValue('-webkit-user-select'));
-        if (inlineUs === 'text' || inlineUs === 'all' || inlineUs === 'auto') {
-          return 'Inline root user-select unlocker extension detected';
-        }
-        var rcs = window.getComputedStyle(rootEl);
-        var rus = String((rcs && (rcs.userSelect || rcs.webkitUserSelect)) || '').toLowerCase();
-        if (rus === 'text' || rus === 'all') {
-          return 'Computed root user-select unlocker extension detected';
         }
       }
     } catch (_) {}
     return null;
   }
 
-  /**
-   * Modern V8 Inspector Active-Session Probe (Chromium Desktop only):
-   * - Unlike legacy `div.id` getters (which Blink C++ now bypasses via direct attribute storage),
-   *   V8's `V8ConsoleMessage::reportToFrontend` invokes `wrapTable` (reading own enumerable getters on row 0)
-   *   and `descriptionForError` (reading `Error` own `message` / `stack` getters) SYNCHRONOUSLY whenever ANY
-   *   DevTools session is attached — regardless of whether DevTools is Docked or Undocked (Separate Window),
-   *   regardless of active panel (Elements / Network / Sources / Application / Console), and even when
-   *   "Deactivate breakpoints" (Ctrl+F8) is turned ON!
-   * - When DevTools is CLOSED, V8 merely stores `v8::Global<v8::Value>` without calling `reportToFrontend`,
-   *   so getters execute 0 times (0% false positives).
-   */
   var dynSeq = 1;
-
-  // CSP-safe (no unsafe-eval required) 16-slot rotated native debugger matrix (>700 chars so timer/fn heuristics cannot strip)
   function executeNativeSlotTrap(slot) {
     switch (slot & 15) {
       case 0:
@@ -575,76 +374,40 @@
   }
 
   function detectMainThreadDebuggerPause() {
-    if (document.visibilityState === 'hidden') return null;
+    if (isMobileEnv || document.visibilityState !== 'visible') return null;
     try {
       dynSeq = (dynSeq + 1) >>> 0 || 1;
-      var t0 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+      var t0 =
+        typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
       executeNativeSlotTrap(dynSeq);
-      var elapsed = (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now()) - t0;
-      if (elapsed >= 90) {
-        return 'Developer tools active breakpoint pause detected';
+      var elapsed =
+        (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now()) -
+        t0;
+      if (elapsed >= 750 && document.visibilityState === 'visible') {
+        debuggerPauseStrikeCount += 1;
+        if (debuggerPauseStrikeCount >= 2) {
+          return 'Developer tools active breakpoint pause detected';
+        }
+      } else {
+        debuggerPauseStrikeCount = 0;
       }
     } catch (_) {}
     return null;
   }
 
   function detectDevToolsActiveSession() {
-    var emulHit = detectDevToolsDeviceEmulation();
-    if (emulHit) return emulHit;
-    var pauseHit = detectMainThreadDebuggerPause();
-    if (pauseHit) return pauseHit;
-    if (!isChromiumV8Engine()) return null;
-    try {
-      var opened = false;
-
-      if (origConsoleTable && rawConsoleTable && isGenuineNativeMethod(rawConsoleTable, 'table') && !isNativeCallableProxied(rawConsoleTable)) {
-        var row = {};
-        Object.defineProperty(row, '_lx', {
-          enumerable: true,
-          configurable: true,
-          get: function () {
-            opened = true;
-            return 1;
-          },
-        });
-        origConsoleTable([row]);
-      }
-
-      if (!opened && origConsoleDebug && rawConsoleDebug && isGenuineNativeMethod(rawConsoleDebug, 'debug') && !isNativeCallableProxied(rawConsoleDebug)) {
-        var errProbe = new Error();
-        Object.defineProperty(errProbe, 'stack', {
-          configurable: true,
-          get: function () {
-            opened = true;
-            return '';
-          },
-        });
-        origConsoleDebug(errProbe);
-      }
-
-      if (opened) {
-        try {
-          if (origConsoleClear) origConsoleClear();
-        } catch (_) {}
-        return 'Developer tools inspector session detected';
-      }
-    } catch (_) {}
-    return null;
+    if (isMobileEnv) return null;
+    return detectMainThreadDebuggerPause();
   }
 
-  function isUnpatchedNativeFn(fn) {
-    if (typeof fn !== 'function') return true;
-    try {
-      if ('prototype' in fn || Object.getOwnPropertyDescriptor(fn, 'prototype') !== undefined) {
-        return false;
-      }
-      return fnToString.call(fn).indexOf('[native code]') !== -1;
-    } catch (_) {
-      return false;
-    }
-  }
-
+  /**
+   * High-certainty tamper & video-capture / anti-protection extension detection (Desktop only).
+   * Zero false positives on mobile browsers, Safari, Firefox, Edge, Brave, Opera, or benign extensions
+   * (password managers, translators, grammar tools, ad-blockers).
+   */
   function detectBypassExtension() {
+    if (isMobileEnv) return null;
+
     try {
       if (
         '__vlPageHookInstalled' in window ||
@@ -658,185 +421,51 @@
         '_copy_enable_' in window ||
         '__rightToCopy__' in window
       ) {
-        return 'Video capture or security-bypass browser extension detected';
+        return 'Video capture or copy-unlocker browser extension detected';
       }
     } catch (_) {}
 
-    if (isToStringTampered()) {
-      return 'Stealth prototype-masking extension detected';
-    }
-
-    try {
-      var nativeChecks = [
-        [window.eval, 'eval'],
-        [window.setTimeout, 'setTimeout'],
-        [window.setInterval, 'setInterval'],
-        [window.requestAnimationFrame, 'requestAnimationFrame'],
-        [Object.defineProperty, 'defineProperty'],
-        [Object.getOwnPropertyDescriptor, 'getOwnPropertyDescriptor'],
-        [window.EventTarget && window.EventTarget.prototype && window.EventTarget.prototype.addEventListener, 'addEventListener'],
-        [window.Event && window.Event.prototype && window.Event.prototype.preventDefault, 'preventDefault'],
-        [window.Event && window.Event.prototype && window.Event.prototype.stopImmediatePropagation, 'stopImmediatePropagation'],
-        [window.Element && window.Element.prototype && window.Element.prototype.attachShadow, 'attachShadow'],
-      ];
-      for (var nc = 0; nc < nativeChecks.length; nc++) {
-        var fnRef = nativeChecks[nc][0];
-        var fnExpected = nativeChecks[nc][1];
-        if (fnRef && !isGenuineNativeMethod(fnRef, fnExpected)) {
-          return 'Core prototype tampering extension detected';
-        }
-      }
-
-      if (
-        (window.setTimeout && isNativeCallableProxied(window.setTimeout)) ||
-        (window.setInterval && isNativeCallableProxied(window.setInterval))
-      ) {
-        return 'Proxy timer-hook bypass extension detected';
-      }
-
-      // Catch Proxy-wrapped console methods (e.g. Copy Enable main.js console probe neutralizer) before production noop runs
-      var rawConsoles = [
-        [rawConsoleLog, 'log'],
-        [rawConsoleDebug, 'debug'],
-        [rawConsoleTable, 'table'],
-        [rawConsoleDir, 'dir'],
-        [rawConsoleClear, 'clear'],
-      ];
-      for (var rc = 0; rc < rawConsoles.length; rc++) {
-        var cFn = rawConsoles[rc][0];
-        var cName = rawConsoles[rc][1];
-        if (cFn && !cFn.__lx_noop__) {
-          if (!isGenuineNativeMethod(cFn, cName) || isNativeCallableProxied(cFn)) {
-            return 'Console hook bypass extension detected';
-          }
-        }
-      }
-
-      var iframeProto = window.HTMLIFrameElement && window.HTMLIFrameElement.prototype;
-      if (iframeProto) {
-        var cwDesc = Object.getOwnPropertyDescriptor(iframeProto, 'contentWindow');
-        if (cwDesc && cwDesc.get) {
-          if (!isGenuineNativeMethod(cwDesc.get, ['get contentWindow', 'contentWindow', '']) || isNativeCallableProxied(cwDesc.get)) {
-            return 'Iframe hook bypass extension detected';
-          }
-        }
-      }
-      if (window.URL && typeof window.URL.createObjectURL === 'function') {
-        if (!isGenuineNativeMethod(window.URL.createObjectURL, 'createObjectURL') || isNativeCallableProxied(window.URL.createObjectURL)) {
-          return 'URL object hook bypass extension detected';
-        }
-      }
-      if (window.Blob && window.Blob.prototype && window.Blob.prototype.constructor !== window.Blob) {
-        return 'Blob constructor hook bypass extension detected';
-      }
-      if (window.Worker && window.Worker.prototype && window.Worker.prototype.constructor !== window.Worker) {
-        return 'Worker constructor hook bypass extension detected';
-      }
-      if (window.Function && window.Function.prototype && window.Function.prototype.constructor !== window.Function) {
-        return 'Function constructor hook bypass extension detected';
-      }
-
-      // Detect video-sniffer / stream-ripper MAIN-world hooks (e.g. Main Video Link Capture page_hook.js, Cat-Catch, FetchV, Stream Recorder)
-      var syncMediaProtos = [
-        window.ServiceWorker && window.ServiceWorker.prototype && window.ServiceWorker.prototype.postMessage,
-        window.MessagePort && window.MessagePort.prototype && window.MessagePort.prototype.postMessage,
-        window.XMLHttpRequest && window.XMLHttpRequest.prototype && window.XMLHttpRequest.prototype.open,
-        window.XMLHttpRequest && window.XMLHttpRequest.prototype && window.XMLHttpRequest.prototype.send,
-        window.MediaSource && window.MediaSource.prototype && window.MediaSource.prototype.addSourceBuffer,
-        window.SourceBuffer && window.SourceBuffer.prototype && window.SourceBuffer.prototype.appendBuffer,
-        window.URL && window.URL.revokeObjectURL,
-      ];
-      for (var sm = 0; sm < syncMediaProtos.length; sm++) {
-        var sFn = syncMediaProtos[sm];
-        if (sFn && !sFn.__lx_guard__ && (!isUnpatchedNativeFn(sFn) || isNativeCallableProxied(sFn))) {
-          return 'Video link capture extension hook detected';
-        }
-      }
-
-      var asyncMediaProtos = [
-        window.fetch,
-        window.postMessage,
-        window.Response && window.Response.prototype && window.Response.prototype.arrayBuffer,
-        window.Response && window.Response.prototype && window.Response.prototype.text,
-        window.Response && window.Response.prototype && window.Response.prototype.json,
-        window.HTMLMediaElement && window.HTMLMediaElement.prototype && window.HTMLMediaElement.prototype.play,
-        window.HTMLMediaElement && window.HTMLMediaElement.prototype && window.HTMLMediaElement.prototype.load,
-        window.crypto && window.crypto.subtle && window.crypto.subtle.importKey,
-        window.crypto && window.crypto.subtle && window.crypto.subtle.decrypt,
-        window.crypto && window.crypto.subtle && window.crypto.subtle.deriveBits,
-        window.crypto && window.crypto.subtle && window.crypto.subtle.sign,
-      ];
-      for (var am = 0; am < asyncMediaProtos.length; am++) {
-        var aFn = asyncMediaProtos[am];
-        if (aFn && !isUnpatchedNativeFn(aFn)) {
-          return 'Stream capture network/crypto hook extension detected';
-        }
-      }
-
-      if (window.HTMLMediaElement && window.HTMLMediaElement.prototype) {
-        var mediaSrcDesc = Object.getOwnPropertyDescriptor(window.HTMLMediaElement.prototype, 'src');
-        if (mediaSrcDesc && mediaSrcDesc.set && (!isUnpatchedNativeFn(mediaSrcDesc.set) || isNativeCallableProxied(mediaSrcDesc.set))) {
-          return 'Media element src-capture extension detected';
-        }
-      }
-    } catch (_) {}
-
+    // Specific anti-DevTools / debugger-stripping extension signatures (e.g. Copy Enable main.js)
     try {
       var fnProbe = new window.Function('return function(){debugger;};');
       if (fnToString.call(fnProbe).indexOf('debugger') === -1) {
-        return 'Function-rewriting bypass extension detected';
+        return 'Debugger-stripping bypass extension detected';
       }
     } catch (_) {}
+
     try {
       var evalProbe = window.eval('(function(){debugger;})');
-      if (typeof evalProbe === 'function' && fnToString.call(evalProbe).indexOf('debugger') === -1) {
+      if (
+        typeof evalProbe === 'function' &&
+        fnToString.call(evalProbe).indexOf('debugger') === -1
+      ) {
         return 'Eval-rewriting bypass extension detected';
       }
     } catch (_) {}
 
     try {
+      // Copy Enable main.js replaces Function.prototype.constructor & outerWidth/outerHeight getters with Proxies
+      var fnCtorTampered =
+        window.Function &&
+        window.Function.prototype &&
+        window.Function.prototype.constructor !== window.Function;
       var ow = Object.getOwnPropertyDescriptor(window, 'outerWidth');
       var oh = Object.getOwnPropertyDescriptor(window, 'outerHeight');
-      if (
-        (ow && ow.get && (!isGenuineNativeMethod(ow.get, ['get outerWidth', 'outerWidth', '']) || isNativeCallableProxied(ow.get))) ||
-        (oh && oh.get && (!isGenuineNativeMethod(oh.get, ['get outerHeight', 'outerHeight', '']) || isNativeCallableProxied(oh.get)))
-      ) {
-        return 'Viewport-spoofing inspect extension detected';
+      var viewportGetterProxied =
+        (ow && ow.get && isNativeCallableProxied(ow.get)) ||
+        (oh && oh.get && isNativeCallableProxied(oh.get));
+      if (fnCtorTampered || viewportGetterProxied) {
+        return 'Viewport/prototype spoofing bypass extension detected';
       }
     } catch (_) {}
 
-    var cssHit = hasInjectedUserSelectStyles();
+    var cssHit = hasExplicitCopyUnlockerInjection();
     if (cssHit) return cssHit;
-
-    try {
-      if (guardSentinel && guardSentinel.isConnected && guardStyleEl && guardStyleEl.isConnected) {
-        if (!guardSentinel.hasAttribute('data-lx-guard-handlers')) {
-          return 'DOM security-stripping extension detected';
-        }
-        var cs = window.getComputedStyle(guardSentinel);
-        var us = String((cs && (cs.userSelect || cs.webkitUserSelect)) || '').toLowerCase();
-        if (us === 'text' || us === 'all') {
-          return 'Global user-select unlocker extension detected';
-        }
-      }
-      if (dynamicGuardEl && dynamicGuardEl.isConnected && dynamicGuardStyleEl && dynamicGuardStyleEl.isConnected) {
-        var dcs = window.getComputedStyle(dynamicGuardEl);
-        var dus = String((dcs && (dcs.userSelect || dcs.webkitUserSelect)) || '').toLowerCase();
-        if (dus === 'text' || dus === 'all') {
-          return 'CSS user-select unlocker extension detected';
-        }
-      }
-    } catch (_) {}
 
     return null;
   }
 
   function purgeActiveMediaAndSheets() {
-    try {
-      if ('adoptedStyleSheets' in document) {
-        document.adoptedStyleSheets = [];
-      }
-    } catch (_) {}
     try {
       var mediaEls = document.querySelectorAll('video, audio');
       for (var i = 0; i < mediaEls.length; i++) {
@@ -914,7 +543,8 @@
     badge.textContent = '!';
 
     var title = document.createElement('h1');
-    title.style.cssText = 'margin:0 0 10px;font-size:21px;font-weight:800;color:#ffffff;line-height:1.3;';
+    title.style.cssText =
+      'margin:0 0 10px;font-size:21px;font-weight:800;color:#ffffff;line-height:1.3;';
     title.textContent = 'Protected Learning Environment';
 
     var desc = document.createElement('p');
@@ -1004,199 +634,33 @@
     return Boolean(el.closest && el.closest('input, textarea, [contenteditable="true"]'));
   }
 
-  function runDnrScriptBlockCanary() {
-    if (dnrProbeScheduled || lockedReason || !origFetch) return;
-    dnrProbeScheduled = true;
-    try {
-      var parent = document.head || document.documentElement;
-      if (!parent) return;
-      var s = document.createElement('script');
-      s.async = true;
-      s.src = '/shield-boot.js?v=1.0.38&p=' + Date.now().toString(36);
-      s.onerror = function () {
-        if (lockedReason) return;
-        origFetch('/api/health', { method: 'GET', cache: 'no-store' })
-          .then(function (res) {
-            if (!lockedReason && res && res.ok) {
-              triggerGlobalLockdown('Client script-blocking bypass extension detected');
-            }
-          })
-          .catch(function () {});
-      };
-      parent.appendChild(s);
-    } catch (_) {}
-  }
-
-  function runShortCircuitTimerCanary() {
-    if (shortCircuitTimerScheduled || lockedReason) return;
-    if (document.visibilityState === 'hidden') return;
-    shortCircuitTimerScheduled = true;
-    try {
-      var ran = false;
-      window.setTimeout(function () {
-        ran = true;
-        switch (Math.random() > 2 ? 1 : 0) {
-          case 1:
-            debugger;
-            break;
-          default:
-            break;
-        }
-      }, 0);
-      window.setTimeout(function () {
-        if (!lockedReason && document.visibilityState !== 'hidden' && !ran) {
-          triggerGlobalLockdown('Timer callback-swallowing bypass extension detected');
-        }
-      }, 250);
-    } catch (_) {}
-  }
-
-  function runAsyncTimerCanary() {
-    if (timerCanaryScheduled || lockedReason) return;
-    if (document.visibilityState === 'hidden') return;
-    timerCanaryScheduled = true;
-    try {
-      var callbackExecuted = false;
-      window.setTimeout(function () {
-        callbackExecuted = true;
-        if (Math.random() < -1) {
-          debugger;
-        }
-      }, 0);
-      window.setTimeout(function () {
-        if (!lockedReason && document.visibilityState !== 'hidden' && !callbackExecuted) {
-          triggerGlobalLockdown('Timer callback-swallowing bypass extension detected');
-        }
-      }, 260);
-    } catch (_) {}
-  }
-
-  function runAsyncBlobContentCanary() {
-    if (blobCanaryScheduled || lockedReason || typeof window.Blob !== 'function') return;
-    blobCanaryScheduled = true;
-    try {
-      var sample = 'function _p(){debugger;}';
-      var b = new window.Blob([sample], { type: 'text/javascript' });
-      if (typeof b.text === 'function') {
-        b.text()
-          .then(function (txt) {
-            if (!lockedReason && txt !== sample) {
-              triggerGlobalLockdown('Blob content-rewriting bypass extension detected');
-            }
-          })
-          .catch(function () {});
-      }
-    } catch (_) {}
-  }
-
   function runFullInspectionSweep() {
     if (lockedReason) {
       renderLockdownOverlay();
       return;
     }
     ensureSentinel();
-    var hit =
-      detectBypassExtension() ||
-      checkCrossRealmAndViewportGeometry() ||
-      detectDevToolsActiveSession();
+    if (isMobileEnv) return;
+    var hit = detectBypassExtension() || detectDevToolsActiveSession();
     if (hit) {
       triggerGlobalLockdown(hit);
     }
   }
 
   ensureSentinel();
-  var immediateHit =
-    detectBypassExtension() ||
-    checkCrossRealmAndViewportGeometry() ||
-    detectDevToolsActiveSession();
-  if (immediateHit) {
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', function () {
-        triggerGlobalLockdown(immediateHit);
-      });
-    }
-    triggerGlobalLockdown(immediateHit);
-  } else {
-    runDnrScriptBlockCanary();
-    runShortCircuitTimerCanary();
-    runAsyncTimerCanary();
-    runAsyncBlobContentCanary();
-  }
-
-  // Track trusted right-button press & detect ISOLATED-world right-click swallowing via pointerrawupdate/pointermove bitmask
-  function recordRightPress(e) {
-    if (e && e.isTrusted && e.button === 2) {
-      lastRightDownAt = Date.now();
-      swallowedRightButtonStrike = 0;
-    }
-  }
-  window.addEventListener('pointerdown', recordRightPress, true);
-  window.addEventListener('mousedown', recordRightPress, true);
-
-  function observePointerButtonsBitmask(e) {
-    if (!e || !e.isTrusted || lockedReason) return;
-    var btns = typeof e.buttons === 'number' ? e.buttons : 0;
-    var now = Date.now();
-    if (btns === 0) {
-      lastInPageZeroButtonMoveAt = now;
-      return;
-    }
-    if ((btns & 2) === 2) {
-      // Right mouse button is physically held inside the viewport right after moving inside the viewport with 0 buttons,
-      // yet pointerdown(2)/mousedown(2) never arrived in MAIN world -> an ISOLATED-world extension swallowed it!
-      if (lastInPageZeroButtonMoveAt > 0 && now - lastInPageZeroButtonMoveAt < 650 && now - lastRightDownAt > 1200) {
-        swallowedRightButtonStrike += 1;
-        lastInPageZeroButtonMoveAt = 0;
-        if (swallowedRightButtonStrike >= 1) {
-          triggerGlobalLockdown('Trusted right-click interception extension detected');
-        }
+  if (!isMobileEnv) {
+    var immediateHit = detectBypassExtension() || detectDevToolsActiveSession();
+    if (immediateHit) {
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', function () {
+          triggerGlobalLockdown(immediateHit);
+        });
       }
+      triggerGlobalLockdown(immediateHit);
     }
   }
-  window.addEventListener('pointerrawupdate', observePointerButtonsBitmask, true);
-  window.addEventListener('pointermove', observePointerButtonsBitmask, true);
-  window.addEventListener('mousemove', observePointerButtonsBitmask, true);
 
-  window.addEventListener(
-    'auxclick',
-    function (e) {
-      if (e && e.isTrusted && e.button === 2 && !lockedReason) {
-        if (Date.now() - lastRightDownAt > 1800) {
-          triggerGlobalLockdown('Trusted right-click interception extension detected');
-          return;
-        }
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    },
-    true
-  );
-
-  // Instant Focus-Transition Sweep: fires immediately when focus jumps from page to DevTools (F12 / Ctrl+Shift+I / Right-Click -> Inspect / Browser Menu)
-  window.addEventListener('blur', function () {
-    if (lockedReason || document.visibilityState === 'hidden') return;
-    var delays = [35, 160, 380, 750];
-    for (var di = 0; di < delays.length; di++) {
-      window.setTimeout(function () {
-        if (!lockedReason && document.visibilityState !== 'hidden') {
-          runFullInspectionSweep();
-        }
-      }, delays[di]);
-    }
-  });
-
-  function schedulePostInteractionCheck() {
-    if (lockedReason) return;
-    window.setTimeout(function () {
-      if (lockedReason) return;
-      var hit = hasInjectedUserSelectStyles();
-      if (hit) triggerGlobalLockdown(hit);
-    }, 0);
-  }
-  window.addEventListener('pointerdown', schedulePostInteractionCheck, true);
-  window.addEventListener('mousedown', schedulePostInteractionCheck, true);
-  window.addEventListener('touchstart', schedulePostInteractionCheck, true);
-
+  // Quietly clear accidental non-input text selections without locking normal mobile/desktop users
   document.addEventListener('selectionchange', function () {
     if (lockedReason) return;
     try {
@@ -1206,26 +670,31 @@
       if (!rootEl) return;
       var anchor = sel.anchorNode;
       var focus = sel.focusNode;
-      var insideRoot = Boolean((anchor && rootEl.contains(anchor)) || (focus && rootEl.contains(focus)));
+      var insideRoot = Boolean(
+        (anchor && rootEl.contains(anchor)) || (focus && rootEl.contains(focus))
+      );
       if (!insideRoot) return;
       if (isEditableTarget(anchor) || isEditableTarget(focus)) return;
       var anchorEl = anchor && (anchor.nodeType === 1 ? anchor : anchor.parentElement);
-      if (anchorEl && anchorEl.closest && anchorEl.closest('[data-lx-selectable="true"], [data-lx-allow-select]')) {
+      if (
+        anchorEl &&
+        anchorEl.closest &&
+        anchorEl.closest('[data-lx-selectable="true"], [data-lx-allow-select]')
+      ) {
         return;
       }
-      try {
-        sel.removeAllRanges();
-      } catch (_) {}
-      triggerGlobalLockdown('Unauthorized text-selection unlocker detected');
+      sel.removeAllRanges();
     } catch (_) {}
   });
 
   window.addEventListener(
     'contextmenu',
     function (e) {
-      e.preventDefault();
-      e.stopPropagation();
-      return false;
+      if (!isEditableTarget(e.target)) {
+        e.preventDefault();
+        e.stopPropagation();
+        return false;
+      }
     },
     true
   );
@@ -1236,7 +705,11 @@
       function (e) {
         var tgt = e.target;
         var el = tgt && (tgt.nodeType === 1 ? tgt : tgt.parentElement);
-        if (el && el.closest && el.closest('[data-lx-selectable="true"], [data-lx-allow-select]')) {
+        if (
+          el &&
+          el.closest &&
+          el.closest('[data-lx-selectable="true"], [data-lx-allow-select]')
+        ) {
           return;
         }
         if (!isEditableTarget(tgt)) {
@@ -1249,33 +722,39 @@
     );
   });
 
-  window.addEventListener(
-    'keydown',
-    function (e) {
-      schedulePostInteractionCheck();
-      var key = String(e.key || '').toLowerCase();
-      var code = e.keyCode || e.which || 0;
-      var ctrlOrMeta = Boolean(e.ctrlKey || e.metaKey);
-      var macInspect = Boolean(
-        e.metaKey && e.altKey && (key === 'i' || key === 'j' || key === 'c' || key === 'u' || key === 'k')
-      );
-      var winInspect = Boolean(
-        ctrlOrMeta && e.shiftKey && (key === 'i' || key === 'j' || key === 'c' || key === 'k')
-      );
-      var viewOrSave = Boolean(ctrlOrMeta && !e.shiftKey && (key === 'u' || key === 's' || key === 'p'));
-      if (key === 'f12' || code === 123 || macInspect || winInspect || viewOrSave) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        if (key === 'f12' || code === 123 || macInspect || winInspect) {
-          triggerGlobalLockdown('Developer tools shortcut blocked');
+  if (!isMobileEnv) {
+    window.addEventListener(
+      'keydown',
+      function (e) {
+        var key = String(e.key || '').toLowerCase();
+        var code = e.keyCode || e.which || 0;
+        var ctrlOrMeta = Boolean(e.ctrlKey || e.metaKey);
+        var macInspect = Boolean(
+          e.metaKey &&
+            e.altKey &&
+            (key === 'i' || key === 'j' || key === 'c' || key === 'u' || key === 'k')
+        );
+        var winInspect = Boolean(
+          ctrlOrMeta && e.shiftKey && (key === 'i' || key === 'j' || key === 'c' || key === 'k')
+        );
+        var viewOrSave = Boolean(
+          ctrlOrMeta && !e.shiftKey && (key === 'u' || key === 's' || key === 'p')
+        );
+        if (key === 'f12' || code === 123 || macInspect || winInspect || viewOrSave) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          if (key === 'f12' || code === 123 || macInspect || winInspect) {
+            triggerGlobalLockdown('Developer tools shortcut blocked');
+          }
+          return false;
         }
-        return false;
-      }
-    },
-    true
-  );
+      },
+      true
+    );
+  }
 
-  var armedFiberNodes = typeof WeakSet === 'function' ? new WeakSet() : null;
+  // Arm Fiber scraper trap ONLY on <video> elements (never on body/#root so password managers & a11y tools never false-trigger)
+  var armedVideoNodes = typeof WeakSet === 'function' ? new WeakSet() : null;
   function makeRandomReactSuffix() {
     var s = '';
     while (s.length < 11) {
@@ -1284,16 +763,16 @@
     return s.replace(/lx/gi, 'm7').slice(0, 11);
   }
   var fiberTrapKeys = [
-    '__reactContainer$' + makeRandomReactSuffix(),
     '__reactFiber$' + makeRandomReactSuffix(),
     '__reactInternalInstance$' + makeRandomReactSuffix(),
   ];
 
-  function armFiberScraperTrap(el) {
-    if (!el || typeof Object.defineProperty !== 'function') return;
-    if (armedFiberNodes) {
-      if (armedFiberNodes.has(el)) return;
-      armedFiberNodes.add(el);
+  function armVideoFiberTrap(el) {
+    if (isMobileEnv || !el || typeof Object.defineProperty !== 'function') return;
+    if (String(el.tagName || '').toUpperCase() !== 'VIDEO') return;
+    if (armedVideoNodes) {
+      if (armedVideoNodes.has(el)) return;
+      armedVideoNodes.add(el);
     }
     for (var i = 0; i < fiberTrapKeys.length; i++) {
       var k = fiberTrapKeys[i];
@@ -1303,7 +782,7 @@
             configurable: true,
             enumerable: false,
             get: function () {
-              triggerGlobalLockdown('React Fiber memory-scraping video capture extension detected');
+              triggerGlobalLockdown('Video element memory-scraping extension detected');
               return null;
             },
           });
@@ -1348,27 +827,10 @@
   }
   lockMediaCaptureStreamApis();
 
-  // Pre-React microtask observer: ensures trap keys are defined at index 0 on #root and body BEFORE React mounts
-  if (typeof MutationObserver !== 'undefined' && document.documentElement) {
-    var preRootMo = new MutationObserver(function () {
-      var r = document.getElementById('root');
-      if (r) armFiberScraperTrap(r);
-      if (document.body) {
-        armFiberScraperTrap(document.body);
-        if (document.body.firstElementChild) {
-          armFiberScraperTrap(document.body.firstElementChild);
-        }
-      }
-      if (r && document.body) {
-        preRootMo.disconnect();
-      }
-    });
-    preRootMo.observe(document.documentElement, { childList: true, subtree: true });
-  }
-
   document.addEventListener('DOMContentLoaded', function () {
-    armFiberScraperTrap(document.getElementById('root'));
-    armFiberScraperTrap(document.body);
+    ensureSentinel();
+    if (isMobileEnv || lockedReason) return;
+
     runFullInspectionSweep();
     if (lockedReason) return;
 
@@ -1378,69 +840,62 @@
           renderLockdownOverlay();
           return;
         }
-        if (guardSentinel && guardSentinel.isConnected) {
-          if (!guardSentinel.hasAttribute('data-lx-guard-handlers')) {
-            triggerGlobalLockdown('DOM security-stripping extension detected');
-            return;
-          }
-        }
-        if (Array.isArray(mutations)) {
-          for (var m = 0; m < mutations.length; m++) {
-            var mut = mutations[m];
-            if (mut.type === 'attributes') {
+        if (!Array.isArray(mutations)) return;
+        for (var m = 0; m < mutations.length; m++) {
+          var mut = mutations[m];
+          if (mut.type === 'attributes') {
+            if (
+              mut.attributeName === 'data-ce-sel' ||
+              mut.attributeName === 'data-allow-copy' ||
+              mut.attributeName === 'allow-copy'
+            ) {
+              triggerGlobalLockdown('Attribute copy-unlocker extension detected');
+              return;
+            }
+            if (mut.attributeName === 'style') {
+              var tgt = mut.target;
+              var rootEl = document.getElementById('root');
+              // Silently scrub unauthorized inline `user-select: text` inside #root without false-locking third-party widgets
               if (
-                mut.attributeName === 'data-ce-sel' ||
-                mut.attributeName === 'data-allow-copy' ||
-                mut.attributeName === 'allow-copy'
+                tgt &&
+                tgt.nodeType === 1 &&
+                tgt.style &&
+                rootEl &&
+                rootEl.contains(tgt) &&
+                !tgt.hasAttribute('data-lx-allow-select') &&
+                !tgt.hasAttribute('data-lx-selectable') &&
+                !isEditableTarget(tgt)
               ) {
-                triggerGlobalLockdown('Attribute user-select unlocker extension detected');
-                return;
-              }
-              if (mut.attributeName === 'style') {
-                var tgt = mut.target;
-                if (
-                  tgt &&
-                  tgt.nodeType === 1 &&
-                  tgt.style &&
-                  !tgt.hasAttribute('data-lx-lockdown') &&
-                  !tgt.hasAttribute('data-lx-allow-select') &&
-                  !tgt.hasAttribute('data-lx-selectable') &&
-                  !isEditableTarget(tgt)
-                ) {
-                  var usVal = String(tgt.style.getPropertyValue('user-select') || '').toLowerCase();
-                  var wusVal = String(tgt.style.getPropertyValue('-webkit-user-select') || '').toLowerCase();
-                  if (
-                    usVal === 'text' ||
-                    usVal === 'all' ||
-                    usVal === 'auto' ||
-                    wusVal === 'text' ||
-                    wusVal === 'all' ||
-                    wusVal === 'auto'
-                  ) {
-                    triggerGlobalLockdown('Inline user-select unlocker extension detected');
-                    return;
-                  }
+                var usVal = String(tgt.style.getPropertyValue('user-select') || '').toLowerCase();
+                var wusVal = String(
+                  tgt.style.getPropertyValue('-webkit-user-select') || ''
+                ).toLowerCase();
+                if (usVal === 'text' || usVal === 'all') {
+                  tgt.style.removeProperty('user-select');
+                }
+                if (wusVal === 'text' || wusVal === 'all') {
+                  tgt.style.removeProperty('-webkit-user-select');
                 }
               }
-            } else if (mut.type === 'childList' && mut.addedNodes && mut.addedNodes.length > 0) {
-              for (var n = 0; n < mut.addedNodes.length; n++) {
-                var node = mut.addedNodes[n];
-                if (node && node.nodeType === 1) {
-                  var tagName = String(node.tagName || '').toUpperCase();
-                  if (tagName === 'VIDEO') {
-                    armFiberScraperTrap(node);
-                  } else if (node.querySelectorAll) {
-                    var nestedVids = node.querySelectorAll('video');
-                    for (var nv = 0; nv < nestedVids.length; nv++) {
-                      armFiberScraperTrap(nestedVids[nv]);
-                    }
+            }
+          } else if (mut.type === 'childList' && mut.addedNodes && mut.addedNodes.length > 0) {
+            for (var n = 0; n < mut.addedNodes.length; n++) {
+              var node = mut.addedNodes[n];
+              if (node && node.nodeType === 1) {
+                var tagName = String(node.tagName || '').toUpperCase();
+                if (tagName === 'VIDEO') {
+                  armVideoFiberTrap(node);
+                } else if (node.querySelectorAll) {
+                  var nestedVids = node.querySelectorAll('video');
+                  for (var nv = 0; nv < nestedVids.length; nv++) {
+                    armVideoFiberTrap(nestedVids[nv]);
                   }
-                  if (tagName === 'STYLE' || tagName === 'LINK') {
-                    var styleCheck = hasInjectedUserSelectStyles();
-                    if (styleCheck) {
-                      triggerGlobalLockdown(styleCheck);
-                      return;
-                    }
+                }
+                if (tagName === 'STYLE' || tagName === 'LINK') {
+                  var styleCheck = hasExplicitCopyUnlockerInjection();
+                  if (styleCheck) {
+                    triggerGlobalLockdown(styleCheck);
+                    return;
                   }
                 }
               }
@@ -1452,6 +907,7 @@
         childList: true,
         subtree: true,
         attributes: true,
+        attributeFilter: ['style', 'data-ce-sel', 'data-allow-copy', 'allow-copy'],
       });
     }
   });
@@ -1488,12 +944,20 @@
     true
   );
 
-  window.addEventListener('resize', function () {
-    if (lockedReason) return;
-    runFullInspectionSweep();
-  });
+  if (!isMobileEnv) {
+    window.addEventListener('blur', function () {
+      if (lockedReason || document.visibilityState === 'hidden') return;
+      window.setTimeout(function () {
+        if (!lockedReason && document.visibilityState === 'visible') {
+          runFullInspectionSweep();
+        }
+      }, 250);
+    });
 
-  window.setInterval(function () {
-    runFullInspectionSweep();
-  }, 650);
+    window.setInterval(function () {
+      if (document.visibilityState === 'visible') {
+        runFullInspectionSweep();
+      }
+    }, 1100);
+  }
 })();

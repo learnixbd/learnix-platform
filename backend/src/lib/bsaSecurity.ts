@@ -655,8 +655,8 @@ export function checkAndRecordViewerAuthorizeRate(
     ledger.authWindow5mCount = 0;
   }
   ledger.authWindow5mCount += 1;
-  // Normal viewing refreshes a single lesson at most a few times in 5m; `openFreshSession()` rippers loop rapidly
-  if (ledger.authWindow5mCount > 9) {
+  // Normal viewing refreshes a single lesson a few times; rapid automated rippers loop > 25 times in 5m
+  if (ledger.authWindow5mCount > 25) {
     triggerViewerPenaltyLock(req, userId);
     return {
       ok: false,

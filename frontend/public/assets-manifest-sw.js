@@ -136,7 +136,11 @@
       ctx.session = null;
       ctx.closed = true;
       try {
-        ctx.port.postMessage({ t: 'LX_TAMPER', reason: reason || 'Enclave integrity violation' });
+        ctx.port.postMessage({
+          t: 'LX_TAMPER',
+          reason: reason || 'Enclave integrity violation',
+          penalty: Boolean(penaltyLock),
+        });
       } catch {
         // ignore
       }
@@ -192,74 +196,20 @@
     }
   }
 
+  const isMobileWorkerUa =
+    /Android|iPhone|iPad|iPod|Mobile|Tablet|CriOS|FxiOS|EdgiOS|OPiOS|SamsungBrowser|UCBrowser|FBAN|FBAV|Instagram|WhatsApp/i.test(
+      String((self.navigator && self.navigator.userAgent) || '')
+    );
   function detectSwInspectorOrTamper() {
     if (swBurnLatched) return 'Service Worker security latch active';
+    if (isMobileWorkerUa) return null;
     try {
-      if (
-        self.fetch !== rawFetch ||
-        !isNativeFn(self.fetch) ||
-        self.crypto !== rawCrypto ||
-        self.crypto.subtle !== rawSubtle ||
-        !isNativeFn(self.crypto.subtle.sign) ||
-        !isNativeFn(self.crypto.subtle.decrypt) ||
-        !isNativeFn(Map.prototype.get) ||
-        !isNativeFn(Response.prototype.arrayBuffer)
-      ) {
+      if (self.fetch !== rawFetch || self.crypto !== rawCrypto || self.crypto.subtle !== rawSubtle) {
         return 'Service Worker prototype tampering detected';
       }
     } catch {
       return 'Service Worker intrinsic check failed';
     }
-
-    try {
-      const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      // eslint-disable-next-line no-debugger
-      debugger;
-      const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
-      if (elapsed >= 95) {
-        return 'Service Worker debugger breakpoint pause detected';
-      }
-    } catch {
-      // ignore
-    }
-
-    try {
-      let opened = false;
-      if (boundConsoleTable && rawConsoleTable && isNativeFn(rawConsoleTable)) {
-        const row = {};
-        Object.defineProperty(row, '_sw', {
-          enumerable: true,
-          configurable: true,
-          get() {
-            opened = true;
-            return 1;
-          },
-        });
-        boundConsoleTable([row]);
-      }
-      if (!opened && boundConsoleDebug && rawConsoleDebug && isNativeFn(rawConsoleDebug)) {
-        const errProbe = new Error();
-        Object.defineProperty(errProbe, 'stack', {
-          configurable: true,
-          get() {
-            opened = true;
-            return '';
-          },
-        });
-        boundConsoleDebug(errProbe);
-      }
-      if (opened) {
-        try {
-          if (boundConsoleClear) boundConsoleClear();
-        } catch {
-          // ignore
-        }
-        return 'Service Worker V8 inspector session detected';
-      }
-    } catch {
-      // ignore
-    }
-
     return null;
   }
 
@@ -292,7 +242,11 @@
       if (!isValidSpaClientUrl(client.url)) {
         return { ok: false, reason: 'Non-SPA helper tab blocked', penalty: true };
       }
-      if (client.visibilityState === 'visible') {
+      if (
+        client.visibilityState === 'visible' ||
+        client.focused === true ||
+        typeof client.visibilityState !== 'string'
+      ) {
         verifiedVisibleClients.add(clientId);
       }
       if (!verifiedVisibleClients.has(clientId)) {
@@ -1176,7 +1130,11 @@
       const clientCheck = await verifyWindowClientEligibility(src.id || '');
       if (!clientCheck.ok) {
         try {
-          port.postMessage({ t: 'LX_TAMPER', reason: clientCheck.reason });
+          port.postMessage({
+            t: 'LX_TAMPER',
+            reason: clientCheck.reason,
+            penalty: Boolean(clientCheck.penalty),
+          });
           port.close();
         } catch {
           // ignore

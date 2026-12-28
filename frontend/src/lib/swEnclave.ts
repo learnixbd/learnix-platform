@@ -158,25 +158,39 @@ async function getMainWorldTabAttestationIdentity(): Promise<{
     throw new Error('WebCrypto subtle engine is unavailable');
   }
 
-  // Local Vite dev-server fallback only (`localhost` / `127.0.0.1`); disabled in production
-  if (
-    !resolvedBootToken &&
-    typeof window !== 'undefined' &&
-    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
-  ) {
-    try {
-      const devRes = await apiFetch<{ bootToken?: string }>('/video/dev-boot');
-      if (devRes?.bootToken) {
-        resolvedBootToken = devRes.bootToken;
+  // Local Vite dev-server fallback or bfcache/cached-HTML recovery without false-locking clean browsers
+  if (!resolvedBootToken && typeof window !== 'undefined') {
+    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+      try {
+        const devRes = await apiFetch<{ bootToken?: string }>('/video/dev-boot');
+        if (devRes?.bootToken) {
+          resolvedBootToken = devRes.bootToken;
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
+    } else {
+      try {
+        const htmlResp = await window.fetch('/', {
+          method: 'GET',
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        if (htmlResp.ok) {
+          const htmlText = await htmlResp.text();
+          const m = /<meta\s+name=["']lx-boot["']\s+content=["']([^"']+)["']/i.exec(htmlText);
+          if (m?.[1]) {
+            resolvedBootToken = m[1].trim();
+          }
+        }
+      } catch {
+        // ignore
+      }
     }
   }
 
   if (!resolvedBootToken) {
-    window.__LEARNIX_TRIGGER_LOCKDOWN__?.('Missing or intercepted protected page boot seal');
-    throw new Error('Protected page boot seal missing. Please reload Learnix.');
+    throw new Error('Session refreshed — please reload this page to start playback.');
   }
 
   if (!cachedTabIdentity) {
@@ -215,7 +229,7 @@ export async function ensureActiveStreamEnclave(): Promise<boolean> {
       }
     }
 
-    const reg = await navigator.serviceWorker.register('/assets-manifest-sw.js?v=1.0.43', {
+    const reg = await navigator.serviceWorker.register('/assets-manifest-sw.js?v=1.0.45', {
       scope: '/',
       updateViaCache: 'none',
     });
@@ -309,8 +323,10 @@ async function openEncryptedEnclaveChannel(): Promise<PrivateEnclaveChannel> {
       if (!d || typeof d !== 'object') return;
       if (d.t === 'LX_TAMPER') {
         window.clearTimeout(timer);
-        window.__LEARNIX_TRIGGER_LOCKDOWN__?.(d.reason || 'Media enclave security violation');
-        reject(new Error('Security lockdown'));
+        if (d.penalty) {
+          window.__LEARNIX_TRIGGER_LOCKDOWN__?.(d.reason || 'Media enclave security violation');
+        }
+        reject(new Error(d.reason || 'Protected media stream unavailable'));
         return;
       }
       if (d.t === 'LX_CHAN_READY_V3' && typeof d.pubHex === 'string') {
@@ -363,7 +379,9 @@ async function openEncryptedEnclaveChannel(): Promise<PrivateEnclaveChannel> {
 
     if (d.t === 'LX_TAMPER') {
       closeChannelInternal(channel);
-      window.__LEARNIX_TRIGGER_LOCKDOWN__?.(d.reason || 'Protected media enclave violation');
+      if (d.penalty) {
+        window.__LEARNIX_TRIGGER_LOCKDOWN__?.(d.reason || 'Protected media enclave violation');
+      }
       return;
     }
 
