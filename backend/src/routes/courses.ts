@@ -148,30 +148,7 @@ function matchesBatchFilter(
   if (!batch || batch.toLowerCase() === 'all') return true;
   const target = normalizeAcademicText(batch);
   if (!target) return true;
-  const tokens = new Set<string>([target, target.replace(/\s+/g, '')]);
-  const yrMatch = target.match(/^(hsc|ssc|dakhil|alim)\s*(?:20)?(\d{2})$/);
-  if (yrMatch) {
-    const examGroup = yrMatch[1] === 'dakhil' ? 'ssc' : yrMatch[1] === 'alim' ? 'hsc' : yrMatch[1];
-    const yy = yrMatch[2];
-    tokens.add(`${examGroup} ${yy}`);
-    tokens.add(`${examGroup}${yy}`);
-    tokens.add(`${examGroup} 20${yy}`);
-    tokens.add(`${examGroup}20${yy}`);
-    tokens.add(`${examGroup} batch 20${yy}`);
-    if (examGroup === 'ssc') {
-      tokens.add('class 10');
-      tokens.add('class10');
-    }
-    if (examGroup === 'hsc') {
-      tokens.add('class 11');
-      tokens.add('class 12');
-    }
-  }
-  const classMatch = target.match(/^class\s*(\d+)$/);
-  if (classMatch) {
-    tokens.add(`class ${classMatch[1]}`);
-    tokens.add(`class${classMatch[1]}`);
-  }
+
   const haystack = normalizeAcademicText(
     [
       c.batchName || '',
@@ -182,13 +159,37 @@ function matchesBatchFilter(
       ...(Array.isArray(c.tags) ? c.tags : []),
     ].join(' ')
   );
-  const compact = haystack.replace(/\s+/g, '');
-  for (const t of tokens) {
-    if (haystack.includes(t) || compact.includes(t.replace(/\s+/g, ''))) {
-      return true;
-    }
+  if (!haystack) return false;
+
+  const hasExactPhrase = (phrase: string): boolean => {
+    const clean = phrase.trim().replace(/\s+/g, ' ');
+    if (!clean) return false;
+    const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*');
+    return new RegExp(`(?:^|\\s)${escaped}(?:\\s|$)`).test(haystack);
+  };
+
+  // Strict exam+year matching (e.g. "HSC 28" ONLY matches HSC 28 / HSC 2028, NEVER HSC 27 via "Class 11/12" or "SSC 26" via "Class 10")
+  const yrMatch = target.match(/^(hsc|ssc|dakhil|alim)\s*(?:20)?(\d{2})$/);
+  if (yrMatch) {
+    const examGroup = yrMatch[1] === 'dakhil' ? 'ssc' : yrMatch[1] === 'alim' ? 'hsc' : yrMatch[1];
+    const yy = yrMatch[2];
+    const yearPatterns = [
+      `${examGroup} ${yy}`,
+      `${examGroup}${yy}`,
+      `${examGroup} 20${yy}`,
+      `${examGroup}20${yy}`,
+      `${examGroup} batch ${yy}`,
+      `${examGroup} batch 20${yy}`,
+    ];
+    return yearPatterns.some(hasExactPhrase);
   }
-  return false;
+
+  const classMatch = target.match(/^class\s*(\d{1,2})$/);
+  if (classMatch) {
+    return hasExactPhrase(`class ${classMatch[1]}`) || hasExactPhrase(`class${classMatch[1]}`);
+  }
+
+  return hasExactPhrase(target);
 }
 
 async function loadCachedPublishedCatalog() {
