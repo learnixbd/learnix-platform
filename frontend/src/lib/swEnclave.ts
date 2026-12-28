@@ -1,5 +1,6 @@
 import { apiFetch } from './api';
-import { buildDpopHeaders } from './deviceCrypto';
+import { buildDpopHeaders, getSyncedTimestampMs } from './deviceCrypto';
+import { isNativeMobile } from './nativeSecurity';
 
 export interface SwEnclaveStreamMeta {
   streamType: 'HLS' | 'MP4';
@@ -17,10 +18,16 @@ interface PendingPortRequest {
 interface PrivateEnclaveChannel {
   port: MessagePort;
   portAesKey: CryptoKey;
+  swPortPubHex: string;
   meta: SwEnclaveStreamMeta;
   nextReqId: number;
   pending: Map<number, PendingPortRequest>;
   closed: boolean;
+}
+
+interface BootVaultPayload {
+  bootToken: string;
+  tabKeyPromise: Promise<CryptoKeyPair> | null;
 }
 
 // Capture genuine native constructors & WebCrypto primitives at module evaluation time
@@ -35,11 +42,38 @@ const subtleDeriveBits = rawSubtle ? rawSubtle.deriveBits.bind(rawSubtle) : null
 const subtleDigest = rawSubtle ? rawSubtle.digest.bind(rawSubtle) : null;
 const subtleEncrypt = rawSubtle ? rawSubtle.encrypt.bind(rawSubtle) : null;
 const subtleDecrypt = rawSubtle ? rawSubtle.decrypt.bind(rawSubtle) : null;
+const subtleSign = rawSubtle ? rawSubtle.sign.bind(rawSubtle) : null;
 
 /**
- * Strictly private lexical map of encrypted MessagePort sessions (`mountId -> PrivateEnclaveChannel`).
- * ZERO URLs, ZERO tokens, ZERO frame keys, and ZERO HTTP `/__lx_v__/` requests ever exist.
+ * Consume the read-once `<head>` boot vault synchronously at module evaluation time
+ * (before any `document_idle` content script or post-load MAIN-world script can execute).
  */
+const claimedBootVault: BootVaultPayload | null = (() => {
+  if (typeof window === 'undefined' || isNativeMobile()) return null;
+  const winWithVault = window as Window & {
+    __lx_claim_boot_enclave__?: () => BootVaultPayload | null;
+  };
+  if (typeof winWithVault.__lx_claim_boot_enclave__ === 'function') {
+    return winWithVault.__lx_claim_boot_enclave__();
+  }
+  return null;
+})();
+
+let resolvedBootToken: string = claimedBootVault?.bootToken || '';
+let cachedTabIdentity: { privateKey: CryptoKey; pubSpkiB64: string } | null = null;
+let tabHasEverBeenVisible =
+  typeof document !== 'undefined' && document.visibilityState === 'visible';
+
+if (typeof document !== 'undefined' && !tabHasEverBeenVisible) {
+  const onVis = () => {
+    if (document.visibilityState === 'visible') {
+      tabHasEverBeenVisible = true;
+      document.removeEventListener('visibilitychange', onVis);
+    }
+  };
+  document.addEventListener('visibilitychange', onVis);
+}
+
 const privateChannels = new Map<string, PrivateEnclaveChannel>();
 let mountCounter = 0;
 
@@ -74,6 +108,15 @@ function hexToBytes(hex: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
+function bytesToBase64(buf: ArrayBuffer | Uint8Array): string {
+  const arr = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < arr.byteLength; i++) {
+    bin += String.fromCharCode(arr[i]);
+  }
+  return btoa(bin);
+}
+
 function resolveApiOrigin(): string {
   if (import.meta.env.VITE_API_URL) {
     try {
@@ -88,23 +131,91 @@ function resolveApiOrigin(): string {
   return 'http://localhost:4000';
 }
 
+async function ensureTabHasBeenVisible(): Promise<void> {
+  if (tabHasEverBeenVisible || typeof document === 'undefined') return;
+  if (document.visibilityState === 'visible') {
+    tabHasEverBeenVisible = true;
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        tabHasEverBeenVisible = true;
+        document.removeEventListener('visibilitychange', onVis);
+        resolve();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+  });
+}
+
+async function getMainWorldTabAttestationIdentity(): Promise<{
+  bootToken: string;
+  privateKey: CryptoKey;
+  pubSpkiB64: string;
+}> {
+  if (!subtleGenerateKey || !subtleExportKey) {
+    throw new Error('WebCrypto subtle engine is unavailable');
+  }
+
+  // Local Vite dev-server fallback only (`localhost` / `127.0.0.1`); disabled in production
+  if (
+    !resolvedBootToken &&
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+  ) {
+    try {
+      const devRes = await apiFetch<{ bootToken?: string }>('/video/dev-boot');
+      if (devRes?.bootToken) {
+        resolvedBootToken = devRes.bootToken;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  if (!resolvedBootToken) {
+    window.__LEARNIX_TRIGGER_LOCKDOWN__?.('Missing or intercepted protected page boot seal');
+    throw new Error('Protected page boot seal missing. Please reload Learnix.');
+  }
+
+  if (!cachedTabIdentity) {
+    const pair =
+      (await claimedBootVault?.tabKeyPromise) ||
+      ((await subtleGenerateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [
+        'sign',
+        'verify',
+      ])) as CryptoKeyPair);
+    const spkiBuf = await subtleExportKey('spki', pair.publicKey);
+    cachedTabIdentity = {
+      privateKey: pair.privateKey,
+      pubSpkiB64: bytesToBase64(spkiBuf),
+    };
+  }
+
+  return {
+    bootToken: resolvedBootToken,
+    privateKey: cachedTabIdentity.privateKey,
+    pubSpkiB64: cachedTabIdentity.pubSpkiB64,
+  };
+}
+
 export async function ensureActiveStreamEnclave(): Promise<boolean> {
   purgeLegacyEnclaveIdb();
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
     return false;
   }
   try {
-    // Unregister any legacy `lx-stream-sw.js` worker registrations
     const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
     for (const r of regs) {
       const scriptUrl =
         r.active?.scriptURL || r.waiting?.scriptURL || r.installing?.scriptURL || '';
-      if (scriptUrl.includes('lx-stream-sw.js')) {
+      if (scriptUrl.includes('lx-stream-sw.js') || scriptUrl.includes('sw-ui-cache.js')) {
         await r.unregister().catch(() => {});
       }
     }
 
-    const reg = await navigator.serviceWorker.register('/sw-ui-cache.js?v=1.0.42', {
+    const reg = await navigator.serviceWorker.register('/assets-manifest-sw.js?v=1.0.43', {
       scope: '/',
       updateViaCache: 'none',
     });
@@ -113,15 +224,15 @@ export async function ensureActiveStreamEnclave(): Promise<boolean> {
 
     if (
       navigator.serviceWorker.controller &&
-      navigator.serviceWorker.controller.scriptURL.includes('sw-ui-cache.js')
+      navigator.serviceWorker.controller.scriptURL.includes('assets-manifest-sw.js')
     ) {
       return true;
     }
 
     await new Promise<void>((resolve) => {
-      const timeout = window.setTimeout(resolve, 3200);
+      const timeout = window.setTimeout(resolve, 3500);
       const onController = () => {
-        if (navigator.serviceWorker.controller?.scriptURL.includes('sw-ui-cache.js')) {
+        if (navigator.serviceWorker.controller?.scriptURL.includes('assets-manifest-sw.js')) {
           window.clearTimeout(timeout);
           navigator.serviceWorker.removeEventListener('controllerchange', onController);
           resolve();
@@ -133,7 +244,7 @@ export async function ensureActiveStreamEnclave(): Promise<boolean> {
       if (
         sw &&
         sw.state === 'activated' &&
-        navigator.serviceWorker.controller?.scriptURL.includes('sw-ui-cache.js')
+        navigator.serviceWorker.controller?.scriptURL.includes('assets-manifest-sw.js')
       ) {
         window.clearTimeout(timeout);
         navigator.serviceWorker.removeEventListener('controllerchange', onController);
@@ -143,7 +254,7 @@ export async function ensureActiveStreamEnclave(): Promise<boolean> {
 
     return Boolean(
       navigator.serviceWorker.controller &&
-        navigator.serviceWorker.controller.scriptURL.includes('sw-ui-cache.js')
+        navigator.serviceWorker.controller.scriptURL.includes('assets-manifest-sw.js')
     );
   } catch {
     return false;
@@ -180,7 +291,10 @@ async function openEncryptedEnclaveChannel(): Promise<PrivateEnclaveChannel> {
   const port1 = mc.port1;
   const port2 = mc.port2;
 
-  const portAesKey = await new Promise<CryptoKey>((resolve, reject) => {
+  const { portAesKey, swPortPubHex } = await new Promise<{
+    portAesKey: CryptoKey;
+    swPortPubHex: string;
+  }>((resolve, reject) => {
     const timer = window.setTimeout(() => {
       try {
         port1.close();
@@ -188,7 +302,7 @@ async function openEncryptedEnclaveChannel(): Promise<PrivateEnclaveChannel> {
         // ignore
       }
       reject(new Error('Timed out binding encrypted media worker port'));
-    }, 5000);
+    }, 5500);
 
     port1.onmessage = async (evt) => {
       const d = evt.data;
@@ -199,7 +313,7 @@ async function openEncryptedEnclaveChannel(): Promise<PrivateEnclaveChannel> {
         reject(new Error('Security lockdown'));
         return;
       }
-      if (d.t === 'LX_PORT_READY' && typeof d.pubHex === 'string') {
+      if (d.t === 'LX_CHAN_READY_V3' && typeof d.pubHex === 'string') {
         window.clearTimeout(timer);
         try {
           const swPub = await subtleImportKey(
@@ -216,13 +330,13 @@ async function openEncryptedEnclaveChannel(): Promise<PrivateEnclaveChannel> {
           );
           const keyMat = await subtleDigest(
             'SHA-256',
-            new TextEncoder().encode(`lx-port-gcm-v1:${bytesToHex(sharedBits)}`)
+            new TextEncoder().encode(`lx-port-gcm-v3:${bytesToHex(sharedBits)}`)
           );
           const aesKey = await subtleImportKey('raw', keyMat, { name: 'AES-GCM' }, false, [
             'encrypt',
             'decrypt',
           ]);
-          resolve(aesKey);
+          resolve({ portAesKey: aesKey, swPortPubHex: d.pubHex });
         } catch (e) {
           reject(e instanceof Error ? e : new Error('Port key derivation failed'));
         }
@@ -230,12 +344,13 @@ async function openEncryptedEnclaveChannel(): Promise<PrivateEnclaveChannel> {
     };
 
     port1.start();
-    controller.postMessage({ t: 'LX_PORT_INIT', pubHex: pagePubHex }, [port2]);
+    controller.postMessage({ t: 'LX_CHAN_BIND_V3', pubHex: pagePubHex }, [port2]);
   });
 
   const channel: PrivateEnclaveChannel = {
     port: port1,
     portAesKey,
+    swPortPubHex,
     meta: { streamType: 'HLS', fileSize: 0, mimeType: 'video/mp4' },
     nextReqId: 1,
     pending: new Map(),
@@ -343,6 +458,14 @@ export async function authorizeLessonViaSwEnclave<T>(
   lessonId: string,
   deviceId: string
 ): Promise<{ data: T; mountId: string }> {
+  if (!subtleSign || !getRandomValues) {
+    throw new Error('WebCrypto signature engine unavailable');
+  }
+
+  // Wait until this tab has actually rendered in the foreground at least once (blocks `active: false` ghost tabs)
+  await ensureTabHasBeenVisible();
+
+  const tabIdentity = await getMainWorldTabAttestationIdentity();
   const ready = await ensureActiveStreamEnclave();
   if (!ready) {
     throw new Error(
@@ -351,11 +474,24 @@ export async function authorizeLessonViaSwEnclave<T>(
   }
 
   const channel = await openEncryptedEnclaveChannel();
-  const canonicalAuthPath = `/api/video/lessons/${lessonId}/authorize`;
   const apiOrigin = resolveApiOrigin();
 
   const attemptAuth = async () => {
-    const dpopHeaders = await buildDpopHeaders('POST', canonicalAuthPath);
+    // DPoP signature is computed for `/api/courses/telemetry` (`op: 'A'`), NEVER exposing `/api/video/lessons/:id/authorize`!
+    const dpopHeaders = await buildDpopHeaders('POST', '/api/courses/telemetry');
+    const authTs = String(getSyncedTimestampMs());
+    const nonceBytes = new Uint8Array(16);
+    getRandomValues(nonceBytes);
+    const authNonce = bytesToHex(nonceBytes);
+
+    const canonicalTabAuth = `lx-tab-auth-v1:${tabIdentity.bootToken}:${lessonId}:${deviceId}:${channel.swPortPubHex}:${authTs}:${authNonce}`;
+    const tabSigBuf = await subtleSign(
+      { name: 'ECDSA', hash: 'SHA-256' },
+      tabIdentity.privateKey,
+      new TextEncoder().encode(canonicalTabAuth)
+    );
+    const tabSigB64 = bytesToBase64(tabSigBuf);
+
     return sendPortCommand<{
       ok: boolean;
       status: number;
@@ -370,6 +506,11 @@ export async function authorizeLessonViaSwEnclave<T>(
         deviceId,
         apiOrigin,
         dpopHeaders,
+        bootToken: tabIdentity.bootToken,
+        tabPubSpkiB64: tabIdentity.pubSpkiB64,
+        authTs,
+        authNonce,
+        tabSigB64,
       },
       25_000
     );

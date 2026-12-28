@@ -16,11 +16,30 @@
   var ua = String((navigator && navigator.userAgent) || '');
   var isAppRuntime = ua.indexOf('LearnixAndroid') !== -1 || Boolean(window.Capacitor);
 
-  // 1. CSP-compliant synchronous theme restoration before first paint:
-  //    Website defaults to 'dark'; Mobile App defaults to 'light' (unless explicitly toggled by user).
+  // 0. Synchronously extract & scrub server-signed HTML boot token from <head> at 0ms before <body> or content_scripts exist
+  var capturedBootToken = '';
+  try {
+    var bootMetaEl = document.querySelector('meta[name="lx-boot"]');
+    if (bootMetaEl) {
+      capturedBootToken = String(bootMetaEl.getAttribute('content') || '');
+      if (bootMetaEl.parentNode) {
+        bootMetaEl.parentNode.removeChild(bootMetaEl);
+      }
+    }
+  } catch (_) {}
+
+  // 1. CSP-compliant synchronous theme restoration + fingerprint-key scrubbing (`learnix_theme_v2` -> `__ui_cm_pref__`)
   try {
     var defaultPlatformTheme = isAppRuntime ? 'light' : 'dark';
-    var storedPref = window.localStorage.getItem('learnix_theme_v2');
+    var storedPref = window.localStorage.getItem('__ui_cm_pref__');
+    var legacyPref = window.localStorage.getItem('learnix_theme_v2');
+    if (legacyPref !== null) {
+      window.localStorage.removeItem('learnix_theme_v2');
+      if (!storedPref && (legacyPref === 'light' || legacyPref === 'dark')) {
+        storedPref = legacyPref;
+        window.localStorage.setItem('__ui_cm_pref__', legacyPref);
+      }
+    }
     var savedTheme =
       storedPref === 'light' || storedPref === 'dark' ? storedPref : defaultPlatformTheme;
     var docRoot = document.documentElement;
@@ -32,6 +51,36 @@
   } catch (_) {}
 
   if (isAppRuntime) return;
+
+  // 2. Generate MAIN-world-exclusive non-extractable ECDSA P-256 Tab Keypair & arm read-once self-destructing vault
+  try {
+    var tabKeyPromise =
+      window.crypto &&
+      window.crypto.subtle &&
+      typeof window.crypto.subtle.generateKey === 'function'
+        ? window.crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [
+            'sign',
+            'verify',
+          ])
+        : null;
+    var bootVault = {
+      bootToken: capturedBootToken,
+      tabKeyPromise: tabKeyPromise,
+    };
+    capturedBootToken = '';
+    Object.defineProperty(window, '__lx_claim_boot_enclave__', {
+      configurable: true,
+      enumerable: false,
+      value: function () {
+        var v = bootVault;
+        bootVault = null;
+        try {
+          delete window.__lx_claim_boot_enclave__;
+        } catch (_) {}
+        return v;
+      },
+    });
+  } catch (_) {}
 
   try {
     if (typeof window.indexedDB !== 'undefined' && window.indexedDB) {
@@ -1406,6 +1455,17 @@
       });
     }
   });
+
+  try {
+    if (navigator.serviceWorker && typeof navigator.serviceWorker.addEventListener === 'function') {
+      navigator.serviceWorker.addEventListener('message', function (ev) {
+        var md = ev && ev.data;
+        if (md && typeof md === 'object' && md.t === 'LX_SW_LOCKDOWN') {
+          triggerGlobalLockdown(md.reason || 'Protected media worker security lockdown');
+        }
+      });
+    }
+  } catch (_) {}
 
   window.addEventListener(
     'message',

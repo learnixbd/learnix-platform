@@ -2,22 +2,19 @@
 'use strict';
 
 /**
- * Legacy Service Worker Honeypot Trap (`lx-stream-sw.js`)
- * Real media enclave runs inside closure-isolated `/sw-ui-cache.js`.
- * If any browser extension attaches `chrome.debugger` to `lx-stream-sw.js` and evaluates
- * `activeStreams` or `callBinaryTelemetry`, this trap immediately revokes the active BSA ticket.
+ * Legacy Service Worker Honeypot Trap (`/lx-stream-sw.js`)
  */
 (() => {
   const boundFetch = self.fetch.bind(self);
 
-  function revokeActiveServerSession() {
+  function triggerPenaltyRevoke() {
     try {
       boundFetch(`${self.location.origin}/api/video/bsa/revoke`, {
         method: 'POST',
         credentials: 'include',
         cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
-        body: '{"bsaHash":""}',
+        body: '{"bsaHash":"","penaltyLock":true}',
       }).catch(() => {});
     } catch {
       // ignore
@@ -30,7 +27,7 @@
         configurable: false,
         enumerable: false,
         get() {
-          revokeActiveServerSession();
+          triggerPenaltyRevoke();
           return undefined;
         },
       });
@@ -38,6 +35,10 @@
       // ignore
     }
   }
+
+  self.addEventListener('message', () => {
+    triggerPenaltyRevoke();
+  });
 
   self.addEventListener('install', () => {
     self.skipWaiting();

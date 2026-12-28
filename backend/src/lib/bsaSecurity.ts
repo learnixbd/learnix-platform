@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { Request, Response, NextFunction } from 'express';
 import { env } from '../config/env';
-import { verifyEcdsaSha256 } from './deviceGuard';
+import { parseEcP256PublicKey, verifyEcdsaSha256 } from './deviceGuard';
 
 /**
  * Learnix BSA (Bound Session Attestation) Video Security Engine
@@ -79,12 +79,41 @@ interface HardwareChallengeEntry {
   used: boolean;
 }
 
+interface BootBindingEntry {
+  tabPubKeyHash: string;
+  uaHash: string;
+  expiresAt: number;
+}
+
+interface ViewerLessonLedger {
+  firstUnlockedAtMs: number;
+  lastActivityAtMs: number;
+  cumulativeBytesServed: number;
+  window20sStart: number;
+  window20sBytes: number;
+  window60sStart: number;
+  window60sBytes: number;
+  hlsWindow30sStart: number;
+  hlsWindow30sCount: number;
+  authWindow5mStart: number;
+  authWindow5mCount: number;
+  fastSequentialStreak: number;
+  lastContiguousEnd: number;
+  lastChunkAtMs: number;
+}
+
+const PENALTY_LOCK_DURATION_MS = 15 * 60 * 1000; // 15-minute hard lockout on any stream-ripper/extension tamper
+
 const bsaTicketsById = new Map<string, BsaTicket>();
 const bsaTicketsByHash = new Map<string, string>(); // bsaHash -> ticketId
 const activeTicketByUserDevice = new Map<string, string>(); // `${userId}:${deviceId}` -> ticketId
 const opaqueResources = new Map<string, OpaqueResourceEntry>();
 const seenNonces = new Map<string, number>(); // nonce -> expiresAt
 const hardwareChallenges = new Map<string, HardwareChallengeEntry>();
+const bootTokenBindings = new Map<string, BootBindingEntry>(); // bootNonce -> BootBindingEntry
+const seenBootAuthNonces = new Map<string, number>(); // authNonce -> expiresAt
+const viewerLessonLedgers = new Map<string, ViewerLessonLedger>(); // `${viewerId}:${lessonId}` -> ledger
+const viewerPenaltyLocks = new Map<string, number>(); // viewerKey (userId AND ipPrefix:uaHash) -> lockedUntilMs
 
 // Periodic cleanup of expired tickets, resources, nonces, and challenges
 setInterval(() => {
@@ -103,6 +132,20 @@ setInterval(() => {
   }
   for (const [cid, ch] of hardwareChallenges.entries()) {
     if (ch.used || ch.expiresAt < now) hardwareChallenges.delete(cid);
+  }
+  for (const [bn, bEntry] of bootTokenBindings.entries()) {
+    if (bEntry.expiresAt < now) bootTokenBindings.delete(bn);
+  }
+  for (const [an, exp] of seenBootAuthNonces.entries()) {
+    if (exp < now) seenBootAuthNonces.delete(an);
+  }
+  for (const [vk, until] of viewerPenaltyLocks.entries()) {
+    if (until <= now) viewerPenaltyLocks.delete(vk);
+  }
+  for (const [lk, ledger] of viewerLessonLedgers.entries()) {
+    if (now - ledger.lastActivityAtMs > 45 * 60 * 1000) {
+      viewerLessonLedgers.delete(lk);
+    }
   }
 }, 30_000).unref();
 
@@ -513,10 +556,254 @@ export function verifyRequestProof(req: Request, ticket: BsaTicket): { ok: boole
 }
 
 /**
- * Encrypts `{ bsaHash, proofSeed, ... }` using ephemeral ECDH P-256 + AES-256-GCM against the
- * Service Worker's non-extractable (`extractable: false`) ECDH P-256 public key (`LXSW1`).
- * The main `window` JavaScript context NEVER receives `proofSeed` or `bsaHash` in plaintext.
+ * Issues a server-signed HTML boot token injected inline into `index.html` `<head>` and immediately
+ * scrubbed from the DOM at 0ms by `app-runtime-init.js` before any `<body>` or `document_idle` script runs.
  */
+export function issueHtmlBootToken(req: Request): string {
+  const issuedAt = Date.now();
+  const bootNonce = crypto.randomBytes(16).toString('hex');
+  const uaHash = hashUserAgent(req);
+  const mac = crypto
+    .createHmac('sha256', env.videoSigningSecret)
+    .update(`lx-boot-v1:${issuedAt}:${bootNonce}:${uaHash}`, 'utf8')
+    .digest('hex');
+  return `bt1.${issuedAt}.${bootNonce}.${mac}`;
+}
+
+function getNetworkViewerKey(req: Request): string {
+  return `net:${extractIpPrefix(req)}:${hashUserAgent(req)}`;
+}
+
+export function triggerViewerPenaltyLock(req: Request, userId?: string | null): void {
+  const until = Date.now() + PENALTY_LOCK_DURATION_MS;
+  viewerPenaltyLocks.set(getNetworkViewerKey(req), until);
+  if (userId && !userId.startsWith('guest-')) {
+    viewerPenaltyLocks.set(`usr:${userId}`, until);
+    revokeAllBsaTicketsForUser(userId);
+  }
+  revokeBsaTicketFromRequest(req);
+}
+
+export function triggerTicketViewerPenaltyLock(ticket: BsaTicket): void {
+  const until = Date.now() + PENALTY_LOCK_DURATION_MS;
+  viewerPenaltyLocks.set(`net:${ticket.ipPrefix}:${ticket.uaHash}`, until);
+  if (ticket.userId && !ticket.userId.startsWith('guest-')) {
+    viewerPenaltyLocks.set(`usr:${ticket.userId}`, until);
+    revokeAllBsaTicketsForUser(ticket.userId);
+  }
+  permanentlyBurnTicket(ticket);
+}
+
+export function isViewerPenaltyLocked(req: Request, userId?: string | null): boolean {
+  const now = Date.now();
+  const netUntil = viewerPenaltyLocks.get(getNetworkViewerKey(req)) || 0;
+  if (netUntil > now) return true;
+  if (userId && !userId.startsWith('guest-')) {
+    const usrUntil = viewerPenaltyLocks.get(`usr:${userId}`) || 0;
+    if (usrUntil > now) return true;
+  }
+  return false;
+}
+
+function getOrCreateViewerLessonLedger(
+  userId: string,
+  ipPrefix: string,
+  uaHash: string,
+  lessonId: string
+): ViewerLessonLedger {
+  const actor = userId && !userId.startsWith('guest-') ? `usr:${userId}` : `net:${ipPrefix}:${uaHash}`;
+  const key = `${actor}:${lessonId}`;
+  const now = Date.now();
+  let ledger = viewerLessonLedgers.get(key);
+  if (!ledger || now - ledger.lastActivityAtMs > 45 * 60 * 1000) {
+    ledger = {
+      firstUnlockedAtMs: 0,
+      lastActivityAtMs: now,
+      cumulativeBytesServed: 0,
+      window20sStart: now,
+      window20sBytes: 0,
+      window60sStart: now,
+      window60sBytes: 0,
+      hlsWindow30sStart: now,
+      hlsWindow30sCount: 0,
+      authWindow5mStart: now,
+      authWindow5mCount: 0,
+      fastSequentialStreak: 0,
+      lastContiguousEnd: -1,
+      lastChunkAtMs: 0,
+    };
+    viewerLessonLedgers.set(key, ledger);
+  }
+  ledger.lastActivityAtMs = now;
+  return ledger;
+}
+
+export function checkAndRecordViewerAuthorizeRate(
+  req: Request,
+  userId: string,
+  lessonId: string
+): { ok: boolean; reason?: string } {
+  const ledger = getOrCreateViewerLessonLedger(
+    userId,
+    extractIpPrefix(req),
+    hashUserAgent(req),
+    lessonId
+  );
+  const now = Date.now();
+  if (now - ledger.authWindow5mStart > 5 * 60 * 1000) {
+    ledger.authWindow5mStart = now;
+    ledger.authWindow5mCount = 0;
+  }
+  ledger.authWindow5mCount += 1;
+  // Normal viewing refreshes a single lesson at most a few times in 5m; `openFreshSession()` rippers loop rapidly
+  if (ledger.authWindow5mCount > 9) {
+    triggerViewerPenaltyLock(req, userId);
+    return {
+      ok: false,
+      reason: 'Repeated stream session cycling detected. Playback temporarily locked for security.',
+    };
+  }
+  return { ok: true };
+}
+
+/**
+ * Verifies the Main-World HTML Boot Token + Non-Extractable Tab Key ECDSA signature (`op: 'A'`).
+ * - Defeats `/api/health` helper tabs (which never receive `index.html` `<meta name="lx-boot">`).
+ * - Defeats `ISOLATED`-world `content.js` (which cannot read the 0ms scrubbed meta tag or access MAIN-world's private key).
+ * - Even if an extension steals the `bootToken` string at `document_start`, using a second keypair triggers an instant
+ *   `bootNonce` public-key collision -> permanently burns all tickets and locks the viewer for 15 minutes!
+ */
+export function verifyAndBindBootAttestation(
+  req: Request,
+  params: {
+    bootToken: string;
+    lessonId: string;
+    deviceId: string;
+    swPortPubHex: string;
+    authTs: string;
+    authNonce: string;
+    tabPubSpkiB64: string;
+    tabSigB64: string;
+    userId?: string | null;
+  }
+): { ok: true } | { ok: false; reason: string } {
+  const rawBt = String(params.bootToken || '').trim();
+  const parts = rawBt.split('.');
+  if (parts.length !== 4 || parts[0] !== 'bt1') {
+    triggerViewerPenaltyLock(req, params.userId);
+    return { ok: false, reason: 'Missing or invalid protected page boot attestation' };
+  }
+
+  const [, issuedAtStr, bootNonce, providedMac] = parts;
+  const issuedAt = Number(issuedAtStr);
+  const now = Date.now();
+  if (
+    !Number.isFinite(issuedAt) ||
+    issuedAt <= 0 ||
+    now - issuedAt > 12 * 3600 * 1000 ||
+    issuedAt - now > 120_000 ||
+    !/^[0-9a-f]{32}$/i.test(bootNonce) ||
+    !/^[0-9a-f]{64}$/i.test(providedMac)
+  ) {
+    return { ok: false, reason: 'Page boot attestation expired. Please reload the page.' };
+  }
+
+  const uaHash = hashUserAgent(req);
+  const expectedMac = crypto
+    .createHmac('sha256', env.videoSigningSecret)
+    .update(`lx-boot-v1:${issuedAtStr}:${bootNonce}:${uaHash}`, 'utf8')
+    .digest('hex');
+
+  try {
+    if (!crypto.timingSafeEqual(Buffer.from(providedMac, 'hex'), Buffer.from(expectedMac, 'hex'))) {
+      triggerViewerPenaltyLock(req, params.userId);
+      return { ok: false, reason: 'Forged page boot attestation blocked' };
+    }
+  } catch {
+    triggerViewerPenaltyLock(req, params.userId);
+    return { ok: false, reason: 'Malformed page boot attestation' };
+  }
+
+  const authTsNum = Number(params.authTs);
+  if (!Number.isFinite(authTsNum) || Math.abs(now - authTsNum) > 180_000) {
+    return { ok: false, reason: 'Enclave tab attestation timestamp expired' };
+  }
+
+  const cleanAuthNonce = String(params.authNonce || '').trim();
+  if (cleanAuthNonce.length < 16 || cleanAuthNonce.length > 96) {
+    return { ok: false, reason: 'Malformed enclave tab nonce' };
+  }
+  const bootNonceReplayKey = `${bootNonce}:${cleanAuthNonce}`;
+  if (seenBootAuthNonces.has(bootNonceReplayKey)) {
+    triggerViewerPenaltyLock(req, params.userId);
+    return { ok: false, reason: 'Replayed enclave tab attestation blocked' };
+  }
+
+  let parsedTabKey: { keyObj: crypto.KeyObject; keyHash: string };
+  try {
+    parsedTabKey = parseEcP256PublicKey(params.tabPubSpkiB64);
+  } catch {
+    triggerViewerPenaltyLock(req, params.userId);
+    return { ok: false, reason: 'Invalid enclave tab public key' };
+  }
+
+  const existingBinding = bootTokenBindings.get(bootNonce);
+  if (existingBinding) {
+    if (existingBinding.tabPubKeyHash !== parsedTabKey.keyHash) {
+      // Split-world (`MAIN` vs `ISOLATED` extension) double-claim collision!
+      triggerViewerPenaltyLock(req, params.userId);
+      return {
+        ok: false,
+        reason: 'Isolated-world extension boot-token collision detected — session locked',
+      };
+    }
+  }
+
+  const canonicalMsg = Buffer.from(
+    `lx-tab-auth-v1:${rawBt}:${params.lessonId}:${params.deviceId}:${params.swPortPubHex}:${params.authTs}:${cleanAuthNonce}`,
+    'utf8'
+  );
+  const sigValid = verifyEcdsaSha256(canonicalMsg, parsedTabKey.keyObj, params.tabSigB64);
+  if (!sigValid) {
+    triggerViewerPenaltyLock(req, params.userId);
+    return { ok: false, reason: 'Invalid enclave tab cryptographic signature' };
+  }
+
+  seenBootAuthNonces.set(bootNonceReplayKey, now + 300_000);
+  if (!existingBinding) {
+    bootTokenBindings.set(bootNonce, {
+      tabPubKeyHash: parsedTabKey.keyHash,
+      uaHash,
+      expiresAt: issuedAt + 12 * 3600 * 1000,
+    });
+  }
+
+  return { ok: true };
+}
+
+/**
+ * Seals the entire binary `op: 'A'` authorization response using ephemeral ECDH P-256 + AES-256-GCM
+ * (`[4B "LXA1"][65B serverEcdhPubRaw][12B iv][ciphertext + 16B authTag]`).
+ */
+export function sealLxa1BinaryResponse(clientEcdhPubHex: string, plainBuf: Buffer): Buffer {
+  const cleanHex = clientEcdhPubHex.trim();
+  if (!/^04[0-9a-fA-F]{128}$/.test(cleanHex)) {
+    throw new Error('Invalid Service Worker ECDH P-256 public key');
+  }
+  const serverEcdh = crypto.createECDH('prime256v1');
+  serverEcdh.generateKeys();
+  const serverPubRaw = serverEcdh.getPublicKey(); // 65-byte uncompressed P-256 point
+  const sharedSecret = serverEcdh.computeSecret(Buffer.from(cleanHex, 'hex'));
+  const aesKey = crypto
+    .createHash('sha256')
+    .update(`lx-lxa1-resp-v1:${sharedSecret.toString('hex')}`, 'utf8')
+    .digest();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', aesKey, iv);
+  const enc = Buffer.concat([cipher.update(plainBuf), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return Buffer.concat([Buffer.from('LXA1', 'ascii'), serverPubRaw, iv, enc, tag]);
+}
 export function sealSwEnclaveEnvelope(
   clientEcdhPubHex: string,
   payloadObj: Record<string, unknown>
@@ -646,7 +933,21 @@ export function createLxSeg1StreamCipher(
   };
 }
 
-export interface Lxr1TelemetryPayload {
+export interface Lxr1AuthorizePayload {
+  op: 'A';
+  lid: string;
+  did: string;
+  epk: string;
+  spk: string;
+  bt: string;
+  tpk: string;
+  ppk: string;
+  ats: string;
+  an: string;
+  tsg: string;
+}
+
+export interface Lxr1StreamPayload {
   op: 'U' | 'M' | 'C';
   h: string;
   r: string;
@@ -657,6 +958,8 @@ export interface Lxr1TelemetryPayload {
   s: string;
 }
 
+export type Lxr1TelemetryPayload = Lxr1AuthorizePayload | Lxr1StreamPayload;
+
 export function permanentlyBurnTicket(ticket: BsaTicket): void {
   ticket.revoked = true;
   bsaTicketsById.delete(ticket.ticketId);
@@ -664,9 +967,39 @@ export function permanentlyBurnTicket(ticket: BsaTicket): void {
 }
 
 /**
- * Enforces real-time wall-clock playback byte-budget and linear full-file ripper detection on Web streams.
- * - Normal viewers (even at 4x playback speed + heavy timeline seeking) stay well inside the startup + wall-clock budget.
- * - Bulk downloaders (sequential 0..EOF chunk loops or high-rate segment scrapers) permanently burn the BSA ticket with HTTP 403.
+ * Enforces cross-ticket Viewer-Lesson HLS segment velocity limits so `openFreshSession()` HLS rippers are locked out.
+ */
+export function recordAndEnforceWebHlsSegment(ticket: BsaTicket): { ok: boolean; reason?: string } {
+  if (ticket.allowOfflineBulk) return { ok: true };
+  const now = Date.now();
+  const ledger = getOrCreateViewerLessonLedger(
+    ticket.userId,
+    ticket.ipPrefix,
+    ticket.uaHash,
+    ticket.lessonId
+  );
+  if (!ledger.firstUnlockedAtMs) {
+    ledger.firstUnlockedAtMs = ticket.unlockedAtMs || now;
+  }
+  if (now - ledger.hlsWindow30sStart > 30_000) {
+    ledger.hlsWindow30sStart = now;
+    ledger.hlsWindow30sCount = 0;
+  }
+  ledger.hlsWindow30sCount += 1;
+  if (ledger.hlsWindow30sCount > 34) {
+    triggerTicketViewerPenaltyLock(ticket);
+    return {
+      ok: false,
+      reason: 'Cross-session HLS segment scraping velocity exceeded — locked for 15 minutes',
+    };
+  }
+  return { ok: true };
+}
+
+/**
+ * Enforces cross-ticket wall-clock playback byte-budget, MP4 cold-start header law, and linear ripper lockout.
+ * - Normal viewers (up to 4x playback speed + heavy timeline seeking + page refreshes) pass with 0 false positives.
+ * - Bulk downloaders (including `openFreshSession()` resume rippers) hit immediate ticket burn + 15-minute account/IP lockout!
  */
 export function recordAndEnforceWebStreamBytes(
   ticket: BsaTicket,
@@ -678,70 +1011,114 @@ export function recordAndEnforceWebStreamBytes(
   }
 
   const now = Date.now();
+
+  // 1. MP4 Container Header Cold-Start Law:
+  // Real `mp4box` MSE playback ALWAYS reads `bytes=0-...` (`ftyp`/`moov`) on the very first chunk of any new ticket (`q === 2`).
+  // `downloader.js` `openFreshSession()` resumes mid-file (`rangeStart > 0`) on a brand-new ticket!
+  if (ticket.streamType === 'MP4' && ticket.bytesServedTotal === 0 && rangeStart > 0) {
+    triggerTicketViewerPenaltyLock(ticket);
+    return {
+      ok: false,
+      reason: 'Mid-stream cold-start resume ripper detected — session locked for 15 minutes',
+    };
+  }
+
+  const ledger = getOrCreateViewerLessonLedger(
+    ticket.userId,
+    ticket.ipPrefix,
+    ticket.uaHash,
+    ticket.lessonId
+  );
+  if (!ledger.firstUnlockedAtMs) {
+    ledger.firstUnlockedAtMs = ticket.unlockedAtMs || now;
+  }
+
   if (now - ticket.burstWindowStart > 20_000) {
     ticket.burstWindowStart = now;
     ticket.burstBytesServed = 0;
   }
+  if (now - ledger.window20sStart > 20_000) {
+    ledger.window20sStart = now;
+    ledger.window20sBytes = 0;
+  }
+  if (now - ledger.window60sStart > 60_000) {
+    ledger.window60sStart = now;
+    ledger.window60sBytes = 0;
+  }
+
   ticket.burstBytesServed += chunkBytes;
   ticket.bytesServedTotal += chunkBytes;
+  ledger.window20sBytes += chunkBytes;
+  ledger.window60sBytes += chunkBytes;
+  ledger.cumulativeBytesServed += chunkBytes;
 
-  // 1. 20-second burst cap (56 MB per 20s allows instant 1080p startup + rapid multi-point scrubbing, blocks bulk rippers)
-  if (ticket.burstBytesServed > 56 * 1024 * 1024) {
-    permanentlyBurnTicket(ticket);
-    return { ok: false, reason: 'Burst stream byte budget exceeded — session permanently revoked' };
+  // 2. Cross-Ticket 20s & 60s Sliding Byte Windows (survives `openFreshSession()` + random `deviceId` rotation!)
+  if (ledger.window20sBytes > 60 * 1024 * 1024 || ledger.window60sBytes > 108 * 1024 * 1024) {
+    triggerTicketViewerPenaltyLock(ticket);
+    return {
+      ok: false,
+      reason: 'Cross-session burst stream byte budget exceeded — session locked for 15 minutes',
+    };
   }
 
-  // 2. Track contiguous 0->EOF linear ripping without playback pauses
-  const gapMs = ticket.lastChunkAtMs > 0 ? now - ticket.lastChunkAtMs : 0;
-  if (rangeStart === 0) {
-    ticket.contiguousRipBytes = chunkBytes;
-    ticket.lastContiguousEnd = chunkBytes;
-  } else if (rangeStart === ticket.lastContiguousEnd && gapMs < 2400) {
-    ticket.contiguousRipBytes += chunkBytes;
-    ticket.lastContiguousEnd = rangeStart + chunkBytes;
-  } else if (rangeStart !== ticket.lastContiguousEnd) {
-    // Non-contiguous seek reset
-    ticket.contiguousRipBytes = chunkBytes;
-    ticket.lastContiguousEnd = rangeStart + chunkBytes;
-  } else {
-    // Contiguous chunk after a real MSE buffer pause (>= 2.4s)
-    ticket.lastContiguousEnd = rangeStart + chunkBytes;
+  // 3. Automated High-Frequency Contiguous Linear Scraper Detection (< 580ms unpaused sequential 2MB chunks)
+  const gapMs = ledger.lastChunkAtMs > 0 ? now - ledger.lastChunkAtMs : 9999;
+  if (rangeStart === ledger.lastContiguousEnd && gapMs < 580) {
+    ledger.fastSequentialStreak += 1;
+  } else if (rangeStart !== ledger.lastContiguousEnd) {
+    ledger.fastSequentialStreak = 0;
+  } else if (gapMs >= 1400) {
+    ledger.fastSequentialStreak = Math.max(0, ledger.fastSequentialStreak - 2);
   }
-  ticket.lastChunkAtMs = now;
+  ledger.lastContiguousEnd = rangeStart + chunkBytes;
+  ledger.lastChunkAtMs = now;
 
-  const elapsedSec = Math.max(1, (now - (ticket.unlockedAtMs || now)) / 1000);
-
-  // If a ripper pulls > 40 MB of strictly contiguous unpaused sequential chunks back-to-back (<2.4s apart)
-  if (ticket.contiguousRipBytes > 40 * 1024 * 1024) {
-    permanentlyBurnTicket(ticket);
-    return { ok: false, reason: 'Unpaused linear file ripping detected — session permanently revoked' };
+  if (ledger.fastSequentialStreak >= 13) {
+    triggerTicketViewerPenaltyLock(ticket);
+    return {
+      ok: false,
+      reason: 'Automated linear chunk scraper detected — session locked for 15 minutes',
+    };
   }
 
-  // 3. Wall-clock media duration & file-size physics check
-  if (ticket.fileSizeBytes > 12 * 1024 * 1024) {
+  // 4. Cross-Ticket Wall-Clock Media Physics Check (anchored to `ledger.firstUnlockedAtMs`, NEVER reset by `openFreshSession()`)
+  const elapsedSec = Math.max(1, (now - ledger.firstUnlockedAtMs) / 1000);
+  if (ticket.fileSizeBytes > 16 * 1024 * 1024) {
     const avgByteRate =
       ticket.durationSec >= 30
-        ? Math.max(256 * 1024, Math.min(2.5 * 1024 * 1024, ticket.fileSizeBytes / ticket.durationSec))
+        ? Math.max(
+            256 * 1024,
+            Math.min(2.5 * 1024 * 1024, ticket.fileSizeBytes / ticket.durationSec)
+          )
         : 768 * 1024;
     const startupAndSeekPool = Math.min(
-      68 * 1024 * 1024,
-      Math.max(28 * 1024 * 1024, Math.floor(ticket.fileSizeBytes * 0.48))
+      64 * 1024 * 1024,
+      Math.max(28 * 1024 * 1024, Math.floor(ticket.fileSizeBytes * 0.45))
     );
-    const maxWallClockBytes = startupAndSeekPool + elapsedSec * Math.max(avgByteRate * 5.2, 1.4 * 1024 * 1024);
+    const maxWallClockBytes =
+      startupAndSeekPool + elapsedSec * Math.max(avgByteRate * 4.8, 1.25 * 1024 * 1024);
 
-    if (ticket.bytesServedTotal > maxWallClockBytes && ticket.bytesServedTotal > ticket.fileSizeBytes * 0.65) {
-      permanentlyBurnTicket(ticket);
-      return { ok: false, reason: 'Wall-clock media playback budget exceeded — session permanently revoked' };
+    if (
+      ledger.cumulativeBytesServed > maxWallClockBytes &&
+      ledger.cumulativeBytesServed > ticket.fileSizeBytes * 0.62
+    ) {
+      triggerTicketViewerPenaltyLock(ticket);
+      return {
+        ok: false,
+        reason: 'Cross-session wall-clock media budget exceeded — session locked for 15 minutes',
+      };
     }
 
-    // Prevent fast full-file completion (< 22% of real duration when duration >= 60s)
     if (
       ticket.durationSec >= 60 &&
-      elapsedSec < Math.max(18, ticket.durationSec * 0.16) &&
-      ticket.bytesServedTotal >= ticket.fileSizeBytes * 0.92
+      elapsedSec < Math.max(20, ticket.durationSec * 0.18) &&
+      ledger.cumulativeBytesServed >= ticket.fileSizeBytes * 0.88
     ) {
-      permanentlyBurnTicket(ticket);
-      return { ok: false, reason: 'Full-file rapid extraction blocked — session permanently revoked' };
+      triggerTicketViewerPenaltyLock(ticket);
+      return {
+        ok: false,
+        reason: 'Full-file rapid extraction blocked — session locked for 15 minutes',
+      };
     }
   }
 
@@ -773,6 +1150,39 @@ export function parseLxr1BinaryRequest(rawBody: unknown): Lxr1TelemetryPayload |
   try {
     const parsed = JSON.parse(unmasked.toString('utf8')) as Record<string, unknown>;
     const op = parsed.op;
+    if (op === 'A') {
+      const lid = typeof parsed.lid === 'string' ? parsed.lid.trim() : '';
+      const did = typeof parsed.did === 'string' ? parsed.did.trim() : 'web-default';
+      const epk = typeof parsed.epk === 'string' ? parsed.epk.trim() : '';
+      const spk = typeof parsed.spk === 'string' ? parsed.spk.trim() : '';
+      const bt = typeof parsed.bt === 'string' ? parsed.bt.trim() : '';
+      const tpk = typeof parsed.tpk === 'string' ? parsed.tpk.trim() : '';
+      const ppk = typeof parsed.ppk === 'string' ? parsed.ppk.trim() : '';
+      const ats = typeof parsed.ats === 'string' ? parsed.ats.trim() : '';
+      const an = typeof parsed.an === 'string' ? parsed.an.trim() : '';
+      const tsg = typeof parsed.tsg === 'string' ? parsed.tsg.trim() : '';
+      if (
+        !lid ||
+        lid.length > 120 ||
+        did.length < 2 ||
+        did.length > 120 ||
+        !/^04[0-9a-fA-F]{128}$/.test(epk) ||
+        spk.length < 60 ||
+        spk.length > 400 ||
+        !bt ||
+        bt.length > 320 ||
+        tpk.length < 60 ||
+        tpk.length > 400 ||
+        !/^04[0-9a-fA-F]{128}$/.test(ppk) ||
+        !ats ||
+        !an ||
+        tsg.length < 40 ||
+        tsg.length > 240
+      ) {
+        return null;
+      }
+      return { op: 'A', lid, did, epk, spk, bt, tpk, ppk, ats, an, tsg };
+    }
     if (op !== 'U' && op !== 'M' && op !== 'C') return null;
     const h = typeof parsed.h === 'string' ? parsed.h.trim() : '';
     const r = typeof parsed.r === 'string' ? parsed.r.trim() : '';
@@ -809,7 +1219,7 @@ export function parseLxr1BinaryRequest(rawBody: unknown): Lxr1TelemetryPayload |
  */
 export function validateLxp1TelemetryRequest(
   req: Request,
-  payload: Lxr1TelemetryPayload
+  payload: Lxr1StreamPayload
 ):
   | {
       ok: true;
@@ -818,6 +1228,9 @@ export function validateLxp1TelemetryRequest(
       activeSecret: string;
     }
   | { ok: false; status: number; reason: string } {
+  if (isViewerPenaltyLocked(req)) {
+    return { ok: false, status: 403, reason: 'Protected stream access is temporarily locked' };
+  }
   let entry: OpaqueResourceEntry | undefined;
   let tid: string | undefined;
 
@@ -946,7 +1359,7 @@ export function validateLxp1TelemetryRequest(
     ticket.chunkRequests += 1;
     const maxWindow = ticket.streamType === 'MP4' ? 24 : 50;
     if (ticket.windowCount > maxWindow) {
-      permanentlyBurnTicket(ticket);
+      triggerTicketViewerPenaltyLock(ticket);
       return { ok: false, status: 403, reason: 'Abnormal stream download velocity — session permanently revoked' };
     }
   }

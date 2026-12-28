@@ -15,12 +15,16 @@ import {
   BSA_COOKIE_NAME,
   activateSingleUseWebSessionSecret,
   antiBotStreamGuard,
+  checkAndRecordViewerAuthorizeRate,
   createLxSeg1StreamCipher,
   createLxp1ResponseCipher,
   getBsaCookieOptions,
   isNativeAndroidClient,
+  isViewerPenaltyLocked,
   issueBsaTicket,
+  issueHtmlBootToken,
   parseLxr1BinaryRequest,
+  recordAndEnforceWebHlsSegment,
   recordAndEnforceWebStreamBytes,
   registerOpaqueResource,
   resolveOpaqueResource,
@@ -28,10 +32,13 @@ import {
   revokeBsaTicketFromRequest,
   rewriteHlsManifest,
   sealDrmEnvelope,
+  sealLxa1BinaryResponse,
   sealSwEnclaveEnvelope,
   signBsaCookieValue,
+  triggerViewerPenaltyLock,
   validateBsaTicketForRequest,
   validateLxp1TelemetryRequest,
+  verifyAndBindBootAttestation,
 } from '../lib/bsaSecurity';
 import { parseEcP256PublicKey } from '../lib/deviceGuard';
 import { createPresignedPlaybackUrl, isSecondaryPoolKey, stripPoolPrefix } from '../lib/r2';
@@ -49,7 +56,12 @@ import {
   verifyAuthenticatedHardwareAction,
 } from '../lib/hardwareTrialGuard';
 import { env, isCdnEdgeConfigured, isR2Configured } from '../config/env';
-import { optionalAuth, requireAuth, AuthRequest } from '../middleware/auth';
+import {
+  optionalAuth,
+  requireAuth,
+  resolveOptionalUserFromRequest,
+  AuthRequest,
+} from '../middleware/auth';
 
 const router = Router();
 
@@ -201,17 +213,16 @@ async function checkLessonAccess(lessonId: string, user?: { sub: string; role: s
   };
 }
 
-/**
- * Step 1: Authorize lesson & issue an opaque BSA unlock hash.
- * NEVER exposes real R2 keys, upstream CDN URLs, or raw stream IDs to the client.
- */
-router.post(
-  '/lessons/:lessonId/authorize',
-  playbackRateLimiter,
-  antiBotStreamGuard,
-  optionalAuth,
-  async (req: AuthRequest, res, next) => {
-    try {
+async function executeLessonAuthorizationCore(
+  req: AuthRequest,
+  res: Response,
+  lessonIdParam: string,
+  rawBody: unknown,
+  forceNativeOnly = false
+): Promise<
+  | { ok: true; status: 200; data: Record<string, unknown> }
+  | { ok: false; status: number; code?: string; error: string }
+> {
       const body = z
         .object({
           deviceId: z.string().min(2).max(120).default('web-default'),
@@ -228,28 +239,32 @@ router.post(
             .optional(),
           swEcdsaPubSpkiB64: z.string().min(60).max(400).optional(),
         })
-        .parse(req.body || {});
+        .parse(rawBody || {});
 
       if (
         body.riskSignals?.isRooted ||
         body.riskSignals?.isDebuggerAttached ||
         body.riskSignals?.screenCaptureActive
       ) {
-        return res.status(403).json({
+        return {
+          ok: false,
+          status: 403,
           code: 'COMPROMISED_ENVIRONMENT_BLOCKED',
           error: 'Playback blocked due to rooted device, active debugger, or screen capture detection.',
-        });
+        };
       }
 
       const vpnCheck = detectVpnOrProxyRequest(req, req.nativeIntegrityState);
       if (vpnCheck.blocked) {
-        return res.status(403).json({
+        return {
+          ok: false,
+          status: 403,
           code: 'VPN_PROXY_BLOCKED',
-          error: vpnCheck.reason,
-        });
+          error: vpnCheck.reason || 'VPN or proxy network blocked',
+        };
       }
 
-      const access = await checkLessonAccess(String(req.params.lessonId), req.user);
+      const access = await checkLessonAccess(String(lessonIdParam), req.user);
 
       if (access.lesson) {
         await prisma.videoAccessLog.create({
@@ -268,7 +283,7 @@ router.post(
       }
 
       if (!access.allowed || !access.lesson) {
-        return res.status(access.status).json({ error: access.reason });
+        return { ok: false, status: access.status, error: access.reason };
       }
 
       const lesson = access.lesson;
@@ -296,24 +311,28 @@ router.post(
       const hasFullCourseAccess =
         req.user?.role === 'ADMIN' || access.reason === 'ENROLLED';
       const paidPriceCents = resolvePaidPriceCents(lesson.chapter.course);
-      const nativeClient = isNativeAndroidClient(req);
+      const nativeClient = forceNativeOnly || isNativeAndroidClient(req);
 
       let swPublicKeyObj: import('crypto').KeyObject | undefined;
       if (!nativeClient) {
         if (!body.swEcdhPubHex || !body.swEcdsaPubSpkiB64) {
-          return res.status(403).json({
+          return {
+            ok: false,
+            status: 403,
             code: 'SW_ENCLAVE_REQUIRED',
             error:
               'Protected Service Worker media enclave is required. Disable private/incognito restrictions or use the official Learnix Android app.',
-          });
+          };
         }
         try {
           swPublicKeyObj = parseEcP256PublicKey(body.swEcdsaPubSpkiB64).keyObj;
         } catch {
-          return res.status(403).json({
+          return {
+            ok: false,
+            status: 403,
             code: 'SW_ENCLAVE_KEY_INVALID',
             error: 'Invalid Service Worker enclave cryptographic key.',
-          });
+          };
         }
       }
 
@@ -539,7 +558,10 @@ router.post(
         }
       })();
 
-      return res.json({
+      return {
+        ok: true,
+        status: 200,
+        data: {
         lesson: {
           id: lesson.id,
           title: lesson.title,
@@ -630,7 +652,54 @@ router.post(
           allLessons: flatLessons,
         },
         materials: lessonResources,
-      });
+        },
+      };
+}
+
+router.get('/dev-boot', (req, res) => {
+  const reqHost = String(req.get('host') || '').toLowerCase();
+  if (
+    env.nodeEnv === 'production' ||
+    (!reqHost.startsWith('localhost') && !reqHost.startsWith('127.0.0.1'))
+  ) {
+    return res.status(404).end();
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json({ bootToken: issueHtmlBootToken(req) });
+});
+
+/**
+ * Step 1 (Native Android App ONLY): Authorize lesson & issue an opaque BSA unlock hash.
+ * Web browsers are 100% barred from this URL (Web uses headerless binary `op: 'A'` over `/api/courses/telemetry`).
+ */
+router.post(
+  '/lessons/:lessonId/authorize',
+  playbackRateLimiter,
+  antiBotStreamGuard,
+  optionalAuth,
+  async (req: AuthRequest, res, next) => {
+    try {
+      if (!isNativeAndroidClient(req)) {
+        triggerViewerPenaltyLock(req, req.user?.sub);
+        return res.status(403).json({
+          code: 'WEB_LEGACY_AUTHORIZE_DISABLED',
+          error: 'Direct web video authorization endpoint is permanently disabled.',
+        });
+      }
+      const result = await executeLessonAuthorizationCore(
+        req,
+        res,
+        String(req.params.lessonId),
+        req.body,
+        true
+      );
+      if (!result.ok) {
+        return res.status(result.status).json({
+          ...(result.code ? { code: result.code } : {}),
+          error: result.error,
+        });
+      }
+      return res.json(result.data);
     } catch (err) {
       next(err);
     }
@@ -1021,6 +1090,77 @@ export async function handleEncryptedVideoTelemetry(req: Request, res: Response)
       return res.status(403).end();
     }
 
+    // 0. Binary Encrypted Web Lesson Authorization (`op === 'A'` -> `LXA1` ECDH+AES-GCM binary response)
+    // Eliminates `/api/video/lessons/:lessonId/authorize` from Web completely (`chrome.webRequest` sees 0 lesson URLs).
+    if (payload.op === 'A') {
+      const authReq = req as AuthRequest;
+      await resolveOptionalUserFromRequest(authReq);
+
+      if (isViewerPenaltyLocked(req, authReq.user?.sub)) {
+        return res.status(403).end();
+      }
+
+      const sendLxa1Json = (obj: Record<string, unknown>) => {
+        const sealed = sealLxa1BinaryResponse(
+          payload.epk,
+          Buffer.from(JSON.stringify(obj), 'utf8')
+        );
+        res.status(200);
+        res.setHeader('Content-Type', 'application/octet-stream');
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+        res.setHeader('Content-Length', String(sealed.length));
+        return res.end(sealed);
+      };
+
+      const bootCheck = verifyAndBindBootAttestation(req, {
+        bootToken: payload.bt,
+        lessonId: payload.lid,
+        deviceId: payload.did,
+        swPortPubHex: payload.ppk,
+        authTs: payload.ats,
+        authNonce: payload.an,
+        tabPubSpkiB64: payload.tpk,
+        tabSigB64: payload.tsg,
+        userId: authReq.user?.sub,
+      });
+      if (!bootCheck.ok) {
+        return sendLxa1Json({ ok: false, status: 403, error: bootCheck.reason });
+      }
+
+      const authRateCheck = checkAndRecordViewerAuthorizeRate(
+        req,
+        authReq.user?.sub || '',
+        payload.lid
+      );
+      if (!authRateCheck.ok) {
+        return sendLxa1Json({ ok: false, status: 403, error: authRateCheck.reason });
+      }
+
+      const coreRes = await executeLessonAuthorizationCore(
+        authReq,
+        res,
+        payload.lid,
+        {
+          deviceId: payload.did,
+          swEcdhPubHex: payload.epk,
+          swEcdsaPubSpkiB64: payload.spk,
+        },
+        false
+      );
+      if (!coreRes.ok) {
+        return sendLxa1Json({
+          ok: false,
+          status: coreRes.status,
+          error: coreRes.error,
+        });
+      }
+      return sendLxa1Json({
+        ok: true,
+        status: 200,
+        authData: coreRes.data,
+      });
+    }
+
     const check = validateLxp1TelemetryRequest(req, payload);
     if (!check.ok) {
       return res.status(check.status).end();
@@ -1185,6 +1325,13 @@ export async function handleEncryptedVideoTelemetry(req: Request, res: Response)
 
     // 3. Opaque <= 2 MB Media Chunk / AES Key Streaming Pipe (`op === 'C'`)
     if (payload.op === 'C' && entry) {
+      if (ticket.streamType === 'HLS' && entry.kind === 'CHUNK') {
+        const hlsCheck = recordAndEnforceWebHlsSegment(ticket);
+        if (!hlsCheck.ok) {
+          return res.status(403).end();
+        }
+      }
+
       if (ticket.sourceMode === 'LOCAL' && !entry.targetUrl.startsWith('http')) {
         const localFile = path.join(env.localStorageDir, entry.targetUrl);
         if (!fs.existsSync(localFile)) return res.status(404).end();
@@ -1232,6 +1379,12 @@ export async function handleEncryptedVideoTelemetry(req: Request, res: Response)
         const reqEnd = m && m[2] ? parseInt(m[2], 10) : parsedStart + MAX_WEB_STREAM_CHUNK_BYTES - 1;
         const cappedEnd = Math.min(reqEnd, parsedStart + MAX_WEB_STREAM_CHUNK_BYTES - 1);
         upstreamHeaders.Range = `bytes=${parsedStart}-${cappedEnd}`;
+      }
+
+      // Pre-flight MP4 cold-start header law check BEFORE touching upstream storage
+      if (ticket.streamType === 'MP4' && ticket.bytesServedTotal === 0 && parsedStart > 0) {
+        recordAndEnforceWebStreamBytes(ticket, parsedStart, 1);
+        return res.status(403).end();
       }
 
       const upstream = await fetch(entry.targetUrl, { headers: upstreamHeaders });
@@ -1299,7 +1452,11 @@ router.post('/bsa/revoke', async (req, res) => {
   if (bsaHash) {
     revokeBsaTicketByHash(bsaHash);
   }
-  revokeBsaTicketFromRequest(req);
+  if (req.body?.penaltyLock === true) {
+    triggerViewerPenaltyLock(req);
+  } else {
+    revokeBsaTicketFromRequest(req);
+  }
   res.clearCookie(BSA_COOKIE_NAME, getBsaCookieOptions(req, 0));
   return res.json({ revoked: true });
 });

@@ -1545,6 +1545,17 @@ export function initWebShield(): boolean {
   });
 
   try {
+    navigator.serviceWorker?.addEventListener('message', (evt: MessageEvent) => {
+      const md = evt?.data as { t?: string; reason?: string } | null;
+      if (md && md.t === 'LX_SW_LOCKDOWN') {
+        triggerTamper(md.reason || 'Protected media worker security lockdown');
+      }
+    });
+  } catch {
+    // ignore
+  }
+
+  try {
     localStorage.removeItem('learnix_access_token');
     localStorage.removeItem('learnix_refresh_token');
   } catch {

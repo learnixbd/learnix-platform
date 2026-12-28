@@ -3,7 +3,8 @@ import { isNativeMobile } from './nativeSecurity';
 
 export type LearnixTheme = 'light' | 'dark';
 
-const THEME_STORAGE_KEY = 'learnix_theme_v2';
+const THEME_STORAGE_KEY = '__ui_cm_pref__';
+const LEGACY_THEME_KEY = 'learnix_theme_v2';
 const THEME_EVENT = 'learnix:theme-change';
 
 /**
@@ -19,7 +20,15 @@ export function getStoredTheme(): LearnixTheme {
   const fallback = getDefaultPlatformTheme();
   if (typeof window === 'undefined') return fallback;
   try {
-    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    let saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    const legacy = window.localStorage.getItem(LEGACY_THEME_KEY);
+    if (legacy !== null) {
+      window.localStorage.removeItem(LEGACY_THEME_KEY);
+      if (!saved && (legacy === 'dark' || legacy === 'light')) {
+        saved = legacy;
+        window.localStorage.setItem(THEME_STORAGE_KEY, legacy);
+      }
+    }
     if (saved === 'dark' || saved === 'light') {
       return saved;
     }

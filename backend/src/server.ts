@@ -16,7 +16,7 @@ import courseRoutes from './routes/courses';
 import couponRoutes from './routes/coupons';
 import examRoutes from './routes/exams';
 import videoRoutes, { handleEncryptedVideoTelemetry } from './routes/video';
-import { antiBotStreamGuard } from './lib/bsaSecurity';
+import { antiBotStreamGuard, issueHtmlBootToken } from './lib/bsaSecurity';
 import studentRoutes from './routes/student';
 import walletRoutes from './routes/wallet';
 import adminRoutes from './routes/admin';
@@ -129,9 +129,18 @@ app.use(
   })
 );
 
-// Attach authoritative server clock header on every API response so clients never hit clock-skew expiry
-app.use('/api', (_req, res, next) => {
+// Attach authoritative server clock header on every API response AND sandbox direct document navigation
+// on JSON API endpoints so extension helper tabs (`chrome.tabs.create({ url: origin + '/api/health' })`)
+// land in an opaque `"null"` sandboxed origin with zero access to IndexedDB, ServiceWorker, or cookies.
+app.use('/api', (req, res, next) => {
   res.setHeader('X-Server-Time', String(Date.now()));
+  if (!req.path.startsWith('/courses/media') && !req.path.startsWith('/app/download')) {
+    res.setHeader(
+      'Content-Security-Policy',
+      "sandbox; default-src 'none'; frame-ancestors 'none'"
+    );
+    res.setHeader('X-Frame-Options', 'DENY');
+  }
   next();
 });
 
@@ -237,6 +246,27 @@ app.get('/downloads/:file', (req, res, next) => {
 // Serve the compiled Admin Web Panel / SPA in production with aggressive immutable asset caching
 const frontendDist = path.resolve(__dirname, '../../frontend/dist');
 if (fs.existsSync(frontendDist)) {
+  const indexHtmlPath = path.join(frontendDist, 'index.html');
+  const rawIndexTemplate = fs.existsSync(indexHtmlPath)
+    ? fs.readFileSync(indexHtmlPath, 'utf8')
+    : '';
+
+  const sendBootSealedIndexHtml = (req: express.Request, res: express.Response) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('CDN-Cache-Control', 'no-store');
+    res.setHeader('Cloudflare-CDN-Cache-Control', 'no-store');
+
+    if (!rawIndexTemplate) {
+      return res.sendFile(indexHtmlPath);
+    }
+    const bootToken = issueHtmlBootToken(req);
+    const bootMeta = `<meta name="lx-boot" content="${bootToken}" />`;
+    const sealedHtml = rawIndexTemplate.replace('<head>', `<head>\n    ${bootMeta}`);
+    return res.status(200).send(sealedHtml);
+  };
+
   const assetsDir = path.join(frontendDist, 'assets');
   if (fs.existsSync(assetsDir)) {
     app.use(
@@ -249,15 +279,29 @@ if (fs.existsSync(frontendDist)) {
     );
   }
   app.get(
-    ['/shield-boot.js', '/app-runtime-init.js', '/ui-frame-worker.js', '/lx-stream-sw.js', '/sw-ui-cache.js'],
+    [
+      '/shield-boot.js',
+      '/app-runtime-init.js',
+      '/ui-frame-worker.js',
+      '/assets-manifest-sw.js',
+      '/sw-ui-cache.js',
+      '/lx-stream-sw.js',
+    ],
     (req, res) => {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-      if (req.path === '/lx-stream-sw.js' || req.path === '/sw-ui-cache.js') {
+      if (
+        req.path === '/assets-manifest-sw.js' ||
+        req.path === '/sw-ui-cache.js' ||
+        req.path === '/lx-stream-sw.js'
+      ) {
         res.setHeader('Service-Worker-Allowed', '/');
       }
       res.sendFile(path.join(frontendDist, path.basename(req.path)));
     }
   );
+  app.get(['/', '/index.html'], (req, res) => {
+    return sendBootSealedIndexHtml(req, res);
+  });
   app.use(
     express.static(frontendDist, {
       maxAge: '7d',
@@ -266,21 +310,31 @@ if (fs.existsSync(frontendDist)) {
       setHeaders: (res, filePath) => {
         const lower = filePath.toLowerCase();
         if (lower.endsWith('.html')) {
-          res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
-        } else if (lower.endsWith('.png') || lower.endsWith('.jpg') || lower.endsWith('.webp') || lower.endsWith('.svg')) {
+          res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
+        } else if (
+          lower.endsWith('.png') ||
+          lower.endsWith('.jpg') ||
+          lower.endsWith('.webp') ||
+          lower.endsWith('.svg') ||
+          lower.endsWith('.ico')
+        ) {
           res.setHeader(
             'Cache-Control',
             'public, max-age=604800, s-maxage=2592000, stale-while-revalidate=86400'
           );
-          res.setHeader('CDN-Cache-Control', 'public, max-age=2592000, stale-while-revalidate=86400');
+          res.setHeader(
+            'CDN-Cache-Control',
+            'public, max-age=2592000, stale-while-revalidate=86400'
+          );
+          // Prevent static image URLs (e.g. /favicon-v27.png) from being used as same-origin extension helper tabs
+          res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
         }
       },
     })
   );
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api') || req.path.toLowerCase().endsWith('.apk')) return next();
-    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-    res.sendFile(path.join(frontendDist, 'index.html'));
+    return sendBootSealedIndexHtml(req, res);
   });
 }
 

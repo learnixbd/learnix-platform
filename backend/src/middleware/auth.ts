@@ -188,7 +188,7 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
   }
 }
 
-export async function optionalAuth(req: AuthRequest, _res: Response, next: NextFunction) {
+export async function resolveOptionalUserFromRequest(req: AuthRequest): Promise<void> {
   try {
     const token = extractAccessToken(req);
     if (token) {
@@ -199,8 +199,12 @@ export async function optionalAuth(req: AuthRequest, _res: Response, next: NextF
       }
     }
   } catch {
-    // Guest access allowed for public endpoints
+    // Guest or expired token handled downstream
   }
+}
+
+export async function optionalAuth(req: AuthRequest, _res: Response, next: NextFunction) {
+  await resolveOptionalUserFromRequest(req);
   next();
 }
 
