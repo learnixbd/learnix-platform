@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   LayoutGrid,
+  Users,
   UserPlus,
   ChevronRight,
   ChevronDown,
@@ -362,7 +363,7 @@ export const StudentDashboardPage: React.FC = () => {
   const [activeView, setActiveView] = useState<ActiveSubView>(() =>
     searchParams.get('tab') === 'wallet' ? 'wallet' : null
   );
-  const [walletInitialSection, setWalletInitialSection] = useState<'topup' | 'refer'>('refer');
+  const [walletInitialSection, setWalletInitialSection] = useState<'balance' | 'refer'>('refer');
   const [editTab, setEditTab] = useState<EditTabKey>('personal');
   const [toast, setToast] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -712,12 +713,21 @@ export const StudentDashboardPage: React.FC = () => {
     },
     {
       key: 'wallet',
-      label: lang === 'bn' ? 'রেফার ও ব্যালেন্স (৳৫০/রেফার)' : 'Refer & Wallet Balance',
-      bg: '#059669',
-      icon: <Wallet className="h-4 w-4 text-white" strokeWidth={2.2} />,
-      badge: `৳${data?.wallet?.balanceTk ?? 0}`,
+      label: lang === 'bn' ? 'রেফার প্রোগ্রাম' : 'Refer Program',
+      bg: '#2563EB',
+      icon: <Users className="h-4 w-4 text-white" strokeWidth={2.2} />,
       onClick: () => {
         setWalletInitialSection('refer');
+        setActiveView('wallet');
+      },
+    },
+    {
+      key: 'balanceCard',
+      label: lang === 'bn' ? 'ব্যালেন্স কার্ড' : 'Balance Card',
+      bg: '#059669',
+      icon: <Wallet className="h-4 w-4 text-white" strokeWidth={2.2} />,
+      onClick: () => {
+        setWalletInitialSection('balance');
         setActiveView('wallet');
       },
     },

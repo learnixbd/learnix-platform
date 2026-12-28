@@ -233,6 +233,67 @@ export async function apiFetch<T = unknown>(
   return data as T;
 }
 
+export async function apiFetchBinary(
+  endpoint: string,
+  retry = true
+): Promise<Uint8Array> {
+  const cleanEndpoint = endpoint.startsWith('/api/') ? endpoint.slice(4) : endpoint;
+  const native = isNativeMobile();
+  const token = getAccessToken();
+  const fullUrl = `${API_BASE}${cleanEndpoint}`;
+  const canonicalPath = extractCanonicalPath(fullUrl);
+  const dpopHeaders = await buildDpopHeaders('GET', canonicalPath);
+
+  const headers: Record<string, string> = { ...dpopHeaders };
+  if (native) {
+    headers['X-Learnix-Client'] = 'android-native';
+    const appVer = await getNativeAppVersion();
+    if (appVer?.versionCode) {
+      headers['X-Learnix-App-Version'] = String(appVer.versionCode);
+    }
+    const nativeSig = await getNativeRequestProof(`GET:${canonicalPath}:${headers['X-Learnix-Ts'] || ''}`);
+    if (nativeSig) {
+      headers['X-Learnix-Native-Sig'] = nativeSig;
+    }
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+  }
+
+  const res = await secureFetch(fullUrl, {
+    method: 'GET',
+    credentials: 'include',
+    headers,
+  });
+
+  const serverTimeHeader = res.headers.get('X-Server-Time');
+  if (serverTimeHeader) {
+    const parsed = Number(serverTimeHeader);
+    if (Number.isFinite(parsed) && parsed > 0) syncServerClock(parsed);
+  }
+
+  if (res.status === 401 && retry) {
+    const refreshed = await attemptTokenRefresh();
+    if (refreshed) {
+      return apiFetchBinary(endpoint, false);
+    }
+  }
+
+  if (!res.ok) {
+    let errMsg = `Failed to open document (${res.status})`;
+    try {
+      const errJson = await res.json();
+      if (errJson?.error) errMsg = errJson.error;
+    } catch {
+      // ignore non-json error body
+    }
+    throw new Error(errMsg);
+  }
+
+  const ab = await res.arrayBuffer();
+  return new Uint8Array(ab);
+}
+
 export async function apiUploadSmallAsset(
   file: File,
   scope: 'creator' | 'teacher' | 'thumbnail' | 'cover' | 'resource',

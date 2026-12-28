@@ -2466,9 +2466,9 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 : new ArrayList<>();
 
         String[][] standardDefs = new String[][]{
-                {"lecture_sheet", "Lecture sheet", "Download class handout"},
+                {"lecture_sheet", "Lecture / Class slide", "Open in protected reader"},
                 {"session_note", "Session note", "Summary & key points"},
-                {"practice_set", "Practice set", "Try these problems"},
+                {"practice_set", "Practice sheet", "Try these problems"},
                 {"solution", "Solution", "Worked answers"}
         };
         int[] standardIcons = new int[]{
@@ -2502,7 +2502,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
         for (Models.LessonMaterialItem extra : uploaded) {
             if (extra == null || (extra.id != null && consumedIds.contains(extra.id))) continue;
             String extraTitle = extra.title != null && !extra.title.isEmpty() ? extra.title : "Class handout";
-            String extraSub = extra.subtitle != null && !extra.subtitle.isEmpty() ? extra.subtitle : "Download material";
+            String extraSub = extra.subtitle != null && !extra.subtitle.isEmpty() ? extra.subtitle : "Open in protected reader";
             materialsContainer.addView(buildMaterialCardView(R.drawable.ic_doc_sheet, extraTitle, extraSub, extra));
         }
     }
@@ -2581,12 +2581,13 @@ public class VideoPlayerActivity extends AppCompatActivity {
 
         card.setOnClickListener(v -> {
             if (item != null && item.fileUrl != null && !item.fileUrl.trim().isEmpty()) {
-                try {
-                    String url = ApiClient.resolveUrl(item.fileUrl.trim());
-                    BrowserLauncher.openInDefaultBrowser(this, url);
-                } catch (Exception e) {
-                    Toast.makeText(this, "Unable to open material link.", Toast.LENGTH_SHORT).show();
-                }
+                SecureDocumentViewerActivity.open(
+                        this,
+                        item.fileUrl.trim(),
+                        item.title != null && !item.title.isEmpty() ? item.title : title,
+                        title,
+                        item.docFormat != null ? item.docFormat : "PDF"
+                );
             } else if (item != null && item.content != null && !item.content.trim().isEmpty()) {
                 new AlertDialog.Builder(this)
                         .setTitle(item.title != null ? item.title : title)

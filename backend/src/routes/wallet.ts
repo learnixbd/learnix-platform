@@ -11,6 +11,45 @@ const router = Router();
 export const REFERRAL_REWARD_TK = 50;
 export const REFERRAL_REWARD_CENTS = REFERRAL_REWARD_TK * 100; // 5000 cents = ৳50
 
+const PAYMENT_GATEWAY_META_KEY = 'payment_gateway_numbers_v1';
+
+export async function getPaymentGatewayNumbers(): Promise<{
+  bkashNumber: string;
+  nagadNumber: string;
+}> {
+  const defaultBkash = process.env.BKASH_MERCHANT_NUMBER || '01560052209';
+  const defaultNagad = process.env.NAGAD_MERCHANT_NUMBER || '01771416086';
+  try {
+    const row = await prisma.systemMeta.findUnique({ where: { key: PAYMENT_GATEWAY_META_KEY } });
+    if (row?.value) {
+      const parsed = JSON.parse(row.value) as { bkashNumber?: string; nagadNumber?: string };
+      return {
+        bkashNumber: (parsed.bkashNumber || '').trim() || defaultBkash,
+        nagadNumber: (parsed.nagadNumber || '').trim() || defaultNagad,
+      };
+    }
+  } catch {
+    // fallback to defaults
+  }
+  return { bkashNumber: defaultBkash, nagadNumber: defaultNagad };
+}
+
+export async function updatePaymentGatewayNumbers(input: {
+  bkashNumber: string;
+  nagadNumber: string;
+}): Promise<{ bkashNumber: string; nagadNumber: string }> {
+  const clean = {
+    bkashNumber: input.bkashNumber.trim(),
+    nagadNumber: input.nagadNumber.trim(),
+  };
+  await prisma.systemMeta.upsert({
+    where: { key: PAYMENT_GATEWAY_META_KEY },
+    update: { value: JSON.stringify(clean) },
+    create: { key: PAYMENT_GATEWAY_META_KEY, value: JSON.stringify(clean) },
+  });
+  return clean;
+}
+
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 function generateCandidateReferralCode(): string {
@@ -116,7 +155,7 @@ router.get('/summary', requireAuth, async (req: AuthRequest, res, next) => {
     const userId = req.user!.sub;
     const referralCode = await ensureUserReferralCode(userId);
 
-    const [user, referralClaims, transactions] = await Promise.all([
+    const [user, referralClaims, transactions, gateways] = await Promise.all([
       prisma.user.findUniqueOrThrow({
         where: { id: userId },
         select: {
@@ -138,6 +177,7 @@ router.get('/summary', requireAuth, async (req: AuthRequest, res, next) => {
         orderBy: { createdAt: 'desc' },
         take: 30,
       }),
+      getPaymentGatewayNumbers(),
     ]);
 
     const referredUserIds = referralClaims.map((c) => c.referredUserId);
@@ -161,10 +201,7 @@ router.get('/summary', requireAuth, async (req: AuthRequest, res, next) => {
       totalReferralEarnedTk: Math.floor(totalReferralEarnedCents / 100),
       hasClaimedReferral: Boolean(user.referredById),
       verifiedPhone: resolvedPhone,
-      paymentGateways: {
-        bkashNumber: process.env.BKASH_MERCHANT_NUMBER || '01700-000000',
-        nagadNumber: process.env.NAGAD_MERCHANT_NUMBER || '01800-000000',
-      },
+      paymentGateways: gateways,
       referrals: referralClaims.map((c) => ({
         id: c.id,
         friendName: nameMap.get(c.referredUserId) || 'Learnix Student',
@@ -444,102 +481,15 @@ router.post('/referral/claim', requireAuth, async (req: AuthRequest, res, next) 
 
 /**
  * POST /api/wallet/topup
- * Adds wallet balance via bKash or Nagad so students can top up in Profile or pay directly at checkout.
+ * Direct profile balance top-up is disabled by design; Profile Balance comes from active referrals
+ * and courses are purchased directly at checkout via bKash, Nagad, or Profile Balance.
  */
-router.post('/topup', requireAuth, async (req: AuthRequest, res, next) => {
-  try {
-    const body = z
-      .object({
-        method: z.enum(['BKASH', 'NAGAD']),
-        amountTk: z.number().int().min(10).max(50000),
-        senderPhone: z.string().trim().min(10).max(20),
-        transactionId: z
-          .string()
-          .trim()
-          .min(6)
-          .max(40)
-          .regex(/^[A-Za-z0-9_-]+$/, 'Invalid Transaction ID format'),
-      })
-      .parse(req.body);
-
-    const phoneNorm = normalizeBangladeshPhone(body.senderPhone);
-    if (!phoneNorm) {
-      return res.status(400).json({
-        error: 'সঠিক ১১ ডিজিটের bKash / Nagad নম্বর দাও (যেমন: 017XXXXXXXX)।',
-      });
-    }
-
-    const trxRef = `${body.method}-${body.transactionId.trim().toUpperCase()}`;
-    const existingTx = await prisma.walletTransaction.findUnique({
-      where: { reference: trxRef },
-      select: { id: true },
-    });
-    const existingPay = await prisma.payment.findUnique({
-      where: { providerPaymentRef: trxRef },
-      select: { id: true },
-    });
-    if (existingTx || existingPay) {
-      return res.status(409).json({
-        error: 'এই Transaction ID ইতোমধ্যে ব্যবহৃত হয়েছে। সঠিক নতুন TrxID দাও।',
-      });
-    }
-
-    const amountCents = body.amountTk * 100;
-    const userId = req.user!.sub;
-
-    const result = await prisma.$transaction(async (tx) => {
-      const updatedUser = await tx.user.update({
-        where: { id: userId },
-        data: {
-          walletBalanceCents: { increment: amountCents },
-          verifiedPhoneNorm: phoneNorm,
-        },
-        select: { walletBalanceCents: true },
-      });
-
-      const walletTx = await tx.walletTransaction.create({
-        data: {
-          userId,
-          type: body.method === 'BKASH' ? 'TOPUP_BKASH' : 'TOPUP_NAGAD',
-          amountCents,
-          balanceAfter: updatedUser.walletBalanceCents,
-          provider: body.method,
-          reference: trxRef,
-          senderPhone: phoneNorm,
-          note: `Added ৳${body.amountTk} via ${body.method === 'BKASH' ? 'bKash' : 'Nagad'} (${phoneNorm})`,
-        },
-      });
-
-      await tx.notification.create({
-        data: {
-          userId,
-          title: `ব্যালেন্স যুক্ত হয়েছে (+৳${body.amountTk})`,
-          message: `${body.method === 'BKASH' ? 'bKash' : 'Nagad'} এর মাধ্যমে তোমার ওয়ালেটে ৳${body.amountTk} সফলভাবে যুক্ত হয়েছে।`,
-          type: 'SYSTEM',
-          linkUrl: '/dashboard',
-        },
-      });
-
-      return { updatedUser, walletTx };
-    });
-
-    return res.status(201).json({
-      success: true,
-      message: `৳${body.amountTk} সফলভাবে তোমার ব্যালেন্সে যোগ হয়েছে!`,
-      balanceCents: result.updatedUser.walletBalanceCents,
-      balanceTk: Math.floor(result.updatedUser.walletBalanceCents / 100),
-      transaction: {
-        id: result.walletTx.id,
-        type: result.walletTx.type,
-        amountTk: body.amountTk,
-        provider: result.walletTx.provider,
-        reference: result.walletTx.reference,
-        createdAt: result.walletTx.createdAt.toISOString(),
-      },
-    });
-  } catch (err) {
-    next(err);
-  }
+router.post('/topup', requireAuth, (_req: AuthRequest, res) => {
+  return res.status(410).json({
+    code: 'TOPUP_DISABLED',
+    error:
+      'প্রোফাইল থেকে সরাসরি ব্যালেন্স অ্যাড অপশন বন্ধ রয়েছে। রেফার করে ব্যালেন্স অর্জন করো অথবা কোর্স কেনার সময় সরাসরি bKash / Nagad সিলেক্ট করো।',
+  });
 });
 
 export default router;

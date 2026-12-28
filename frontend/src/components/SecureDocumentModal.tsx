@@ -1,0 +1,551 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  FileText,
+  Maximize2,
+  Minimize2,
+  Moon,
+  ShieldCheck,
+  Sun,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { apiFetchBinary } from '../lib/api';
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+interface UnsealedDoc {
+  kind: 'PDF' | 'DOCX' | 'IMAGE';
+  title: string;
+  watermark: string;
+  mimeType: string;
+  payload: Uint8Array;
+}
+
+function unsealLxDoc1Envelope(raw: Uint8Array): UnsealedDoc {
+  if (raw.byteLength < 26) {
+    throw new Error('Invalid protected document stream.');
+  }
+  const magic = String.fromCharCode(raw[0], raw[1], raw[2], raw[3], raw[4], raw[5]);
+  if (magic !== 'LXDOC1') {
+    throw new Error('Unsupported document envelope.');
+  }
+
+  const seed = raw.subarray(6, 22);
+  const metaLen =
+    ((raw[22] << 24) >>> 0) + ((raw[23] << 16) >>> 0) + ((raw[24] << 8) >>> 0) + raw[25];
+  if (26 + metaLen > raw.byteLength) {
+    throw new Error('Corrupted document metadata.');
+  }
+
+  const maskTable = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) {
+    maskTable[i] = (seed[i & 15] * 131 + i * 17 + 0x5a) & 0xff;
+  }
+
+  const bodyLen = raw.byteLength - 26;
+  const unmasked = new Uint8Array(bodyLen);
+  for (let i = 0; i < bodyLen; i++) {
+    unmasked[i] = raw[26 + i] ^ maskTable[i & 255];
+  }
+
+  const metaJson = new TextDecoder('utf-8').decode(unmasked.subarray(0, metaLen));
+  const meta = JSON.parse(metaJson) as {
+    kind: 'PDF' | 'DOCX' | 'IMAGE';
+    title: string;
+    watermark: string;
+    mimeType: string;
+  };
+  const payload = unmasked.subarray(metaLen);
+  return {
+    kind: meta.kind,
+    title: meta.title,
+    watermark: meta.watermark,
+    mimeType: meta.mimeType,
+    payload,
+  };
+}
+
+interface PdfPageCanvasProps {
+  pdfDoc: pdfjsLib.PDFDocumentProxy;
+  pageNumber: number;
+  zoom: number;
+  watermark: string;
+  paperDark: boolean;
+}
+
+const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
+  pdfDoc,
+  pageNumber,
+  zoom,
+  watermark,
+  paperDark,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [rendered, setRendered] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    let renderTask: pdfjsLib.RenderTask | null = null;
+
+    pdfDoc
+      .getPage(pageNumber)
+      .then((page) => {
+        if (cancelled || !canvasRef.current) return;
+        const baseViewport = page.getViewport({ scale: 1 });
+        const targetWidth = Math.min(880, Math.max(320, window.innerWidth - 40)) * zoom;
+        const cssScale = targetWidth / baseViewport.width;
+        const dpr = Math.min(2.25, window.devicePixelRatio || 1);
+        const renderViewport = page.getViewport({ scale: cssScale * dpr });
+
+        const canvas = canvasRef.current;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        canvas.width = Math.floor(renderViewport.width);
+        canvas.height = Math.floor(renderViewport.height);
+        canvas.style.width = `${Math.floor(renderViewport.width / dpr)}px`;
+        canvas.style.height = `${Math.floor(renderViewport.height / dpr)}px`;
+
+        renderTask = page.render({
+          canvasContext: ctx,
+          viewport: renderViewport,
+          canvas,
+        });
+        return renderTask.promise;
+      })
+      .then(() => {
+        if (!cancelled) setRendered(true);
+      })
+      .catch(() => {
+        // ignore cancelled render
+      });
+
+    return () => {
+      cancelled = true;
+      if (renderTask) {
+        try {
+          renderTask.cancel();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [pdfDoc, pageNumber, zoom]);
+
+  return (
+    <div
+      className={`relative mx-auto overflow-hidden rounded-xl shadow-[0_14px_38px_rgba(0,0,0,0.38)] transition-all select-none ${
+        paperDark ? 'ring-1 ring-white/15' : 'ring-1 ring-slate-300/80 bg-white'
+      }`}
+    >
+      <canvas
+        ref={canvasRef}
+        onContextMenu={(e) => e.preventDefault()}
+        onDragStart={(e) => e.preventDefault()}
+        className={`block select-none pointer-events-none ${
+          paperDark ? 'invert hue-rotate-180 contrast-95' : ''
+        } ${rendered ? 'opacity-100' : 'opacity-40'}`}
+      />
+      {/* Protected Watermark Layer */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 flex flex-col items-center justify-around overflow-hidden opacity-[0.07] select-none"
+      >
+        {[0, 1, 2].map((k) => (
+          <span
+            key={k}
+            className=" -rotate-24 whitespace-nowrap font-mono text-xs sm:text-sm font-bold tracking-widest text-slate-900 dark:text-slate-400"
+          >
+            {watermark} · LEARNIX PROTECTED
+          </span>
+        ))}
+      </div>
+      <span className="pointer-events-none absolute bottom-2.5 right-3 rounded-md bg-slate-900/65 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur-xs">
+        Page {pageNumber}
+      </span>
+    </div>
+  );
+};
+
+export interface SecureDocumentModalProps {
+  endpoint: string | null;
+  title: string;
+  subtitle?: string;
+  isDark: boolean;
+  onClose: () => void;
+}
+
+export const SecureDocumentModal: React.FC<SecureDocumentModalProps> = ({
+  endpoint,
+  title,
+  subtitle,
+  isDark,
+  onClose,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const scrollAreaRef = useRef<HTMLDivElement | null>(null);
+  const imgCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [docMeta, setDocMeta] = useState<{
+    kind: 'PDF' | 'DOCX' | 'IMAGE';
+    title: string;
+    watermark: string;
+  } | null>(null);
+  const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
+  const [numPages, setNumPages] = useState(0);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [docxHtml, setDocxHtml] = useState('');
+  const [zoom, setZoom] = useState(1);
+  const [paperDark, setPaperDark] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useEffect(() => {
+    if (!endpoint) return;
+    let active = true;
+    let loadedPdf: pdfjsLib.PDFDocumentProxy | null = null;
+
+    setLoading(true);
+    setError('');
+    setPdfDoc(null);
+    setDocxHtml('');
+    setNumPages(0);
+    setCurrentPage(1);
+    setZoom(1);
+
+    apiFetchBinary(endpoint)
+      .then(async (rawBytes) => {
+        if (!active) return;
+        const unsealed = unsealLxDoc1Envelope(rawBytes);
+        setDocMeta({
+          kind: unsealed.kind,
+          title: unsealed.title || title,
+          watermark: unsealed.watermark,
+        });
+
+        if (unsealed.kind === 'PDF') {
+          const pdfCopy = new Uint8Array(unsealed.payload.byteLength);
+          pdfCopy.set(unsealed.payload);
+          const task = pdfjsLib.getDocument({
+            data: pdfCopy,
+          });
+          loadedPdf = await task.promise;
+          if (!active) {
+            void (loadedPdf as unknown as { destroy?: () => Promise<void> }).destroy?.();
+            return;
+          }
+          setPdfDoc(loadedPdf);
+          setNumPages(loadedPdf.numPages);
+        } else if (unsealed.kind === 'DOCX') {
+          const html = new TextDecoder('utf-8').decode(unsealed.payload);
+          setDocxHtml(html);
+          setNumPages(1);
+        } else if (unsealed.kind === 'IMAGE') {
+          const copyBuf = new Uint8Array(unsealed.payload.byteLength);
+          copyBuf.set(unsealed.payload);
+          const blob = new Blob([copyBuf], { type: unsealed.mimeType || 'image/jpeg' });
+          const bmp = await createImageBitmap(blob);
+          if (!active) {
+            bmp.close();
+            return;
+          }
+          requestAnimationFrame(() => {
+            const c = imgCanvasRef.current;
+            if (c) {
+              c.width = bmp.width;
+              c.height = bmp.height;
+              const ctx = c.getContext('2d');
+              ctx?.drawImage(bmp, 0, 0);
+            }
+            bmp.close();
+          });
+          setNumPages(1);
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setError(err instanceof Error ? err.message : 'Unable to load document');
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+      if (loadedPdf) {
+        void (loadedPdf as unknown as { destroy?: () => Promise<void> }).destroy?.();
+      }
+    };
+  }, [endpoint, title]);
+
+  // Block Ctrl+S, Ctrl+P, Ctrl+C, PrintScreen while reader is open
+  useEffect(() => {
+    if (!endpoint) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+        return;
+      }
+      const lower = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && ['s', 'p', 'c', 'u'].includes(lower)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [endpoint, onClose]);
+
+  if (!endpoint) return null;
+
+  const toggleFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement && containerRef.current) {
+        await containerRef.current.requestFullscreen();
+        setIsFullscreen(true);
+      } else if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        setIsFullscreen(false);
+      }
+    } catch {
+      setIsFullscreen((v) => !v);
+    }
+  };
+
+  const jumpToPage = (target: number) => {
+    const clamped = Math.max(1, Math.min(numPages || 1, target));
+    setCurrentPage(clamped);
+    const el = scrollAreaRef.current?.querySelector(`[data-pdf-page="${clamped}"]`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const badgeLabel =
+    docMeta?.kind === 'DOCX' ? 'DOCX SLIDE' : docMeta?.kind === 'IMAGE' ? 'SLIDE' : 'SECURE PDF';
+
+  return (
+    <div
+      ref={containerRef}
+      onContextMenu={(e) => e.preventDefault()}
+      onCopy={(e) => e.preventDefault()}
+      onCut={(e) => e.preventDefault()}
+      className="fixed inset-0 z-50 flex flex-col bg-[#070B14]/95 backdrop-blur-md select-none"
+    >
+      {/* Top Premium Reader Control Bar (Zero Download / Print Buttons) */}
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#0C1222] px-3.5 sm:px-5 py-2.5 text-slate-100 shadow-lg">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#1570EF]/20 border border-[#1570EF]/35 text-[#60A5FA]">
+            <FileText className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="font-display text-xs sm:text-sm font-extrabold truncate text-white max-w-[200px] sm:max-w-md">
+                {docMeta?.title || title}
+              </h2>
+              <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-extrabold text-emerald-300">
+                <ShieldCheck className="h-3 w-3" />
+                <span>{badgeLabel}</span>
+              </span>
+            </div>
+            {subtitle && (
+              <p className="text-[11px] text-slate-400 truncate max-w-[220px] sm:max-w-md">
+                {subtitle}
+              </p>
+            )}
+          </div>
+        </div>
+
+        {/* Center Zoom & Page Controls */}
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          {docMeta?.kind === 'PDF' && numPages > 1 && (
+            <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-white/[0.04] px-2 py-1 text-xs font-bold">
+              <button
+                type="button"
+                disabled={currentPage <= 1}
+                onClick={() => jumpToPage(currentPage - 1)}
+                className="p-0.5 text-slate-300 hover:text-white disabled:opacity-35 cursor-pointer"
+                aria-label="Previous page"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <span className="px-1 tabular-nums text-[11px] sm:text-xs text-slate-200">
+                {currentPage} / {numPages}
+              </span>
+              <button
+                type="button"
+                disabled={currentPage >= numPages}
+                onClick={() => jumpToPage(currentPage + 1)}
+                className="p-0.5 text-slate-300 hover:text-white disabled:opacity-35 cursor-pointer"
+                aria-label="Next page"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-white/[0.04] px-2 py-1 text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.max(0.65, Number((z - 0.15).toFixed(2))))}
+              className="p-0.5 text-slate-300 hover:text-white cursor-pointer"
+              title="Zoom Out"
+            >
+              <ZoomOut className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoom(1)}
+              className="px-1 text-[11px] tabular-nums text-slate-200 hover:text-white cursor-pointer"
+              title="Reset Zoom"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.min(2.1, Number((z + 0.15).toFixed(2))))}
+              className="p-0.5 text-slate-300 hover:text-white cursor-pointer"
+              title="Zoom In"
+            >
+              <ZoomIn className="h-4 w-4" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setPaperDark((v) => !v)}
+            title={paperDark ? 'Light Paper Mode' : 'Dark Reader Mode'}
+            className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-slate-200 hover:bg-white/10 cursor-pointer"
+          >
+            {paperDark ? <Sun className="h-4 w-4 text-amber-300" /> : <Moon className="h-4 w-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            title="Toggle Fullscreen"
+            className="hidden sm:flex h-8 w-8 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-slate-200 hover:bg-white/10 cursor-pointer"
+          >
+            {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Reader"
+            className="flex h-8 w-8 items-center justify-center rounded-xl bg-rose-500/20 border border-rose-500/35 text-rose-200 hover:bg-rose-500/35 cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* Main Protected Document Viewport */}
+      <div
+        ref={scrollAreaRef}
+        onScroll={(e) => {
+          if (docMeta?.kind !== 'PDF' || numPages <= 1) return;
+          const container = e.currentTarget;
+          const pages = container.querySelectorAll<HTMLElement>('[data-pdf-page]');
+          const mid = container.scrollTop + container.clientHeight * 0.35;
+          for (let i = pages.length - 1; i >= 0; i--) {
+            if (pages[i].offsetTop <= mid) {
+              const pNum = Number(pages[i].dataset.pdfPage || 1);
+              if (pNum !== currentPage) setCurrentPage(pNum);
+              break;
+            }
+          }
+        }}
+        className={`flex-1 overflow-y-auto px-3 sm:px-6 py-6 ${
+          isDark ? 'bg-[#090E1A]' : 'bg-[#1E293B]'
+        }`}
+      >
+        {loading ? (
+          <div className="mx-auto max-w-2xl py-24 text-center space-y-4">
+            <div className="mx-auto h-10 w-10 animate-spin rounded-full border-2 border-[#38BDF8] border-t-transparent" />
+            <p className="text-sm font-bold text-slate-200">
+              Opening Protected Document in Learnix Reader...
+            </p>
+          </div>
+        ) : error ? (
+          <div className="mx-auto max-w-md rounded-2xl border border-rose-500/30 bg-[#0F172A] p-7 text-center space-y-3 mt-12">
+            <p className="text-base font-extrabold text-rose-300">Unable to Open Document</p>
+            <p className="text-xs text-slate-300 leading-relaxed">{error}</p>
+            <button
+              type="button"
+              onClick={onClose}
+              className="mt-2 rounded-xl bg-[#1570EF] px-5 py-2 text-xs font-extrabold text-white cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+        ) : docMeta?.kind === 'PDF' && pdfDoc ? (
+          <div className="space-y-5 pb-12">
+            {Array.from({ length: numPages }, (_, idx) => idx + 1).map((pageNum) => (
+              <div key={pageNum} data-pdf-page={pageNum}>
+                <PdfPageCanvas
+                  pdfDoc={pdfDoc}
+                  pageNumber={pageNum}
+                  zoom={zoom}
+                  watermark={docMeta.watermark}
+                  paperDark={paperDark}
+                />
+              </div>
+            ))}
+          </div>
+        ) : docMeta?.kind === 'DOCX' ? (
+          <div
+            style={{
+              maxWidth: `${Math.round(840 * zoom)}px`,
+              fontSize: `${Math.round(15 * zoom)}px`,
+            }}
+            className={`relative mx-auto rounded-2xl border p-6 sm:p-10 shadow-2xl transition-colors select-none ${
+              paperDark
+                ? 'border-white/15 bg-[#0F172A] text-slate-100'
+                : 'border-slate-200 bg-white text-slate-900'
+            }`}
+          >
+            {/* Watermark Overlay */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 flex flex-col items-center justify-around overflow-hidden opacity-[0.06] select-none"
+            >
+              {[0, 1, 2, 3].map((k) => (
+                <span
+                  key={k}
+                  className="-rotate-24 whitespace-nowrap font-mono text-sm font-bold tracking-widest"
+                >
+                  {docMeta.watermark} · LEARNIX PROTECTED
+                </span>
+              ))}
+            </div>
+
+            <div
+              className="relative z-10 space-y-3 leading-relaxed [&_h1]:text-2xl [&_h1]:font-extrabold [&_h1]:mb-3 [&_h2]:text-xl [&_h2]:font-bold [&_h2]:mt-5 [&_h2]:mb-2 [&_h3]:text-lg [&_h3]:font-bold [&_p]:mb-3 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6 [&_table]:w-full [&_table]:border-collapse [&_table]:my-4 [&_td]:border [&_td]:border-slate-300/50 [&_td]:p-2.5 [&_th]:border [&_th]:border-slate-300/50 [&_th]:p-2.5 [&_th]:font-bold [&_img]:max-w-full [&_img]:rounded-lg [&_img]:pointer-events-none"
+              dangerouslySetInnerHTML={{ __html: docxHtml }}
+            />
+          </div>
+        ) : (
+          <div className="mx-auto flex justify-center pb-12">
+            <div className="relative overflow-hidden rounded-xl shadow-2xl bg-white ring-1 ring-white/15">
+              <canvas
+                ref={imgCanvasRef}
+                style={{ width: `${Math.round(Math.min(860, window.innerWidth - 40) * zoom)}px` }}
+                className={`block h-auto pointer-events-none select-none ${
+                  paperDark ? 'invert hue-rotate-180' : ''
+                }`}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

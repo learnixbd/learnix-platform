@@ -82,7 +82,7 @@ public class ProfileFragment extends Fragment {
         View cardWalletBalance = view.findViewById(R.id.cardProfileWalletBalance);
         View cardReferEarn = view.findViewById(R.id.cardProfileReferEarn);
         if (cardWalletBalance != null) {
-            cardWalletBalance.setOnClickListener(v -> openWalletCenter("topup"));
+            cardWalletBalance.setOnClickListener(v -> openWalletCenter("balance"));
         }
         if (cardReferEarn != null) {
             cardReferEarn.setOnClickListener(v -> openWalletCenter("refer"));
@@ -207,14 +207,6 @@ public class ProfileFragment extends Fragment {
             public void onSuccess(Models.DashboardResponse data) {
                 if (!isAdded()) return;
                 dashboardData = data;
-                if (data != null && data.wallet != null) {
-                    if (tvWalletAmount != null) {
-                        tvWalletAmount.setText("৳" + data.wallet.balanceTk);
-                    }
-                    if (tvReferCodeHint != null && data.wallet.referralCode != null) {
-                        tvReferCodeHint.setText("Code: " + data.wallet.referralCode);
-                    }
-                }
                 renderMenuRows(hasPhone);
             }
 
@@ -278,11 +270,11 @@ public class ProfileFragment extends Fragment {
         addMenuRow(inflater, bn ? "অ্যাভাটার এডিট" : "Avatar Studio", "#EC4899", R.drawable.ic_profile,
                 null, () -> startActivity(new Intent(requireContext(), AvatarEditorActivity.class)));
 
-        int balanceTk = (dashboardData != null && dashboardData.wallet != null)
-                ? dashboardData.wallet.balanceTk
-                : 0;
-        addMenuRow(inflater, bn ? "রেফার ও ব্যালেন্স (৳৫০/রেফার)" : "Refer & Wallet Balance", "#059669", R.drawable.ic_courses,
-                "৳" + balanceTk, () -> openWalletCenter("refer"));
+        addMenuRow(inflater, bn ? "রেফার প্রোগ্রাম" : "Refer Program", "#1570EF", R.drawable.ic_user_plus_white,
+                null, () -> openWalletCenter("refer"));
+
+        addMenuRow(inflater, bn ? "ব্যালেন্স কার্ড" : "Balance Card", "#059669", R.drawable.ic_courses,
+                null, () -> openWalletCenter("balance"));
 
         String subBadge = null;
         if (dashboardData != null && dashboardData.subscription != null) {

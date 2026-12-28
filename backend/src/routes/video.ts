@@ -42,6 +42,7 @@ import {
 } from '../lib/bsaSecurity';
 import { parseEcP256PublicKey } from '../lib/deviceGuard';
 import { createPresignedPlaybackUrl, isSecondaryPoolKey, stripPoolPrefix } from '../lib/r2';
+import { detectDocumentFormatLabel } from '../lib/secureDocService';
 import { buildSignedCdnStreamUrl } from '../lib/hlsCdn';
 import {
   EffectiveEnrollmentState,
@@ -484,13 +485,27 @@ async function executeLessonAuthorizationCore(
         if (hay.includes('notice') || hay.includes('নোটিশ') || hay.includes('announcement')) {
           return 'notice';
         }
-        if (hay.includes('lecture sheet') || hay.includes('handout') || hay.includes('লেকচার শিট')) {
+        if (
+          hay.includes('lecture sheet') ||
+          hay.includes('lecture slide') ||
+          hay.includes('class slide') ||
+          hay.includes('slide') ||
+          hay.includes('handout') ||
+          hay.includes('লেকচার শিট') ||
+          hay.includes('লেকচার স্লাইড') ||
+          hay.includes('ক্লাস স্লাইড')
+        ) {
           return 'lecture_sheet';
         }
         if (hay.includes('session note') || hay.includes('summary') || hay.includes('সেশন নোট')) {
           return 'session_note';
         }
-        if (hay.includes('practice') || hay.includes('problem') || hay.includes('প্র্যাকটিস')) {
+        if (
+          hay.includes('practice') ||
+          hay.includes('problem') ||
+          hay.includes('প্র্যাকটিস') ||
+          hay.includes('worksheet')
+        ) {
           return 'practice_set';
         }
         if (hay.includes('solution') || hay.includes('answer') || hay.includes('সমাধান')) {
@@ -504,6 +519,7 @@ async function executeLessonAuthorizationCore(
         title: string;
         subtitle: string;
         kind: string;
+        docFormat?: 'PDF' | 'DOCX' | 'IMAGE' | null;
         fileUrl: string | null;
         content: string | null;
       }> = [];
@@ -521,9 +537,10 @@ async function executeLessonAuthorizationCore(
                 lessonResources.push({
                   id: `res_${lesson.id}_${idx}`,
                   title: rTitle,
-                  subtitle: typeof r?.description === 'string' && r.description ? r.description : 'Class material',
+                  subtitle: typeof r?.description === 'string' && r.description ? r.description : (rTopic || 'Class material'),
                   kind,
-                  fileUrl: rUrl,
+                  docFormat: detectDocumentFormatLabel(rUrl),
+                  fileUrl: rUrl ? `/api/courses/lessons/${lesson.id}/resources/${idx}/secure-doc` : null,
                   content: typeof r?.content === 'string' ? r.content : null,
                 });
               }
@@ -542,9 +559,10 @@ async function executeLessonAuthorizationCore(
           title: note.title,
           subtitle:
             note.description ||
-            (note.chapterId === lesson.chapter.id ? lesson.chapter.title : note.topic || 'Course handout'),
+            (note.topic ? note.topic : note.chapterId === lesson.chapter.id ? lesson.chapter.title : 'Course handout'),
           kind,
-          fileUrl: canAccessMaterials ? note.fileUrl || null : null,
+          docFormat: detectDocumentFormatLabel(note.fileUrl),
+          fileUrl: canAccessMaterials && note.fileUrl ? `/api/courses/notes/${note.id}/secure-doc` : null,
           content: canAccessMaterials ? note.content || null : null,
         });
       }

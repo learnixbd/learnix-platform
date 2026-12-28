@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 39;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.38';
-const LATEST_DEFAULT_SIZE_MB = 5.18;
+const LATEST_DEFAULT_VERSION_CODE = 40;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.39';
+const LATEST_DEFAULT_SIZE_MB = 5.19;
+
+const DEFAULT_V1_0_39_NOTES = [
+  '- Built-in protected PDF & DOCX reader for Class Slides, Lecture Slides & Practice Sheets',
+  '- Dedicated bKash & Nagad Secure Payment Gateway verification screen on course checkout',
+  '- Redesigned clean Referral Studio (Facebook/WhatsApp share & Active Referrals) and Virtual Balance Card',
+].join('\n');
 
 const DEFAULT_V1_0_38_NOTES = [
   '- Pure distraction-free online & offline video player with instant playback',
@@ -280,7 +286,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_38_NOTES,
+        releaseNotes: DEFAULT_V1_0_39_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -316,7 +322,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_38_NOTES,
+                releaseNotes: DEFAULT_V1_0_39_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),

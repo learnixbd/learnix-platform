@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { Readable } from 'stream';
 import Busboy from 'busboy';
 import multer from 'multer';
 import { z } from 'zod';
@@ -31,6 +32,10 @@ import {
   invalidateAppReleaseCache,
 } from './app';
 import { invalidateCatalogEdgeCache } from '../lib/edgeCache';
+import {
+  extractRemoteVideoMetadata,
+  ingestRemoteThumbnailToR2,
+} from '../lib/secureDocService';
 
 const router = Router();
 
@@ -225,8 +230,11 @@ interface HierarchyInput {
   thumbnailUrl?: string | null;
 
   lectureSheetUrl?: string;
+  lectureSlideUrl?: string;
+  classSlideUrl?: string;
   sessionNoteUrl?: string;
   practiceSetUrl?: string;
+  practiceSheetUrl?: string;
   solutionUrl?: string;
 }
 
@@ -442,10 +450,13 @@ async function resolveOrCreateHierarchy(input: HierarchyInput) {
     });
   }
 
-  // 6. Optional Lecture Materials / Notes attachment
+  // 6. Optional Lecture Materials / Slides / Practice Sheets / Notes attachment
   const noteCandidates: Array<{ title: string; topic: string; url?: string }> = [
+    { title: `${lesson.title} — Class Slide`, topic: 'Class Slide', url: input.classSlideUrl },
+    { title: `${lesson.title} — Lecture Slide`, topic: 'Lecture Slide', url: input.lectureSlideUrl },
     { title: `${lesson.title} — Lecture Sheet`, topic: 'Lecture sheet', url: input.lectureSheetUrl },
     { title: `${lesson.title} — Session Note`, topic: 'Session note', url: input.sessionNoteUrl },
+    { title: `${lesson.title} — Practice Sheet`, topic: 'Practice Sheet', url: input.practiceSheetUrl },
     { title: `${lesson.title} — Practice Set`, topic: 'Practice set', url: input.practiceSetUrl },
     { title: `${lesson.title} — Solution`, topic: 'Solution', url: input.solutionUrl },
   ];
@@ -733,12 +744,15 @@ router.post('/video', async (req: Request, res: Response, next: NextFunction) =>
         fields: Record<string, any>;
         videoResult: StreamedVideoUploadResult | null;
         thumbResult: ThumbBufferResult | null;
+        docResults: Record<string, ThumbBufferResult>;
       }>((resolve, reject) => {
         const fields: Record<string, any> = {};
         let videoPromise: Promise<void> | null = null;
         let thumbPromise: Promise<void> | null = null;
+        const docPromises: Promise<void>[] = [];
         let videoResult: StreamedVideoUploadResult | null = null;
         let thumbResult: ThumbBufferResult | null = null;
+        const docResults: Record<string, ThumbBufferResult> = {};
         let settled = false;
 
         const fail = (err: unknown) => {
@@ -751,7 +765,7 @@ router.post('/video', async (req: Request, res: Response, next: NextFunction) =>
           headers: req.headers,
           limits: {
             fileSize: MAX_SINGLE_POOL_FILE_BYTES,
-            files: 4,
+            files: 8,
             fields: 100,
           },
         });
@@ -815,6 +829,44 @@ router.post('/video', async (req: Request, res: Response, next: NextFunction) =>
             return;
           }
 
+          const docFieldMap: Record<string, string> = {
+            classSlide: 'classSlideUrl',
+            lectureSlide: 'lectureSlideUrl',
+            lectureSheet: 'lectureSheetUrl',
+            practiceSheet: 'practiceSheetUrl',
+            practiceSet: 'practiceSetUrl',
+            sessionNote: 'sessionNoteUrl',
+            solution: 'solutionUrl',
+          };
+          if (docFieldMap[fieldname]) {
+            const MAX_DOC_BYTES = 60 * 1024 * 1024;
+            const chunks: Buffer[] = [];
+            let size = 0;
+            const targetUrlField = docFieldMap[fieldname];
+            const pDoc = new Promise<void>((resDoc, rejDoc) => {
+              fileStream.on('data', (chunk: Buffer) => {
+                size += chunk.length;
+                if (size > MAX_DOC_BYTES) {
+                  fileStream.resume();
+                  rejDoc(new Error(`${fieldname} exceeds 60 MB document limit.`));
+                  return;
+                }
+                chunks.push(chunk);
+              });
+              fileStream.on('error', rejDoc);
+              fileStream.on('end', () => {
+                docResults[targetUrlField] = {
+                  buffer: Buffer.concat(chunks, size),
+                  originalName: filename,
+                  contentType: mime,
+                };
+                resDoc();
+              });
+            }).catch((err) => fail(err));
+            docPromises.push(pDoc);
+            return;
+          }
+
           // Drain unexpected file fields so busboy can finish cleanly
           fileStream.resume();
         });
@@ -826,9 +878,10 @@ router.post('/video', async (req: Request, res: Response, next: NextFunction) =>
           try {
             if (videoPromise) await videoPromise;
             if (thumbPromise) await thumbPromise;
+            if (docPromises.length > 0) await Promise.all(docPromises);
             if (!settled) {
               settled = true;
-              resolve({ fields, videoResult, thumbResult });
+              resolve({ fields, videoResult, thumbResult, docResults });
             }
           } catch (err) {
             fail(err);
@@ -841,29 +894,63 @@ router.post('/video', async (req: Request, res: Response, next: NextFunction) =>
       body = parsed.fields;
       streamedVideoResult = parsed.videoResult;
       thumbBufferResult = parsed.thumbResult;
+
+      // Store any uploaded PDF/DOCX slide or practice sheet files into R2 first-fit
+      const tempFolder = slugify(
+        String(body.courseId || body.courseSlug || body.courseTitle || 'auto-course')
+      );
+      for (const [urlKey, docFile] of Object.entries(parsed.docResults)) {
+        if (docFile && docFile.buffer.length > 0) {
+          const safeDocName = (docFile.originalName || 'document.pdf').replace(
+            /[^a-zA-Z0-9._-]/g,
+            '_'
+          );
+          const docRawKey = `courses/${tempFolder}/resources/${Date.now()}-${safeDocName}`;
+          const storedDoc = await uploadBufferToStoragePool({
+            rawKey: docRawKey,
+            buffer: docFile.buffer,
+            contentType: docFile.contentType || 'application/pdf',
+          });
+          body[urlKey] = `/api/courses/media?key=${encodeURIComponent(storedDoc.objectKey)}`;
+        }
+      }
     } else {
       body = req.body || {};
-    }
-
-    const title = String(
-      body.title || streamedVideoResult?.originalName?.replace(/\.[^.]+$/, '') || ''
-    ).trim();
-    if (!title || title.length < 2) {
-      if (streamedVideoResult?.objectKey) {
-        await deleteStorageObject(streamedVideoResult.objectKey).catch(() => {});
-      }
-      return res.status(400).json({ error: 'Field "title" (min 2 characters) is required.' });
     }
 
     const folderHint = slugify(
       String(body.courseId || body.courseSlug || body.courseTitle || 'auto-course')
     );
 
-    // 1. Upload optional thumbnail image if attached
+    // Inspect incoming link (videoUrl / sourceUrl / link / externalHlsUrl) to auto-extract title & thumbnail
+    const candidateLink = String(
+      body.videoUrl || body.sourceUrl || body.link || body.externalHlsUrl || ''
+    ).trim();
+    const extractedLinkMeta = /^https?:\/\//i.test(candidateLink)
+      ? await extractRemoteVideoMetadata(candidateLink)
+      : { title: null, thumbnailUrl: null, directVideoUrl: null, isHls: false };
+
+    const title = String(
+      body.title ||
+        extractedLinkMeta.title ||
+        streamedVideoResult?.originalName?.replace(/\.[^.]+$/, '') ||
+        ''
+    ).trim();
+    if (!title || title.length < 2) {
+      if (streamedVideoResult?.objectKey) {
+        await deleteStorageObject(streamedVideoResult.objectKey).catch(() => {});
+      }
+      return res.status(400).json({
+        error:
+          'Field "title" (min 2 characters) is required when it cannot be auto-detected from the uploaded file or link.',
+      });
+    }
+
+    // 1. Upload optional thumbnail image if attached, or ingest remote thumbnail URL / extracted link thumbnail into R2
     let uploadedThumbnailUrl: string | null | undefined =
       typeof body.thumbnailUrl === 'string' && body.thumbnailUrl.trim()
         ? body.thumbnailUrl.trim()
-        : undefined;
+        : extractedLinkMeta.thumbnailUrl || undefined;
 
     if (thumbBufferResult && thumbBufferResult.buffer.length > 0) {
       const safeThumbName = (thumbBufferResult.originalName || 'thumb.jpg').replace(
@@ -877,6 +964,9 @@ router.post('/video', async (req: Request, res: Response, next: NextFunction) =>
         contentType: thumbBufferResult.contentType || 'image/jpeg',
       });
       uploadedThumbnailUrl = `/api/courses/media?key=${encodeURIComponent(thumbStored.objectKey)}`;
+    } else if (uploadedThumbnailUrl && /^https?:\/\//i.test(uploadedThumbnailUrl)) {
+      uploadedThumbnailUrl =
+        (await ingestRemoteThumbnailToR2(uploadedThumbnailUrl, folderHint)) || uploadedThumbnailUrl;
     }
 
     // 2. Resolve video source (zero-disk streamed binary OR JSON objectKey / hlsManifestKey / externalHlsUrl)
@@ -908,6 +998,60 @@ router.post('/video', async (req: Request, res: Response, next: NextFunction) =>
       hlsManifestKey = body.externalHlsUrl.trim();
       objectKey = `external/${Date.now()}.m3u8`;
       mimeType = 'application/vnd.apple.mpegurl';
+    } else if (
+      candidateLink &&
+      /^https?:\/\//i.test(candidateLink) &&
+      !objectKey &&
+      !hlsManifestKey
+    ) {
+      const resolvedDirectUrl = extractedLinkMeta.directVideoUrl || candidateLink;
+      if (extractedLinkMeta.isHls || /\.m3u8(\?|$)/i.test(resolvedDirectUrl)) {
+        storageProvider = 'EXTERNAL_HLS';
+        hlsManifestKey = resolvedDirectUrl;
+        objectKey = `external/${Date.now()}.m3u8`;
+        mimeType = 'application/vnd.apple.mpegurl';
+      } else {
+        const remoteResp = await fetch(resolvedDirectUrl, {
+          headers: { 'User-Agent': 'LearnixMediaIngest/1.0' },
+        });
+        if (!remoteResp.ok || !remoteResp.body) {
+          return res.status(400).json({
+            error: `Failed to fetch video stream from link (${remoteResp.status}). Ensure the link points to a direct video file or .m3u8 stream.`,
+          });
+        }
+        const remoteCt = (remoteResp.headers.get('content-type') || 'video/mp4')
+          .split(';')[0]
+          .trim();
+        if (remoteCt.includes('text/html')) {
+          return res.status(400).json({
+            error:
+              'Provided link returned an HTML page without a direct downloadable video stream. Pass a direct MP4/HLS stream URL or upload the video file.',
+            detectedMetadata: {
+              title: extractedLinkMeta.title,
+              thumbnailUrl: uploadedThumbnailUrl || null,
+            },
+          });
+        }
+        const estLen = Number(remoteResp.headers.get('content-length') || 0);
+        const ext = remoteCt.includes('webm')
+          ? 'webm'
+          : remoteCt.includes('quicktime')
+            ? 'mov'
+            : 'mp4';
+        const rawKey = `courses/${folderHint}/videos/${Date.now()}-${slugify(title)}.${ext}`;
+        const nodeStream = Readable.fromWeb(remoteResp.body as any);
+        const storedFromLink = await uploadReadableStreamToStoragePool({
+          rawKey,
+          stream: nodeStream,
+          contentType: remoteCt.startsWith('video/') ? remoteCt : 'video/mp4',
+          estimatedSizeBytes: Number.isFinite(estLen) && estLen > 0 ? estLen : undefined,
+        });
+        storageProvider = storedFromLink.provider;
+        objectKey = storedFromLink.objectKey;
+        fileSizeBytes = storedFromLink.fileSizeBytes;
+        mimeType = storedFromLink.contentType;
+        activePoolId = storedFromLink.poolId;
+      }
     } else if (objectKey || hlsManifestKey) {
       const keyToVerify = objectKey || hlsManifestKey!;
       objectKey = keyToVerify;
@@ -960,8 +1104,11 @@ router.post('/video', async (req: Request, res: Response, next: NextFunction) =>
       isPublished: parseBool(body.isPublished, true),
       allowDownload: parseBool(body.allowDownload, true),
       thumbnailUrl: uploadedThumbnailUrl,
+      classSlideUrl: body.classSlideUrl,
+      lectureSlideUrl: body.lectureSlideUrl,
       lectureSheetUrl: body.lectureSheetUrl,
       sessionNoteUrl: body.sessionNoteUrl,
+      practiceSheetUrl: body.practiceSheetUrl,
       practiceSetUrl: body.practiceSetUrl,
       solutionUrl: body.solutionUrl,
     });
@@ -1181,10 +1328,26 @@ router.post('/multipart/complete', async (req: Request, res: Response, next: Nex
 router.post('/publish', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const body = req.body || {};
-    const title = String(body.title || '').trim();
+    const folderHint = slugify(
+      String(body.courseId || body.courseSlug || body.courseTitle || 'auto-course')
+    );
+    const sourceLink = String(body.sourceUrl || body.videoUrl || body.link || '').trim();
+    const linkMeta = /^https?:\/\//i.test(sourceLink)
+      ? await extractRemoteVideoMetadata(sourceLink)
+      : { title: null, thumbnailUrl: null, directVideoUrl: null, isHls: false };
+
+    const title = String(body.title || linkMeta.title || '').trim();
     const objectKey = String(body.objectKey || body.hlsManifestKey || '').trim();
     if (!title || !objectKey) {
       return res.status(400).json({ error: 'Both "title" and "objectKey" (or "hlsManifestKey") are required.' });
+    }
+
+    let resolvedThumb: string | null | undefined =
+      typeof body.thumbnailUrl === 'string' && body.thumbnailUrl.trim()
+        ? body.thumbnailUrl.trim()
+        : linkMeta.thumbnailUrl || undefined;
+    if (resolvedThumb && /^https?:\/\//i.test(resolvedThumb)) {
+      resolvedThumb = (await ingestRemoteThumbnailToR2(resolvedThumb, folderHint)) || resolvedThumb;
     }
 
     const check = await verifyObjectExists(objectKey);
@@ -1225,9 +1388,12 @@ router.post('/publish', async (req: Request, res: Response, next: NextFunction) 
       isDemo: parseBool(body.isDemo, false),
       isPublished: parseBool(body.isPublished, true),
       allowDownload: parseBool(body.allowDownload, true),
-      thumbnailUrl: body.thumbnailUrl,
+      thumbnailUrl: resolvedThumb,
+      classSlideUrl: body.classSlideUrl,
+      lectureSlideUrl: body.lectureSlideUrl,
       lectureSheetUrl: body.lectureSheetUrl,
       sessionNoteUrl: body.sessionNoteUrl,
+      practiceSheetUrl: body.practiceSheetUrl,
       practiceSetUrl: body.practiceSetUrl,
       solutionUrl: body.solutionUrl,
     });

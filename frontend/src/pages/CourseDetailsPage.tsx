@@ -24,6 +24,7 @@ import {
 import { apiFetch, formatDuration, formatPrice, resolveApiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { useLearnixTheme } from '../lib/theme';
+import { SecureDocumentModal } from '../components/SecureDocumentModal';
 
 interface CourseLessonItem {
   id: string;
@@ -54,6 +55,7 @@ interface CourseNoteItem {
   title: string;
   topic?: string | null;
   description?: string | null;
+  docFormat?: 'PDF' | 'DOCX' | 'IMAGE' | null;
   fileUrl?: string | null;
   content?: string | null;
   locked?: boolean;
@@ -156,6 +158,11 @@ export const CourseDetailsPage: React.FC = () => {
   const [hubTab, setHubTab] = useState<'subjects' | 'notices' | 'exams' | 'notes'>('subjects');
   const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(null);
   const [activeTextNote, setActiveTextNote] = useState<CourseNoteItem | null>(null);
+  const [activeSecureDoc, setActiveSecureDoc] = useState<{
+    endpoint: string;
+    title: string;
+    subtitle?: string;
+  } | null>(null);
 
   // Unenrolled curriculum preview state
   const [expandedChapters, setExpandedChapters] = useState<Record<string, boolean>>({});
@@ -695,14 +702,19 @@ export const CourseDetailsPage: React.FC = () => {
                     </div>
                   </div>
                   {notice.fileUrl && (
-                    <a
-                      href={resolveApiUrl(notice.fileUrl)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-400 hover:text-[#1570EF]"
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActiveSecureDoc({
+                          endpoint: notice.fileUrl!,
+                          title: notice.title,
+                          subtitle: notice.topic || 'Course Notice Attachment',
+                        })
+                      }
+                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-400 hover:text-[#1570EF] cursor-pointer"
                     >
-                      <ExternalLink className="h-4 w-4" />
-                    </a>
+                      <BookOpen className="h-4 w-4" />
+                    </button>
                   )}
                 </div>
               ))
@@ -792,12 +804,16 @@ export const CourseDetailsPage: React.FC = () => {
                   type="button"
                   onClick={() => {
                     if (note.fileUrl) {
-                      window.open(resolveApiUrl(note.fileUrl), '_blank', 'noopener,noreferrer');
+                      setActiveSecureDoc({
+                        endpoint: note.fileUrl,
+                        title: note.title,
+                        subtitle: note.topic || note.description || 'Protected Class Handout',
+                      });
                     } else if (note.content || note.description) {
                       setActiveTextNote(note);
                     }
                   }}
-                  className={`w-full text-left rounded-[22px] border p-4 sm:p-5 flex items-center justify-between gap-3.5 transition hover:-translate-y-0.5 ${surfaceCard}`}
+                  className={`w-full text-left rounded-[22px] border p-4 sm:p-5 flex items-center justify-between gap-3.5 transition hover:-translate-y-0.5 cursor-pointer ${surfaceCard}`}
                 >
                   <div className="flex items-center gap-3.5 min-w-0">
                     <span
@@ -818,11 +834,13 @@ export const CourseDetailsPage: React.FC = () => {
                         {note.title}
                       </h3>
                       <p className="text-xs text-slate-400 truncate mt-0.5">
-                        {note.topic || note.description || 'Download class handout'}
+                        {note.topic || note.description || 'Open in Learnix Reader'}
                       </p>
                     </div>
                   </div>
-                  <ExternalLink className="h-4 w-4 shrink-0 text-slate-400" />
+                  <span className="inline-flex items-center gap-1.5 shrink-0 rounded-xl border border-[#1570EF]/25 bg-[#1570EF]/10 px-2.5 py-1 text-[11px] font-extrabold text-[#1570EF]">
+                    <span>{note.docFormat || 'READ'}</span>
+                  </span>
                 </button>
               ))
             )}
@@ -868,6 +886,15 @@ export const CourseDetailsPage: React.FC = () => {
             </div>
           </div>
         )}
+
+        {/* Built-in Protected PDF & DOCX Reader Modal */}
+        <SecureDocumentModal
+          endpoint={activeSecureDoc?.endpoint || null}
+          title={activeSecureDoc?.title || 'Class Slide'}
+          subtitle={activeSecureDoc?.subtitle}
+          isDark={isDark}
+          onClose={() => setActiveSecureDoc(null)}
+        />
       </div>
     );
   }

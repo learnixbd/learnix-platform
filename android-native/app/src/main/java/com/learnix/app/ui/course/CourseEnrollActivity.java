@@ -23,6 +23,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 
@@ -60,10 +62,21 @@ public class CourseEnrollActivity extends AppCompatActivity {
     private String slug;
     private Models.CourseDetail course;
     private Models.WalletSummaryResponse wallet;
-    private String selectedGateway = "BKASH"; // "BKASH" | "NAGAD"
-    private boolean useWalletToggle = true;
+    private String selectedMethod = "BKASH"; // "BKASH" | "NAGAD" | "WALLET"
     private boolean isComboBundle = false;
     private boolean isDarkTheme = false;
+
+    private final ActivityResultLauncher<Intent> gatewayLauncher =
+            registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+                if (result.getResultCode() == RESULT_OK) {
+                    showSuccessCelebration();
+                } else {
+                    if (CourseEnrollActivity.this.btnConfirmEnroll != null) {
+                        CourseEnrollActivity.this.btnConfirmEnroll.setEnabled(true);
+                    }
+                    refreshPriceUi();
+                }
+            });
 
     private String appliedCouponCode = null;
     private int basePaidPriceCents = 49900;
@@ -273,33 +286,23 @@ public class CourseEnrollActivity extends AppCompatActivity {
         });
 
         cardMethodBkash.setOnClickListener(v -> {
-            selectedGateway = "BKASH";
+            selectedMethod = "BKASH";
             refreshPriceUi();
         });
 
         cardMethodNagad.setOnClickListener(v -> {
-            selectedGateway = "NAGAD";
+            selectedMethod = "NAGAD";
             refreshPriceUi();
         });
 
         cardMethodWallet.setOnClickListener(v -> {
-            int avail = (wallet != null) ? Math.max(0, wallet.balanceCents) : 0;
-            if (avail <= 0) {
-                Toast.makeText(this, "Your Profile Balance is ৳0. Refer friends (+৳50) or top up in Profile!", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            useWalletToggle = !useWalletToggle;
+            selectedMethod = "WALLET";
             refreshPriceUi();
         });
 
-        btnCopyMerchantRow.setOnClickListener(v -> {
-            String num = resolveMerchantNumber();
-            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm != null) {
-                cm.setPrimaryClip(ClipData.newPlainText("Payment Number", num.replaceAll("[^0-9]", "")));
-                Toast.makeText(this, "Copied: " + num, Toast.LENGTH_SHORT).show();
-            }
-        });
+        if (layoutGatewaySection != null) {
+            layoutGatewaySection.setVisibility(View.GONE);
+        }
 
         btnConfirmEnroll.setOnClickListener(v -> executeCheckout());
     }
@@ -549,24 +552,22 @@ public class CourseEnrollActivity extends AppCompatActivity {
         return "৳" + tk;
     }
 
-    private String resolveMerchantNumber() {
+    private String resolveMerchantNumber(String gw) {
         if (wallet != null && wallet.paymentGateways != null) {
-            if ("BKASH".equalsIgnoreCase(selectedGateway) && wallet.paymentGateways.bkashNumber != null) {
+            if ("BKASH".equalsIgnoreCase(gw) && wallet.paymentGateways.bkashNumber != null
+                    && !wallet.paymentGateways.bkashNumber.trim().isEmpty()) {
                 return wallet.paymentGateways.bkashNumber;
             }
-            if ("NAGAD".equalsIgnoreCase(selectedGateway) && wallet.paymentGateways.nagadNumber != null) {
+            if ("NAGAD".equalsIgnoreCase(gw) && wallet.paymentGateways.nagadNumber != null
+                    && !wallet.paymentGateways.nagadNumber.trim().isEmpty()) {
                 return wallet.paymentGateways.nagadNumber;
             }
         }
-        return "BKASH".equalsIgnoreCase(selectedGateway) ? "01700-000000" : "01800-000000";
+        return "BKASH".equalsIgnoreCase(gw) ? "01560052209" : "01771416086";
     }
 
     private void refreshPriceUi() {
         int availWalletCents = (wallet != null) ? Math.max(0, wallet.balanceCents) : 0;
-        int availWalletTk = availWalletCents / 100;
-        boolean walletActive = availWalletCents > 0 && useWalletToggle;
-        int walletUsedCents = walletActive ? Math.min(availWalletCents, discountedPaidPriceCents) : 0;
-        int remainingGatewayCents = Math.max(0, discountedPaidPriceCents - walletUsedCents);
 
         // Update Fee Card price, % OFF, and Total Savings
         tvPlanPaidPrice.setText(formatCommaTaka(discountedPaidPriceCents));
@@ -578,18 +579,17 @@ public class CourseEnrollActivity extends AppCompatActivity {
         String savingsLabel = isComboBundle ? "Total Bundle Savings: " : "Total Savings: ";
         tvTotalSavingsText.setText(savingsLabel + formatCommaTaka(totalSavedCents));
 
-        // Update Payment Method Cards (2-column bKash / Nagad + Full-width Profile Balance)
-        boolean isBkash = "BKASH".equalsIgnoreCase(selectedGateway);
+        // Update Strictly 3 Exclusive Payment Method Cards: bKash, Nagad, Profile Balance
+        boolean bkashActive = "BKASH".equalsIgnoreCase(selectedMethod);
+        boolean nagadActive = "NAGAD".equalsIgnoreCase(selectedMethod);
+        boolean walletActive = "WALLET".equalsIgnoreCase(selectedMethod);
+
         int selectedFill = isDarkTheme ? Color.parseColor("#0D2844") : Color.parseColor("#EBF7FF");
         int selectedStroke = isDarkTheme ? Color.parseColor("#38BDF8") : Color.parseColor("#0077C8");
         int idleFill = isDarkTheme ? Color.parseColor("#111827") : Color.parseColor("#F8FAFC");
         int idleStroke = isDarkTheme ? Color.parseColor("#243247") : Color.parseColor("#E2E8F0");
         int activeLabelColor = isDarkTheme ? Color.parseColor("#38BDF8") : Color.parseColor("#0077C8");
         int idleLabelColor = ContextCompat.getColor(this, R.color.text_primary);
-
-        boolean highlightGateways = remainingGatewayCents > 0;
-        boolean bkashActive = highlightGateways && isBkash;
-        boolean nagadActive = highlightGateways && !isBkash;
 
         cardMethodBkash.setBackground(makeRoundedRect(
                 bkashActive ? selectedFill : idleFill,
@@ -609,52 +609,31 @@ public class CourseEnrollActivity extends AppCompatActivity {
                 walletActive ? selectedFill : idleFill,
                 walletActive ? selectedStroke : idleStroke,
                 14, walletActive ? 2f : 1f));
-        tvCheckoutWalletBalance.setText("Profile Balance (৳" + availWalletTk + ")");
+        tvCheckoutWalletBalance.setText("Profile Balance");
         tvCheckoutWalletBalance.setTextColor(walletActive ? activeLabelColor : idleLabelColor);
         ivCheckWallet.setVisibility(walletActive ? View.VISIBLE : View.GONE);
 
-        if (walletActive) {
-            tvCheckoutWalletSub.setText("Applying " + formatPlainTaka(walletUsedCents) + " toward this enrollment");
-        } else if (availWalletCents > 0) {
-            tvCheckoutWalletSub.setText("Tap to deduct ৳" + availWalletTk + " from total fee");
+        if (walletActive && availWalletCents < discountedPaidPriceCents) {
+            tvCheckoutWalletSub.setText("Insufficient profile balance for this course — choose bKash or Nagad");
         } else {
-            tvCheckoutWalletSub.setText("Refer friends (+৳50) or top up in Profile");
+            tvCheckoutWalletSub.setText("Pay directly using your Learnix profile balance");
         }
 
-        // Gateway TrxID Verification Panel
-        if (remainingGatewayCents > 0) {
-            layoutGatewaySection.setVisibility(View.VISIBLE);
-            String gwName = isBkash ? "bKash" : "Nagad";
-            String mNum = resolveMerchantNumber();
-            tvMerchantInstruction.setText("Send Money to " + gwName + ": " + mNum);
-            tvMerchantSubHint.setText("Send " + formatCommaTaka(remainingGatewayCents) + " & enter your sender number + TrxID below");
-            etPayerPhone.setHint("Your " + gwName + " Number (01XXXXXXXXX)");
-        } else {
+        // Inline TrxID box stays hidden — bKash/Nagad opens the dedicated SecurePaymentGatewayActivity
+        if (layoutGatewaySection != null) {
             layoutGatewaySection.setVisibility(View.GONE);
         }
 
         // Summary Bar & Primary CTA Button
-        tvSummaryFinalPrice.setText(formatPlainTaka(remainingGatewayCents));
-        if (couponDiscountCents > 0 || walletUsedCents > 0) {
-            StringBuilder sb = new StringBuilder();
-            if (couponDiscountCents > 0 && appliedCouponCode != null) {
-                sb.append("Coupon ").append(appliedCouponCode).append(" (-").append(formatPlainTaka(couponDiscountCents)).append(")");
-            }
-            if (walletUsedCents > 0) {
-                if (sb.length() > 0) sb.append(" · ");
-                sb.append("Balance (-").append(formatPlainTaka(walletUsedCents)).append(")");
-            }
-            tvSummaryDeductionNote.setText(sb.toString());
+        tvSummaryFinalPrice.setText(formatPlainTaka(discountedPaidPriceCents));
+        if (couponDiscountCents > 0 && appliedCouponCode != null) {
+            tvSummaryDeductionNote.setText("Coupon " + appliedCouponCode + " (-" + formatPlainTaka(couponDiscountCents) + ")");
             tvSummaryDeductionNote.setVisibility(View.VISIBLE);
         } else {
             tvSummaryDeductionNote.setVisibility(View.GONE);
         }
 
-        if (remainingGatewayCents > 0) {
-            btnConfirmEnroll.setText("Pay " + formatPlainTaka(remainingGatewayCents) + " & Enroll");
-        } else {
-            btnConfirmEnroll.setText("Pay ৳0 & Enroll (Using " + formatPlainTaka(walletUsedCents) + " Balance)");
-        }
+        btnConfirmEnroll.setText("Pay " + formatPlainTaka(discountedPaidPriceCents) + " & Enroll");
     }
 
     private void applyOptionalCoupon() {
@@ -707,56 +686,58 @@ public class CourseEnrollActivity extends AppCompatActivity {
 
     private void executeCheckout() {
         if (course == null) return;
-        int availWalletCents = (wallet != null) ? Math.max(0, wallet.balanceCents) : 0;
-        boolean useWallet = availWalletCents > 0 && useWalletToggle;
-        int walletUsedCents = useWallet ? Math.min(availWalletCents, discountedPaidPriceCents) : 0;
-        int remainingGatewayCents = Math.max(0, discountedPaidPriceCents - walletUsedCents);
+        int payableTk = Math.max(0, (int) Math.ceil(discountedPaidPriceCents / 100.0));
 
-        String payerPhone = etPayerPhone.getText().toString().trim();
-        String trxId = etTransactionId.getText().toString().trim().toUpperCase(Locale.US);
-
-        if (remainingGatewayCents > 0) {
-            if (payerPhone.replaceAll("\\D+", "").length() < 11) {
-                Toast.makeText(this, "Enter a valid 11-digit " + ("BKASH".equals(selectedGateway) ? "bKash" : "Nagad") + " number.", Toast.LENGTH_SHORT).show();
-                etPayerPhone.requestFocus();
+        if ("WALLET".equalsIgnoreCase(selectedMethod) || discountedPaidPriceCents <= 0) {
+            int availWalletCents = (wallet != null) ? Math.max(0, wallet.balanceCents) : 0;
+            if (discountedPaidPriceCents > 0 && availWalletCents < discountedPaidPriceCents) {
+                Toast.makeText(
+                        this,
+                        "Insufficient Profile Balance. Please select bKash or Nagad to complete enrollment.",
+                        Toast.LENGTH_LONG
+                ).show();
                 return;
             }
-            if (trxId.length() < 6) {
-                Toast.makeText(this, "Enter a valid Transaction ID (TrxID).", Toast.LENGTH_SHORT).show();
-                etTransactionId.requestFocus();
-                return;
+
+            btnConfirmEnroll.setEnabled(false);
+            btnConfirmEnroll.setText("Processing...");
+
+            Map<String, Object> body = new HashMap<>();
+            body.put("courseId", course.id);
+            body.put("useWalletBalance", true);
+            body.put("paymentMethod", "WALLET");
+            if (appliedCouponCode != null) {
+                body.put("couponCode", appliedCouponCode);
             }
+
+            ApiClient.post("/coupons/checkout", body, Models.CheckoutResponse.class,
+                    new ApiClient.Callback<Models.CheckoutResponse>() {
+                        @Override
+                        public void onSuccess(Models.CheckoutResponse data) {
+                            showSuccessCelebration();
+                        }
+
+                        @Override
+                        public void onError(String message, int statusCode) {
+                            btnConfirmEnroll.setEnabled(true);
+                            refreshPriceUi();
+                            Toast.makeText(CourseEnrollActivity.this, message, Toast.LENGTH_LONG).show();
+                        }
+                    });
+            return;
         }
 
-        btnConfirmEnroll.setEnabled(false);
-        btnConfirmEnroll.setText("Processing...");
-
-        Map<String, Object> body = new HashMap<>();
-        body.put("courseId", course.id);
-        body.put("useWalletBalance", useWallet);
-        body.put("paymentMethod", remainingGatewayCents == 0 ? "WALLET" : selectedGateway);
-        if (appliedCouponCode != null) {
-            body.put("couponCode", appliedCouponCode);
-        }
-        if (remainingGatewayCents > 0) {
-            body.put("payerPhone", payerPhone);
-            body.put("transactionId", trxId);
-        }
-
-        ApiClient.post("/coupons/checkout", body, Models.CheckoutResponse.class,
-                new ApiClient.Callback<Models.CheckoutResponse>() {
-                    @Override
-                    public void onSuccess(Models.CheckoutResponse data) {
-                        showSuccessCelebration();
-                    }
-
-                    @Override
-                    public void onError(String message, int statusCode) {
-                        btnConfirmEnroll.setEnabled(true);
-                        refreshPriceUi();
-                        Toast.makeText(CourseEnrollActivity.this, message, Toast.LENGTH_LONG).show();
-                    }
-                });
+        // Launch separate dedicated Secure Payment Gateway Page for bKash / Nagad
+        String gw = "NAGAD".equalsIgnoreCase(selectedMethod) ? "NAGAD" : "BKASH";
+        Intent gwIntent = new Intent(this, SecurePaymentGatewayActivity.class);
+        gwIntent.putExtra(SecurePaymentGatewayActivity.EXTRA_COURSE_ID, course.id);
+        gwIntent.putExtra(SecurePaymentGatewayActivity.EXTRA_COURSE_SLUG, course.slug);
+        gwIntent.putExtra(SecurePaymentGatewayActivity.EXTRA_COURSE_TITLE, course.title);
+        gwIntent.putExtra(SecurePaymentGatewayActivity.EXTRA_GATEWAY, gw);
+        gwIntent.putExtra(SecurePaymentGatewayActivity.EXTRA_PAYABLE_TK, payableTk);
+        gwIntent.putExtra(SecurePaymentGatewayActivity.EXTRA_COUPON_CODE, appliedCouponCode);
+        gwIntent.putExtra(SecurePaymentGatewayActivity.EXTRA_RECEIVER_NUMBER, resolveMerchantNumber(gw));
+        gatewayLauncher.launch(gwIntent);
     }
 
     private void showSuccessCelebration() {

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { Readable } from 'stream';
 import multer from 'multer';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
@@ -49,9 +50,15 @@ import {
   removeDynamicR2Pool,
   selectUploadPool,
   StorageQuotaExceededError,
+  uploadReadableStreamToStoragePool,
   uploadSmallDataFirstFit,
   verifyObjectExists,
 } from '../lib/r2';
+import {
+  extractRemoteVideoMetadata,
+  ingestRemoteThumbnailToR2,
+} from '../lib/secureDocService';
+import { getPaymentGatewayNumbers, updatePaymentGatewayNumbers } from './wallet';
 import { env, isR2Configured } from '../config/env';
 
 const router = Router();
@@ -59,7 +66,7 @@ const router = Router();
 const smallAssetUpload = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: 25 * 1024 * 1024, // 25 MB max for creator logos, teacher avatars, thumbnails & PDFs
+    fileSize: 60 * 1024 * 1024, // 60 MB max for creator logos, teacher avatars, thumbnails, PDFs & DOCX slides
   },
 });
 
@@ -279,7 +286,11 @@ const mediaUrlSchema = z
   .string()
   .trim()
   .refine(
-    (v) => v.startsWith('http://') || v.startsWith('https://') || v.startsWith('/api/courses/media'),
+    (v) =>
+      v.startsWith('http://') ||
+      v.startsWith('https://') ||
+      v.startsWith('/api/courses/media') ||
+      v.startsWith('/'),
     'Must be a valid http(s) URL or uploaded media path'
   );
 
@@ -795,6 +806,230 @@ router.post('/videos/publish', async (req, res, next) => {
       chapterId,
       verifiedInStorage: verification.exists,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Extract Video Title & Thumbnail from any remote link (and store thumbnail into R2)
+router.post('/videos/extract-link-meta', async (req, res, next) => {
+  try {
+    const { url, courseId } = z
+      .object({
+        url: z.string().trim().url('Enter a valid http(s) link'),
+        courseId: z.string().trim().optional(),
+      })
+      .parse(req.body || {});
+
+    const meta = await extractRemoteVideoMetadata(url);
+    const storedThumb = meta.thumbnailUrl
+      ? await ingestRemoteThumbnailToR2(meta.thumbnailUrl, courseId || 'general')
+      : null;
+
+    return res.json({
+      title: meta.title,
+      thumbnailUrl: storedThumb,
+      directVideoUrl: meta.directVideoUrl,
+      isHls: meta.isHls,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Import & publish a video directly from a remote video / HLS link with auto-extracted title & thumbnail
+router.post('/videos/import-link', async (req, res, next) => {
+  try {
+    const data = z
+      .object({
+        videoUrl: z.string().trim().url('Enter a valid http(s) video link'),
+        courseId: z.string().min(1),
+        subjectId: z.string().nullable().optional(),
+        newSubjectName: z.string().max(100).optional(),
+        chapterId: z.string().nullable().optional(),
+        newChapterTitle: z.string().max(160).optional(),
+        lessonId: z.string().nullable().optional(),
+        title: z.string().max(180).optional(),
+        description: z.string().max(2000).optional(),
+        topic: z.string().max(160).optional(),
+        lectureNumber: z.number().int().min(1).default(1),
+        thumbnailUrl: z.string().nullable().optional(),
+        durationSec: z.number().int().min(0).default(0),
+        isDemo: z.boolean().default(false),
+      })
+      .parse(req.body || {});
+
+    const course = await prisma.course.findUnique({ where: { id: data.courseId } });
+    if (!course) return res.status(404).json({ error: 'Course not found' });
+
+    const meta = await extractRemoteVideoMetadata(data.videoUrl);
+    const resolvedTitle = (data.title || '').trim() || meta.title || `Lecture ${data.lectureNumber}`;
+    let resolvedThumb = (data.thumbnailUrl || '').trim() || meta.thumbnailUrl || null;
+    if (resolvedThumb && /^https?:\/\//i.test(resolvedThumb)) {
+      resolvedThumb = await ingestRemoteThumbnailToR2(resolvedThumb, course.id);
+    }
+
+    let subjectId = data.subjectId || null;
+    if (!subjectId && data.newSubjectName?.trim()) {
+      const subCount = await prisma.courseSubject.count({ where: { courseId: course.id } });
+      const createdSub = await prisma.courseSubject.create({
+        data: { courseId: course.id, name: data.newSubjectName.trim(), sortOrder: subCount + 1 },
+      });
+      subjectId = createdSub.id;
+    }
+
+    let chapterId = data.chapterId || null;
+    if (!chapterId) {
+      const chTitle = data.newChapterTitle?.trim() || 'Chapter 1';
+      const chCount = await prisma.chapter.count({ where: { courseId: course.id } });
+      const createdCh = await prisma.chapter.create({
+        data: {
+          courseId: course.id,
+          subjectId,
+          title: chTitle,
+          sortOrder: chCount + 1,
+        },
+      });
+      chapterId = createdCh.id;
+    }
+
+    const streamTargetUrl = meta.directVideoUrl || data.videoUrl;
+    let storageProvider: 'R2' | 'LOCAL' | 'EXTERNAL_HLS' = isR2Configured ? 'R2' : 'LOCAL';
+    let objectKey = '';
+    let hlsManifestKey: string | null = null;
+    let fileSizeBytes = 0;
+    let mimeType = 'video/mp4';
+
+    if (meta.isHls || /\.m3u8(\?|$)/i.test(streamTargetUrl)) {
+      storageProvider = 'EXTERNAL_HLS';
+      hlsManifestKey = streamTargetUrl;
+      objectKey = `external/${Date.now()}.m3u8`;
+      mimeType = 'application/vnd.apple.mpegurl';
+    } else {
+      const remoteResp = await fetch(streamTargetUrl, {
+        headers: { 'User-Agent': 'LearnixMediaIngest/1.0' },
+      });
+      if (!remoteResp.ok || !remoteResp.body) {
+        return res.status(400).json({
+          error: `Unable to fetch video from link (${remoteResp.status}). Provide a direct MP4/WebM/HLS video URL.`,
+        });
+      }
+      const remoteCt = (remoteResp.headers.get('content-type') || 'video/mp4')
+        .split(';')[0]
+        .trim();
+      if (remoteCt.includes('text/html')) {
+        return res.status(400).json({
+          error:
+            'This webpage link does not expose a direct video stream. Extracted title & thumbnail are ready — upload the video file or paste a direct MP4/HLS link.',
+          extracted: { title: resolvedTitle, thumbnailUrl: resolvedThumb },
+        });
+      }
+      const estLen = Number(remoteResp.headers.get('content-length') || 0);
+      const ext = remoteCt.includes('webm')
+        ? 'webm'
+        : remoteCt.includes('quicktime')
+          ? 'mov'
+          : 'mp4';
+      const safeCourseFolder = course.id.replace(/[^a-zA-Z0-9_-]/g, '_') || 'general';
+      const rawKey = `courses/${safeCourseFolder}/videos/${Date.now()}-link-import.${ext}`;
+      const stored = await uploadReadableStreamToStoragePool({
+        rawKey,
+        stream: Readable.fromWeb(remoteResp.body as any),
+        contentType: remoteCt.startsWith('video/') ? remoteCt : 'video/mp4',
+        estimatedSizeBytes: Number.isFinite(estLen) && estLen > 0 ? estLen : undefined,
+      });
+      storageProvider = stored.provider;
+      objectKey = stored.objectKey;
+      fileSizeBytes = stored.fileSizeBytes;
+      mimeType = stored.contentType;
+    }
+
+    let lesson;
+    if (data.lessonId) {
+      lesson = await prisma.lesson.update({
+        where: { id: data.lessonId },
+        data: {
+          chapterId,
+          title: resolvedTitle,
+          description: data.description?.trim() || null,
+          topic: data.topic?.trim() || null,
+          lectureNumber: data.lectureNumber,
+          ...(resolvedThumb ? { thumbnailUrl: resolvedThumb } : {}),
+          ...(data.durationSec > 0 ? { durationSec: data.durationSec } : {}),
+          isDemo: data.isDemo,
+        },
+      });
+    } else {
+      const lessonCount = await prisma.lesson.count({ where: { chapterId } });
+      lesson = await prisma.lesson.create({
+        data: {
+          chapterId,
+          title: resolvedTitle,
+          description: data.description?.trim() || null,
+          topic: data.topic?.trim() || null,
+          lectureNumber: data.lectureNumber,
+          thumbnailUrl: resolvedThumb || course.thumbnailUrl || null,
+          durationSec: data.durationSec,
+          isDemo: data.isDemo,
+          sortOrder: lessonCount + 1,
+        },
+      });
+    }
+
+    const asset = await prisma.videoAsset.upsert({
+      where: { lessonId: lesson.id },
+      update: {
+        storageProvider,
+        r2ObjectKey: objectKey,
+        hlsManifestKey,
+        mimeType,
+        fileSizeBytes,
+        processingStatus: 'READY',
+        processingError: null,
+      },
+      create: {
+        lessonId: lesson.id,
+        storageProvider,
+        r2ObjectKey: objectKey,
+        hlsManifestKey,
+        encryptionKeyHex: crypto.randomBytes(16).toString('hex'),
+        mimeType,
+        fileSizeBytes,
+        processingStatus: 'READY',
+      },
+    });
+
+    invalidateStorageUsageCache();
+    return res.status(201).json({
+      lesson,
+      asset,
+      subjectId,
+      chapterId,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/payment-gateways', async (_req, res, next) => {
+  try {
+    const gateways = await getPaymentGatewayNumbers();
+    return res.json({ gateways });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/payment-gateways', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        bkashNumber: z.string().trim().min(10).max(20),
+        nagadNumber: z.string().trim().min(10).max(20),
+      })
+      .parse(req.body || {});
+    const gateways = await updatePaymentGatewayNumbers(body);
+    return res.json({ gateways, message: 'bKash & Nagad receiver numbers updated.' });
   } catch (err) {
     next(err);
   }

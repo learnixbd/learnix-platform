@@ -129,10 +129,11 @@ router.post('/checkout', requireAuth, async (req: AuthRequest, res, next) => {
       .object({
         courseId: z.string().min(1),
         couponCode: z.string().max(40).optional(),
-        useWalletBalance: z.boolean().optional().default(true),
+        useWalletBalance: z.boolean().optional().default(false),
         paymentMethod: z.enum(['WALLET', 'BKASH', 'NAGAD']).optional().default('BKASH'),
         payerPhone: z.string().max(24).optional(),
         transactionId: z.string().max(48).optional(),
+        invoiceId: z.string().max(48).optional(),
       })
       .parse(req.body);
 
@@ -161,7 +162,7 @@ router.post('/checkout', requireAuth, async (req: AuthRequest, res, next) => {
     const result = await prisma.$transaction(async (tx) => {
       const freshUser = await tx.user.findUniqueOrThrow({
         where: { id: userId },
-        select: { id: true, walletBalanceCents: true },
+        select: { id: true, walletBalanceCents: true, verifiedPhoneNorm: true },
       });
 
       const availableWallet = Math.max(0, freshUser.walletBalanceCents);
@@ -181,14 +182,16 @@ router.post('/checkout', requireAuth, async (req: AuthRequest, res, next) => {
           const reqTk = Math.ceil(calc.finalCents / 100);
           throw Object.assign(
             new Error(
-              `পর্যাপ্ত ব্যালেন্স নেই (ব্যালেন্স ৳${availTk}, প্রয়োজন ৳${reqTk})। bKash / Nagad সিলেক্ট করে পেমেন্ট সম্পন্ন করো অথবা প্রোফাইল থেকে ব্যালেন্স অ্যাড করো।`
+              `পর্যাপ্ত প্রোফাইল ব্যালেন্স নেই (ব্যালেন্স ৳${availTk}, প্রয়োজন ৳${reqTk})। পেমেন্ট মেথড থেকে bKash অথবা Nagad সিলেক্ট করে পেমেন্ট সম্পন্ন করো।`
             ),
             { status: 400, code: 'INSUFFICIENT_WALLET_BALANCE' }
           );
         }
 
-        normalizedPhone = body.payerPhone ? normalizeBangladeshPhone(body.payerPhone) : null;
-        if (!normalizedPhone) {
+        normalizedPhone = body.payerPhone
+          ? normalizeBangladeshPhone(body.payerPhone)
+          : freshUser.verifiedPhoneNorm || null;
+        if (body.payerPhone && body.payerPhone.trim() && !normalizedPhone) {
           throw Object.assign(
             new Error(
               `সঠিক ১১ ডিজিটের ${body.paymentMethod === 'BKASH' ? 'bKash' : 'Nagad'} নম্বর দাও (যেমন: 017XXXXXXXX)।`

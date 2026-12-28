@@ -1009,14 +1009,17 @@ public class CourseDetailActivity extends AppCompatActivity {
             return;
         }
         if (note.fileUrl != null && !note.fileUrl.trim().isEmpty()) {
-            try {
-                String resolved = ApiClient.resolveUrl(note.fileUrl.trim());
-                BrowserLauncher.openInDefaultBrowser(this, resolved);
-                return;
-            } catch (Exception e) {
-                Toast.makeText(this, "Unable to open attachment link.", Toast.LENGTH_SHORT).show();
-                return;
-            }
+            String endpoint = (note.id != null && !note.id.isEmpty() && !note.fileUrl.contains("/secure-doc"))
+                    ? ("/api/courses/notes/" + note.id + "/secure-doc")
+                    : note.fileUrl.trim();
+            com.learnix.app.ui.player.SecureDocumentViewerActivity.open(
+                    this,
+                    endpoint,
+                    note.title,
+                    note.topic != null && !note.topic.isEmpty() ? note.topic : "Class Material",
+                    note.docFormat != null ? note.docFormat : "PDF"
+            );
+            return;
         }
         String body = (note.content != null && !note.content.trim().isEmpty())
                 ? note.content.trim()

@@ -1,0 +1,588 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { GetObjectCommand } from '@aws-sdk/client-s3';
+import mammoth from 'mammoth';
+import { env } from '../config/env';
+import { resolveR2Target, uploadSmallDataFirstFit } from './r2';
+
+export type SecureDocKind = 'PDF' | 'DOCX' | 'IMAGE';
+
+export interface SealedDocMeta {
+  kind: SecureDocKind;
+  title: string;
+  watermark: string;
+  mimeType: string;
+}
+
+/**
+ * Masks metadata + binary document bytes into an `LXDOC1` envelope so network
+ * capture tools, download managers, and browser PDF extensions never see `%PDF`
+ * or `.docx` ZIP headers or downloadable URLs.
+ *
+ * Wire format:
+ *   [0..5]   ASCII "LXDOC1"
+ *   [6..21]  16-byte random seed
+ *   [22..25] uint32 BE metaLen
+ *   [26..26+metaLen-1] XOR-masked UTF-8 JSON metadata
+ *   [26+metaLen..]     XOR-masked payload bytes (PDF bytes, sanitized DOCX HTML UTF-8, or image bytes)
+ */
+export function sealLxDoc1Envelope(meta: SealedDocMeta, payload: Buffer): Buffer {
+  const magic = Buffer.from('LXDOC1', 'ascii');
+  const seed = crypto.randomBytes(16);
+  const metaBuf = Buffer.from(JSON.stringify(meta), 'utf8');
+  const lenBuf = Buffer.alloc(4);
+  lenBuf.writeUInt32BE(metaBuf.length, 0);
+
+  const maskTable = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) {
+    maskTable[i] = (seed[i & 15] * 131 + i * 17 + 0x5a) & 0xff;
+  }
+
+  const bodyLen = metaBuf.length + payload.length;
+  const maskedBody = Buffer.allocUnsafe(bodyLen);
+  for (let i = 0; i < metaBuf.length; i++) {
+    maskedBody[i] = metaBuf[i] ^ maskTable[i & 255];
+  }
+  const offset = metaBuf.length;
+  for (let i = 0; i < payload.length; i++) {
+    const idx = offset + i;
+    maskedBody[idx] = payload[i] ^ maskTable[idx & 255];
+  }
+
+  return Buffer.concat([magic, seed, lenBuf, maskedBody]);
+}
+
+function sanitizeDocxHtml(rawHtml: string): string {
+  return rawHtml
+    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
+    .replace(/<iframe[\s\S]*?>[\s\S]*?<\/iframe>/gi, '')
+    .replace(/<object[\s\S]*?>[\s\S]*?<\/object>/gi, '')
+    .replace(/<embed[\s\S]*?>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/javascript:/gi, '');
+}
+
+async function convertDocxBufferToHtmlBuffer(buf: Buffer): Promise<Buffer> {
+  const result = await mammoth.convertToHtml(
+    { buffer: buf },
+    {
+      convertImage: mammoth.images.imgElement(async (image) => {
+        const imgBuf = await image.read('base64');
+        const ct = image.contentType || 'image/png';
+        return { src: `data:${ct};base64,${imgBuf}` };
+      }),
+    }
+  );
+  const cleanHtml = sanitizeDocxHtml(result.value || '<p>(Empty document)</p>');
+  return Buffer.from(cleanHtml, 'utf8');
+}
+
+function normalizeExternalDocFetchUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  const gdriveFileMatch = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
+  if (gdriveFileMatch?.[1]) {
+    return `https://drive.google.com/uc?export=download&id=${gdriveFileMatch[1]}`;
+  }
+  const gdocsMatch = trimmed.match(/docs\.google\.com\/document\/d\/([a-zA-Z0-9_-]+)/i);
+  if (gdocsMatch?.[1]) {
+    return `https://docs.google.com/document/d/${gdocsMatch[1]}/export?format=pdf`;
+  }
+  const gslidesMatch = trimmed.match(/docs\.google\.com\/presentation\/d\/([a-zA-Z0-9_-]+)/i);
+  if (gslidesMatch?.[1]) {
+    return `https://docs.google.com/presentation/d/${gslidesMatch[1]}/export/pdf`;
+  }
+  return trimmed;
+}
+
+export function detectDocumentFormatLabel(fileUrl?: string | null): 'PDF' | 'DOCX' | 'IMAGE' | null {
+  if (!fileUrl) return null;
+  let decoded = fileUrl;
+  try {
+    decoded = decodeURIComponent(fileUrl);
+  } catch {
+    // keep raw
+  }
+  const lower = decoded.toLowerCase();
+  if (/\.docx(\?|$)/i.test(lower)) return 'DOCX';
+  if (/\.(png|jpe?g|webp)(\?|$)/i.test(lower)) return 'IMAGE';
+  return 'PDF';
+}
+
+async function loadRawDocumentBytes(fileUrl: string): Promise<{ bytes: Buffer; hintName: string; contentType: string }> {
+  const trimmed = fileUrl.trim();
+
+  // 1. Internal R2 / Local storage key (`/api/courses/media?key=...` or direct `courses/...` / `r2p2::...`)
+  let storageKey = '';
+  if (trimmed.includes('/api/courses/media?key=')) {
+    const q = trimmed.split('/api/courses/media?key=')[1]?.split('&')[0] || '';
+    storageKey = decodeURIComponent(q);
+  } else if (/^(r2p\d+::|courses\/)/i.test(trimmed)) {
+    storageKey = trimmed;
+  }
+
+  if (storageKey) {
+    if (storageKey.includes('..') || storageKey.includes('\\')) {
+      throw Object.assign(new Error('Invalid storage document key'), { status: 400 });
+    }
+    const target = resolveR2Target(storageKey);
+    if (target.client) {
+      const obj = await target.client.send(
+        new GetObjectCommand({ Bucket: target.bucketName, Key: target.rawKey })
+      );
+      if (!obj.Body || typeof (obj.Body as any).transformToByteArray !== 'function') {
+        throw Object.assign(new Error('Document not found in cloud storage'), { status: 404 });
+      }
+      const arr = await (obj.Body as any).transformToByteArray();
+      return {
+        bytes: Buffer.from(arr),
+        hintName: path.posix.basename(target.rawKey),
+        contentType: obj.ContentType || 'application/octet-stream',
+      };
+    }
+
+    const localPath = path.join(env.localStorageDir, target.rawKey);
+    if (!fs.existsSync(localPath)) {
+      throw Object.assign(new Error('Document not found'), { status: 404 });
+    }
+    return {
+      bytes: fs.readFileSync(localPath),
+      hintName: path.basename(localPath),
+      contentType: 'application/octet-stream',
+    };
+  }
+
+  // 2. External HTTP(S) document URL fetched server-side so raw URL never leaks to client
+  if (/^https?:\/\//i.test(trimmed)) {
+    const fetchUrl = normalizeExternalDocFetchUrl(trimmed);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30_000);
+    try {
+      const resp = await fetch(fetchUrl, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'LearnixSecureReader/1.0',
+        },
+      });
+      if (!resp.ok) {
+        throw Object.assign(new Error(`Unable to load document (${resp.status})`), { status: 502 });
+      }
+      const ab = await resp.arrayBuffer();
+      return {
+        bytes: Buffer.from(ab),
+        hintName: fetchUrl.split('?')[0].split('/').pop() || 'document.pdf',
+        contentType: resp.headers.get('content-type') || 'application/octet-stream',
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  throw Object.assign(new Error('Unsupported document source'), { status: 400 });
+}
+
+export async function resolveAndSealDocument(params: {
+  fileUrl: string;
+  title: string;
+  watermark: string;
+}): Promise<Buffer> {
+  const { bytes, hintName, contentType } = await loadRawDocumentBytes(params.fileUrl);
+  if (!bytes || bytes.length === 0) {
+    throw Object.assign(new Error('Document is empty'), { status: 404 });
+  }
+
+  const lowerName = hintName.toLowerCase();
+  const lowerCt = contentType.toLowerCase();
+
+  const isPdfMagic = bytes.length >= 5 && bytes.subarray(0, 5).toString('ascii') === '%PDF-';
+  const isZipMagic =
+    bytes.length >= 4 &&
+    bytes[0] === 0x50 &&
+    bytes[1] === 0x4b &&
+    bytes[2] === 0x03 &&
+    bytes[3] === 0x04;
+  const isPngMagic =
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47;
+  const isJpegMagic = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  const isWebpMagic =
+    bytes.length >= 12 &&
+    bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    bytes.subarray(8, 12).toString('ascii') === 'WEBP';
+
+  if (isPdfMagic || lowerCt.includes('application/pdf') || lowerName.endsWith('.pdf')) {
+    return sealLxDoc1Envelope(
+      {
+        kind: 'PDF',
+        title: params.title,
+        watermark: params.watermark,
+        mimeType: 'application/pdf',
+      },
+      bytes
+    );
+  }
+
+  if (
+    isZipMagic ||
+    lowerName.endsWith('.docx') ||
+    lowerCt.includes('wordprocessingml') ||
+    lowerCt.includes('msword')
+  ) {
+    const htmlBuf = await convertDocxBufferToHtmlBuffer(bytes);
+    return sealLxDoc1Envelope(
+      {
+        kind: 'DOCX',
+        title: params.title,
+        watermark: params.watermark,
+        mimeType: 'text/html; charset=utf-8',
+      },
+      htmlBuf
+    );
+  }
+
+  if (isPngMagic || isJpegMagic || isWebpMagic || lowerCt.startsWith('image/')) {
+    const imgMime = isPngMagic
+      ? 'image/png'
+      : isWebpMagic
+        ? 'image/webp'
+        : lowerCt.startsWith('image/')
+          ? lowerCt.split(';')[0]
+          : 'image/jpeg';
+    return sealLxDoc1Envelope(
+      {
+        kind: 'IMAGE',
+        title: params.title,
+        watermark: params.watermark,
+        mimeType: imgMime,
+      },
+      bytes
+    );
+  }
+
+  // Fallback: if plain text or HTML document, wrap safely into DOCX-style sheet HTML
+  const escaped = bytes
+    .toString('utf8')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/\r?\n/g, '<br/>');
+  return sealLxDoc1Envelope(
+    {
+      kind: 'DOCX',
+      title: params.title,
+      watermark: params.watermark,
+      mimeType: 'text/html; charset=utf-8',
+    },
+    Buffer.from(`<p>${escaped}</p>`, 'utf8')
+  );
+}
+
+function decodeHtmlEntities(str: string): string {
+  return str
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&#(\d+);/g, (_m, code) => String.fromCharCode(Number(code)))
+    .trim();
+}
+
+function extractMetaContent(html: string, keys: string[]): string | null {
+  for (const key of keys) {
+    const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re1 = new RegExp(
+      `<meta[^>]+(?:property|name|itemprop)=["']${escaped}["'][^>]+content=["']([^"']+)["']`,
+      'i'
+    );
+    const m1 = re1.exec(html);
+    if (m1?.[1]) return decodeHtmlEntities(m1[1]);
+
+    const re2 = new RegExp(
+      `<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name|itemprop)=["']${escaped}["']`,
+      'i'
+    );
+    const m2 = re2.exec(html);
+    if (m2?.[1]) return decodeHtmlEntities(m2[1]);
+  }
+  return null;
+}
+
+function cleanFilenameToTitle(rawUrl: string): string | null {
+  try {
+    const u = new URL(rawUrl);
+    const seg = decodeURIComponent(u.pathname.split('/').filter(Boolean).pop() || '');
+    const stripped = seg
+      .replace(/\.(mp4|mkv|webm|mov|m3u8|ts|avi)$/i, '')
+      .replace(/[_-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (stripped.length >= 2 && !/^(index|master|playlist|video|stream|playback)$/i.test(stripped)) {
+      return stripped;
+    }
+  } catch {
+    // ignore URL parse error
+  }
+  return null;
+}
+
+/**
+ * Extracts video `title` and `thumbnailUrl` when a link is uploaded or inspected via Server-Side API / Admin Panel.
+ * Supports YouTube/Vimeo oEmbed, HTML OpenGraph/Twitter/JSON-LD VideoObject tags, Content-Disposition filenames,
+ * and URL path titles.
+ */
+export async function extractRemoteVideoMetadata(rawUrl: string): Promise<{
+  title: string | null;
+  thumbnailUrl: string | null;
+  directVideoUrl: string | null;
+  isHls: boolean;
+}> {
+  const url = rawUrl.trim();
+  if (!/^https?:\/\//i.test(url)) {
+    return { title: null, thumbnailUrl: null, directVideoUrl: null, isHls: false };
+  }
+
+  // 1. YouTube / youtu.be oEmbed + high-res thumbnail extraction
+  const ytMatch = url.match(
+    /(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i
+  );
+  if (ytMatch?.[1]) {
+    const vid = ytMatch[1];
+    let ytTitle: string | null = null;
+    let ytThumb: string | null = `https://i.ytimg.com/vi/${vid}/maxresdefault.jpg`;
+    try {
+      const oe = await fetch(
+        `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${vid}`)}&format=json`
+      );
+      if (oe.ok) {
+        const j = (await oe.json()) as { title?: string; thumbnail_url?: string };
+        if (j.title?.trim()) ytTitle = j.title.trim();
+        if (j.thumbnail_url?.trim()) {
+          // Verify if maxresdefault exists, otherwise use oEmbed hqdefault
+          const headMax = await fetch(ytThumb, { method: 'HEAD' }).catch(() => null);
+          if (!headMax || !headMax.ok) {
+            ytThumb = j.thumbnail_url.trim();
+          }
+        }
+      }
+    } catch {
+      // fallback to default ytThumb
+    }
+    return {
+      title: ytTitle,
+      thumbnailUrl: ytThumb,
+      directVideoUrl: null,
+      isHls: false,
+    };
+  }
+
+  // 2. Vimeo oEmbed
+  if (/vimeo\.com\//i.test(url)) {
+    try {
+      const oe = await fetch(`https://vimeo.com/api/oembed.json?url=${encodeURIComponent(url)}`);
+      if (oe.ok) {
+        const j = (await oe.json()) as { title?: string; thumbnail_url?: string };
+        return {
+          title: j.title?.trim() || cleanFilenameToTitle(url),
+          thumbnailUrl: j.thumbnail_url?.trim() || null,
+          directVideoUrl: null,
+          isHls: false,
+        };
+      }
+    } catch {
+      // continue to generic inspection
+    }
+  }
+
+  const lowerPath = url.split('?')[0].toLowerCase();
+  if (lowerPath.endsWith('.m3u8')) {
+    return {
+      title: cleanFilenameToTitle(url),
+      thumbnailUrl: null,
+      directVideoUrl: url,
+      isHls: true,
+    };
+  }
+
+  if (/\.(mp4|mkv|webm|mov)(\?|$)/i.test(url)) {
+    return {
+      title: cleanFilenameToTitle(url),
+      thumbnailUrl: null,
+      directVideoUrl: url,
+      isHls: false,
+    };
+  }
+
+  // 3. Probe URL headers / HTML OpenGraph & JSON-LD metadata (reads at most 160 KB, immediately aborts if binary video)
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  try {
+    const resp = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml,video/*,*/*;q=0.8',
+      },
+    });
+    const ct = (resp.headers.get('content-type') || '').toLowerCase();
+    const disp = resp.headers.get('content-disposition') || '';
+    const dispMatch = disp.match(/filename\*?=(?:UTF-8'')?["']?([^"';\r\n]+)["']?/i);
+    const dispTitle = dispMatch?.[1]
+      ? decodeURIComponent(dispMatch[1]).replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim()
+      : null;
+
+    if (ct.startsWith('video/') || ct.includes('mpegurl')) {
+      controller.abort();
+      return {
+        title: dispTitle || cleanFilenameToTitle(url),
+        thumbnailUrl: null,
+        directVideoUrl: url,
+        isHls: ct.includes('mpegurl'),
+      };
+    }
+
+    if (ct.includes('text/html') && resp.body) {
+      const reader = resp.body.getReader();
+      const chunks: Buffer[] = [];
+      let total = 0;
+      while (total < 160 * 1024) {
+        const { done, value } = await reader.read();
+        if (done || !value) break;
+        chunks.push(Buffer.from(value));
+        total += value.byteLength;
+        const partial = Buffer.concat(chunks, total).toString('utf8');
+        if (/<\/head>/i.test(partial)) break;
+      }
+      controller.abort();
+      const html = Buffer.concat(chunks, total).toString('utf8');
+
+      let ogTitle = extractMetaContent(html, ['og:title', 'twitter:title', 'title']);
+      if (!ogTitle) {
+        const titleTag = /<title[^>]*>([^<]+)<\/title>/i.exec(html);
+        if (titleTag?.[1]) ogTitle = decodeHtmlEntities(titleTag[1]);
+      }
+
+      let ogThumb = extractMetaContent(html, [
+        'og:image:secure_url',
+        'og:image',
+        'twitter:image',
+        'thumbnailUrl',
+      ]);
+      let ogVideo = extractMetaContent(html, [
+        'og:video:secure_url',
+        'og:video:url',
+        'og:video',
+        'contentUrl',
+      ]);
+
+      // Check JSON-LD VideoObject if present
+      const ldMatches = html.match(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi);
+      if (ldMatches) {
+        for (const block of ldMatches) {
+          const inner = block.replace(/^<script[^>]*>/i, '').replace(/<\/script>$/i, '').trim();
+          try {
+            const parsed = JSON.parse(inner);
+            const items = Array.isArray(parsed) ? parsed : [parsed];
+            for (const item of items) {
+              if (item && typeof item === 'object') {
+                if (!ogTitle && typeof item.name === 'string') ogTitle = item.name.trim();
+                if (!ogThumb) {
+                  if (typeof item.thumbnailUrl === 'string') ogThumb = item.thumbnailUrl;
+                  else if (Array.isArray(item.thumbnailUrl) && typeof item.thumbnailUrl[0] === 'string') {
+                    ogThumb = item.thumbnailUrl[0];
+                  }
+                }
+                if (!ogVideo && typeof item.contentUrl === 'string') ogVideo = item.contentUrl;
+              }
+            }
+          } catch {
+            // ignore malformed ld+json
+          }
+        }
+      }
+
+      if (ogThumb && !/^https?:\/\//i.test(ogThumb)) {
+        try {
+          ogThumb = new URL(ogThumb, url).toString();
+        } catch {
+          ogThumb = null;
+        }
+      }
+      if (ogVideo && !/^https?:\/\//i.test(ogVideo)) {
+        try {
+          ogVideo = new URL(ogVideo, url).toString();
+        } catch {
+          ogVideo = null;
+        }
+      }
+
+      return {
+        title: ogTitle || dispTitle || cleanFilenameToTitle(url),
+        thumbnailUrl: ogThumb || null,
+        directVideoUrl:
+          ogVideo && /\.(mp4|mkv|webm|mov|m3u8)(\?|$)/i.test(ogVideo) ? ogVideo : null,
+        isHls: Boolean(ogVideo && /\.m3u8(\?|$)/i.test(ogVideo)),
+      };
+    }
+  } catch {
+    // ignore network timeout/abort
+  } finally {
+    clearTimeout(timer);
+  }
+
+  return {
+    title: cleanFilenameToTitle(url),
+    thumbnailUrl: null,
+    directVideoUrl: null,
+    isHls: false,
+  };
+}
+
+/**
+ * Downloads a remote `http(s)://` thumbnail image and stores it permanently into the first available
+ * Cloudflare R2 storage pool, returning the internal `/api/courses/media?key=...` URL.
+ */
+export async function ingestRemoteThumbnailToR2(
+  remoteImageUrl: string,
+  folderHint = 'general'
+): Promise<string | null> {
+  const trimmed = remoteImageUrl.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/api/courses/media?key=') || trimmed.startsWith('/')) {
+    return trimmed;
+  }
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15_000);
+  try {
+    const resp = await fetch(trimmed, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'LearnixMediaBot/1.0' },
+    });
+    if (!resp.ok) return trimmed;
+    const ct = (resp.headers.get('content-type') || 'image/jpeg').split(';')[0].trim().toLowerCase();
+    if (!ct.startsWith('image/')) return trimmed;
+
+    const ab = await resp.arrayBuffer();
+    if (ab.byteLength === 0 || ab.byteLength > 15 * 1024 * 1024) return trimmed;
+
+    const ext = ct.includes('png') ? 'png' : ct.includes('webp') ? 'webp' : 'jpg';
+    const safeFolder = folderHint.replace(/[^a-zA-Z0-9_-]/g, '_') || 'general';
+    const rawKey = `courses/${safeFolder}/thumbnails/${Date.now()}-link-thumb.${ext}`;
+    const stored = await uploadSmallDataFirstFit({
+      rawKey,
+      buffer: Buffer.from(ab),
+      contentType: ct,
+    });
+    return `/api/courses/media?key=${encodeURIComponent(stored.objectKey)}`;
+  } catch {
+    return trimmed;
+  } finally {
+    clearTimeout(timer);
+  }
+}

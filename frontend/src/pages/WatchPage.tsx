@@ -22,6 +22,7 @@ import { PremiumVideoPlayer, PlayerSubtitle } from '../components/PremiumVideoPl
 import { LearnixLogo, LearnixWordmark } from '../components/LearnixLogo';
 import { useAuth } from '../context/AuthContext';
 import { useLearnixTheme } from '../lib/theme';
+import { SecureDocumentModal } from '../components/SecureDocumentModal';
 
 interface PlaylistLesson {
   id: string;
@@ -52,6 +53,7 @@ interface LessonMaterialItem {
   title: string;
   subtitle: string;
   kind: 'lecture_sheet' | 'session_note' | 'practice_set' | 'solution' | 'note' | string;
+  docFormat?: 'PDF' | 'DOCX' | 'IMAGE' | null;
   fileUrl: string | null;
   content: string | null;
 }
@@ -178,6 +180,11 @@ export const WatchPage: React.FC = () => {
   // Materials notice / text modal
   const [materialNotice, setMaterialNotice] = useState('');
   const [activeMaterialModal, setActiveMaterialModal] = useState<LessonMaterialItem | null>(null);
+  const [activeSecureDoc, setActiveSecureDoc] = useState<{
+    endpoint: string;
+    title: string;
+    subtitle?: string;
+  } | null>(null);
 
   // Comments sheet state
   const [commentsOpen, setCommentsOpen] = useState(false);
@@ -757,7 +764,11 @@ export const WatchPage: React.FC = () => {
                   onClick={() => {
                     if (item?.fileUrl) {
                       setMaterialNotice('');
-                      window.open(resolveApiUrl(item.fileUrl), '_blank', 'noopener,noreferrer');
+                      setActiveSecureDoc({
+                        endpoint: item.fileUrl,
+                        title: item.title || card.title,
+                        subtitle: item.subtitle || card.subtitle,
+                      });
                     } else if (item?.content) {
                       setMaterialNotice('');
                       setActiveMaterialModal(item);
@@ -793,11 +804,13 @@ export const WatchPage: React.FC = () => {
                     </div>
                   </div>
 
-                  <ExternalLink
-                    className={`h-4 w-4 shrink-0 ${
-                      hasAttachment ? 'text-[#1570EF]' : 'text-slate-400'
-                    }`}
-                  />
+                  {hasAttachment ? (
+                    <span className="inline-flex items-center rounded-xl border border-[#1570EF]/30 bg-[#1570EF]/10 px-2.5 py-1 text-[10.5px] font-extrabold text-[#1570EF] shrink-0">
+                      {item?.docFormat || 'READ'}
+                    </span>
+                  ) : (
+                    <BookOpen className="h-4 w-4 shrink-0 text-slate-400" />
+                  )}
                 </button>
               );
             })}
@@ -991,6 +1004,14 @@ export const WatchPage: React.FC = () => {
           </div>
         </div>
       )}
+      {/* Built-in Protected PDF & DOCX Reader Modal */}
+      <SecureDocumentModal
+        endpoint={activeSecureDoc?.endpoint || null}
+        title={activeSecureDoc?.title || 'Lecture Slide'}
+        subtitle={activeSecureDoc?.subtitle}
+        isDark={isDark}
+        onClose={() => setActiveSecureDoc(null)}
+      />
     </div>
   );
 };

@@ -6,6 +6,10 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { env } from '../config/env';
 import { resolveR2Target } from '../lib/r2';
+import {
+  detectDocumentFormatLabel,
+  resolveAndSealDocument,
+} from '../lib/secureDocService';
 import { isNativeAndroidClient } from '../lib/bsaSecurity';
 import {
   EffectiveEnrollmentState,
@@ -760,7 +764,7 @@ router.get('/media', async (req, res, next) => {
       lowerRaw.includes('/videos/') ||
       lowerRaw.startsWith('releases/') ||
       lowerRaw.startsWith('system/') ||
-      /\.(mp4|m3u8|ts|m4s|cmfv|cmfa|key|apk)$/i.test(lowerRaw);
+      /\.(mp4|m3u8|ts|m4s|cmfv|cmfa|key|apk|pdf|docx|doc|pptx|xlsx|zip|rar)$/i.test(lowerRaw);
 
     const allowed =
       !isPrivateOrExecutable &&
@@ -772,7 +776,10 @@ router.get('/media', async (req, res, next) => {
         target.rawKey.startsWith('teachers/'));
 
     if (!allowed) {
-      return res.status(403).json({ error: 'Media access forbidden' });
+      return res.status(403).json({
+        error:
+          'Direct file access or external downloading is disabled. Open slides and handouts inside Learnix Secure Reader.',
+      });
     }
 
     const edgeCacheControl =
@@ -857,6 +864,135 @@ router.get('/media', async (req, res, next) => {
     next(err);
   }
 });
+
+// Encrypted in-app document reader stream (PDF / DOCX / Slides / Practice Sheets) — zero raw download URL
+router.get('/notes/:noteId/secure-doc', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const noteId = String(req.params.noteId || '').trim();
+    const note = await prisma.courseNote.findUnique({
+      where: { id: noteId },
+      include: {
+        chapter: {
+          select: {
+            id: true,
+            lessons: { where: { isDemo: true, isPublished: true }, select: { id: true }, take: 1 },
+          },
+        },
+      },
+    });
+
+    if (!note || !note.fileUrl) {
+      return res.status(404).json({ error: 'Document not found' });
+    }
+
+    const user = req.user!;
+    let hasAccess = user.role === 'ADMIN';
+    if (!hasAccess) {
+      const enrollment = await prisma.enrollment.findUnique({
+        where: { userId_courseId: { userId: user.sub, courseId: note.courseId } },
+      });
+      if (isPaidActiveEnrollment(enrollment)) {
+        hasAccess = true;
+      } else if (note.chapter && note.chapter.lessons.length > 0) {
+        hasAccess = true;
+      }
+    }
+
+    if (!hasAccess) {
+      return res.status(403).json({
+        error: 'Enroll in this course to read class slides and practice sheets.',
+      });
+    }
+
+    const userRow = await prisma.user.findUnique({
+      where: { id: user.sub },
+      select: { email: true, fullName: true },
+    });
+    const watermark = `${userRow?.fullName || 'Student'} · ${userRow?.email || user.sub}`;
+
+    const sealed = await resolveAndSealDocument({
+      fileUrl: note.fileUrl,
+      title: note.title,
+      watermark,
+    });
+
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Length', String(sealed.length));
+    res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.status(200).send(sealed);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get(
+  '/lessons/:lessonId/resources/:resIdx/secure-doc',
+  requireAuth,
+  async (req: AuthRequest, res, next) => {
+    try {
+      const lessonId = String(req.params.lessonId || '').trim();
+      const resIdx = Number(req.params.resIdx);
+      if (!Number.isInteger(resIdx) || resIdx < 0) {
+        return res.status(400).json({ error: 'Invalid resource index' });
+      }
+
+      const lesson = await prisma.lesson.findUnique({
+        where: { id: lessonId },
+        include: { chapter: { select: { courseId: true } } },
+      });
+      if (!lesson) {
+        return res.status(404).json({ error: 'Lesson not found' });
+      }
+
+      const user = req.user!;
+      let hasAccess = user.role === 'ADMIN' || lesson.isDemo;
+      if (!hasAccess) {
+        const enrollment = await prisma.enrollment.findUnique({
+          where: { userId_courseId: { userId: user.sub, courseId: lesson.chapter.courseId } },
+        });
+        hasAccess = isPaidActiveEnrollment(enrollment);
+      }
+      if (!hasAccess) {
+        return res.status(403).json({ error: 'Enroll in this course to open lecture slides.' });
+      }
+
+      const resources = JSON.parse(lesson.resourcesJson || '[]');
+      const targetRes = Array.isArray(resources) ? resources[resIdx] : null;
+      const rawUrl =
+        typeof targetRes?.fileUrl === 'string'
+          ? targetRes.fileUrl
+          : typeof targetRes?.url === 'string'
+            ? targetRes.url
+            : '';
+      if (!rawUrl) {
+        return res.status(404).json({ error: 'Resource document not found' });
+      }
+
+      const userRow = await prisma.user.findUnique({
+        where: { id: user.sub },
+        select: { email: true, fullName: true },
+      });
+      const watermark = `${userRow?.fullName || 'Student'} · ${userRow?.email || user.sub}`;
+
+      const sealed = await resolveAndSealDocument({
+        fileUrl: rawUrl,
+        title: String(targetRes?.title || targetRes?.name || lesson.title),
+        watermark,
+      });
+
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Length', String(sealed.length));
+      res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate, max-age=0');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      return res.status(200).send(sealed);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
   try {
@@ -1041,7 +1177,8 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
             topic: n.topic || null,
             description: n.description || null,
             chapterId: n.chapterId || null,
-            fileUrl: isEnrolled ? n.fileUrl || null : null,
+            docFormat: detectDocumentFormatLabel(n.fileUrl),
+            fileUrl: isEnrolled && n.fileUrl ? `/api/courses/notes/${n.id}/secure-doc` : null,
             content: isEnrolled ? n.content || null : null,
             locked: !isEnrolled,
           })),
@@ -1089,7 +1226,8 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
           title: n.title,
           topic: n.topic || null,
           description: n.description || null,
-          fileUrl: isEnrolled ? n.fileUrl || null : null,
+          docFormat: detectDocumentFormatLabel(n.fileUrl),
+          fileUrl: isEnrolled && n.fileUrl ? `/api/courses/notes/${n.id}/secure-doc` : null,
           content: isEnrolled ? n.content || null : null,
           locked: !isEnrolled,
         })),

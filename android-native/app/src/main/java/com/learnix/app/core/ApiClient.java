@@ -264,6 +264,30 @@ public final class ApiClient {
         });
     }
 
+    public static void getBytes(String endpoint, Callback<byte[]> callback) {
+        IO_EXECUTOR.execute(() -> {
+            try {
+                String fullUrl;
+                if (endpoint.startsWith("http://") || endpoint.startsWith("https://")) {
+                    fullUrl = endpoint;
+                } else if (endpoint.startsWith("/api/")) {
+                    fullUrl = getOriginUrl() + endpoint;
+                } else if (endpoint.startsWith("/")) {
+                    fullUrl = apiBaseUrl + endpoint;
+                } else {
+                    fullUrl = apiBaseUrl + "/" + endpoint;
+                }
+                Request req = new Request.Builder()
+                        .url(fullUrl)
+                        .get()
+                        .build();
+                executeBytesWithRetry(req, callback, true);
+            } catch (Exception e) {
+                postError(callback, e.getMessage() != null ? e.getMessage() : "Network error", 0);
+            }
+        });
+    }
+
     public static <T> void post(String endpoint, Object bodyObj, Class<T> clazz, Callback<T> callback) {
         IO_EXECUTOR.execute(() -> {
             try {
@@ -428,6 +452,43 @@ public final class ApiClient {
             }
             T parsed = GSON.fromJson(bodyStr, clazz);
             MAIN_HANDLER.post(() -> callback.onSuccess(parsed));
+        }
+    }
+
+    private static void executeBytesWithRetry(Request req, Callback<byte[]> callback, boolean allowRefresh) throws IOException {
+        String tokenBefore = getAccessToken();
+        try (Response resp = client.newCall(req).execute()) {
+            String serverTimeHdr = resp.header("X-Server-Time");
+            if (serverTimeHdr != null && !serverTimeHdr.isEmpty()) {
+                try {
+                    syncServerClock(Long.parseLong(serverTimeHdr.trim()));
+                } catch (Exception ignored) {
+                }
+            }
+            if (resp.code() == 401 && allowRefresh && !req.url().encodedPath().endsWith("/auth/refresh")) {
+                if (tryRefreshSessionSync(tokenBefore)) {
+                    Request retryReq = req.newBuilder()
+                            .removeHeader("Authorization")
+                            .build();
+                    executeBytesWithRetry(retryReq, callback, false);
+                    return;
+                }
+            }
+            if (!resp.isSuccessful()) {
+                String bodyStr = resp.body() != null ? resp.body().string() : "";
+                String msg = "Unable to open protected document (" + resp.code() + ")";
+                try {
+                    JsonObject errObj = JsonParser.parseString(bodyStr).getAsJsonObject();
+                    if (errObj.has("error") && !errObj.get("error").isJsonNull()) {
+                        msg = errObj.get("error").getAsString();
+                    }
+                } catch (Exception ignored) {
+                }
+                postError(callback, msg, resp.code());
+                return;
+            }
+            byte[] rawBytes = resp.body() != null ? resp.body().bytes() : new byte[0];
+            MAIN_HANDLER.post(() -> callback.onSuccess(rawBytes));
         }
     }
 

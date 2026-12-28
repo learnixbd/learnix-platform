@@ -6,7 +6,6 @@ import {
   Briefcase,
   Check,
   CheckCircle2,
-  Copy,
   FileText,
   Play,
   ShieldCheck,
@@ -132,11 +131,7 @@ export const CourseEnrollPage: React.FC = () => {
   const [wallet, setWallet] = useState<WalletSummaryResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const [gatewayMethod, setGatewayMethod] = useState<'BKASH' | 'NAGAD'>('BKASH');
-  const [useWalletBalance, setUseWalletBalance] = useState(false);
-  const [payerPhone, setPayerPhone] = useState('');
-  const [transactionId, setTransactionId] = useState('');
-  const [copiedMerchant, setCopiedMerchant] = useState(false);
+  const [selectedMethod, setSelectedMethod] = useState<'BKASH' | 'NAGAD' | 'WALLET'>('BKASH');
 
   const [couponOpen, setCouponOpen] = useState(false);
   const [couponInput, setCouponInput] = useState('');
@@ -182,12 +177,6 @@ export const CourseEnrollPage: React.FC = () => {
         setCourse(courseRes.course);
         if (walletRes) {
           setWallet(walletRes);
-          if (walletRes.balanceCents > 0) {
-            setUseWalletBalance(true);
-          }
-          if (walletRes.verifiedPhone) {
-            setPayerPhone(walletRes.verifiedPhone);
-          }
         }
       })
       .catch(() => {
@@ -287,12 +276,7 @@ export const CourseEnrollPage: React.FC = () => {
       : course.discountPercent || 0;
 
   const availableWalletCents = Math.max(0, wallet?.balanceCents || 0);
-  const walletDeductCents =
-    useWalletBalance && availableWalletCents > 0
-      ? Math.min(availableWalletCents, afterCouponCents)
-      : 0;
-  const remainingGatewayCents = Math.max(0, afterCouponCents - walletDeductCents);
-  const remainingGatewayTk = Math.ceil(remainingGatewayCents / 100);
+  const payableTk = Math.ceil(afterCouponCents / 100);
 
   const subjectCount = course.subjects?.length || 0;
   const chapterCount = course.chapters?.length || 0;
@@ -321,64 +305,75 @@ export const CourseEnrollPage: React.FC = () => {
   const studentsStatText =
     enrolledStudentsCount > 0 ? `${enrolledStudentsCount.toLocaleString('en-IN')}+` : 'Active';
 
-  const merchantNumber =
-    gatewayMethod === 'BKASH'
-      ? wallet?.paymentGateways.bkashNumber || '01700-000000'
-      : wallet?.paymentGateways.nagadNumber || '01800-000000';
-
-  const handleCopyMerchant = async () => {
-    try {
-      await navigator.clipboard.writeText(merchantNumber.replace(/[^0-9]/g, ''));
-      setCopiedMerchant(true);
-      window.setTimeout(() => setCopiedMerchant(false), 1800);
-    } catch {
-      // ignore clipboard restrictions
-    }
-  };
-
   const handleCheckout = async () => {
     if (!user) {
       navigate(`/login?redirect=${encodeURIComponent(`/enroll/${course.slug}`)}`);
       return;
     }
 
-    if (remainingGatewayCents > 0) {
-      if (!payerPhone.trim() || payerPhone.replace(/\D+/g, '').length < 11) {
-        setEnrollError(
-          `Enter a valid 11-digit ${gatewayMethod === 'BKASH' ? 'bKash' : 'Nagad'} number (01XXXXXXXXX).`
-        );
-        return;
+    setEnrollError('');
+
+    // Zero-fee course after 100% coupon
+    if (afterCouponCents <= 0) {
+      setEnrolling(true);
+      try {
+        await apiFetch('/coupons/checkout', {
+          method: 'POST',
+          body: JSON.stringify({
+            courseId: course.id,
+            couponCode: couponResult?.code || undefined,
+            useWalletBalance: false,
+            paymentMethod: 'WALLET',
+          }),
+        });
+        setEnrollSuccess(true);
+        window.setTimeout(() => {
+          navigate(`/courses/${course.slug}`, { replace: true });
+        }, 1100);
+      } catch (err) {
+        setEnrollError(err instanceof Error ? err.message : 'Could not complete enrollment');
+        setEnrolling(false);
       }
-      if (!transactionId.trim() || transactionId.trim().length < 6) {
-        setEnrollError(
-          `Enter a valid ${gatewayMethod === 'BKASH' ? 'bKash' : 'Nagad'} Transaction ID (TrxID).`
-        );
-        return;
-      }
+      return;
     }
 
-    setEnrolling(true);
-    setEnrollError('');
-    try {
-      await apiFetch('/coupons/checkout', {
-        method: 'POST',
-        body: JSON.stringify({
-          courseId: course.id,
-          couponCode: couponResult?.code || undefined,
-          useWalletBalance,
-          paymentMethod: remainingGatewayCents === 0 ? 'WALLET' : gatewayMethod,
-          payerPhone: remainingGatewayCents > 0 ? payerPhone.trim() : undefined,
-          transactionId: remainingGatewayCents > 0 ? transactionId.trim() : undefined,
-        }),
-      });
-      setEnrollSuccess(true);
-      window.setTimeout(() => {
-        navigate(`/courses/${course.slug}`, { replace: true });
-      }, 1100);
-    } catch (err) {
-      setEnrollError(err instanceof Error ? err.message : 'Could not complete course purchase');
-      setEnrolling(false);
+    // Method 3: Profile Balance
+    if (selectedMethod === 'WALLET') {
+      if (availableWalletCents < afterCouponCents) {
+        const availTk = Math.floor(availableWalletCents / 100);
+        setEnrollError(
+          `পর্যাপ্ত প্রোফাইল ব্যালেন্স নেই (ব্যালেন্স ৳${availTk}, প্রয়োজন ৳${payableTk})। পেমেন্ট মেথড থেকে bKash অথবা Nagad সিলেক্ট করো।`
+        );
+        return;
+      }
+      setEnrolling(true);
+      try {
+        await apiFetch('/coupons/checkout', {
+          method: 'POST',
+          body: JSON.stringify({
+            courseId: course.id,
+            couponCode: couponResult?.code || undefined,
+            useWalletBalance: true,
+            paymentMethod: 'WALLET',
+          }),
+        });
+        setEnrollSuccess(true);
+        window.setTimeout(() => {
+          navigate(`/courses/${course.slug}`, { replace: true });
+        }, 1100);
+      } catch (err) {
+        setEnrollError(err instanceof Error ? err.message : 'Could not complete course purchase');
+        setEnrolling(false);
+      }
+      return;
     }
+
+    // Methods 1 & 2: bKash or Nagad -> Open dedicated Secure Payment Gateway Page
+    const qs = new URLSearchParams({ method: selectedMethod });
+    if (couponResult?.code) {
+      qs.set('coupon', couponResult.code);
+    }
+    navigate(`/enroll/${course.slug}/pay?${qs.toString()}`);
   };
 
   const surfaceCardClass = isDark
@@ -759,25 +754,22 @@ export const CourseEnrollPage: React.FC = () => {
                   )}
                 </div>
 
-                {/* PAYMENT METHOD */}
+                {/* PAYMENT METHOD — Strictly 3 Choices: bKash, Nagad, Profile Balance */}
                 <div className="space-y-2.5">
                   <p className={sectionLabelClass}>PAYMENT METHOD</p>
 
                   {/* Row 1: bKash & Nagad Cards */}
                   <div className="grid grid-cols-2 gap-2.5">
                     {(['BKASH', 'NAGAD'] as const).map((method) => {
-                      const isSelected =
-                        remainingGatewayCents > 0 && gatewayMethod === method;
+                      const isSelected = selectedMethod === method;
                       const label = method === 'BKASH' ? 'bKash' : 'Nagad';
                       return (
                         <button
                           key={method}
                           type="button"
                           onClick={() => {
-                            setGatewayMethod(method);
-                            if (remainingGatewayCents === 0 && availableWalletCents > 0) {
-                              setUseWalletBalance(false);
-                            }
+                            setSelectedMethod(method);
+                            setEnrollError('');
                           }}
                           className={`flex h-[54px] items-center justify-between gap-2 rounded-2xl px-3 transition-all cursor-pointer ${
                             isSelected
@@ -814,18 +806,15 @@ export const CourseEnrollPage: React.FC = () => {
                     })}
                   </div>
 
-                  {/* Row 2: Full-Width Profile / Referral Balance Option */}
+                  {/* Row 2: Full-Width Profile Balance Option */}
                   <button
                     type="button"
                     onClick={() => {
-                      if (availableWalletCents > 0) {
-                        setUseWalletBalance((prev) => !prev);
-                      } else {
-                        navigate('/dashboard?tab=wallet');
-                      }
+                      setSelectedMethod('WALLET');
+                      setEnrollError('');
                     }}
-                    className={`flex h-[52px] w-full items-center justify-between gap-3 rounded-2xl px-3.5 transition-all cursor-pointer ${
-                      walletDeductCents > 0
+                    className={`flex h-[54px] w-full items-center justify-between gap-3 rounded-2xl px-3.5 transition-all cursor-pointer ${
+                      selectedMethod === 'WALLET'
                         ? isDark
                           ? 'border-2 border-[#38BDF8] bg-sky-500/15'
                           : 'border-2 border-[#0077C8] bg-[#EFF8FF]'
@@ -837,96 +826,40 @@ export const CourseEnrollPage: React.FC = () => {
                     <span className="flex items-center gap-2.5 min-w-0">
                       <span
                         className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
-                          isDark ? 'bg-white/10 text-sky-300' : 'bg-white text-[#0077C8] shadow-2xs border border-slate-100'
+                          isDark
+                            ? 'bg-white/10 text-sky-300'
+                            : 'bg-white text-[#0077C8] shadow-2xs border border-slate-100'
                         }`}
                       >
                         <Wallet className="h-4 w-4" />
                       </span>
                       <span
                         className={`text-[13.5px] font-extrabold truncate ${
-                          isDark ? 'text-slate-100' : 'text-[#1E293B]'
+                          selectedMethod === 'WALLET'
+                            ? isDark
+                              ? 'text-sky-300'
+                              : 'text-[#0077C8]'
+                            : isDark
+                              ? 'text-slate-100'
+                              : 'text-[#1E293B]'
                         }`}
                       >
-                        Profile Balance (৳{wallet?.balanceTk ?? 0})
+                        Profile Balance
                       </span>
                     </span>
 
-                    {walletDeductCents > 0 ? (
-                      <span className="flex items-center gap-2 shrink-0">
-                        <span
-                          className={`text-xs font-extrabold ${
-                            isDark ? 'text-sky-300' : 'text-[#0077C8]'
-                          }`}
-                        >
-                          -৳{formatTakaNumber(walletDeductCents)}
-                        </span>
-                        <SelectedRadioCheck />
-                      </span>
+                    {selectedMethod === 'WALLET' ? (
+                      <SelectedRadioCheck />
                     ) : (
                       <span
                         className={`text-[11px] font-bold shrink-0 ${
                           isDark ? 'text-slate-400' : 'text-slate-500'
                         }`}
                       >
-                        {availableWalletCents > 0 ? 'Tap to apply' : 'Refer +৳50'}
+                        Wallet Pay
                       </span>
                     )}
                   </button>
-
-                  {/* Clean Gateway Verification Inputs when payable amount > 0 */}
-                  {remainingGatewayCents > 0 && (
-                    <div
-                      className={`mt-2.5 rounded-2xl border p-3.5 space-y-2.5 ${
-                        isDark
-                          ? 'border-white/10 bg-[#090E1C]'
-                          : 'border-slate-200/80 bg-[#F8FAFC]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className={`font-semibold ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
-                          Send <strong>৳{remainingGatewayTk.toLocaleString('en-IN')}</strong> to{' '}
-                          {gatewayMethod === 'BKASH' ? 'bKash' : 'Nagad'}:
-                        </span>
-                        <button
-                          type="button"
-                          onClick={handleCopyMerchant}
-                          className="inline-flex items-center gap-1 font-extrabold cursor-pointer"
-                          style={{ color: isDark ? '#38BDF8' : '#0077C8' }}
-                        >
-                          <span>{merchantNumber}</span>
-                          {copiedMerchant ? (
-                            <Check className="h-3.5 w-3.5 text-emerald-500" />
-                          ) : (
-                            <Copy className="h-3.5 w-3.5" />
-                          )}
-                        </button>
-                      </div>
-
-                      <input
-                        type="tel"
-                        value={payerPhone}
-                        onChange={(e) => setPayerPhone(e.target.value)}
-                        placeholder={`Your ${gatewayMethod === 'BKASH' ? 'bKash' : 'Nagad'} Number (01XXXXXXXXX)`}
-                        className={`h-11 w-full rounded-xl border px-3.5 text-xs sm:text-[13px] font-semibold outline-none transition-colors ${
-                          isDark
-                            ? 'border-white/12 bg-[#10172A] text-white placeholder-slate-500 focus:border-sky-400'
-                            : 'border-slate-200 bg-white text-slate-900 placeholder-slate-400 focus:border-[#0077C8]'
-                        }`}
-                      />
-
-                      <input
-                        type="text"
-                        value={transactionId}
-                        onChange={(e) => setTransactionId(e.target.value.toUpperCase())}
-                        placeholder="Transaction ID (TrxID)"
-                        className={`h-11 w-full rounded-xl border px-3.5 text-xs sm:text-[13px] font-bold uppercase outline-none transition-colors ${
-                          isDark
-                            ? 'border-white/12 bg-[#10172A] text-white placeholder-slate-500 focus:border-sky-400'
-                            : 'border-slate-200 bg-white text-slate-900 placeholder-slate-400 focus:border-[#0077C8]'
-                        }`}
-                      />
-                    </div>
-                  )}
                 </div>
 
                 {/* Fee Summary Bar */}
@@ -949,7 +882,7 @@ export const CourseEnrollPage: React.FC = () => {
                       isDark ? 'text-white' : 'text-[#0F172A]'
                     }`}
                   >
-                    ৳{remainingGatewayTk.toLocaleString('en-IN')}
+                    ৳{payableTk.toLocaleString('en-IN')}
                   </span>
                 </div>
 
@@ -969,7 +902,7 @@ export const CourseEnrollPage: React.FC = () => {
                 >
                   {enrolling
                     ? 'Processing Enrollment...'
-                    : `Pay ৳${remainingGatewayTk.toLocaleString('en-IN')} & Enroll`}
+                    : `Pay ৳${payableTk.toLocaleString('en-IN')} & Enroll`}
                 </button>
               </div>
             </div>

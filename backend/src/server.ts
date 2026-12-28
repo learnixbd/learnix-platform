@@ -120,7 +120,8 @@ app.use(
     filter: (req, res) => {
       if (
         req.path.startsWith('/api/video/bsa/c/') ||
-        req.path.startsWith('/api/courses/telemetry')
+        req.path.startsWith('/api/courses/telemetry') ||
+        req.path.endsWith('/secure-doc')
       ) {
         return false;
       }
@@ -196,8 +197,8 @@ app.use('/api/auth/google', authLimiter);
 app.use('/api/auth/forgot-password', authLimiter);
 
 app.get('/api/health', async (_req, res) => {
-  let version = '1.0.38';
-  let versionCode = 39;
+  let version = '1.0.39';
+  let versionCode = 40;
   try {
     const rel = await getAndroidReleaseConfig();
     version = rel.latestVersionName;
@@ -275,6 +276,11 @@ if (fs.existsSync(frontendDist)) {
         maxAge: '365d',
         immutable: true,
         etag: true,
+        setHeaders: (res, filePath) => {
+          if (filePath.toLowerCase().endsWith('.mjs')) {
+            res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          }
+        },
       })
     );
   }

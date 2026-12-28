@@ -201,6 +201,7 @@ public final class Models {
         public String topic;
         public String description;
         public String fileUrl;
+        public String docFormat;
         public String content;
         public boolean locked;
     }
@@ -344,6 +345,7 @@ public final class Models {
         public String subtitle;
         public String kind;
         public String fileUrl;
+        public String docFormat;
         public String content;
     }
 

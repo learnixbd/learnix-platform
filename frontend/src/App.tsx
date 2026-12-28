@@ -26,6 +26,11 @@ const CourseDetailsPage = lazy(() =>
 const CourseEnrollPage = lazy(() =>
   import('./pages/CourseEnrollPage').then((m) => ({ default: m.CourseEnrollPage }))
 );
+const SecurePaymentGatewayPage = lazy(() =>
+  import('./pages/SecurePaymentGatewayPage').then((m) => ({
+    default: m.SecurePaymentGatewayPage,
+  }))
+);
 const WatchPage = lazy(() => import('./pages/WatchPage').then((m) => ({ default: m.WatchPage })));
 const DownloadAppPage = lazy(() =>
   import('./pages/DownloadAppPage').then((m) => ({ default: m.DownloadAppPage }))
@@ -89,7 +94,9 @@ const AppShell: React.FC = () => {
   const isNotificationsPage = location.pathname === '/notifications';
   const isProfilePage = location.pathname === '/dashboard';
   const isStudyPage = /\/exams\/[^/]+\/study/.test(location.pathname);
-  const isLightFullScreen = isOnboardingPage || isNotificationsPage || isProfilePage || isStudyPage;
+  const isSecurePayGatewayPage = /^\/enroll\/[^/]+\/pay$/.test(location.pathname);
+  const isLightFullScreen =
+    isOnboardingPage || isNotificationsPage || isProfilePage || isStudyPage || isSecurePayGatewayPage;
   const needsOnboarding = Boolean(user && user.role !== 'ADMIN' && user.onboardingCompleted === false);
   const nativeApp = isNativeMobile();
 
@@ -115,7 +122,7 @@ const AppShell: React.FC = () => {
     if (nativeApp) {
       return <Navigate to="/login" replace />;
     }
-    const directCourseMatch = location.pathname.match(/^\/(?:courses|enroll)\/([^/]+)$/);
+    const directCourseMatch = location.pathname.match(/^\/(?:courses|enroll)\/([^/]+)(?:\/pay)?$/);
     if (directCourseMatch?.[1]) {
       return <Navigate to={`/join/${directCourseMatch[1]}`} replace />;
     }
@@ -177,6 +184,7 @@ const AppShell: React.FC = () => {
             <Route path="/notifications" element={<NotificationsPage />} />
             <Route path="/courses/:slug" element={<CourseDetailsPage />} />
             <Route path="/enroll/:slug" element={<CourseEnrollPage />} />
+            <Route path="/enroll/:slug/pay" element={<SecurePaymentGatewayPage />} />
             <Route path="/watch/:lessonId" element={<WatchPage />} />
             <Route path="/download-app" element={<DownloadAppPage />} />
             <Route path="/help" element={<LegalInfoPage page="help" />} />

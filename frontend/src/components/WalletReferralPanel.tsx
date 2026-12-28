@@ -1,14 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Wallet,
-  Users,
-  Copy,
-  Check,
-  Share2,
-  PlusCircle,
-  ShieldCheck,
-  ArrowUpRight,
   ArrowDownLeft,
+  ArrowUpRight,
+  Check,
+  ChevronRight,
+  Copy,
+  CreditCard,
+  Link2,
+  ShieldCheck,
+  Sparkles,
+  UserCheck,
+  Users,
+  Wallet,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { collectHardwareFingerprint } from '../lib/hardwareFingerprint';
@@ -47,106 +50,123 @@ export interface WalletSummaryData {
   }>;
 }
 
+function FacebookBrandIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current" aria-hidden="true">
+      <path d="M22 12.06C22 6.504 17.523 2 12 2S2 6.504 2 12.06c0 5.022 3.657 9.184 8.438 9.94v-7.03H7.898v-2.91h2.54V9.845c0-2.522 1.492-3.915 3.777-3.915 1.094 0 2.238.196 2.238.196v2.476h-1.26c-1.243 0-1.63.776-1.63 1.572v1.886h2.773l-.443 2.91h-2.33v7.03C18.343 21.244 22 17.082 22 12.06Z" />
+    </svg>
+  );
+}
+
+function WhatsAppBrandIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current" aria-hidden="true">
+      <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91C21.95 6.45 17.5 2 12.04 2Zm5.77 14.07c-.24.68-1.4 1.3-1.95 1.38-.5.08-1.13.11-1.83-.11-.42-.13-.97-.31-1.67-.61-2.94-1.27-4.86-4.23-5.01-4.43-.15-.2-1.2-1.59-1.2-3.04 0-1.45.76-2.16 1.03-2.46.27-.3.59-.37.79-.37.2 0 .4 0 .57.01.18.01.43-.07.67.51.25.6.84 2.06.91 2.21.07.15.12.33.02.53-.1.2-.15.32-.3.5-.15.17-.31.39-.44.52-.15.15-.3.31-.13.61.17.3.76 1.25 1.63 2.03 1.12 1 2.06 1.31 2.36 1.46.3.15.47.13.65-.07.17-.2.74-.86.94-1.16.2-.3.4-.25.67-.15.27.1 1.74.82 2.04.97.3.15.5.22.57.35.07.12.07.72-.17 1.4Z" />
+    </svg>
+  );
+}
+
+/**
+ * Clean, Symmetrical Outer Profile Quick Cards:
+ * - Neither the Refer card nor the Balance card exposes Taka (`৳`) amounts on the outer profile screen.
+ * - Clicking Refer Card opens ONLY the Premium Referral Studio (Facebook/WhatsApp share, Copy Link, Active Referrals).
+ * - Clicking Balance Card opens ONLY the Premium Virtual Balance Card & Activity View (zero Add Balance option).
+ */
 export const WalletProfileQuickCard: React.FC<{
   isDark: boolean;
   lang: 'bn' | 'en';
-  balanceTk: number;
-  referralCode: string;
-  onOpenWallet: (initialSection: 'topup' | 'refer') => void;
-  onToast: (msg: string) => void;
-}> = ({ isDark, lang, balanceTk, referralCode, onOpenWallet, onToast }) => {
+  balanceTk?: number;
+  referralCode?: string;
+  onOpenWallet: (initialSection: 'balance' | 'refer') => void;
+  onToast?: (msg: string) => void;
+}> = ({ isDark, lang, onOpenWallet }) => {
   const isBn = lang === 'bn';
-
-  const copyCode = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (!referralCode) return;
-    try {
-      await navigator.clipboard.writeText(referralCode);
-      onToast(isBn ? `রেফার কোড (${referralCode}) কপি হয়েছে!` : `Referral code ${referralCode} copied!`);
-    } catch {
-      // ignore clipboard errors
-    }
-  };
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-      {/* Balance + Add Money Card */}
-      <div
-        onClick={() => onOpenWallet('topup')}
-        role="button"
-        tabIndex={0}
-        onKeyDown={(e) => e.key === 'Enter' && onOpenWallet('topup')}
-        className={`flex items-center justify-between gap-3 rounded-2xl border p-4 cursor-pointer transition-all ${
+      {/* 1. Clean Premium Refer Card (No Taka shown on outer card) */}
+      <button
+        type="button"
+        onClick={() => onOpenWallet('refer')}
+        className={`group relative overflow-hidden flex items-center justify-between gap-3.5 rounded-2xl border p-4 text-left cursor-pointer transition-all hover:-translate-y-0.5 ${
           isDark
-            ? 'border-emerald-500/25 bg-gradient-to-br from-[#0d1f1c] to-[#111827] hover:border-emerald-500/45'
-            : 'border-emerald-200 bg-gradient-to-br from-[#ECFDF5] to-white shadow-sm hover:border-emerald-300'
+            ? 'border-indigo-500/25 bg-gradient-to-br from-[#0F172A] via-[#111C38] to-[#0D1324] hover:border-indigo-400/50 shadow-[0_12px_28px_-12px_rgba(37,99,235,0.35)]'
+            : 'border-indigo-200/80 bg-gradient-to-br from-[#EEF4FF] via-white to-[#F5F8FF] hover:border-indigo-300 shadow-sm'
         }`}
       >
-        <div className="space-y-1">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-500">
-            <Wallet className="h-4 w-4" />
-            <span>{isBn ? 'প্রোফাইল ব্যালেন্স' : 'Profile Balance'}</span>
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#1570EF] to-[#4F46E5] text-white shadow-md">
+            <Users className="h-5 w-5" />
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span
+                className={`font-display text-[15px] font-extrabold truncate ${
+                  isDark ? 'text-white' : 'text-[#0F172A]'
+                }`}
+              >
+                {isBn ? 'রেফার প্রোগ্রাম' : 'Refer Program'}
+              </span>
+            </div>
+            <p
+              className={`text-[11.5px] font-medium truncate mt-0.5 ${
+                isDark ? 'text-slate-400' : 'text-slate-500'
+              }`}
+            >
+              {isBn ? 'বন্ধু ইনভাইট ও অ্যাক্টিভ রেফার' : 'Share link & active referrals'}
+            </p>
           </div>
-          <p
-            className={`font-display text-2xl font-extrabold ${
-              isDark ? 'text-white' : 'text-slate-900'
-            }`}
-          >
-            ৳{balanceTk}
-          </p>
-          <p className={`text-[11.5px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-            bKash / Nagad · Course Buy
-          </p>
         </div>
 
         <span
-          className="inline-flex items-center gap-1 rounded-xl px-3 py-2 text-xs font-extrabold shadow-sm shrink-0"
-          style={{ backgroundColor: '#059669', color: '#FFFFFF' }}
+          className="inline-flex items-center gap-1 rounded-xl px-3.5 py-2 text-xs font-extrabold text-white shadow-sm shrink-0 transition-transform group-hover:scale-[1.02]"
+          style={{ background: 'linear-gradient(135deg, #1570EF 0%, #4F46E5 100%)' }}
         >
-          <PlusCircle className="h-3.5 w-3.5" />
-          <span>{isBn ? 'অ্যাড মানি' : 'Add Money'}</span>
+          <span>{isBn ? 'রেফার' : 'Refer'}</span>
+          <ChevronRight className="h-3.5 w-3.5" />
         </span>
-      </div>
+      </button>
 
-      {/* Refer & Earn 50 TK Card */}
-      <div
-        onClick={() => onOpenWallet('refer')}
-        role="button"
-        tabIndex={0}
-        onKeyDown={(e) => e.key === 'Enter' && onOpenWallet('refer')}
-        className={`flex items-center justify-between gap-3 rounded-2xl border p-4 cursor-pointer transition-all ${
+      {/* 2. Clean Premium Balance Card (No Taka shown on outer card, No Add Money) */}
+      <button
+        type="button"
+        onClick={() => onOpenWallet('balance')}
+        className={`group relative overflow-hidden flex items-center justify-between gap-3.5 rounded-2xl border p-4 text-left cursor-pointer transition-all hover:-translate-y-0.5 ${
           isDark
-            ? 'border-sky-500/25 bg-gradient-to-br from-[#0d182e] to-[#111827] hover:border-sky-500/45'
-            : 'border-sky-200 bg-gradient-to-br from-[#EFF6FF] to-white shadow-sm hover:border-sky-300'
+            ? 'border-emerald-500/25 bg-gradient-to-br from-[#0B1D1B] via-[#0F2622] to-[#0D1520] hover:border-emerald-400/50 shadow-[0_12px_28px_-12px_rgba(16,185,129,0.3)]'
+            : 'border-emerald-200/80 bg-gradient-to-br from-[#ECFDF5] via-white to-[#F0FDFA] hover:border-emerald-300 shadow-sm'
         }`}
       >
-        <div className="space-y-1 min-w-0">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-[#1570EF]">
-            <Users className="h-4 w-4" />
-            <span>{isBn ? 'রেফার করে আয়' : 'Refer & Earn'}</span>
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#059669] to-[#0D9488] text-white shadow-md">
+            <CreditCard className="h-5 w-5" />
+          </span>
+          <div className="min-w-0">
+            <span
+              className={`block font-display text-[15px] font-extrabold truncate ${
+                isDark ? 'text-white' : 'text-[#0F172A]'
+              }`}
+            >
+              {isBn ? 'ব্যালেন্স কার্ড' : 'Balance Card'}
+            </span>
+            <p
+              className={`text-[11.5px] font-medium truncate mt-0.5 ${
+                isDark ? 'text-slate-400' : 'text-slate-500'
+              }`}
+            >
+              {isBn ? 'প্রোফাইল ওয়ালেট ও হিস্ট্রি' : 'View wallet card & history'}
+            </p>
           </div>
-          <p
-            className={`font-display text-xl font-extrabold ${
-              isDark ? 'text-white' : 'text-slate-900'
-            }`}
-          >
-            {isBn ? 'প্রতি রেফারে ৳৫০' : '৳50 / Referral'}
-          </p>
-          <p className={`text-[11.5px] truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-            {referralCode ? `Code: ${referralCode}` : isBn ? 'কোড শেয়ার করো' : 'Share your code'}
-          </p>
         </div>
 
-        <button
-          type="button"
-          onClick={copyCode}
-          className="inline-flex items-center gap-1 rounded-xl px-3 py-2 text-xs font-extrabold shadow-sm shrink-0 cursor-pointer"
-          style={{ backgroundColor: '#1570EF', color: '#FFFFFF' }}
+        <span
+          className="inline-flex items-center gap-1 rounded-xl px-3.5 py-2 text-xs font-extrabold text-white shadow-sm shrink-0 transition-transform group-hover:scale-[1.02]"
+          style={{ background: 'linear-gradient(135deg, #059669 0%, #0D9488 100%)' }}
         >
-          <Copy className="h-3.5 w-3.5" />
-          <span>{isBn ? 'কপি কোড' : 'Copy'}</span>
-        </button>
-      </div>
+          <span>{isBn ? 'দেখো' : 'Open'}</span>
+          <ChevronRight className="h-3.5 w-3.5" />
+        </span>
+      </button>
     </div>
   );
 };
@@ -154,7 +174,7 @@ export const WalletProfileQuickCard: React.FC<{
 export const WalletReferralSubView: React.FC<{
   isDark: boolean;
   lang: 'bn' | 'en';
-  initialSection?: 'topup' | 'refer';
+  initialSection?: 'balance' | 'refer' | 'topup';
   defaultPhone?: string;
   onBalanceChanged: () => void;
   onToast: (msg: string) => void;
@@ -167,18 +187,11 @@ export const WalletReferralSubView: React.FC<{
   onToast,
 }) => {
   const isBn = lang === 'bn';
+  const viewMode: 'refer' | 'balance' =
+    initialSection === 'balance' || initialSection === 'topup' ? 'balance' : 'refer';
+
   const [summary, setSummary] = useState<WalletSummaryData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'refer' | 'topup'>(initialSection);
-
-  // Top-up states
-  const [gateway, setGateway] = useState<'BKASH' | 'NAGAD'>('BKASH');
-  const [amountTk, setAmountTk] = useState<string>('100');
-  const [senderPhone, setSenderPhone] = useState(defaultPhone);
-  const [trxId, setTrxId] = useState('');
-  const [topupBusy, setTopupBusy] = useState(false);
-  const [topupError, setTopupError] = useState('');
-  const [copiedMerchant, setCopiedMerchant] = useState(false);
 
   // Referral claim states
   const [friendCode, setFriendCode] = useState(() => {
@@ -199,7 +212,6 @@ export const WalletReferralSubView: React.FC<{
       .then((res) => {
         setSummary(res);
         if (res.verifiedPhone) {
-          setSenderPhone((prev) => prev || res.verifiedPhone || '');
           setClaimPhone((prev) => prev || res.verifiedPhone || '');
         }
       })
@@ -208,16 +220,12 @@ export const WalletReferralSubView: React.FC<{
   };
 
   useEffect(() => {
-    setActiveTab(initialSection);
-  }, [initialSection]);
-
-  useEffect(() => {
     loadSummary();
   }, []);
 
   const cardBg = isDark
     ? 'bg-[#111827] border-slate-800 text-slate-100'
-    : 'bg-white border-slate-200/90 text-[#0F172A]';
+    : 'bg-white border-slate-200/90 text-[#0F172A] shadow-sm';
   const inputBg = isDark
     ? 'border-slate-700 bg-[#1A2333] text-white placeholder-slate-400 focus:border-[#1570EF]'
     : 'border-slate-300 bg-[#F8FAFC] text-slate-900 placeholder-slate-400 focus:border-[#1570EF]';
@@ -248,65 +256,28 @@ export const WalletReferralSubView: React.FC<{
     }
   };
 
-  const handleShareReferral = async () => {
-    if (!referralCode) return;
-    const shareText = `Join Learnix using my referral code ${referralCode} and start learning! ${referralLink}`;
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: 'Learnix Refer & Earn',
-          text: shareText,
-          url: referralLink,
-        });
-        return;
-      } catch {
-        // fallback to copy
-      }
-    }
-    void handleCopyRef('link');
+  const handleShareWhatsApp = () => {
+    if (!referralLink) return;
+    const msg = isBn
+      ? `Learnix-এ আমার রেফার কোড (${referralCode}) দিয়ে জয়েন করে ক্লাস ও মডেল টেস্ট শুরু করো: ${referralLink}`
+      : `Join Learnix using my referral code (${referralCode}) and start learning: ${referralLink}`;
+    window.open(
+      `https://wa.me/?text=${encodeURIComponent(msg)}`,
+      '_blank',
+      'noopener,noreferrer'
+    );
   };
 
-  const handleTopupSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setTopupError('');
-    const parsedAmt = parseInt(amountTk, 10);
-    if (!Number.isFinite(parsedAmt) || parsedAmt < 10) {
-      setTopupError(isBn ? 'সর্বনিম্ন ১০ টাকা অ্যাড করা যাবে।' : 'Minimum top-up amount is ৳10.');
-      return;
-    }
-    if (!senderPhone.trim() || senderPhone.replace(/\D+/g, '').length < 11) {
-      setTopupError(
-        isBn ? 'সঠিক ১১ ডিজিটের মোবাইল নম্বর দাও।' : 'Enter a valid 11-digit mobile number.'
-      );
-      return;
-    }
-    if (!trxId.trim() || trxId.trim().length < 6) {
-      setTopupError(
-        isBn ? 'সঠিক Transaction ID (TrxID) দাও।' : 'Enter a valid Transaction ID (TrxID).'
-      );
-      return;
-    }
-
-    setTopupBusy(true);
-    try {
-      const res = await apiFetch<{ message: string }>('/wallet/topup', {
-        method: 'POST',
-        body: JSON.stringify({
-          method: gateway,
-          amountTk: parsedAmt,
-          senderPhone: senderPhone.trim(),
-          transactionId: trxId.trim().toUpperCase(),
-        }),
-      });
-      setTrxId('');
-      onToast(res.message);
-      loadSummary();
-      onBalanceChanged();
-    } catch (err) {
-      setTopupError(err instanceof Error ? err.message : 'Top-up failed');
-    } finally {
-      setTopupBusy(false);
-    }
+  const handleShareFacebook = () => {
+    if (!referralLink) return;
+    const quote = isBn
+      ? `Learnix-এ আমার রেফার কোড ${referralCode} দিয়ে জয়েন করো!`
+      : `Join Learnix with my referral code ${referralCode}!`;
+    window.open(
+      `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(referralLink)}&quote=${encodeURIComponent(quote)}`,
+      '_blank',
+      'noopener,noreferrer'
+    );
   };
 
   const handleClaimReferral = async (e: React.FormEvent) => {
@@ -350,430 +321,410 @@ export const WalletReferralSubView: React.FC<{
     }
   };
 
-  const merchantNum =
-    gateway === 'BKASH'
-      ? summary?.paymentGateways.bkashNumber || '01700-000000'
-      : summary?.paymentGateways.nagadNumber || '01800-000000';
-
   if (loading && !summary) {
     return (
-      <div className="max-w-3xl mx-auto px-4 pt-3 space-y-4">
-        <div className="h-36 rounded-2xl skeleton-shimmer" />
-        <div className="h-64 rounded-2xl skeleton-shimmer" />
+      <div className="max-w-2xl mx-auto px-4 pt-3 space-y-4">
+        <div className="h-44 rounded-3xl skeleton-shimmer" />
+        <div className="h-60 rounded-2xl skeleton-shimmer" />
       </div>
     );
   }
 
-  return (
-    <div className="max-w-3xl mx-auto px-4 pt-2 pb-12 space-y-5">
-      {/* Top Wallet Hero Banner */}
-      <div
-        className="rounded-3xl p-6 text-white shadow-xl space-y-4"
-        style={{
-          background: 'linear-gradient(135deg, #064E3B 0%, #047857 52%, #0D9488 100%)',
-        }}
-      >
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1">
-            <p className="text-xs font-bold uppercase tracking-wider text-emerald-100">
-              {isBn ? 'উপলব্ধ প্রোফাইল ব্যালেন্স' : 'Available Profile Balance'}
-            </p>
-            <h2 className="font-display text-4xl font-extrabold tracking-tight text-white">
-              ৳{summary?.balanceTk ?? 0}
-            </h2>
-            <p className="text-xs text-emerald-100/90">
-              {isBn
-                ? 'এই ব্যালেন্স দিয়ে সরাসরি যেকোনো কোর্স কিনতে পারবে'
-                : 'Use this balance directly to buy any course on Learnix'}
-            </p>
+  // =========================================================================
+  // VIEW A: DEDICATED PREMIUM BALANCE CARD VIEW (Clean Balance Only, No Top-Up)
+  // =========================================================================
+  if (viewMode === 'balance') {
+    return (
+      <div className="max-w-2xl mx-auto px-4 pt-2 pb-14 space-y-5">
+        {/* Luxury Virtual Balance Card */}
+        <div
+          className="relative overflow-hidden rounded-3xl p-6 sm:p-7 text-white shadow-[0_22px_50px_-15px_rgba(6,78,59,0.65)]"
+          style={{
+            background:
+              'linear-gradient(135deg, #042F2E 0%, #065F46 48%, #0F766E 100%)',
+          }}
+        >
+          {/* Decorative Ambient Circles */}
+          <div className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-emerald-300/15 blur-2xl" />
+          <div className="pointer-events-none absolute -bottom-12 left-10 h-36 w-36 rounded-full bg-teal-300/10 blur-2xl" />
+
+          <div className="relative z-10 space-y-6">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/15 backdrop-blur-xs border border-white/20">
+                  <Wallet className="h-5 w-5 text-emerald-100" />
+                </span>
+                <div>
+                  <p className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-emerald-200">
+                    LEARNIX WALLET CARD
+                  </p>
+                  <p className="text-xs font-semibold text-emerald-100/85">
+                    {isBn ? 'প্রোফাইল ব্যালেন্স' : 'Verified Profile Balance'}
+                  </p>
+                </div>
+              </div>
+
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300/35 bg-emerald-400/15 px-3 py-1 text-[11px] font-extrabold text-emerald-100">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                <span>ACTIVE</span>
+              </span>
+            </div>
+
+            <div>
+              <p className="text-xs font-semibold text-emerald-100/80">
+                {isBn ? 'উপলব্ধ ব্যালেন্স' : 'Available Balance'}
+              </p>
+              <div className="mt-1 font-display text-4xl sm:text-[42px] font-extrabold tracking-tight tabular-nums text-white">
+                ৳{(summary?.balanceTk ?? 0).toLocaleString('en-IN')}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/15 pt-4 text-xs text-emerald-100/90">
+              <span>
+                {isBn
+                  ? 'কোর্স এনরোলমেন্ট পেজে Profile Balance সিলেক্ট করে সরাসরি পেমেন্ট করা যাবে'
+                  : 'Select Profile Balance at Course Checkout to pay directly'}
+              </span>
+              <span className="font-mono text-[11px] font-bold tracking-widest text-emerald-200">
+                •••• {referralCode ? referralCode.slice(-4) : 'LNX'}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Clean Balance Activity & History Card */}
+        <div className={`rounded-2xl border p-5 sm:p-6 space-y-4 ${cardBg}`}>
+          <div className="flex items-center justify-between">
+            <h3 className="text-base font-extrabold">
+              {isBn ? 'ব্যালেন্স হিস্ট্রি' : 'Balance Activity'}
+            </h3>
+            <span className="text-xs font-bold text-slate-400">
+              {summary?.transactions.length || 0} {isBn ? 'টি লেনদেন' : 'entries'}
+            </span>
           </div>
 
-          <div className="flex gap-3 text-right">
-            <div className="rounded-2xl bg-black/20 px-4 py-2.5 backdrop-blur-sm">
-              <p className="text-[11px] text-emerald-100">
-                {isBn ? 'মোট রেফার' : 'Referrals'}
+          {!summary || summary.transactions.length === 0 ? (
+            <div
+              className={`rounded-2xl border py-9 px-4 text-center space-y-1.5 ${
+                isDark ? 'border-slate-800 bg-[#0D1322]' : 'border-slate-100 bg-slate-50/70'
+              }`}
+            >
+              <p className="text-sm font-bold">
+                {isBn ? 'এখনো কোনো ব্যালেন্স লেনদেন হয়নি' : 'No balance activity yet'}
               </p>
-              <p className="font-display text-lg font-extrabold text-white">
+              <p className="text-xs text-slate-400">
+                {isBn
+                  ? 'রেফার বোনাস এবং কোর্স পেমেন্টের হিসাব এখানে দেখা যাবে।'
+                  : 'Your referral rewards and course balance deductions will appear here.'}
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-200/60 dark:divide-slate-800">
+              {summary.transactions.map((tx) => {
+                const isCredit = tx.amountCents >= 0;
+                return (
+                  <div key={tx.id} className="flex items-center justify-between gap-3 py-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                          isCredit
+                            ? 'bg-emerald-500/15 text-emerald-500'
+                            : 'bg-rose-500/15 text-rose-500'
+                        }`}
+                      >
+                        {isCredit ? (
+                          <ArrowDownLeft className="h-4 w-4" />
+                        ) : (
+                          <ArrowUpRight className="h-4 w-4" />
+                        )}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs sm:text-sm font-bold truncate">{tx.note}</p>
+                        <p className="text-[11px] text-slate-400">
+                          {new Date(tx.createdAt).toLocaleDateString()}
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      className={`font-display text-sm font-extrabold tabular-nums shrink-0 ${
+                        isCredit ? 'text-emerald-500' : 'text-rose-500'
+                      }`}
+                    >
+                      {isCredit ? '+' : '-'}৳{Math.abs(Math.round(tx.amountTk))}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // VIEW B: DEDICATED PREMIUM REFERRAL STUDIO (FB, WhatsApp, Link Copy, Active Referrals)
+  // =========================================================================
+  return (
+    <div className="max-w-2xl mx-auto px-4 pt-2 pb-14 space-y-5">
+      {/* Referral Hero Card */}
+      <div
+        className="relative overflow-hidden rounded-3xl p-6 sm:p-7 text-white shadow-[0_22px_50px_-15px_rgba(21,112,239,0.55)]"
+        style={{
+          background: 'linear-gradient(135deg, #0F172A 0%, #1D4ED8 52%, #4F46E5 100%)',
+        }}
+      >
+        <div className="pointer-events-none absolute -right-12 -top-12 h-44 w-44 rounded-full bg-sky-400/20 blur-2xl" />
+
+        <div className="relative z-10 space-y-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1.5 max-w-md">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-sky-100 backdrop-blur-xs">
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>{isBn ? 'প্রিমিয়াম রেফার প্রোগ্রাম' : 'Learnix Referral Program'}</span>
+              </span>
+              <h2 className="font-display text-2xl sm:text-[26px] font-extrabold leading-snug text-white">
+                {isBn
+                  ? 'বন্ধুদের শেয়ার করো এবং প্রোফাইল ব্যালেন্স অর্জন করো'
+                  : 'Invite Friends & Grow Together'}
+              </h2>
+              <p className="text-xs text-sky-100/85 leading-relaxed">
+                {isBn
+                  ? 'প্রতিটি ভেরিফাইড অ্যাক্টিভ রেফারে তোমার প্রোফাইল ব্যালেন্সে রিওয়ার্ড যুক্ত হবে।'
+                  : 'Share your invite link on WhatsApp or Facebook and track every active referral below.'}
+              </p>
+            </div>
+          </div>
+
+          {/* Active Referrals Counter Grid */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="rounded-2xl border border-white/15 bg-white/10 px-4 py-3.5 backdrop-blur-xs">
+              <div className="flex items-center gap-2 text-sky-100 text-xs font-semibold">
+                <UserCheck className="h-4 w-4 text-emerald-300" />
+                <span>{isBn ? 'অ্যাক্টিভ রেফার' : 'Active Referrals'}</span>
+              </div>
+              <p className="mt-1 font-display text-2xl sm:text-3xl font-extrabold tabular-nums text-white">
                 {summary?.totalReferrals ?? 0}
               </p>
             </div>
-            <div className="rounded-2xl bg-black/20 px-4 py-2.5 backdrop-blur-sm">
-              <p className="text-[11px] text-emerald-100">
-                {isBn ? 'রেফার আয়' : 'Earned'}
-              </p>
-              <p className="font-display text-lg font-extrabold text-white">
-                ৳{summary?.totalReferralEarnedTk ?? 0}
+
+            <div className="rounded-2xl border border-white/15 bg-white/10 px-4 py-3.5 backdrop-blur-xs">
+              <div className="flex items-center gap-2 text-sky-100 text-xs font-semibold">
+                <Sparkles className="h-4 w-4 text-amber-300" />
+                <span>{isBn ? 'প্রতি অ্যাক্টিভ রেফার' : 'Per Active Referral'}</span>
+              </div>
+              <p className="mt-1 font-display text-2xl sm:text-3xl font-extrabold tabular-nums text-white">
+                +৳{summary?.referralRewardTk ?? 50}
               </p>
             </div>
           </div>
-        </div>
-
-        {/* Mode Switch Tabs */}
-        <div className="grid grid-cols-2 gap-2 pt-1">
-          <button
-            type="button"
-            onClick={() => setActiveTab('refer')}
-            className={`rounded-xl py-2.5 text-xs sm:text-sm font-extrabold transition-all cursor-pointer ${
-              activeTab === 'refer'
-                ? 'bg-white text-emerald-950 shadow'
-                : 'bg-black/20 text-white hover:bg-black/30'
-            }`}
-          >
-            {isBn ? 'রেফার করে ৳৫০ আয়' : 'Refer & Earn ৳50'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('topup')}
-            className={`rounded-xl py-2.5 text-xs sm:text-sm font-extrabold transition-all cursor-pointer ${
-              activeTab === 'topup'
-                ? 'bg-white text-emerald-950 shadow'
-                : 'bg-black/20 text-white hover:bg-black/30'
-            }`}
-          >
-            {isBn ? 'bKash / Nagad ব্যালেন্স অ্যাড' : 'Add Money (bKash / Nagad)'}
-          </button>
         </div>
       </div>
 
-      {/* TAB 1: REFER & EARN 50 TK (HARDWARE PROTECTED) */}
-      {activeTab === 'refer' && (
-        <div className="space-y-5">
-          <div className={`rounded-2xl border p-5 sm:p-6 space-y-4 ${cardBg}`}>
-            <div className="space-y-1">
-              <h3 className="text-lg font-extrabold">
-                {isBn
-                  ? 'বন্ধুকে রেফার করো, প্রতি রেফারে ৳৫০ পাও!'
-                  : 'Invite Friends & Earn ৳50 Per Referral!'}
-              </h3>
-              <p className={`text-xs sm:text-sm ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                {isBn
-                  ? 'তোমার রেফার কোড বা লিংক শেয়ার করো। বন্ধু নতুন ডিভাইস, আলাদা ফোন নম্বর ও নতুন আইডি থেকে যুক্ত হলেই তোমার ব্যালেন্সে সাথে সাথে ৳৫০ যোগ হবে।'
-                  : 'Share your unique code. When a friend joins from a separate device, unique phone number, and new account, ৳50 is credited instantly.'}
-              </p>
-            </div>
-
-            {/* Code Box */}
-            <div
-              className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4 ${
-                isDark ? 'border-slate-700 bg-[#0d1426]' : 'border-slate-200 bg-slate-50'
-              }`}
-            >
-              <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  {isBn ? 'তোমার রেফার কোড' : 'Your Referral Code'}
-                </p>
-                <p className="font-display text-2xl font-black tracking-widest text-[#1570EF] mt-0.5">
-                  {referralCode || '...'}
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleCopyRef('code')}
-                  className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold shadow-sm cursor-pointer"
-                  style={{ backgroundColor: '#1570EF', color: '#FFFFFF' }}
-                >
-                  {copiedRef === 'code' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                  <span>{isBn ? 'কোড কপি' : 'Copy Code'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleShareReferral}
-                  className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold shadow-sm cursor-pointer"
-                  style={{ backgroundColor: '#059669', color: '#FFFFFF' }}
-                >
-                  <Share2 className="h-3.5 w-3.5" />
-                  <span>{isBn ? 'লিংক শেয়ার' : 'Share Link'}</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Hardware Anti-Fraud Rule Notice */}
-            <div
-              className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-xs ${
-                isDark
-                  ? 'border-amber-500/25 bg-amber-500/10 text-amber-200'
-                  : 'border-amber-200 bg-amber-50 text-amber-900'
-              }`}
-            >
-              <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5 text-amber-500" />
-              <span>
-                {isBn
-                  ? 'হার্ডওয়্যার সিকিউরিটি নিয়ম: আলাদা ডিভাইস + আলাদা ফোন নম্বর + আলাদা আইডি হতে হবে। একই ফোন বা কম্পিউটার থেকে একাধিক আইডি খুলে রেফার করা যাবে না।'
-                  : 'Hardware Security Policy: Each referral requires a separate physical device, separate phone number, and separate account ID. Multiple claims on the same device are blocked.'}
-              </span>
-            </div>
-          </div>
-
-          {/* Apply Friend's Referral Code (Only if this user hasn't claimed one yet) */}
-          {!summary?.hasClaimedReferral && (
-            <form
-              onSubmit={handleClaimReferral}
-              className={`rounded-2xl border p-5 sm:p-6 space-y-4 ${cardBg}`}
-            >
-              <div className="space-y-1">
-                <h3 className="text-base font-extrabold">
-                  {isBn ? 'বন্ধুর রেফার কোড আছে?' : 'Have a Friend’s Referral Code?'}
-                </h3>
-                <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                  {isBn
-                    ? 'বন্ধুর রেফার কোড এবং তোমার মোবাইল নম্বর দিয়ে সাবমিট করো (প্রতি ডিভাইস ও অ্যাকাউন্টে একবার)।'
-                    : 'Submit your friend’s referral code with your phone number (once per device & account).'}
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <input
-                  type="text"
-                  value={friendCode}
-                  onChange={(e) => setFriendCode(e.target.value.toUpperCase())}
-                  placeholder={isBn ? 'রেফার কোড (যেমন: LX8K3M9Q)' : 'Referral Code (e.g. LX8K3M9Q)'}
-                  className={`w-full rounded-xl border px-3.5 py-2.5 text-sm font-bold uppercase outline-none ${inputBg}`}
-                />
-                <input
-                  type="tel"
-                  value={claimPhone}
-                  onChange={(e) => setClaimPhone(e.target.value)}
-                  placeholder={isBn ? 'তোমার মোবাইল নম্বর (01XXXXXXXXX)' : 'Your Phone (01XXXXXXXXX)'}
-                  className={`w-full rounded-xl border px-3.5 py-2.5 text-sm font-semibold outline-none ${inputBg}`}
-                />
-              </div>
-
-              {claimError && (
-                <p className="text-xs font-semibold text-rose-500">{claimError}</p>
-              )}
-
-              <button
-                type="submit"
-                disabled={claimBusy}
-                className="rounded-xl px-5 py-2.5 text-xs sm:text-sm font-extrabold shadow-sm disabled:opacity-60 cursor-pointer"
-                style={{ backgroundColor: '#1570EF', color: '#FFFFFF' }}
-              >
-                {claimBusy
-                  ? isBn
-                    ? 'যাচাই হচ্ছে...'
-                    : 'Verifying Device...'
-                  : isBn
-                    ? 'রেফার কোড সাবমিট করো'
-                    : 'Verify & Apply Referral Code'}
-              </button>
-            </form>
-          )}
-        </div>
-      )}
-
-      {/* TAB 2: ADD BALANCE VIA BKASH / NAGAD */}
-      {activeTab === 'topup' && (
-        <form
-          onSubmit={handleTopupSubmit}
-          className={`rounded-2xl border p-5 sm:p-6 space-y-4 ${cardBg}`}
-        >
-          <div className="space-y-1">
-            <h3 className="text-lg font-extrabold">
-              {isBn ? 'bKash / Nagad দিয়ে ব্যালেন্স অ্যাড করো' : 'Add Balance via bKash or Nagad'}
+      {/* Share & Copy Link Studio Card */}
+      <div className={`rounded-2xl border p-5 sm:p-6 space-y-4 ${cardBg}`}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-extrabold">
+              {isBn ? 'তোমার রেফার লিংক ও কোড' : 'Your Referral Link & Code'}
             </h3>
-            <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+            <p className={`text-xs mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
               {isBn
-                ? 'প্রোফাইলে ব্যালেন্স অ্যাড করে রাখলে যেকোনো সময় এক ক্লিকে কোর্স কিনতে পারবে।'
-                : 'Top up your profile balance anytime or pay directly on the course checkout page.'}
+                ? 'এক ক্লিকে লিংক কপি করো অথবা সরাসরি Facebook ও WhatsApp-এ শেয়ার করো'
+                : 'Copy your invite link or share directly to Facebook and WhatsApp'}
             </p>
           </div>
 
-          {/* Gateway Picker */}
-          <div className="grid grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => setGateway('BKASH')}
-              className={`rounded-xl border-2 py-3 text-sm font-extrabold transition-all cursor-pointer ${
-                gateway === 'BKASH' ? 'border-[#E2136E] shadow-md' : 'border-slate-300/30 opacity-75'
-              }`}
-              style={
-                gateway === 'BKASH' ? { backgroundColor: '#E2136E', color: '#FFFFFF' } : undefined
-              }
-            >
-              bKash
-            </button>
-            <button
-              type="button"
-              onClick={() => setGateway('NAGAD')}
-              className={`rounded-xl border-2 py-3 text-sm font-extrabold transition-all cursor-pointer ${
-                gateway === 'NAGAD' ? 'border-[#F7941D] shadow-md' : 'border-slate-300/30 opacity-75'
-              }`}
-              style={
-                gateway === 'NAGAD' ? { backgroundColor: '#F7941D', color: '#FFFFFF' } : undefined
-              }
-            >
-              Nagad
-            </button>
-          </div>
-
-          {/* Quick Amount Chips */}
-          <div className="space-y-2">
-            <label className="block text-xs font-bold">
-              {isBn ? 'টাকার পরিমাণ (৳)' : 'Amount (BDT)'}
-            </label>
-            <div className="flex flex-wrap gap-2">
-              {['50', '100', '300', '500', '1000'].map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => setAmountTk(preset)}
-                  className={`rounded-lg border px-3.5 py-1.5 text-xs font-extrabold cursor-pointer ${
-                    amountTk === preset
-                      ? 'border-[#1570EF] bg-[#1570EF] text-white'
-                      : isDark
-                        ? 'border-slate-700 bg-slate-800 text-slate-200'
-                        : 'border-slate-200 bg-slate-100 text-slate-800'
-                  }`}
-                >
-                  ৳{preset}
-                </button>
-              ))}
-            </div>
-            <input
-              type="number"
-              min={10}
-              max={50000}
-              value={amountTk}
-              onChange={(e) => setAmountTk(e.target.value)}
-              placeholder="100"
-              className={`w-full rounded-xl border px-3.5 py-2.5 text-sm font-extrabold outline-none ${inputBg}`}
-            />
-          </div>
-
-          {/* Merchant Number Instruction */}
-          <div
-            className={`rounded-xl border p-3.5 text-xs space-y-1.5 ${
-              isDark ? 'border-slate-700 bg-[#0d1426]' : 'border-slate-200 bg-slate-50'
+          <button
+            type="button"
+            onClick={() => handleCopyRef('code')}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-extrabold cursor-pointer transition ${
+              isDark
+                ? 'border-sky-500/30 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20'
+                : 'border-sky-200 bg-sky-50 text-[#1570EF] hover:bg-sky-100'
             }`}
           >
-            <div className="flex items-center justify-between">
-              <span className="font-semibold">
-                {gateway === 'BKASH' ? 'bKash' : 'Nagad'} Send Money / Payment Number:
-              </span>
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(merchantNum.replace(/\D+/g, ''));
-                    setCopiedMerchant(true);
-                    window.setTimeout(() => setCopiedMerchant(false), 1800);
-                  } catch {
-                    // ignore
-                  }
-                }}
-                className="inline-flex items-center gap-1 font-extrabold text-[#1570EF] cursor-pointer"
-              >
-                <span>{merchantNum}</span>
-                {copiedMerchant ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
-              </button>
-            </div>
-            <p className="opacity-80">
+            <span>Code: {referralCode || '...'}</span>
+            {copiedRef === 'code' ? (
+              <Check className="h-3.5 w-3.5 text-emerald-500" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" />
+            )}
+          </button>
+        </div>
+
+        {/* Invite Link Bar + Copy Link Button */}
+        <div
+          className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 pl-3.5 ${
+            isDark ? 'border-slate-700 bg-[#0B1120]' : 'border-slate-200 bg-slate-50'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Link2 className="h-4 w-4 shrink-0 text-[#1570EF]" />
+            <span className="text-xs font-semibold truncate select-all">
+              {referralLink || 'Loading referral link...'}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => handleCopyRef('link')}
+            className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-extrabold text-white shadow-xs shrink-0 cursor-pointer transition hover:brightness-105"
+            style={{ backgroundColor: '#1570EF' }}
+          >
+            {copiedRef === 'link' ? (
+              <>
+                <Check className="h-3.5 w-3.5" />
+                <span>{isBn ? 'কপি হয়েছে' : 'Copied'}</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-3.5 w-3.5" />
+                <span>{isBn ? 'লিংক কপি' : 'Copy Link'}</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        {/* Social Share Buttons: WhatsApp + Facebook */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+          <button
+            type="button"
+            onClick={handleShareWhatsApp}
+            className="flex h-11 items-center justify-center gap-2 rounded-xl text-xs sm:text-sm font-extrabold text-white shadow-sm transition hover:brightness-105 active:scale-[0.99] cursor-pointer"
+            style={{ backgroundColor: '#25D366' }}
+          >
+            <WhatsAppBrandIcon />
+            <span>{isBn ? 'WhatsApp-এ শেয়ার করো' : 'Share on WhatsApp'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleShareFacebook}
+            className="flex h-11 items-center justify-center gap-2 rounded-xl text-xs sm:text-sm font-extrabold text-white shadow-sm transition hover:brightness-105 active:scale-[0.99] cursor-pointer"
+            style={{ backgroundColor: '#1877F2' }}
+          >
+            <FacebookBrandIcon />
+            <span>{isBn ? 'Facebook-এ শেয়ার করো' : 'Share on Facebook'}</span>
+          </button>
+        </div>
+
+        {/* Hardware Security Rule */}
+        <div
+          className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-xs ${
+            isDark
+              ? 'border-slate-700/80 bg-slate-800/50 text-slate-300'
+              : 'border-slate-200 bg-slate-50 text-slate-600'
+          }`}
+        >
+          <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5 text-emerald-500" />
+          <span>
+            {isBn
+              ? 'প্রতিটি অ্যাক্টিভ রেফারের জন্য আলাদা ডিভাইস, আলাদা মোবাইল নম্বর এবং নতুন অ্যাকাউন্ট হতে হবে।'
+              : 'Each active referral requires a separate physical device, unique phone number, and new account.'}
+          </span>
+        </div>
+      </div>
+
+      {/* Active Referrals Member List */}
+      <div className={`rounded-2xl border p-5 sm:p-6 space-y-3.5 ${cardBg}`}>
+        <div className="flex items-center justify-between">
+          <h3 className="text-base font-extrabold">
+            {isBn ? 'অ্যাক্টিভ রেফার তালিকা' : 'Active Referrals'}
+          </h3>
+          <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-extrabold text-emerald-500">
+            {summary?.totalReferrals ?? 0} {isBn ? 'জন অ্যাক্টিভ' : 'Active'}
+          </span>
+        </div>
+
+        {!summary || summary.referrals.length === 0 ? (
+          <div
+            className={`rounded-xl border py-7 px-4 text-center text-xs ${
+              isDark
+                ? 'border-slate-800 bg-[#0D1322] text-slate-400'
+                : 'border-slate-100 bg-slate-50 text-slate-500'
+            }`}
+          >
+            {isBn
+              ? 'এখনো কোনো অ্যাক্টিভ রেফার নেই। উপরের বাটন থেকে বন্ধুদের লিংক শেয়ার করো!'
+              : 'No active referrals yet. Share your link on WhatsApp or Facebook to get started!'}
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-200/60 dark:divide-slate-800">
+            {summary.referrals.map((ref) => (
+              <div key={ref.id} className="flex items-center justify-between gap-3 py-2.5">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-xs font-extrabold text-emerald-500">
+                    {ref.friendName.charAt(0).toUpperCase()}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs sm:text-sm font-bold truncate">{ref.friendName}</p>
+                    <p className="text-[11px] text-slate-400">
+                      {new Date(ref.createdAt).toLocaleDateString()} · Active
+                    </p>
+                  </div>
+                </div>
+                <span className="rounded-lg bg-emerald-500/15 px-2.5 py-1 text-xs font-extrabold text-emerald-500">
+                  Verified
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Apply Friend's Referral Code (Only if this user hasn't claimed one yet) */}
+      {!summary?.hasClaimedReferral && (
+        <form
+          onSubmit={handleClaimReferral}
+          className={`rounded-2xl border p-5 sm:p-6 space-y-4 ${cardBg}`}
+        >
+          <div className="space-y-1">
+            <h3 className="text-base font-extrabold">
+              {isBn ? 'বন্ধুর রেফার কোড আছে?' : 'Have a Friend’s Referral Code?'}
+            </h3>
+            <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
               {isBn
-                ? `উপরের নম্বরে ৳${amountTk || '0'} পাঠিয়ে নিচে তোমার নম্বর ও TrxID দাও।`
-                : `Send ৳${amountTk || '0'} to the number above, then enter your sender phone & TrxID below.`}
+                ? 'বন্ধুর রেফার কোড এবং তোমার মোবাইল নম্বর দিয়ে সাবমিট করো।'
+                : 'Submit your friend’s referral code with your phone number.'}
             </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <input
-              type="tel"
-              value={senderPhone}
-              onChange={(e) => setSenderPhone(e.target.value)}
-              placeholder={`${gateway === 'BKASH' ? 'bKash' : 'Nagad'} Number (01XXXXXXXXX)`}
-              className={`w-full rounded-xl border px-3.5 py-2.5 text-sm font-semibold outline-none ${inputBg}`}
+              type="text"
+              value={friendCode}
+              onChange={(e) => setFriendCode(e.target.value.toUpperCase())}
+              placeholder={isBn ? 'রেফার কোড (যেমন: LX8K3M9Q)' : 'Referral Code (e.g. LX8K3M9Q)'}
+              className={`w-full rounded-xl border px-3.5 py-2.5 text-sm font-bold uppercase outline-none ${inputBg}`}
             />
             <input
-              type="text"
-              value={trxId}
-              onChange={(e) => setTrxId(e.target.value.toUpperCase())}
-              placeholder="Transaction ID (TrxID)"
-              className={`w-full rounded-xl border px-3.5 py-2.5 text-sm font-bold uppercase outline-none ${inputBg}`}
+              type="tel"
+              value={claimPhone}
+              onChange={(e) => setClaimPhone(e.target.value)}
+              placeholder={isBn ? 'তোমার মোবাইল নম্বর (01XXXXXXXXX)' : 'Your Phone (01XXXXXXXXX)'}
+              className={`w-full rounded-xl border px-3.5 py-2.5 text-sm font-semibold outline-none ${inputBg}`}
             />
           </div>
 
-          {topupError && <p className="text-xs font-semibold text-rose-500">{topupError}</p>}
+          {claimError && <p className="text-xs font-semibold text-rose-500">{claimError}</p>}
 
           <button
             type="submit"
-            disabled={topupBusy}
-            className="w-full rounded-xl py-3 text-sm font-extrabold shadow-md disabled:opacity-60 cursor-pointer"
-            style={{
-              backgroundColor: gateway === 'BKASH' ? '#E2136E' : '#F7941D',
-              color: '#FFFFFF',
-            }}
+            disabled={claimBusy}
+            className="rounded-xl px-5 py-2.5 text-xs sm:text-sm font-extrabold shadow-sm disabled:opacity-60 cursor-pointer"
+            style={{ backgroundColor: '#1570EF', color: '#FFFFFF' }}
           >
-            {topupBusy
+            {claimBusy
               ? isBn
                 ? 'যাচাই হচ্ছে...'
-                : 'Adding Balance...'
+                : 'Verifying Device...'
               : isBn
-                ? `${gateway === 'BKASH' ? 'bKash' : 'Nagad'} দিয়ে ৳${amountTk || '0'} ব্যালেন্স অ্যাড করো`
-                : `Add ৳${amountTk || '0'} via ${gateway === 'BKASH' ? 'bKash' : 'Nagad'}`}
+                ? 'রেফার কোড সাবমিট করো'
+                : 'Verify & Apply Referral Code'}
           </button>
         </form>
       )}
-
-      {/* Wallet & Referral Activity History */}
-      <div className={`rounded-2xl border p-5 sm:p-6 space-y-3.5 ${cardBg}`}>
-        <h3 className="text-base font-extrabold">
-          {isBn ? 'ব্যালেন্স ও রেফার হিস্ট্রি' : 'Balance & Referral History'}
-        </h3>
-
-        {!summary?.transactions || summary.transactions.length === 0 ? (
-          <p className={`text-xs py-4 text-center ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-            {isBn
-              ? 'এখনো কোনো রেফার বা ব্যালেন্স লেনদেন হয়নি।'
-              : 'No balance or referral transactions yet.'}
-          </p>
-        ) : (
-          <div className="space-y-2.5">
-            {summary.transactions.map((tx) => {
-              const isCredit = tx.amountCents >= 0;
-              return (
-                <div
-                  key={tx.id}
-                  className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-3 ${
-                    isDark ? 'border-slate-800 bg-[#0d1426]' : 'border-slate-200 bg-slate-50'
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-                        isCredit
-                          ? 'bg-emerald-500/15 text-emerald-500'
-                          : 'bg-rose-500/15 text-rose-500'
-                      }`}
-                    >
-                      {isCredit ? (
-                        <ArrowDownLeft className="h-4 w-4" />
-                      ) : (
-                        <ArrowUpRight className="h-4 w-4" />
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-xs sm:text-sm font-bold truncate">{tx.note}</p>
-                      <p className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                        {new Date(tx.createdAt).toLocaleDateString()} · {tx.provider || tx.type}
-                      </p>
-                    </div>
-                  </div>
-
-                  <span
-                    className={`text-sm font-extrabold shrink-0 ${
-                      isCredit ? 'text-emerald-500' : 'text-rose-500'
-                    }`}
-                  >
-                    {isCredit ? `+৳${Math.abs(tx.amountTk)}` : `-৳${Math.abs(tx.amountTk)}`}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
     </div>
   );
 };

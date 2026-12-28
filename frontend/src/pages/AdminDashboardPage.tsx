@@ -498,12 +498,14 @@ export const AdminDashboardPage: React.FC = () => {
   const [editingChapterId, setEditingChapterId] = useState<string | null>(null);
   const [editChapterTitle, setEditChapterTitle] = useState('');
   const [editingLessonId, setEditingLessonId] = useState<string | null>(null);
+  const [editLessonThumbUploading, setEditLessonThumbUploading] = useState(false);
   const [editLessonForm, setEditLessonForm] = useState({
     title: '',
     topic: '',
     lectureNumber: 1,
     durationSec: 0,
     description: '',
+    thumbnailUrl: '',
     isDemo: false,
   });
 
@@ -521,6 +523,10 @@ export const AdminDashboardPage: React.FC = () => {
   const [videoDescription, setVideoDescription] = useState('');
   const [videoThumbnailUrl, setVideoThumbnailUrl] = useState('');
   const [videoThumbUploading, setVideoThumbUploading] = useState(false);
+  const [videoSourceLink, setVideoSourceLink] = useState('');
+  const [fetchingLinkMeta, setFetchingLinkMeta] = useState(false);
+  const [importingVideoLink, setImportingVideoLink] = useState(false);
+  const [capturingVideoFrame, setCapturingVideoFrame] = useState(false);
   const [videoIsDemo, setVideoIsDemo] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadQueue, setUploadQueue] = useState<File[]>([]);
@@ -832,6 +838,221 @@ export const AdminDashboardPage: React.FC = () => {
       setFeedback(err instanceof Error ? err.message : 'Lecture thumbnail upload failed');
     } finally {
       setVideoThumbUploading(false);
+    }
+  };
+
+  const handleEditLessonThumbnailFile = async (file: File | null, courseId: string) => {
+    if (!file) return;
+    setEditLessonThumbUploading(true);
+    setFeedback('');
+    try {
+      const { url, poolIndex } = await uploadSmallAssetFirstFit(
+        file,
+        'thumbnail',
+        courseId || 'general'
+      );
+      setEditLessonForm((p) => ({ ...p, thumbnailUrl: url }));
+      setFeedback(`Lecture thumbnail uploaded to Storage Pool #${poolIndex}. Click "Save" to apply.`);
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Lecture thumbnail upload failed');
+    } finally {
+      setEditLessonThumbUploading(false);
+    }
+  };
+
+  const handleCaptureFrameFromUploadFile = async () => {
+    if (!uploadFile) {
+      setFeedback('Select a video file first to capture a thumbnail frame.');
+      return;
+    }
+    setCapturingVideoFrame(true);
+    setFeedback('');
+    let objUrl = '';
+    try {
+      objUrl = URL.createObjectURL(uploadFile);
+      const blob = await new Promise<Blob>((resolve, reject) => {
+        const vid = document.createElement('video');
+        vid.preload = 'auto';
+        vid.muted = true;
+        vid.playsInline = true;
+        vid.src = objUrl;
+        const timeout = window.setTimeout(() => reject(new Error('Timed out reading video frame')), 9000);
+        vid.onloadedmetadata = () => {
+          const targetSec = Math.min(Math.max(1, (vid.duration || 4) * 0.15), 12);
+          vid.currentTime = Number.isFinite(targetSec) ? targetSec : 1;
+        };
+        vid.onseeked = () => {
+          window.clearTimeout(timeout);
+          try {
+            const w = Math.min(1280, vid.videoWidth || 1280);
+            const h = Math.round((w * (vid.videoHeight || 720)) / Math.max(1, vid.videoWidth || 1280));
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              reject(new Error('Canvas unavailable'));
+              return;
+            }
+            ctx.drawImage(vid, 0, 0, w, h);
+            canvas.toBlob(
+              (b) => (b ? resolve(b) : reject(new Error('Failed to encode frame'))),
+              'image/jpeg',
+              0.9
+            );
+          } catch (e) {
+            reject(e instanceof Error ? e : new Error('Frame capture failed'));
+          }
+        };
+        vid.onerror = () => {
+          window.clearTimeout(timeout);
+          reject(new Error('Could not decode selected video file'));
+        };
+      });
+      const frameFile = new File([blob], `lecture-thumb-${Date.now()}.jpg`, { type: 'image/jpeg' });
+      const { url, poolIndex } = await uploadSmallAssetFirstFit(
+        frameFile,
+        'thumbnail',
+        selectedCourseId || 'general'
+      );
+      setVideoThumbnailUrl(url);
+      setFeedback(`Captured video frame & stored in Storage Pool #${poolIndex}.`);
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Frame capture failed');
+    } finally {
+      if (objUrl) URL.revokeObjectURL(objUrl);
+      setCapturingVideoFrame(false);
+    }
+  };
+
+  const handleExtractVideoLinkMeta = async () => {
+    const link = videoSourceLink.trim();
+    if (!link) {
+      setFeedback('Paste a video URL first to extract title & thumbnail.');
+      return;
+    }
+    setFetchingLinkMeta(true);
+    setFeedback('');
+    try {
+      const res = await apiFetch<{
+        title?: string | null;
+        thumbnailUrl?: string | null;
+        description?: string | null;
+        durationSec?: number | null;
+      }>('/admin/videos/extract-link-meta', {
+        method: 'POST',
+        body: JSON.stringify({
+          url: link,
+          courseId: selectedCourseId || 'general',
+        }),
+      });
+      if (res.title && !videoTitle.trim()) {
+        setVideoTitle(res.title);
+      } else if (res.title) {
+        setVideoTitle(res.title);
+      }
+      if (res.thumbnailUrl) {
+        setVideoThumbnailUrl(res.thumbnailUrl);
+      }
+      if (res.description && !videoDescription.trim()) {
+        setVideoDescription(res.description);
+      }
+      if (res.durationSec && res.durationSec > 0 && !videoDurationSec) {
+        setVideoDurationSec(res.durationSec);
+      }
+      setFeedback(
+        `Fetched link metadata${res.title ? `: "${res.title}"` : ''}${res.thumbnailUrl ? ' + thumbnail' : ''}.`
+      );
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to extract metadata from link');
+    } finally {
+      setFetchingLinkMeta(false);
+    }
+  };
+
+  const handleImportVideoFromLink = async () => {
+    const link = videoSourceLink.trim();
+    if (!link) {
+      setUploadStatus('error');
+      setUploadError('Paste a direct video link first.');
+      return;
+    }
+    if (!selectedCourseId) {
+      setUploadStatus('error');
+      setUploadError('Select a target course first.');
+      return;
+    }
+    if (!replaceLessonId && !selectedSubjectId && !newUploadSubjectName.trim()) {
+      setUploadStatus('error');
+      setUploadError('Select or create a Subject first.');
+      return;
+    }
+    if (!replaceLessonId && !selectedChapterId && !newUploadChapterTitle.trim()) {
+      setUploadStatus('error');
+      setUploadError('Select or create a Chapter first.');
+      return;
+    }
+    setImportingVideoLink(true);
+    setUploadStatus('uploading');
+    setUploadError('');
+    setUploadProgress(35);
+    setUploadStageText('Importing remote video & extracting title/thumbnail into R2...');
+    try {
+      const res = await apiFetch<{
+        message?: string;
+        subjectId?: string;
+        chapterId?: string;
+        lesson?: { title?: string; thumbnailUrl?: string | null };
+      }>('/admin/videos/import-link', {
+        method: 'POST',
+        body: JSON.stringify({
+          videoUrl: link,
+          courseId: selectedCourseId,
+          lessonId: replaceLessonId || undefined,
+          subjectId:
+            selectedSubjectId && selectedSubjectId !== '__new__' ? selectedSubjectId : undefined,
+          subjectName:
+            !selectedSubjectId || selectedSubjectId === '__new__'
+              ? newUploadSubjectName.trim()
+              : undefined,
+          chapterId:
+            selectedChapterId && selectedChapterId !== '__new__' ? selectedChapterId : undefined,
+          chapterTitle:
+            !selectedChapterId || selectedChapterId === '__new__'
+              ? newUploadChapterTitle.trim()
+              : undefined,
+          topic: videoTopic.trim() || undefined,
+          lectureNumber: videoLectureNumber,
+          title: videoTitle.trim() || undefined,
+          description: videoDescription.trim() || undefined,
+          thumbnailUrl: videoThumbnailUrl.trim() || undefined,
+          durationSec: videoDurationSec,
+          isDemo: videoIsDemo,
+        }),
+      });
+      if (res.subjectId) setSelectedSubjectId(res.subjectId);
+      if (res.chapterId) setSelectedChapterId(res.chapterId);
+      setUploadProgress(100);
+      setUploadStatus('done');
+      setUploadStageText('Imported from link!');
+      setReplaceLessonId(null);
+      setVideoSourceLink('');
+      setVideoTitle('');
+      setVideoDescription('');
+      setVideoTopic('');
+      setVideoThumbnailUrl('');
+      setVideoDurationSec(0);
+      setVideoLectureNumber((n) => n + 1);
+      setFeedback(
+        res.message ||
+          `Imported "${res.lesson?.title || 'Lecture'}" directly into Cloudflare R2 with auto-extracted metadata.`
+      );
+      await loadAdminData();
+    } catch (err) {
+      setUploadStatus('error');
+      setUploadError(err instanceof Error ? err.message : 'Direct link import failed');
+    } finally {
+      setImportingVideoLink(false);
     }
   };
 
@@ -1374,6 +1595,7 @@ export const AdminDashboardPage: React.FC = () => {
       lectureNumber: l.lectureNumber || 1,
       durationSec: l.durationSec || 0,
       description: l.description || '',
+      thumbnailUrl: l.thumbnailUrl || '',
       isDemo: l.isDemo,
     });
   };
@@ -1388,6 +1610,7 @@ export const AdminDashboardPage: React.FC = () => {
           lectureNumber: Math.max(1, Number(editLessonForm.lectureNumber) || 1),
           durationSec: Math.max(0, Number(editLessonForm.durationSec) || 0),
           description: editLessonForm.description.trim() || null,
+          thumbnailUrl: editLessonForm.thumbnailUrl.trim() || null,
           isDemo: editLessonForm.isDemo,
         }),
       });
@@ -1891,6 +2114,8 @@ export const AdminDashboardPage: React.FC = () => {
       setVideoTitle('');
       setVideoDescription('');
       setVideoTopic('');
+      setVideoThumbnailUrl('');
+      setVideoSourceLink('');
       setVideoDurationSec(0);
       setVideoLectureNumber(currentLecNum);
       setUploadFile(null);
@@ -2886,7 +3111,44 @@ export const AdminDashboardPage: React.FC = () => {
                             </button>
                           </div>
 
-                          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                          <div className={`rounded-xl border p-3.5 space-y-2.5 ${subtleSurface}`}>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className={`flex items-center gap-1.5 text-xs font-semibold ${labelText}`}>
+                            <Sparkles className="h-3.5 w-3.5 text-[#1570EF]" />
+                            <span>Import or Auto-Fill Title &amp; Thumbnail from Video Link (Optional)</span>
+                          </label>
+                          <span className={`text-[11px] ${mutedText}`}>
+                            Auto-extracts video title &amp; thumbnail into R2 on link upload
+                          </span>
+                        </div>
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                          <input
+                            placeholder="Paste direct video URL or page link (auto-extracts title & thumbnail)..."
+                            value={videoSourceLink}
+                            onChange={(e) => setVideoSourceLink(e.target.value)}
+                            className={`flex-1 min-w-0 rounded-xl border px-3.5 py-2 text-xs outline-none ${inputClass}`}
+                          />
+                          <button
+                            type="button"
+                            disabled={fetchingLinkMeta || !videoSourceLink.trim()}
+                            onClick={handleExtractVideoLinkMeta}
+                            className={`shrink-0 rounded-xl border px-3 py-2 text-xs font-semibold disabled:opacity-45 cursor-pointer ${secondaryBtn}`}
+                          >
+                            {fetchingLinkMeta ? 'Fetching...' : 'Fetch Title & Thumb'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={importingVideoLink || !videoSourceLink.trim() || !selectedCourseId}
+                            onClick={handleImportVideoFromLink}
+                            style={{ color: '#FFFFFF' }}
+                            className="shrink-0 rounded-xl bg-[#1570EF] hover:bg-[#175CD3] disabled:opacity-45 px-3.5 py-2 text-xs font-semibold text-white cursor-pointer"
+                          >
+                            {importingVideoLink ? 'Importing to R2...' : 'Server Import Link'}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                             <div className="lg:col-span-7 space-y-3.5">
                               <div>
                                 <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
@@ -4018,6 +4280,14 @@ export const AdminDashboardPage: React.FC = () => {
                                                                   L-{l.lectureNumber || lIdx + 1}
                                                                 </span>
 
+                                                                {l.thumbnailUrl && (
+                                                                  <img
+                                                                    src={resolveApiUrl(l.thumbnailUrl)}
+                                                                    alt={l.title}
+                                                                    className="h-7 w-12 rounded-md object-cover border border-white/10 shrink-0"
+                                                                  />
+                                                                )}
+
                                                                 <div className="min-w-0">
                                                                   <div className={`font-semibold truncate ${headingText}`}>
                                                                     {l.title}
@@ -4086,6 +4356,7 @@ export const AdminDashboardPage: React.FC = () => {
                                                                     setVideoLectureNumber(l.lectureNumber || lIdx + 1);
                                                                     setVideoDurationSec(l.durationSec || 0);
                                                                     setVideoDescription(l.description || '');
+                                                                    setVideoThumbnailUrl(l.thumbnailUrl || '');
                                                                     setVideoIsDemo(l.isDemo);
                                                                     setTab('r2-upload');
                                                                   }}
@@ -4219,6 +4490,45 @@ export const AdminDashboardPage: React.FC = () => {
                                                                   className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
                                                                 />
 
+                                                                <div className="flex flex-wrap items-center gap-2">
+                                                                  <label
+                                                                    className={`cursor-pointer shrink-0 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold ${secondaryBtn}`}
+                                                                  >
+                                                                    {editLessonThumbUploading
+                                                                      ? 'Uploading...'
+                                                                      : 'Upload Video Thumb'}
+                                                                    <input
+                                                                      type="file"
+                                                                      accept="image/*"
+                                                                      className="hidden"
+                                                                      onChange={(e) =>
+                                                                        handleEditLessonThumbnailFile(
+                                                                          e.target.files?.[0] || null,
+                                                                          c.id
+                                                                        )
+                                                                      }
+                                                                    />
+                                                                  </label>
+                                                                  <input
+                                                                    placeholder="Lecture Thumbnail URL (optional)"
+                                                                    value={editLessonForm.thumbnailUrl}
+                                                                    onChange={(e) =>
+                                                                      setEditLessonForm((p) => ({
+                                                                        ...p,
+                                                                        thumbnailUrl: e.target.value,
+                                                                      }))
+                                                                    }
+                                                                    className={`flex-1 min-w-[180px] rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                                                  />
+                                                                  {editLessonForm.thumbnailUrl && (
+                                                                    <img
+                                                                      src={resolveApiUrl(editLessonForm.thumbnailUrl)}
+                                                                      alt="Thumb preview"
+                                                                      className="h-8 w-14 rounded-md object-cover border border-white/10 shrink-0"
+                                                                    />
+                                                                  )}
+                                                                </div>
+
                                                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                                                   <SwitchToggle
                                                                     isDark={isDark}
@@ -4291,7 +4601,7 @@ export const AdminDashboardPage: React.FC = () => {
                                             </select>
                                             <input
                                               list="learnix-note-types"
-                                              placeholder="Type: Lecture sheet / Practice set / Solution"
+                                              placeholder="Type: Class slide / Lecture slide / Practice sheet"
                                               value={newNoteForm.topic}
                                               onChange={(e) =>
                                                 setNewNoteForm((p) => ({ ...p, topic: e.target.value }))
@@ -4299,6 +4609,9 @@ export const AdminDashboardPage: React.FC = () => {
                                               className={`rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
                                             />
                                             <datalist id="learnix-note-types">
+                                              <option value="Class slide" />
+                                              <option value="Lecture slide" />
+                                              <option value="Practice sheet" />
                                               <option value="Lecture sheet" />
                                               <option value="Session note" />
                                               <option value="Practice set" />
@@ -4309,10 +4622,10 @@ export const AdminDashboardPage: React.FC = () => {
                                               <label
                                                 className={`cursor-pointer shrink-0 rounded-xl border px-3 py-2 text-xs font-semibold ${secondaryBtn}`}
                                               >
-                                                {noteFileUploading ? 'Uploading...' : 'Upload PDF'}
+                                                {noteFileUploading ? 'Uploading...' : 'Upload PDF / DOCX'}
                                                 <input
                                                   type="file"
-                                                  accept=".pdf,image/*"
+                                                  accept=".pdf,.docx,.doc,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword,image/*"
                                                   className="hidden"
                                                   onChange={(e) =>
                                                     handleNoteFileUpload(e.target.files?.[0] || null, c.id)
@@ -4320,7 +4633,7 @@ export const AdminDashboardPage: React.FC = () => {
                                                 />
                                               </label>
                                               <input
-                                                placeholder="or PDF / Drive URL"
+                                                placeholder="or PDF / DOCX / Drive URL"
                                                 value={newNoteForm.fileUrl}
                                                 onChange={(e) =>
                                                   setNewNoteForm((p) => ({ ...p, fileUrl: e.target.value }))
@@ -4613,7 +4926,44 @@ export const AdminDashboardPage: React.FC = () => {
                             </button>
                           </div>
 
-                          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                          <div className={`rounded-xl border p-3.5 space-y-2.5 ${subtleSurface}`}>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className={`flex items-center gap-1.5 text-xs font-semibold ${labelText}`}>
+                            <Sparkles className="h-3.5 w-3.5 text-[#1570EF]" />
+                            <span>Import or Auto-Fill Title &amp; Thumbnail from Video Link (Optional)</span>
+                          </label>
+                          <span className={`text-[11px] ${mutedText}`}>
+                            Auto-extracts video title &amp; thumbnail into R2 on link upload
+                          </span>
+                        </div>
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                          <input
+                            placeholder="Paste direct video URL or page link (auto-extracts title & thumbnail)..."
+                            value={videoSourceLink}
+                            onChange={(e) => setVideoSourceLink(e.target.value)}
+                            className={`flex-1 min-w-0 rounded-xl border px-3.5 py-2 text-xs outline-none ${inputClass}`}
+                          />
+                          <button
+                            type="button"
+                            disabled={fetchingLinkMeta || !videoSourceLink.trim()}
+                            onClick={handleExtractVideoLinkMeta}
+                            className={`shrink-0 rounded-xl border px-3 py-2 text-xs font-semibold disabled:opacity-45 cursor-pointer ${secondaryBtn}`}
+                          >
+                            {fetchingLinkMeta ? 'Fetching...' : 'Fetch Title & Thumb'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={importingVideoLink || !videoSourceLink.trim() || !selectedCourseId}
+                            onClick={handleImportVideoFromLink}
+                            style={{ color: '#FFFFFF' }}
+                            className="shrink-0 rounded-xl bg-[#1570EF] hover:bg-[#175CD3] disabled:opacity-45 px-3.5 py-2 text-xs font-semibold text-white cursor-pointer"
+                          >
+                            {importingVideoLink ? 'Importing to R2...' : 'Server Import Link'}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                             {/* Left: Live Circular Photo Preview & Uploader */}
                             <div className="lg:col-span-4">
                               <div
@@ -5734,6 +6084,43 @@ export const AdminDashboardPage: React.FC = () => {
                         </div>
                       </div>
 
+                      <div className={`rounded-xl border p-3.5 space-y-2.5 ${subtleSurface}`}>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className={`flex items-center gap-1.5 text-xs font-semibold ${labelText}`}>
+                            <Sparkles className="h-3.5 w-3.5 text-[#1570EF]" />
+                            <span>Import or Auto-Fill Title &amp; Thumbnail from Video Link (Optional)</span>
+                          </label>
+                          <span className={`text-[11px] ${mutedText}`}>
+                            Auto-extracts video title &amp; thumbnail into R2 on link upload
+                          </span>
+                        </div>
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                          <input
+                            placeholder="Paste direct video URL or page link (auto-extracts title & thumbnail)..."
+                            value={videoSourceLink}
+                            onChange={(e) => setVideoSourceLink(e.target.value)}
+                            className={`flex-1 min-w-0 rounded-xl border px-3.5 py-2 text-xs outline-none ${inputClass}`}
+                          />
+                          <button
+                            type="button"
+                            disabled={fetchingLinkMeta || !videoSourceLink.trim()}
+                            onClick={handleExtractVideoLinkMeta}
+                            className={`shrink-0 rounded-xl border px-3 py-2 text-xs font-semibold disabled:opacity-45 cursor-pointer ${secondaryBtn}`}
+                          >
+                            {fetchingLinkMeta ? 'Fetching...' : 'Fetch Title & Thumb'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={importingVideoLink || !videoSourceLink.trim() || !selectedCourseId}
+                            onClick={handleImportVideoFromLink}
+                            style={{ color: '#FFFFFF' }}
+                            className="shrink-0 rounded-xl bg-[#1570EF] hover:bg-[#175CD3] disabled:opacity-45 px-3.5 py-2 text-xs font-semibold text-white cursor-pointer"
+                          >
+                            {importingVideoLink ? 'Importing to R2...' : 'Server Import Link'}
+                          </button>
+                        </div>
+                      </div>
+
                       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                         <div className="lg:col-span-7 space-y-3.5">
                           <div>
@@ -5791,10 +6178,23 @@ export const AdminDashboardPage: React.FC = () => {
 
                         <div className="lg:col-span-5">
                           <div className={`rounded-xl border p-3.5 space-y-2.5 h-full ${subtleSurface}`}>
-                            <label className={`flex items-center gap-1.5 text-xs font-semibold ${labelText}`}>
-                              <ImageIcon className="h-3.5 w-3.5 text-[#1570EF]" />
-                              <span>Lecture Thumbnail (Optional)</span>
-                            </label>
+                            <div className="flex items-center justify-between gap-2">
+                              <label className={`flex items-center gap-1.5 text-xs font-semibold ${labelText}`}>
+                                <ImageIcon className="h-3.5 w-3.5 text-[#1570EF]" />
+                                <span>Video / Lecture Thumbnail</span>
+                              </label>
+                              {uploadFile && (
+                                <button
+                                  type="button"
+                                  disabled={capturingVideoFrame}
+                                  onClick={handleCaptureFrameFromUploadFile}
+                                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold cursor-pointer ${secondaryBtn}`}
+                                >
+                                  <Camera className="h-3 w-3" />
+                                  <span>{capturingVideoFrame ? 'Capturing...' : 'Snap Frame'}</span>
+                                </button>
+                              )}
+                            </div>
 
                             <div className="flex items-center gap-2">
                               <label
