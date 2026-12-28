@@ -19,6 +19,7 @@ export const COURSE_BATCH_PILLS = [
   { key: 'HSC 28', label: 'HSC 28' },
   { key: 'HSC 27', label: 'HSC 27' },
   { key: 'SSC 27', label: 'SSC 27' },
+  { key: 'SSC 26', label: 'SSC 26' },
   { key: 'SSC 28', label: 'SSC 28' },
   { key: 'Class 9', label: 'Class 9' },
   { key: 'Class 8', label: 'Class 8' },
