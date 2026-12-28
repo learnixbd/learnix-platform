@@ -606,6 +606,7 @@ export const AdminDashboardPage: React.FC = () => {
       isFull: boolean;
       isActiveTarget: boolean;
       isDynamic?: boolean;
+      errorStatus?: string;
     }>;
   } | null>(null);
   const [showAddStorageForm, setShowAddStorageForm] = useState(false);
@@ -5546,7 +5547,7 @@ export const AdminDashboardPage: React.FC = () => {
                                               : 'bg-slate-200/80 text-slate-600'
                                       }`}
                                     >
-                                      {b.isFull ? 'Full' : b.isActiveTarget ? 'First-Fit Active' : 'Standby'}
+                                      {b.errorStatus ? 'Error / Banned' : b.isFull ? 'Full' : b.isActiveTarget ? 'First-Fit Active' : 'Standby'}
                                     </span>
                                     {b.isDynamic && (
                                       <button
@@ -5560,6 +5561,11 @@ export const AdminDashboardPage: React.FC = () => {
                                     )}
                                   </div>
                                 </div>
+                                {b.errorStatus && (
+                                  <p className="text-[10px] font-medium text-rose-400 truncate" title={b.errorStatus}>
+                                    {b.errorStatus}
+                                  </p>
+                                )}
                                 <div className={`flex items-center justify-between text-[11px] tabular-nums ${mutedText}`}>
                                   <span>{b.objectCount} files</span>
                                   <span>

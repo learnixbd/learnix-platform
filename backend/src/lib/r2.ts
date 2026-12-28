@@ -412,6 +412,7 @@ export interface BucketUsageItem {
   isFull: boolean;
   isActiveTarget: boolean;
   isDynamic?: boolean;
+  errorStatus?: string;
 }
 
 export interface StorageUsageSummary {
@@ -636,21 +637,23 @@ export async function getStorageUsage(forceRefresh = false): Promise<StorageUsag
           };
         } catch (err) {
           console.warn(`[Storage] Pool ${spec.poolId} scan warning:`, err);
+          const errMsg = err instanceof Error ? err.message : 'Storage scan error';
           return {
             poolId: spec.poolId,
             label: spec.label,
             provider: 'R2',
             bucketName: spec.bucketName,
-            usedBytes: spec.limitBytes,
+            usedBytes: 0,
             limitBytes: spec.limitBytes,
             remainingBytes: 0,
-            usedGb: toGb(spec.limitBytes),
+            usedGb: 0,
             limitGb: toGb(spec.limitBytes),
             remainingGb: 0,
             usedPercent: 100,
             objectCount: 0,
             isFull: true,
             isActiveTarget: false,
+            errorStatus: errMsg,
             ...(spec.isDynamic ? { isDynamic: true } : {}),
           };
         }
