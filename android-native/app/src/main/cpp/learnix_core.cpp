@@ -1206,7 +1206,7 @@ Java_com_learnix_app_LearnixNativeCore_nativeGetApiBaseUrl(
     JNIEnv* env,
     jclass /* clazz */
 ) {
-    std::string url = LX_OBF("https://learnix-platform.onrender.com/api", 0xA7);
+    std::string url = LX_OBF("https://learnix.krishnodiaraisaobayedhighschool.site/api", 0xA7);
     return env->NewStringUTF(url.c_str());
 }
 

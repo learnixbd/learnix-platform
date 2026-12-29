@@ -195,6 +195,9 @@ public class MainActivity extends AppCompatActivity {
         currentTab = tab;
         updateNavPillVisuals(tab, shouldAnimateNav);
 
+        boolean darkIcons = !(tab == TAB_PROFILE && ApiClient.isLoggedIn()) && !ThemeManager.isDarkMode(this);
+        UiInsets.setLightStatusBarIcons(this, darkIcons);
+
         Fragment fragment;
         if (tab == TAB_COURSES) {
             fragment = new CoursesFragment();

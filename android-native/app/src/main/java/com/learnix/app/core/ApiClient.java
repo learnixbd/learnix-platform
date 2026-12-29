@@ -1,6 +1,8 @@
 package com.learnix.app.core;
 
+import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Handler;
@@ -9,25 +11,32 @@ import android.os.Looper;
 import androidx.annotation.NonNull;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.learnix.app.BuildConfig;
 import com.learnix.app.LearnixNativeCore;
 import com.learnix.app.data.Models;
+import com.learnix.app.ui.auth.AuthActivity;
 
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.Cookie;
 import okhttp3.CookieJar;
+import okhttp3.Dns;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -61,7 +70,23 @@ public final class ApiClient {
     private static SharedPreferences prefs;
     private static OkHttpClient client;
     private static PersistentCookieJar cookieJar;
-    private static String apiBaseUrl;
+    private static volatile String apiBaseUrl;
+    private static final String[] FALLBACK_API_BASES = new String[]{
+            "https://learnix.krishnodiaraisaobayedhighschool.site/api",
+            "https://learnix-platform.onrender.com/api"
+    };
+    private static final Map<String, CachedDnsEntry> DOH_CACHE = new ConcurrentHashMap<>();
+    private static OkHttpClient dohBootstrapClient;
+
+    private static final class CachedDnsEntry {
+        final List<InetAddress> addresses;
+        final long expiresAtMs;
+
+        CachedDnsEntry(List<InetAddress> addresses, long expiresAtMs) {
+            this.addresses = addresses;
+            this.expiresAtMs = expiresAtMs;
+        }
+    }
 
     private ApiClient() {}
 
@@ -81,11 +106,54 @@ public final class ApiClient {
         String userAgent = "LearnixAndroid/" + BuildConfig.VERSION_NAME
                 + " (Linux; Android " + Build.VERSION.RELEASE + "; " + Build.MODEL + ")";
 
+        dohBootstrapClient = new OkHttpClient.Builder()
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(5, TimeUnit.SECONDS)
+                .dns(hostname -> {
+                    if ("dns.google".equalsIgnoreCase(hostname)) {
+                        return Arrays.asList(
+                                InetAddress.getByAddress("dns.google", new byte[]{8, 8, 4, 4}),
+                                InetAddress.getByAddress("dns.google", new byte[]{8, 8, 8, 8})
+                        );
+                    }
+                    return Dns.SYSTEM.lookup(hostname);
+                })
+                .build();
+
+        Dns resilientDns = hostname -> {
+            long now = System.currentTimeMillis();
+            CachedDnsEntry cached = DOH_CACHE.get(hostname);
+            try {
+                List<InetAddress> sys = Dns.SYSTEM.lookup(hostname);
+                if (sys != null && !sys.isEmpty()) {
+                    DOH_CACHE.put(hostname, new CachedDnsEntry(sys, now + 300_000L));
+                    return sys;
+                }
+            } catch (UnknownHostException sysErr) {
+                if (cached != null && cached.expiresAtMs > now && !cached.addresses.isEmpty()) {
+                    return cached.addresses;
+                }
+                List<InetAddress> doh = resolveViaGoogleDoh(hostname);
+                if (!doh.isEmpty()) {
+                    DOH_CACHE.put(hostname, new CachedDnsEntry(doh, now + 300_000L));
+                    return doh;
+                }
+                throw sysErr;
+            }
+            List<InetAddress> doh = resolveViaGoogleDoh(hostname);
+            if (!doh.isEmpty()) {
+                DOH_CACHE.put(hostname, new CachedDnsEntry(doh, now + 300_000L));
+                return doh;
+            }
+            throw new UnknownHostException("Unable to resolve " + hostname);
+        };
+
         client = new OkHttpClient.Builder()
+                .dns(resilientDns)
                 .cookieJar(cookieJar)
-                .connectTimeout(25, TimeUnit.SECONDS)
-                .readTimeout(40, TimeUnit.SECONDS)
-                .writeTimeout(40, TimeUnit.SECONDS)
+                .connectTimeout(14, TimeUnit.SECONDS)
+                .readTimeout(35, TimeUnit.SECONDS)
+                .writeTimeout(35, TimeUnit.SECONDS)
                 .addInterceptor(chain -> {
                     Request original = chain.request();
                     Request.Builder builder = original.newBuilder()
@@ -461,11 +529,102 @@ public final class ApiClient {
         }
     }
 
-    private static <T> void executeJson(Request req, Class<T> clazz, Callback<T> callback) throws IOException {
-        executeJsonWithRetry(req, clazz, callback, true);
+    private static List<InetAddress> resolveViaGoogleDoh(String hostname) {
+        List<InetAddress> out = new ArrayList<>();
+        if (dohBootstrapClient == null || hostname == null || hostname.isEmpty()) return out;
+        HttpUrl url = HttpUrl.parse("https://dns.google/resolve")
+                .newBuilder()
+                .addQueryParameter("name", hostname)
+                .addQueryParameter("type", "A")
+                .build();
+        Request req = new Request.Builder()
+                .url(url)
+                .header("Accept", "application/dns-json")
+                .get()
+                .build();
+        try (Response resp = dohBootstrapClient.newCall(req).execute()) {
+            if (!resp.isSuccessful() || resp.body() == null) return out;
+            JsonObject root = JsonParser.parseString(resp.body().string()).getAsJsonObject();
+            if (!root.has("Answer") || !root.get("Answer").isJsonArray()) return out;
+            JsonArray answers = root.getAsJsonArray("Answer");
+            for (JsonElement el : answers) {
+                if (!el.isJsonObject()) continue;
+                JsonObject ans = el.getAsJsonObject();
+                int type = ans.has("type") ? ans.get("type").getAsInt() : 0;
+                if (type == 1 && ans.has("data")) {
+                    String ipStr = ans.get("data").getAsString().trim();
+                    String[] parts = ipStr.split("\\.");
+                    if (parts.length == 4) {
+                        byte[] raw = new byte[]{
+                                (byte) Integer.parseInt(parts[0]),
+                                (byte) Integer.parseInt(parts[1]),
+                                (byte) Integer.parseInt(parts[2]),
+                                (byte) Integer.parseInt(parts[3])
+                        };
+                        out.add(InetAddress.getByAddress(hostname, raw));
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
     }
 
-    private static <T> void executeJsonWithRetry(Request req, Class<T> clazz, Callback<T> callback, boolean allowRefresh) throws IOException {
+    private static Request rewriteRequestToAlternateBase(Request req) {
+        String current = apiBaseUrl;
+        String alt = null;
+        for (String candidate : FALLBACK_API_BASES) {
+            if (!candidate.equalsIgnoreCase(current)) {
+                alt = candidate;
+                break;
+            }
+        }
+        if (alt == null) return null;
+        HttpUrl altBase = HttpUrl.parse(alt);
+        if (altBase == null) return null;
+        HttpUrl oldUrl = req.url();
+        HttpUrl newUrl = oldUrl.newBuilder()
+                .scheme(altBase.scheme())
+                .host(altBase.host())
+                .port(altBase.port())
+                .build();
+        apiBaseUrl = alt;
+        return req.newBuilder().url(newUrl).build();
+    }
+
+    private static void handleRemoteSessionRevoked() {
+        clearSession();
+        MAIN_HANDLER.post(() -> {
+            Activity act = ForceUpdateManager.getCurrentActivity();
+            if (act == null || act.isFinishing() || act instanceof AuthActivity) return;
+            Intent gate = new Intent(act, AuthActivity.class);
+            gate.putExtra(AuthActivity.EXTRA_FORCE_GATE, true);
+            gate.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            act.startActivity(gate);
+            act.finish();
+        });
+    }
+
+    private static <T> void executeJson(Request req, Class<T> clazz, Callback<T> callback) throws IOException {
+        try {
+            executeJsonWithRetry(req, clazz, callback, true, true);
+        } catch (IOException primaryErr) {
+            Request fallbackReq = rewriteRequestToAlternateBase(req);
+            if (fallbackReq != null) {
+                executeJsonWithRetry(fallbackReq, clazz, callback, true, true);
+            } else {
+                throw primaryErr;
+            }
+        }
+    }
+
+    private static <T> void executeJsonWithRetry(
+            Request req,
+            Class<T> clazz,
+            Callback<T> callback,
+            boolean allowRefresh,
+            boolean allowClockSkewRetry
+    ) throws IOException {
         String tokenBefore = getAccessToken();
         try (Response resp = client.newCall(req).execute()) {
             // Sync server clock from X-Server-Time or Date header to prevent DPoP/BSA clock drift
@@ -488,20 +647,29 @@ public final class ApiClient {
                 }
             }
 
-            if (resp.code() == 401 && allowRefresh && !req.url().encodedPath().endsWith("/auth/refresh")
-                    && !req.url().encodedPath().endsWith("/auth/login")
-                    && !req.url().encodedPath().endsWith("/auth/google")
-                    && !req.url().encodedPath().endsWith("/auth/register")) {
-                if (tryRefreshSessionSync(tokenBefore)) {
+            String path = req.url().encodedPath();
+            boolean isAuthAction = path.endsWith("/auth/refresh")
+                    || path.endsWith("/auth/login")
+                    || path.endsWith("/auth/google")
+                    || path.endsWith("/auth/register")
+                    || path.endsWith("/auth/forgot-password");
+
+            if (resp.code() == 401 && !isAuthAction) {
+                if (allowRefresh && tryRefreshSessionSync(tokenBefore)) {
                     Request retryReq = req.newBuilder()
                             .removeHeader("Authorization")
                             .build();
-                    executeJsonWithRetry(retryReq, clazz, callback, false);
+                    executeJsonWithRetry(retryReq, clazz, callback, false, allowClockSkewRetry);
                     return;
                 }
+                handleRemoteSessionRevoked();
             }
 
             String bodyStr = resp.body() != null ? resp.body().string() : "";
+            if (resp.code() == 403 && allowClockSkewRetry && bodyStr.contains("NATIVE_CLOCK_SKEW")) {
+                executeJsonWithRetry(req, clazz, callback, allowRefresh, false);
+                return;
+            }
             if (!resp.isSuccessful()) {
                 String msg = "Request failed (" + resp.code() + ")";
                 try {

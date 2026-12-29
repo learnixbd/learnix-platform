@@ -29,6 +29,51 @@ public final class UiInsets {
         }
     }
 
+    public static void setLightStatusBarIcons(Activity activity, boolean darkIconsOnLightBg) {
+        if (activity == null) return;
+        Window window = activity.getWindow();
+        if (window == null) return;
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
+        if (controller != null) {
+            controller.setAppearanceLightStatusBars(darkIconsOnLightBg);
+        }
+    }
+
+    public static void applyStatusBarHeight(View shieldView) {
+        if (shieldView == null) return;
+        ViewCompat.setOnApplyWindowInsetsListener(shieldView, (v, windowInsets) -> {
+            Insets bars = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.displayCutout()
+            );
+            android.view.ViewGroup.LayoutParams lp = v.getLayoutParams();
+            if (lp != null && lp.height != bars.top) {
+                lp.height = bars.top;
+                v.setLayoutParams(lp);
+            }
+            return windowInsets;
+        });
+        ViewCompat.requestApplyInsets(shieldView);
+    }
+
+    public static void applyTopMarginInset(View view) {
+        if (view == null) return;
+        android.view.ViewGroup.LayoutParams lp = view.getLayoutParams();
+        if (!(lp instanceof android.view.ViewGroup.MarginLayoutParams)) return;
+        final int initialTop = ((android.view.ViewGroup.MarginLayoutParams) lp).topMargin;
+
+        ViewCompat.setOnApplyWindowInsetsListener(view, (v, windowInsets) -> {
+            Insets bars = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.displayCutout()
+            );
+            android.view.ViewGroup.MarginLayoutParams params =
+                    (android.view.ViewGroup.MarginLayoutParams) v.getLayoutParams();
+            params.topMargin = initialTop + bars.top;
+            v.setLayoutParams(params);
+            return windowInsets;
+        });
+        ViewCompat.requestApplyInsets(view);
+    }
+
     public static void enableScreenProtection(Activity activity) {
         // Screenshots enabled across the app per user preference
         activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);

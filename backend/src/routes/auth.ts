@@ -229,8 +229,8 @@ async function bindSingleDeviceSession(
       select: { id: true, platform: true, deviceName: true },
     });
 
-    // Strict single-device lock for all non-admin accounts (APK or Web, only 1 device allowed)
-    if (activeOtherSession && user.role.name !== 'ADMIN') {
+    // Strict single-device lock across every account (APK or Web, never both simultaneously)
+    if (activeOtherSession) {
       const lockedOn = user.boundPlatform === 'APK' ? 'Android APK' : 'Web Browser';
       return {
         ok: false,

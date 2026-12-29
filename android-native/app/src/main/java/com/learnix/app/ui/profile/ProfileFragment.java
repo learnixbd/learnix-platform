@@ -64,6 +64,7 @@ public class ProfileFragment extends Fragment {
     private LinearLayout contentBox;
     private LinearLayout menuContainer;
     private View profileTopBar;
+    private View profileStatusShield;
     private View profileCollapsedBar;
     private CardView avatarWrap;
     private TextView tvAvatar;
@@ -94,10 +95,20 @@ public class ProfileFragment extends Fragment {
         fontBnBold = ResourcesCompat.getFont(ctx, R.font.hind_siliguri_bold);
 
         profileTopBar = view.findViewById(R.id.profileTopBar);
+        profileStatusShield = view.findViewById(R.id.profileStatusShield);
         profileCollapsedBar = view.findViewById(R.id.profileCollapsedBar);
         UiInsets.applyTopInset(profileTopBar);
+        if (profileStatusShield != null) {
+            UiInsets.applyStatusBarHeight(profileStatusShield);
+            profileStatusShield.setBackgroundColor(Color.parseColor(
+                    ApiClient.isLoggedIn() ? "#6E32DF" : (isDarkTheme ? "#0D0919" : "#F7F5FC")
+            ));
+        }
         if (profileCollapsedBar != null) {
             UiInsets.applyTopInset(profileCollapsedBar);
+        }
+        if (getActivity() != null) {
+            UiInsets.setLightStatusBarIcons(getActivity(), !ApiClient.isLoggedIn() && !isDarkTheme);
         }
         view.findViewById(R.id.profileRootLayout).setBackgroundColor(
                 Color.parseColor(isDarkTheme ? "#0D0919" : "#F7F5FC")
@@ -145,12 +156,12 @@ public class ProfileFragment extends Fragment {
                     profileCollapsedBar.setVisibility(View.GONE);
                     return;
                 }
-                int trigger = Math.max(dp(110), profileTopBar.getHeight() - dp(70));
+                int trigger = dp(48);
                 boolean show = profileScrollView.getScrollY() > trigger;
                 if (show && profileCollapsedBar.getVisibility() != View.VISIBLE) {
                     profileCollapsedBar.setAlpha(0f);
                     profileCollapsedBar.setVisibility(View.VISIBLE);
-                    profileCollapsedBar.animate().alpha(1f).setDuration(180L).start();
+                    profileCollapsedBar.animate().alpha(1f).setDuration(160L).start();
                 } else if (!show && profileCollapsedBar.getVisibility() == View.VISIBLE) {
                     profileCollapsedBar.setVisibility(View.GONE);
                 }

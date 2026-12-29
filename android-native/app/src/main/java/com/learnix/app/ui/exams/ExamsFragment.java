@@ -123,6 +123,8 @@ public class ExamsFragment extends Fragment {
     private TextView tvEmpty;
     private View examsTopBar;
     private View examsStatsCard;
+    private FrameLayout examsFixedSubHeaderHost;
+    private View examsStatusShield;
     private View examsCollapsedBar;
     private View examsSegmentedBar;
     private TextView tabQuestionBank, tabExamMode;
@@ -172,17 +174,30 @@ public class ExamsFragment extends Fragment {
         fontBnMedium = ResourcesCompat.getFont(ctx, R.font.hind_siliguri_medium);
         fontBnBold = ResourcesCompat.getFont(ctx, R.font.hind_siliguri_bold);
 
-        view.findViewById(R.id.examsRootLayout).setBackgroundColor(
-                Color.parseColor(isDarkTheme ? "#0D0919" : "#F7F5FC")
-        );
+        int pageBg = Color.parseColor(isDarkTheme ? "#0D0919" : "#F7F5FC");
+        view.findViewById(R.id.examsRootLayout).setBackgroundColor(pageBg);
 
         examsTopBar = view.findViewById(R.id.examsTopBar);
         examsStatsCard = view.findViewById(R.id.examsStatsCard);
+        examsFixedSubHeaderHost = view.findViewById(R.id.examsFixedSubHeaderHost);
+        examsStatusShield = view.findViewById(R.id.examsStatusShield);
         examsCollapsedBar = view.findViewById(R.id.examsCollapsedBar);
         examsScroll = view.findViewById(R.id.examsScroll);
 
         UiInsets.applyTopInset(examsTopBar);
         UiInsets.applyTopInset(examsCollapsedBar);
+        if (examsStatusShield != null) {
+            examsStatusShield.setBackgroundColor(pageBg);
+            UiInsets.applyStatusBarHeight(examsStatusShield);
+        }
+        if (examsFixedSubHeaderHost != null) {
+            GradientDrawable fixedSubBg = new GradientDrawable();
+            fixedSubBg.setColor(Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF"));
+            float r26 = dp(26);
+            fixedSubBg.setCornerRadii(new float[]{0f, 0f, 0f, 0f, r26, r26, r26, r26});
+            examsFixedSubHeaderHost.setBackground(fixedSubBg);
+            UiInsets.applyTopInset(examsFixedSubHeaderHost);
+        }
 
         swipeRefresh = view.findViewById(R.id.examsSwipe);
         progressBar = view.findViewById(R.id.examsProgress);
@@ -262,14 +277,16 @@ public class ExamsFragment extends Fragment {
                 return;
             }
             int scrollY = examsScroll.getScrollY();
-            int trigger = Math.max(dp(90), examsTopBar.getHeight() - dp(70));
+            int trigger = Math.max(dp(72), examsTopBar.getHeight() - dp(84));
             boolean show = scrollY > trigger;
             if (show && examsCollapsedBar.getVisibility() != View.VISIBLE) {
                 examsCollapsedBar.setAlpha(0f);
                 examsCollapsedBar.setVisibility(View.VISIBLE);
-                examsCollapsedBar.animate().alpha(1f).setDuration(180L).start();
+                examsCollapsedBar.animate().alpha(1f).setDuration(160L).start();
+                if (getActivity() != null) UiInsets.setLightStatusBarIcons(getActivity(), false);
             } else if (!show && examsCollapsedBar.getVisibility() == View.VISIBLE) {
                 examsCollapsedBar.setVisibility(View.GONE);
+                if (getActivity() != null) UiInsets.setLightStatusBarIcons(getActivity(), !isDarkTheme);
             }
         });
     }
@@ -461,8 +478,16 @@ public class ExamsFragment extends Fragment {
         boolean inSubDrilldown = isQuestionBankMode && (selectedDisplaySubjectLabel != null || selectedQbSubjectName != null || inSampleQuizMode);
         examsTopBar.setVisibility(inSubDrilldown ? View.GONE : View.VISIBLE);
         examsSegmentedBar.setVisibility(inSubDrilldown ? View.GONE : View.VISIBLE);
+        if (examsStatusShield != null) {
+            examsStatusShield.setVisibility(inSubDrilldown ? View.GONE : View.VISIBLE);
+        }
+        if (examsFixedSubHeaderHost != null && !inSubDrilldown) {
+            examsFixedSubHeaderHost.removeAllViews();
+            examsFixedSubHeaderHost.setVisibility(View.GONE);
+        }
         if (inSubDrilldown && examsCollapsedBar != null) {
             examsCollapsedBar.setVisibility(View.GONE);
+            if (getActivity() != null) UiInsets.setLightStatusBarIcons(getActivity(), !isDarkTheme);
         }
 
         contentContainer.removeAllViews();
@@ -924,18 +949,24 @@ public class ExamsFragment extends Fragment {
         return card;
     }
 
-    private void renderFallbackSubjectDetailHub(String displayLabel) {
-        LinearLayout topWrap = new LinearLayout(requireContext());
-        topWrap.setOrientation(LinearLayout.VERTICAL);
-        UiInsets.applyTopInset(topWrap);
+    private void mountStickySubHeader(String title, Runnable onBack) {
+        if (examsFixedSubHeaderHost == null) return;
+        examsFixedSubHeaderHost.removeAllViews();
+        LinearLayout wrap = new LinearLayout(requireContext());
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(dp(18), dp(6), dp(18), dp(2));
+        wrap.addView(buildThSubHeader(title, onBack));
+        examsFixedSubHeaderHost.addView(wrap);
+        examsFixedSubHeaderHost.setVisibility(View.VISIBLE);
+    }
 
-        topWrap.addView(buildThSubHeader(displayLabel, () -> {
+    private void renderFallbackSubjectDetailHub(String displayLabel) {
+        mountStickySubHeader(displayLabel, () -> {
             selectedQbSubjectName = null;
             selectedDisplaySubjectLabel = null;
             selectedQbFormat = null;
             renderUI();
-        }));
-        contentContainer.addView(topWrap);
+        });
 
         LinearLayout bx = makeGroupedListCard();
         bx.addView(buildSubjectLiRow(
@@ -969,17 +1000,12 @@ public class ExamsFragment extends Fragment {
     }
 
     private void renderSubjectDetailHub(Models.QbSubjectNode sub, String displayLabel) {
-        LinearLayout topWrap = new LinearLayout(requireContext());
-        topWrap.setOrientation(LinearLayout.VERTICAL);
-        UiInsets.applyTopInset(topWrap);
-
-        topWrap.addView(buildThSubHeader(displayLabel, () -> {
+        mountStickySubHeader(displayLabel, () -> {
             selectedQbSubjectName = null;
             selectedDisplaySubjectLabel = null;
             selectedQbFormat = null;
             renderUI();
-        }));
-        contentContainer.addView(topWrap);
+        });
 
         int totalSets = sub.exams != null ? sub.exams.size() : 0;
         int mcqCount = countSetsByFormat(sub, "MCQ");
@@ -1079,18 +1105,13 @@ public class ExamsFragment extends Fragment {
     }
 
     private void renderSampleQuizView() {
-        LinearLayout topWrap = new LinearLayout(requireContext());
-        topWrap.setOrientation(LinearLayout.VERTICAL);
-        UiInsets.applyTopInset(topWrap);
-
         String subjLabel = selectedDisplaySubjectLabel != null
                 ? selectedDisplaySubjectLabel
                 : (selectedQbSubjectName != null ? selectedQbSubjectName : "পদার্থবিজ্ঞান");
-        topWrap.addView(buildThSubHeader("নমুনা কুইজ · " + subjLabel, () -> {
+        mountStickySubHeader("নমুনা কুইজ · " + subjLabel, () -> {
             inSampleQuizMode = false;
             renderUI();
-        }));
-        contentContainer.addView(topWrap);
+        });
 
         LinearLayout qzBox = makeWhiteBox(dp(18));
         if (quizIndex >= QUICK_QUIZ_BANK.length) {
@@ -1187,15 +1208,10 @@ public class ExamsFragment extends Fragment {
     }
 
     private void renderSubjectExamsList(Models.QbSubjectNode sub, String displayLabel) {
-        LinearLayout topWrap = new LinearLayout(requireContext());
-        topWrap.setOrientation(LinearLayout.VERTICAL);
-        UiInsets.applyTopInset(topWrap);
-
-        topWrap.addView(buildThSubHeader(displayLabel, () -> {
+        mountStickySubHeader(displayLabel, () -> {
             selectedQbFormat = null;
             renderUI();
-        }));
-        contentContainer.addView(topWrap);
+        });
 
         HorizontalScrollView hsv = new HorizontalScrollView(requireContext());
         hsv.setHorizontalScrollBarEnabled(false);

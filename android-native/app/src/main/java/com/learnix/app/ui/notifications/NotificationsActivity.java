@@ -80,7 +80,7 @@ public class NotificationsActivity extends AppCompatActivity {
         View topBar = findViewById(R.id.notifTopBar);
         if (topBar != null) {
             GradientDrawable thBg = new GradientDrawable();
-            thBg.setColor(Color.parseColor(isDark ? "#F21A1430" : "#F2FFFFFF"));
+            thBg.setColor(Color.parseColor(isDark ? "#1A1430" : "#FFFFFF"));
             float r26 = 26f * d;
             thBg.setCornerRadii(new float[]{0f, 0f, 0f, 0f, r26, r26, r26, r26});
             topBar.setBackground(thBg);

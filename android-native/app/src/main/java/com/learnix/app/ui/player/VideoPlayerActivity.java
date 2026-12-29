@@ -401,9 +401,12 @@ public class VideoPlayerActivity extends AppCompatActivity {
 
         btnOpenCommentsCard.setOnClickListener(v -> showCommentsBottomSheet());
 
-        // Apply status bar height cleanly to black spacer in portrait
+        // Apply full status bar + display cutout height cleanly to black spacer in portrait & keep status icons white
+        UiInsets.setLightStatusBarIcons(this, false);
         ViewCompat.setOnApplyWindowInsetsListener(playerStatusSpacer, (v, insets) -> {
-            Insets bars = insets.getInsets(WindowInsetsCompat.Type.statusBars());
+            Insets bars = insets.getInsets(
+                    WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.displayCutout()
+            );
             ViewGroup.LayoutParams lp = v.getLayoutParams();
             lp.height = isFullscreen ? 0 : bars.top;
             v.setLayoutParams(lp);

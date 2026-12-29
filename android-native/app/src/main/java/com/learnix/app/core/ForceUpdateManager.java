@@ -101,6 +101,10 @@ public final class ForceUpdateManager {
         currentActivityRef = new WeakReference<>(activity);
     }
 
+    public static Activity getCurrentActivity() {
+        return currentActivityRef != null ? currentActivityRef.get() : null;
+    }
+
     public static boolean isUpdateRequired(Models.AppReleaseInfo release) {
         if (release == null) return false;
         int current = BuildConfig.VERSION_CODE;

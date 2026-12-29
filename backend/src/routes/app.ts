@@ -6,11 +6,13 @@ import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { prisma } from '../lib/prisma';
 import { env } from '../config/env';
 import {
+  cleanupOldApkReleases,
   findLatestApkObjectKey,
   getAllActivePoolIds,
   getBucketNameForPool,
   getR2Client,
   resolveR2Target,
+  uploadFileToStoragePool,
 } from '../lib/r2';
 
 const router = Router();
@@ -40,9 +42,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 49;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.48';
+const LATEST_DEFAULT_VERSION_CODE = 50;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.49';
 const LATEST_DEFAULT_SIZE_MB = 7.52;
+
+const DEFAULT_V1_0_49_NOTES = [
+  '- Fixed top status-bar scroll overlap across Course Details, Chapters, Creator hubs, Question Bank & Profile',
+  '- Enforced strict single-device login lock across Web & App with instant session invalidation',
+  '- Added Google DNS-over-HTTPS fallback, dual-domain automatic failover & automatic clock-skew calibration',
+].join('\n');
 
 const DEFAULT_V1_0_48_NOTES = [
   '- Updated Learnix Log in & Sign up screen with custom Baloo 2 brand wordmark and official Google sign-in button',
@@ -366,6 +374,52 @@ export async function loadAndCacheActiveApkBinary(
   inflightApkLoad = (async () => {
     const downloadFilename = `Learnix-v${cleanVersion}-signed.apk`;
     const preferredKey = `releases/${downloadFilename}`;
+    const bundledApkPath = path.resolve(__dirname, '../../bundled-release', downloadFilename);
+
+    // If this deployment carries the exact signed APK bundle, serve it at 0ms from RAM and auto-sync to Cloudflare R2
+    if (fs.existsSync(bundledApkPath)) {
+      try {
+        const bundledBytes = fs.readFileSync(bundledApkPath);
+        if (isValidZipApkBuffer(bundledBytes)) {
+          const sha256 = crypto.createHash('sha256').update(bundledBytes).digest('hex');
+          const entry: CachedApkBinary = {
+            versionName: cleanVersion,
+            filename: downloadFilename,
+            buffer: bundledBytes,
+            sha256,
+            etag: `"apk-${cleanVersion}-${sha256.slice(0, 24)}"`,
+            loadedAt: Date.now(),
+          };
+          cachedApkBinary = entry;
+
+          // Ensure Cloudflare R2 pool also has this exact release object & old releases are pruned
+          void (async () => {
+            try {
+              const existingKey = await findLatestApkObjectKey(preferredKey);
+              const rawExisting = existingKey ? existingKey.replace(/^r2p\d+::/, '') : '';
+              if (rawExisting !== preferredKey) {
+                const uploaded = await uploadFileToStoragePool({
+                  rawKey: preferredKey,
+                  localFilePath: bundledApkPath,
+                  fileSizeBytes: bundledBytes.length,
+                  contentType: 'application/vnd.android.package-archive',
+                  cacheControl: 'no-cache',
+                });
+                await cleanupOldApkReleases(uploaded.objectKey);
+                console.log(`[Learnix R2 Auto-Sync] Synced ${uploaded.objectKey} to Cloudflare R2`);
+              }
+            } catch (syncErr) {
+              console.warn('[Learnix R2 Auto-Sync] Deferred R2 sync skipped:', syncErr);
+            }
+          })();
+
+          return entry;
+        }
+      } catch {
+        // Fall through to R2 lookup
+      }
+    }
+
     const objectKey = await findLatestApkObjectKey(preferredKey);
     if (!objectKey) return null;
 
@@ -468,7 +522,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_48_NOTES,
+        releaseNotes: DEFAULT_V1_0_49_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -504,7 +558,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_48_NOTES,
+                releaseNotes: DEFAULT_V1_0_49_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),

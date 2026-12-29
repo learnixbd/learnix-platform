@@ -88,12 +88,19 @@ public class CourseDetailActivity extends AppCompatActivity {
     private Models.Chapter activeEmptyChapter = null;
 
     private ProgressBar detailProgress;
+    private FrameLayout courseFixedTopBarHost;
+    private View enrolledHubFrame;
     private ScrollView enrolledHubScroll;
     private LinearLayout enrolledHubContainer;
+    private View chaptersStatusShield;
     private View chaptersCollapsedBar;
     private TextView tvChaptersCollapsedTitle;
     private View activeChaptersHeroView;
+    private View detailFrameHost;
     private ScrollView detailScroll;
+    private View unenrolledStatusShield;
+    private View unenrolledCollapsedBar;
+    private TextView tvUnenrolledCollapsedTitle;
     private TextView tvDetailTitle, tvDetailInstructor, tvDetailMeta, tvDetailDesc, tvDetailPrice;
     private ImageView ivDetailCover;
     private LinearLayout curriculumContainer;
@@ -122,15 +129,74 @@ public class CourseDetailActivity extends AppCompatActivity {
 
         ImageButton btnBack = findViewById(R.id.btnDetailBack);
         if (btnBack != null) {
+            UiInsets.applyTopMarginInset(btnBack);
             btnBack.setOnClickListener(v -> finish());
         }
 
         detailProgress = findViewById(R.id.detailProgress);
+        courseFixedTopBarHost = findViewById(R.id.courseFixedTopBarHost);
+        enrolledHubFrame = findViewById(R.id.enrolledHubFrame);
         enrolledHubScroll = findViewById(R.id.enrolledHubScroll);
         enrolledHubContainer = findViewById(R.id.enrolledHubContainer);
+        chaptersStatusShield = findViewById(R.id.chaptersStatusShield);
         chaptersCollapsedBar = findViewById(R.id.chaptersCollapsedBar);
         tvChaptersCollapsedTitle = findViewById(R.id.tvChaptersCollapsedTitle);
+        detailFrameHost = findViewById(R.id.detailFrameHost);
         detailScroll = findViewById(R.id.detailScroll);
+        unenrolledStatusShield = findViewById(R.id.unenrolledStatusShield);
+        unenrolledCollapsedBar = findViewById(R.id.unenrolledCollapsedBar);
+        tvUnenrolledCollapsedTitle = findViewById(R.id.tvUnenrolledCollapsedTitle);
+
+        if (courseFixedTopBarHost != null) {
+            GradientDrawable fixedThBg = new GradientDrawable();
+            fixedThBg.setColor(Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF"));
+            float r26 = dp(26);
+            fixedThBg.setCornerRadii(new float[]{0f, 0f, 0f, 0f, r26, r26, r26, r26});
+            courseFixedTopBarHost.setBackground(fixedThBg);
+            UiInsets.applyTopInset(courseFixedTopBarHost);
+        }
+
+        if (chaptersStatusShield != null) {
+            UiInsets.applyStatusBarHeight(chaptersStatusShield);
+        }
+        if (unenrolledStatusShield != null) {
+            UiInsets.applyStatusBarHeight(unenrolledStatusShield);
+        }
+
+        if (unenrolledCollapsedBar != null) {
+            GradientDrawable uCbBg = new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    new int[]{Color.parseColor("#7C3AED"), Color.parseColor("#24095E")}
+            );
+            float r24 = dp(24);
+            uCbBg.setCornerRadii(new float[]{0f, 0f, 0f, 0f, r24, r24, r24, r24});
+            unenrolledCollapsedBar.setBackground(uCbBg);
+            UiInsets.applyTopInset(unenrolledCollapsedBar);
+
+            ImageButton uBack = findViewById(R.id.btnUnenrolledCollapsedBack);
+            if (uBack != null) {
+                GradientDrawable uBackBg = new GradientDrawable();
+                uBackBg.setCornerRadius(dp(14));
+                uBackBg.setColor(Color.parseColor("#26FFFFFF"));
+                uBack.setBackground(uBackBg);
+                uBack.setColorFilter(Color.WHITE);
+                uBack.setOnClickListener(v -> finish());
+            }
+
+            detailScroll.getViewTreeObserver().addOnScrollChangedListener(() -> {
+                if (unenrolledCollapsedBar == null || detailFrameHost == null || detailFrameHost.getVisibility() != View.VISIBLE) {
+                    return;
+                }
+                boolean show = detailScroll.getScrollY() > dp(125);
+                if (show && unenrolledCollapsedBar.getVisibility() != View.VISIBLE) {
+                    unenrolledCollapsedBar.setAlpha(0f);
+                    unenrolledCollapsedBar.setVisibility(View.VISIBLE);
+                    unenrolledCollapsedBar.animate().alpha(1f).setDuration(160L).start();
+                } else if (!show && unenrolledCollapsedBar.getVisibility() == View.VISIBLE) {
+                    unenrolledCollapsedBar.setVisibility(View.GONE);
+                }
+            });
+        }
 
         if (chaptersCollapsedBar != null) {
             GradientDrawable cbBg = new GradientDrawable(
@@ -162,12 +228,12 @@ public class CourseDetailActivity extends AppCompatActivity {
                     chaptersCollapsedBar.setVisibility(View.GONE);
                     return;
                 }
-                int trigger = Math.max(dp(90), activeChaptersHeroView.getHeight() - dp(70));
+                int trigger = dp(38);
                 boolean show = enrolledHubScroll.getScrollY() > trigger;
                 if (show && chaptersCollapsedBar.getVisibility() != View.VISIBLE) {
                     chaptersCollapsedBar.setAlpha(0f);
                     chaptersCollapsedBar.setVisibility(View.VISIBLE);
-                    chaptersCollapsedBar.animate().alpha(1f).setDuration(180L).start();
+                    chaptersCollapsedBar.animate().alpha(1f).setDuration(160L).start();
                 } else if (!show && chaptersCollapsedBar.getVisibility() == View.VISIBLE) {
                     chaptersCollapsedBar.setVisibility(View.GONE);
                 }
@@ -220,8 +286,9 @@ public class CourseDetailActivity extends AppCompatActivity {
             return;
         }
         detailProgress.setVisibility(View.VISIBLE);
-        enrolledHubScroll.setVisibility(View.GONE);
-        detailScroll.setVisibility(View.GONE);
+        if (courseFixedTopBarHost != null) courseFixedTopBarHost.setVisibility(View.GONE);
+        if (enrolledHubFrame != null) enrolledHubFrame.setVisibility(View.GONE);
+        if (detailFrameHost != null) detailFrameHost.setVisibility(View.GONE);
 
         ApiClient.get("/courses/" + slug, Models.CourseDetailResponse.class,
                 new ApiClient.Callback<Models.CourseDetailResponse>() {
@@ -251,12 +318,14 @@ public class CourseDetailActivity extends AppCompatActivity {
     private void renderCourse() {
         if (course == null) return;
         if (course.isEnrolled) {
-            detailScroll.setVisibility(View.GONE);
-            enrolledHubScroll.setVisibility(View.VISIBLE);
+            if (detailFrameHost != null) detailFrameHost.setVisibility(View.GONE);
+            if (enrolledHubFrame != null) enrolledHubFrame.setVisibility(View.VISIBLE);
             renderEnrolledHub();
         } else {
-            enrolledHubScroll.setVisibility(View.GONE);
-            detailScroll.setVisibility(View.VISIBLE);
+            if (courseFixedTopBarHost != null) courseFixedTopBarHost.setVisibility(View.GONE);
+            if (enrolledHubFrame != null) enrolledHubFrame.setVisibility(View.GONE);
+            if (detailFrameHost != null) detailFrameHost.setVisibility(View.VISIBLE);
+            UiInsets.setLightStatusBarIcons(this, false);
             renderUnenrolledOverview();
         }
     }
@@ -374,11 +443,29 @@ public class CourseDetailActivity extends AppCompatActivity {
         return sb.toString();
     }
 
+    private void mountStickyCourseTopBar(View thBar) {
+        if (courseFixedTopBarHost == null) return;
+        courseFixedTopBarHost.removeAllViews();
+        LinearLayout padWrap = new LinearLayout(this);
+        padWrap.setOrientation(LinearLayout.VERTICAL);
+        padWrap.setPadding(dp(18), dp(6), dp(18), dp(4));
+        padWrap.addView(thBar);
+        courseFixedTopBarHost.addView(padWrap);
+        courseFixedTopBarHost.setVisibility(View.VISIBLE);
+    }
+
     private void renderEnrolledHub() {
         enrolledHubContainer.removeAllViews();
         activeChaptersHeroView = null;
         if (chaptersCollapsedBar != null) {
             chaptersCollapsedBar.setVisibility(View.GONE);
+        }
+        if (chaptersStatusShield != null) {
+            chaptersStatusShield.setVisibility(View.GONE);
+        }
+        if (courseFixedTopBarHost != null) {
+            courseFixedTopBarHost.removeAllViews();
+            courseFixedTopBarHost.setVisibility(View.GONE);
         }
 
         int primaryText = Color.parseColor(isDarkTheme ? "#F5F3FF" : "#17122E");
@@ -390,12 +477,8 @@ public class CourseDetailActivity extends AppCompatActivity {
         // LEVEL 3: #empty (Empty Chapter View)
         // =====================================================================
         if (activeEmptyChapter != null) {
-            LinearLayout page = new LinearLayout(this);
-            page.setOrientation(LinearLayout.VERTICAL);
-            page.setPadding(dp(18), dp(10), dp(18), dp(24));
-            UiInsets.applyTopInset(page);
-
-            page.addView(buildThTopBar(
+            UiInsets.setLightStatusBarIcons(this, !isDarkTheme);
+            mountStickyCourseTopBar(buildThTopBar(
                     activeEmptyChapter.title != null && !activeEmptyChapter.title.isEmpty()
                             ? activeEmptyChapter.title
                             : "অধ্যায়",
@@ -407,6 +490,10 @@ public class CourseDetailActivity extends AppCompatActivity {
                         enrolledHubScroll.scrollTo(0, 0);
                     }
             ));
+
+            LinearLayout page = new LinearLayout(this);
+            page.setOrientation(LinearLayout.VERTICAL);
+            page.setPadding(dp(18), dp(14), dp(18), dp(24));
 
             page.addView(buildMtEmptyState(
                     R.drawable.ic_book_open,
@@ -423,6 +510,10 @@ public class CourseDetailActivity extends AppCompatActivity {
         // LEVEL 2: #chapters (Subject Chapters View with Curved Royal Nebula .hb)
         // =====================================================================
         if (activeSubjectForChapters != null) {
+            UiInsets.setLightStatusBarIcons(this, false);
+            if (chaptersStatusShield != null) {
+                chaptersStatusShield.setVisibility(View.VISIBLE);
+            }
             List<Models.Chapter> chapters = activeSubjectForChapters.chapters != null
                     ? activeSubjectForChapters.chapters
                     : new ArrayList<>();
@@ -608,17 +699,17 @@ public class CourseDetailActivity extends AppCompatActivity {
         // =====================================================================
         // LEVEL 1: #course (Course Subjects Hub)
         // =====================================================================
-        LinearLayout page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(18), dp(10), dp(18), dp(24));
-        UiInsets.applyTopInset(page);
-
-        page.addView(buildThTopBar(
+        UiInsets.setLightStatusBarIcons(this, !isDarkTheme);
+        mountStickyCourseTopBar(buildThTopBar(
                 course.title != null ? course.title : "Course",
                 "✓ Enrolled",
                 true,
                 this::finish
         ));
+
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(dp(18), dp(14), dp(18), dp(24));
 
         List<Models.CourseSubject> subjects = buildNormalizedSubjects();
         List<Models.CourseNote> allNotes = collectAllCourseNotes();
@@ -1230,6 +1321,9 @@ public class CourseDetailActivity extends AppCompatActivity {
     // =========================================================================
     private void renderUnenrolledOverview() {
         tvDetailTitle.setText(course.title);
+        if (tvUnenrolledCollapsedTitle != null) {
+            tvUnenrolledCollapsedTitle.setText(course.title != null ? course.title : "Course");
+        }
         tvDetailInstructor.setText("By " + course.instructorName
                 + (course.instructorTitle != null ? " · " + course.instructorTitle : ""));
 

@@ -69,6 +69,8 @@ public class CreatorCoursesActivity extends AppCompatActivity {
     private ProgressBar progressBar;
     private ScrollView mainScroll;
     private LinearLayout rootBody;
+    private FrameLayout fixedTopBarHost;
+    private View creatorStatusShield;
     private LinearLayout collapsedBar;
     private TextView tvCollapsedTitle;
     private View activeHeroHeader;
@@ -105,8 +107,26 @@ public class CreatorCoursesActivity extends AppCompatActivity {
 
         int pageBg = Color.parseColor(isDarkTheme ? "#0D0919" : "#F7F5FC");
 
+        LinearLayout outerRoot = new LinearLayout(this);
+        outerRoot.setOrientation(LinearLayout.VERTICAL);
+        outerRoot.setBackgroundColor(pageBg);
+
+        fixedTopBarHost = new FrameLayout(this);
+        fixedTopBarHost.setElevation(dp(8));
+        fixedTopBarHost.setVisibility(View.GONE);
+        GradientDrawable fixedThBg = new GradientDrawable();
+        fixedThBg.setColor(Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF"));
+        float r26 = dp(26);
+        fixedThBg.setCornerRadii(new float[]{0f, 0f, 0f, 0f, r26, r26, r26, r26});
+        fixedTopBarHost.setBackground(fixedThBg);
+        UiInsets.applyTopInset(fixedTopBarHost);
+        outerRoot.addView(fixedTopBarHost, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         FrameLayout screen = new FrameLayout(this);
         screen.setBackgroundColor(pageBg);
+        outerRoot.addView(screen, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         mainScroll = new ScrollView(this);
         mainScroll.setLayoutParams(new FrameLayout.LayoutParams(
@@ -123,6 +143,15 @@ public class CreatorCoursesActivity extends AppCompatActivity {
         rootBody.setPadding(0, 0, 0, dp(32));
         mainScroll.addView(rootBody);
         screen.addView(mainScroll);
+
+        // Opaque status-bar shield so scrolled cards never enter system status bar icons
+        creatorStatusShield = new View(this);
+        creatorStatusShield.setBackgroundColor(Color.parseColor("#6E32DF"));
+        creatorStatusShield.setElevation(dp(9));
+        creatorStatusShield.setVisibility(View.GONE);
+        screen.addView(creatorStatusShield, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, Gravity.TOP));
+        UiInsets.applyStatusBarHeight(creatorStatusShield);
 
         // 1:1 #cb Collapsing Sticky Royal-Purple Top Bar
         collapsedBar = new LinearLayout(this);
@@ -167,12 +196,12 @@ public class CreatorCoursesActivity extends AppCompatActivity {
 
         mainScroll.getViewTreeObserver().addOnScrollChangedListener(() -> {
             if (activeHeroHeader == null || collapsedBar == null) return;
-            int trigger = Math.max(dp(90), activeHeroHeader.getHeight() - dp(70));
+            int trigger = dp(38);
             boolean show = mainScroll.getScrollY() > trigger;
             if (show && collapsedBar.getVisibility() != View.VISIBLE) {
                 collapsedBar.setAlpha(0f);
                 collapsedBar.setVisibility(View.VISIBLE);
-                collapsedBar.animate().alpha(1f).setDuration(180L).start();
+                collapsedBar.animate().alpha(1f).setDuration(160L).start();
             } else if (!show && collapsedBar.getVisibility() == View.VISIBLE) {
                 collapsedBar.setVisibility(View.GONE);
             }
@@ -183,7 +212,7 @@ public class CreatorCoursesActivity extends AppCompatActivity {
         progressBar.setLayoutParams(pbLp);
         screen.addView(progressBar);
 
-        setContentView(screen);
+        setContentView(outerRoot);
         loadCreatorCourses();
     }
 
@@ -234,16 +263,14 @@ public class CreatorCoursesActivity extends AppCompatActivity {
         if (isTeacherEmpty) {
             activeHeroHeader = null;
             if (collapsedBar != null) collapsedBar.setVisibility(View.GONE);
-            // 1:1 #t0..#t2 view: .th (Back + শিক্ষক) + .mt (120dp rounded-40dp avatar + Name + এই শিক্ষকের কোর্স এখানে দেখা যাবে + সব কোর্স দেখো CTA)
-            LinearLayout pagePad = new LinearLayout(this);
-            pagePad.setOrientation(LinearLayout.VERTICAL);
-            pagePad.setPadding(dp(18), dp(14), dp(18), dp(32));
-            UiInsets.applyTopInset(pagePad);
+            if (creatorStatusShield != null) creatorStatusShield.setVisibility(View.GONE);
+            UiInsets.setLightStatusBarIcons(this, !isDarkTheme);
 
+            // Mount sticky .th in fixedTopBarHost outside ScrollView
             LinearLayout th = new LinearLayout(this);
             th.setOrientation(LinearLayout.HORIZONTAL);
             th.setGravity(Gravity.CENTER_VERTICAL);
-            th.setPadding(0, dp(6), 0, dp(16));
+            th.setPadding(dp(18), dp(10), dp(18), dp(12));
 
             ImageButton btnBack = new ImageButton(this);
             btnBack.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
@@ -269,7 +296,16 @@ public class CreatorCoursesActivity extends AppCompatActivity {
             tvHeader.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
             tvHeader.setTypeface(fontBnBold != null ? fontBnBold : Typeface.DEFAULT_BOLD);
             th.addView(tvHeader);
-            pagePad.addView(th);
+
+            if (fixedTopBarHost != null) {
+                fixedTopBarHost.removeAllViews();
+                fixedTopBarHost.addView(th);
+                fixedTopBarHost.setVisibility(View.VISIBLE);
+            }
+
+            LinearLayout pagePad = new LinearLayout(this);
+            pagePad.setOrientation(LinearLayout.VERTICAL);
+            pagePad.setPadding(dp(18), dp(14), dp(18), dp(32));
 
             LinearLayout mt = new LinearLayout(this);
             mt.setOrientation(LinearLayout.VERTICAL);
@@ -340,6 +376,14 @@ public class CreatorCoursesActivity extends AppCompatActivity {
         }
 
         // 1:1 #acs view:
+        if (fixedTopBarHost != null) {
+            fixedTopBarHost.removeAllViews();
+            fixedTopBarHost.setVisibility(View.GONE);
+        }
+        if (creatorStatusShield != null) {
+            creatorStatusShield.setVisibility(View.VISIBLE);
+        }
+        UiInsets.setLightStatusBarIcons(this, false);
         // 1. Curved Purple Banner .hd { padding: 16px 18px 84px; background: linear-gradient(135deg,#8b46f6,#2a0e6e); border-radius: 0 0 34px 34px }
         LinearLayout hd = new LinearLayout(this);
         activeHeroHeader = hd;

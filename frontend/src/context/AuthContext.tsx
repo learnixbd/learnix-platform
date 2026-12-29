@@ -69,6 +69,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     refreshUser();
   }, [refreshUser]);
 
+  useEffect(() => {
+    const handleAuthExpired = () => {
+      clearAuthTokens();
+      setUser(null);
+    };
+    let lastVerifyMs = Date.now();
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (!user) return;
+      const now = Date.now();
+      if (now - lastVerifyMs < 15_000) return;
+      lastVerifyMs = now;
+      void refreshUser();
+    };
+    window.addEventListener('learnix:auth-expired', handleAuthExpired);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    return () => {
+      window.removeEventListener('learnix:auth-expired', handleAuthExpired);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+    };
+  }, [user, refreshUser]);
+
   const loginWithGoogle = async (credential: string | GoogleAuthCredential) => {
     const deviceProof = await createSignedDeviceProof();
     const bodyPayload = typeof credential === 'string' ? { idToken: credential } : credential;

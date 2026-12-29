@@ -21,13 +21,23 @@
         android:layout_marginTop="72dp"
         android:indeterminateTint="#6A1FE8" />
 
+    <!-- Sticky Opaque Top Bar Host for #course & #empty (never scrolls into status bar) -->
+    <FrameLayout
+        android:id="@+id/courseFixedTopBarHost"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:elevation="8dp"
+        android:visibility="gone" />
+
     <!-- ================================================================== -->
     <!-- 1. ENROLLED COURSE HUB (#course & #chapters & #empty)               -->
     <!-- ================================================================== -->
     <FrameLayout
+        android:id="@+id/enrolledHubFrame"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1">
+        android:layout_weight="1"
+        android:visibility="gone">
 
         <ScrollView
             android:id="@+id/enrolledHubScroll"
@@ -35,8 +45,7 @@
             android:layout_height="match_parent"
             android:clipToPadding="false"
             android:fillViewport="true"
-            android:overScrollMode="never"
-            android:visibility="gone">
+            android:overScrollMode="never">
 
             <LinearLayout
                 android:id="@+id/enrolledHubContainer"
@@ -47,6 +56,15 @@
                 android:orientation="vertical"
                 android:paddingBottom="36dp" />
         </ScrollView>
+
+        <!-- Opaque Status-Bar Shield for #chapters so scrolled cards never enter system status bar -->
+        <View
+            android:id="@+id/chaptersStatusShield"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:background="#4316A3"
+            android:elevation="9dp"
+            android:visibility="gone" />
 
         <!-- 1:1 #cb Collapsing Sticky Royal-Purple Top Bar for #chapters -->
         <LinearLayout
@@ -75,7 +93,9 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="12dp"
+                android:ellipsize="end"
                 android:fontFamily="@font/hind_siliguri_bold"
+                android:maxLines="1"
                 android:textColor="#FFFFFF"
                 android:textSize="17.5sp"
                 android:textStyle="bold" />
@@ -85,14 +105,19 @@
     <!-- ================================================================== -->
     <!-- 2. UNENROLLED PREMIUM OVERVIEW & ENROLLMENT GATE                   -->
     <!-- ================================================================== -->
-    <ScrollView
-        android:id="@+id/detailScroll"
+    <FrameLayout
+        android:id="@+id/detailFrameHost"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:clipToPadding="false"
-        android:overScrollMode="never"
         android:visibility="gone">
+
+        <ScrollView
+            android:id="@+id/detailScroll"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:overScrollMode="never">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -121,7 +146,7 @@
                     android:layout_height="42dp"
                     android:layout_gravity="top|start"
                     android:layout_marginStart="16dp"
-                    android:layout_marginTop="42dp"
+                    android:layout_marginTop="12dp"
                     android:background="@drawable/bg_player_center_circle"
                     android:contentDescription="Back"
                     android:padding="10dp"
@@ -229,5 +254,48 @@
                     android:orientation="vertical" />
             </LinearLayout>
         </LinearLayout>
-    </ScrollView>
+        </ScrollView>
+
+        <!-- Opaque status-bar shield & sticky header when scrolling unenrolled overview -->
+        <View
+            android:id="@+id/unenrolledStatusShield"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:background="#66000000"
+            android:elevation="9dp" />
+
+        <LinearLayout
+            android:id="@+id/unenrolledCollapsedBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:elevation="10dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="18dp"
+            android:paddingTop="12dp"
+            android:paddingBottom="12dp"
+            android:visibility="gone">
+
+            <ImageButton
+                android:id="@+id/btnUnenrolledCollapsedBack"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:contentDescription="Back"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_back" />
+
+            <TextView
+                android:id="@+id/tvUnenrolledCollapsedTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:ellipsize="end"
+                android:fontFamily="@font/plus_jakarta_sans_extrabold"
+                android:maxLines="1"
+                android:textColor="#FFFFFF"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </FrameLayout>
 </LinearLayout>

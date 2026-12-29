@@ -243,9 +243,9 @@ public class HomeFragment extends Fragment {
 
         homeRootLayout.setBackgroundColor(pageBg);
 
-        // Header: border-radius: 0 0 26px 26px; background: #fffffff2
+        // Header: border-radius: 0 0 26px 26px; solid opaque card surface so scroll never bleeds under status bar
         GradientDrawable headerBg = new GradientDrawable();
-        headerBg.setColor(Color.parseColor(isDarkTheme ? "#F21A1430" : "#F2FFFFFF"));
+        headerBg.setColor(Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF"));
         float r26 = dp(26);
         headerBg.setCornerRadii(new float[]{0f, 0f, 0f, 0f, r26, r26, r26, r26});
         homeTopBar.setBackground(headerBg);

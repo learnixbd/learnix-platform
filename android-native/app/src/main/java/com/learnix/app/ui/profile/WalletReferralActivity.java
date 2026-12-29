@@ -138,7 +138,7 @@ public class WalletReferralActivity extends AppCompatActivity {
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setPadding(dp(18), dp(12), dp(18), dp(12));
         GradientDrawable thBg = new GradientDrawable();
-        thBg.setColor(Color.parseColor(isDarkTheme ? "#F21A1430" : "#F2FFFFFF"));
+        thBg.setColor(Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF"));
         float r26 = dp(26);
         thBg.setCornerRadii(new float[]{0f, 0f, 0f, 0f, r26, r26, r26, r26});
         topBar.setBackground(thBg);

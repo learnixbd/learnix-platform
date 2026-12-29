@@ -216,6 +216,10 @@ export async function apiFetch<T = unknown>(
     if (refreshed) {
       return apiFetch<T>(endpoint, options, false);
     }
+    clearAuthTokens();
+    if (typeof window !== 'undefined' && endpoint !== '/auth/me') {
+      window.dispatchEvent(new CustomEvent('learnix:auth-expired'));
+    }
   }
 
   const text = await res.text();
@@ -276,6 +280,10 @@ export async function apiFetchBinary(
     const refreshed = await attemptTokenRefresh();
     if (refreshed) {
       return apiFetchBinary(endpoint, false);
+    }
+    clearAuthTokens();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('learnix:auth-expired'));
     }
   }
 
