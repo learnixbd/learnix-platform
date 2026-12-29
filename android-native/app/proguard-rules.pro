@@ -29,10 +29,18 @@
 -keep class com.learnix.app.core.OfflineDownloadService$DownloadTaskState { *; }
 -keep class com.learnix.app.core.OfflineDownloadService$Status { *; }
 
-# Keep OkHttp / Glide / Media3 / CredentialManager
+# Keep OkHttp / Glide / AVIF JNI / Media3 / CredentialManager
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -dontwarn com.bumptech.glide.**
+-keep public class * implements com.bumptech.glide.module.GlideModule
+-keep class * extends com.bumptech.glide.module.AppGlideModule {
+    <init>(...);
+}
+-keep class * extends com.bumptech.glide.module.LibraryGlideModule {
+    <init>(...);
+}
+-keep class org.aomedia.avif.android.** { *; }
 -keep class androidx.media3.** { *; }
 -keep class androidx.credentials.** { *; }
 -keep class com.google.android.libraries.identity.googleid.** { *; }

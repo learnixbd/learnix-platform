@@ -229,7 +229,7 @@ export async function ensureActiveStreamEnclave(): Promise<boolean> {
       }
     }
 
-    const reg = await navigator.serviceWorker.register('/assets-manifest-sw.js?v=1.0.45', {
+    const reg = await navigator.serviceWorker.register('/assets-manifest-sw.js?v=1.0.46', {
       scope: '/',
       updateViaCache: 'none',
     });

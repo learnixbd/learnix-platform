@@ -12,7 +12,7 @@ import { errorHandler } from './middleware/errorHandler';
 import { bootstrapProduction } from './bootstrap';
 import { ensureSsc2027QbankSeededOnStartup } from './services/qbankImporter';
 import authRoutes from './routes/auth';
-import courseRoutes from './routes/courses';
+import courseRoutes, { warmPublicMediaEdgeCache } from './routes/courses';
 import couponRoutes from './routes/coupons';
 import examRoutes from './routes/exams';
 import videoRoutes, { handleEncryptedVideoTelemetry } from './routes/video';
@@ -119,6 +119,7 @@ app.use(
     level: 6,
     filter: (req, res) => {
       if (
+        req.path.startsWith('/api/courses/media') ||
         req.path.startsWith('/api/video/bsa/c/') ||
         req.path.startsWith('/api/courses/telemetry') ||
         req.path.endsWith('/secure-doc')
@@ -151,9 +152,13 @@ app.use(express.json({ limit: '5mb' }));
 
 const globalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 600,
+  max: 1200,
   standardHeaders: true,
   legacyHeaders: false,
+  skip: (req) =>
+    req.path.startsWith('/courses/media') ||
+    req.path.startsWith('/app/download') ||
+    req.path.startsWith('/app/version'),
 });
 
 const authLimiter = rateLimit({
@@ -188,8 +193,14 @@ app.post(
 
 app.use('/api/auto-upload', autoUploadLimiter, autoUploadRoutes);
 app.use('/api', globalLimiter);
-app.use('/api', enforceAndroidMinVersion);
-app.use('/api', enforceAndroidNativeIntegrity);
+app.use('/api', (req, res, next) => {
+  if (req.path.startsWith('/courses/media')) return next();
+  return enforceAndroidMinVersion(req, res, next);
+});
+app.use('/api', (req, res, next) => {
+  if (req.path.startsWith('/courses/media')) return next();
+  return enforceAndroidNativeIntegrity(req, res, next);
+});
 app.use('/api/app', appRoutes);
 app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/register', authLimiter);
@@ -197,8 +208,8 @@ app.use('/api/auth/google', authLimiter);
 app.use('/api/auth/forgot-password', authLimiter);
 
 app.get('/api/health', async (_req, res) => {
-  let version = '1.0.40';
-  let versionCode = 41;
+  let version = '1.0.41';
+  let versionCode = 42;
   try {
     const rel = await getAndroidReleaseConfig();
     version = rel.latestVersionName;
@@ -356,6 +367,7 @@ async function start() {
     console.log(`[Learnix API] Running on port ${env.port}`);
     console.log(`[Learnix API] Storage Mode: ${isR2Configured ? 'Cloudflare R2 (Private)' : 'Local Fallback'}`);
     void ensureSsc2027QbankSeededOnStartup();
+    void warmPublicMediaEdgeCache();
   });
   httpServer.requestTimeout = 0;
   httpServer.headersTimeout = 120_000;

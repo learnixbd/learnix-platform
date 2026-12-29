@@ -509,6 +509,22 @@ public class HomeFragment extends Fragment {
         heroIndex = 0;
         heroCard.setVisibility(View.VISIBLE);
         renderActiveHeroSlide(false);
+
+        // Pre-warm remaining hero banner images into Glide disk & memory cache in the background
+        if (isAdded() && heroSlides.size() > 1) {
+            for (int i = 1; i < heroSlides.size(); i++) {
+                Models.CourseCard hc = heroSlides.get(i).course;
+                String raw = (hc.coverUrl != null && !hc.coverUrl.isEmpty()) ? hc.coverUrl : hc.thumbnailUrl;
+                String preloadUrl = ApiClient.resolveUrl(raw);
+                if (!preloadUrl.isEmpty()) {
+                    Glide.with(this)
+                            .load(preloadUrl)
+                            .diskCacheStrategy(DiskCacheStrategy.ALL)
+                            .preload();
+                }
+            }
+        }
+
         scheduleHeroRotation();
         startKenBurnsDrift();
     }

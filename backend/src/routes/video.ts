@@ -43,7 +43,8 @@ import {
 import { parseEcP256PublicKey } from '../lib/deviceGuard';
 import { createPresignedPlaybackUrl, isSecondaryPoolKey, stripPoolPrefix } from '../lib/r2';
 import { detectDocumentFormatLabel } from '../lib/secureDocService';
-import { buildSignedCdnStreamUrl } from '../lib/hlsCdn';
+import { buildSignedCdnStreamUrl, toEdgeCachedMediaUrl } from '../lib/hlsCdn';
+import { getOrComputeCatalogCache } from '../lib/edgeCache';
 import {
   EffectiveEnrollmentState,
   EnrollmentTier,
@@ -107,29 +108,31 @@ function shouldCountNewLessonView(viewerKey: string, lessonId: string): boolean 
 }
 
 async function checkLessonAccess(lessonId: string, user?: { sub: string; role: string }) {
-  const lesson = await prisma.lesson.findUnique({
-    where: { id: lessonId },
-    include: {
-      videoAsset: true,
-      chapter: {
-        include: {
-          course: {
-            include: {
-              chapters: {
-                orderBy: { sortOrder: 'asc' },
-                include: {
-                  lessons: {
-                    where: { isPublished: true },
-                    orderBy: { sortOrder: 'asc' },
-                    select: {
-                      id: true,
-                      title: true,
-                      durationSec: true,
-                      isDemo: true,
-                      thumbnailUrl: true,
-                      lectureNumber: true,
-                      sortOrder: true,
-                      topic: true,
+  const cachedTree = await getOrComputeCatalogCache(`video:lesson-tree:${lessonId}`, 45_000, () =>
+    prisma.lesson.findUnique({
+      where: { id: lessonId },
+      include: {
+        videoAsset: true,
+        chapter: {
+          include: {
+            course: {
+              include: {
+                chapters: {
+                  orderBy: { sortOrder: 'asc' },
+                  include: {
+                    lessons: {
+                      where: { isPublished: true },
+                      orderBy: { sortOrder: 'asc' },
+                      select: {
+                        id: true,
+                        title: true,
+                        durationSec: true,
+                        isDemo: true,
+                        thumbnailUrl: true,
+                        lectureNumber: true,
+                        sortOrder: true,
+                        topic: true,
+                      },
                     },
                   },
                 },
@@ -138,8 +141,9 @@ async function checkLessonAccess(lessonId: string, user?: { sub: string; role: s
           },
         },
       },
-    },
-  });
+    })
+  );
+  const lesson = cachedTree.data;
 
   if (!lesson || !lesson.isPublished) {
     return {
@@ -268,19 +272,22 @@ async function executeLessonAuthorizationCore(
       const access = await checkLessonAccess(String(lessonIdParam), req.user);
 
       if (access.lesson) {
-        await prisma.videoAccessLog.create({
-          data: {
-            userId: req.user?.sub || null,
-            lessonId: access.lesson.id,
-            deviceId: body.deviceId,
-            ipAddress: req.ip?.slice(0, 64),
-            userAgent: req.headers['user-agent']?.slice(0, 255),
-            action: 'BSA_HASH_ISSUE',
-            riskSignals: body.riskSignals ? JSON.stringify(body.riskSignals) : null,
-            granted: access.allowed,
-            reason: access.reason,
-          },
-        });
+        // Fire-and-forget audit log write so database insert latency never blocks video startup
+        void prisma.videoAccessLog
+          .create({
+            data: {
+              userId: req.user?.sub || null,
+              lessonId: access.lesson.id,
+              deviceId: body.deviceId,
+              ipAddress: req.ip?.slice(0, 64),
+              userAgent: req.headers['user-agent']?.slice(0, 255),
+              action: 'BSA_HASH_ISSUE',
+              riskSignals: body.riskSignals ? JSON.stringify(body.riskSignals) : null,
+              granted: access.allowed,
+              reason: access.reason,
+            },
+          })
+          .catch(() => {});
       }
 
       if (!access.allowed || !access.lesson) {
@@ -308,7 +315,9 @@ async function executeLessonAuthorizationCore(
         streamType = 'HLS';
       }
 
-      const courseThumb = lesson.chapter.course.thumbnailUrl || null;
+      const courseThumb = lesson.chapter.course.thumbnailUrl
+        ? toEdgeCachedMediaUrl(lesson.chapter.course.thumbnailUrl)
+        : null;
       const hasFullCourseAccess =
         req.user?.role === 'ADMIN' || access.reason === 'ENROLLED';
       const paidPriceCents = resolvePaidPriceCents(lesson.chapter.course);
@@ -363,15 +372,6 @@ async function executeLessonAuthorizationCore(
 
       let resumePositionSec = 0;
       let savedPlaybackRate = 1.0;
-      if (req.user) {
-        const progress = await prisma.playbackProgress.findUnique({
-          where: { userId_lessonId: { userId: req.user.sub, lessonId: lesson.id } },
-        });
-        if (progress) {
-          resumePositionSec = progress.completed ? 0 : progress.positionSec;
-          savedPlaybackRate = progress.playbackRate;
-        }
-      }
 
       const flatLessons = lesson.chapter.course.chapters.flatMap((ch) =>
         ch.lessons.map((l) => ({
@@ -379,7 +379,7 @@ async function executeLessonAuthorizationCore(
           title: l.title,
           durationSec: l.durationSec,
           isDemo: l.isDemo,
-          thumbnailUrl: l.thumbnailUrl || courseThumb,
+          thumbnailUrl: l.thumbnailUrl ? toEdgeCachedMediaUrl(l.thumbnailUrl) : courseThumb,
           lectureNumber: l.lectureNumber,
           topic: l.topic || null,
           chapterId: ch.id,
@@ -415,35 +415,55 @@ async function executeLessonAuthorizationCore(
             req.nativeIntegrityState.userSlot === 0
         );
 
-      // Real view count & engagement metrics (no fake stats)
+      // Non-blocking optimistic view counter (fire-and-forget DB update)
       const viewerKey = req.user?.sub || `${body.deviceId}:${req.ip || 'anon'}`;
-      let effectiveViewCount = lesson.viewCount || 0;
-      try {
-        if (effectiveViewCount <= 0) {
-          const historicalViews = await prisma.videoAccessLog.count({
-            where: { lessonId: lesson.id, granted: true, action: 'BSA_HASH_ISSUE' },
-          });
-          const seededViews = Math.max(1, historicalViews);
-          recentViewTracker.set(`${viewerKey}:${lesson.id}`, Date.now());
-          const updated = await prisma.lesson.update({
+      let effectiveViewCount = Math.max(1, lesson.viewCount || 0);
+      if ((lesson.viewCount || 0) <= 0) {
+        recentViewTracker.set(`${viewerKey}:${lesson.id}`, Date.now());
+        void prisma.lesson
+          .update({
             where: { id: lesson.id },
-            data: { viewCount: seededViews },
-            select: { viewCount: true },
-          });
-          effectiveViewCount = updated.viewCount;
-        } else if (shouldCountNewLessonView(viewerKey, lesson.id)) {
-          const updated = await prisma.lesson.update({
+            data: { viewCount: 1 },
+          })
+          .catch(() => {});
+      } else if (shouldCountNewLessonView(viewerKey, lesson.id)) {
+        effectiveViewCount = (lesson.viewCount || 0) + 1;
+        void prisma.lesson
+          .update({
             where: { id: lesson.id },
             data: { viewCount: { increment: 1 } },
-            select: { viewCount: true },
-          });
-          effectiveViewCount = updated.viewCount;
-        }
-      } catch {
-        effectiveViewCount = Math.max(1, effectiveViewCount);
+          })
+          .catch(() => {});
       }
 
-      const [likesCount, myLikeRow, commentsCount, latestCommentRow, rawCourseNotes] = await Promise.all([
+      // Single parallel batch for upstream URL signing + progress + social counters + cached notes
+      const resolveUpstreamPromise = (async (): Promise<string | null> => {
+        if (ticket.sourceMode === 'R2' && isR2Configured) {
+          const internalEdge =
+            isCdnEdgeConfigured && !isSecondaryPoolKey(ticket.sourceTarget)
+              ? buildSignedCdnStreamUrl(ticket.sourceTarget)
+              : null;
+          if (internalEdge) return internalEdge.url;
+          return createPresignedPlaybackUrl(ticket.sourceTarget, 3600);
+        }
+        return ticket.sourceTarget;
+      })();
+
+      const [
+        resolvedUpstream,
+        progressRow,
+        likesCount,
+        myLikeRow,
+        commentsCount,
+        latestCommentRow,
+        cachedNotesWrap,
+      ] = await Promise.all([
+        resolveUpstreamPromise,
+        req.user
+          ? prisma.playbackProgress.findUnique({
+              where: { userId_lessonId: { userId: req.user.sub, lessonId: lesson.id } },
+            })
+          : Promise.resolve(null),
         prisma.lessonLike.count({ where: { lessonId: lesson.id } }),
         req.user
           ? prisma.lessonLike.findUnique({
@@ -461,20 +481,72 @@ async function executeLessonAuthorizationCore(
             },
           },
         }),
-        prisma.courseNote.findMany({
-          where: {
-            courseId: lesson.chapter.course.id,
-            OR: [
-              { chapterId: lesson.chapter.id },
-              ...(lesson.chapter.subjectId
-                ? [{ subjectId: lesson.chapter.subjectId, chapterId: null }]
-                : []),
-              { subjectId: null, chapterId: null },
-            ],
-          },
-          orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
-        }),
+        getOrComputeCatalogCache(`video:notes:${lesson.chapter.id}`, 45_000, () =>
+          prisma.courseNote.findMany({
+            where: {
+              courseId: lesson.chapter.course.id,
+              OR: [
+                { chapterId: lesson.chapter.id },
+                ...(lesson.chapter.subjectId
+                  ? [{ subjectId: lesson.chapter.subjectId, chapterId: null }]
+                  : []),
+                { subjectId: null, chapterId: null },
+              ],
+            },
+            orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
+          })
+        ),
       ]);
+
+      const rawCourseNotes = cachedNotesWrap.data;
+      if (progressRow) {
+        resumePositionSec = progressRow.completed ? 0 : progressRow.positionSec;
+        savedPlaybackRate = progressRow.playbackRate;
+      }
+
+      // Pre-unlock stream credentials in a single round-trip:
+      // - Web SW Enclave gets `rootHash` + `unlockSalt` sealed inside ECDH `swEnvelope` (eliminates `op: 'U'` round-trip, zero window exposure).
+      // - Verified Native Android APK gets direct R2 Edge URL (MP4) or pre-registered HLS gateway path (eliminates `/bsa/unlock` round-trip & double-proxy).
+      let preUnlockedRootHash = '';
+      let preUnlockedSalt = '';
+      let nativeDirectDeliveryMode: 'CDN_EDGE' | 'BSA_PROXY' | undefined;
+      let nativeDirectStreamUrl: string | undefined;
+      let nativeDirectGatewayPath: string | undefined;
+
+      if (resolvedUpstream) {
+        if (!nativeClient) {
+          preUnlockedRootHash =
+            ticket.streamType === 'HLS'
+              ? registerOpaqueResource(
+                  ticket.ticketId,
+                  resolvedUpstream,
+                  'MANIFEST',
+                  3600_000,
+                  ticket.sourceMode === 'R2' ? ticket.sourceTarget : undefined
+                )
+              : registerOpaqueResource(ticket.ticketId, resolvedUpstream, 'CHUNK', 3600_000);
+          preUnlockedSalt = activateSingleUseWebSessionSecret(ticket).unlockSalt;
+        } else if (Boolean(req.headers['x-learnix-native-sig'])) {
+          if (ticket.streamType === 'MP4' && /^https?:\/\//i.test(resolvedUpstream)) {
+            nativeDirectDeliveryMode = 'CDN_EDGE';
+            nativeDirectStreamUrl = resolvedUpstream;
+          } else if (ticket.streamType === 'HLS') {
+            const mh = registerOpaqueResource(
+              ticket.ticketId,
+              resolvedUpstream,
+              'MANIFEST',
+              3600_000,
+              ticket.sourceMode === 'R2' ? ticket.sourceTarget : undefined
+            );
+            nativeDirectDeliveryMode = 'BSA_PROXY';
+            nativeDirectGatewayPath = `/api/video/bsa/m/${mh}`;
+          } else {
+            const ch = registerOpaqueResource(ticket.ticketId, resolvedUpstream, 'CHUNK', 3600_000);
+            nativeDirectDeliveryMode = 'BSA_PROXY';
+            nativeDirectGatewayPath = `/api/video/bsa/c/${ch}`;
+          }
+        }
+      }
 
       const canAccessMaterials = hasFullCourseAccess || lesson.isDemo;
       const classifyMaterialKind = (
@@ -592,7 +664,9 @@ async function executeLessonAuthorizationCore(
           courseTitle: lesson.chapter.course.title,
           chapterId: lesson.chapter.id,
           chapterTitle: lesson.chapter.title,
-          thumbnailUrl: lesson.thumbnailUrl || courseThumb,
+          thumbnailUrl: lesson.thumbnailUrl
+            ? toEdgeCachedMediaUrl(lesson.thumbnailUrl)
+            : courseThumb,
           createdAt: lesson.createdAt.toISOString(),
           viewCount: effectiveViewCount,
           likesCount,
@@ -616,12 +690,20 @@ async function executeLessonAuthorizationCore(
           bsaHash: nativeClient ? ticket.bsaHash : '',
           proofSeed: nativeClient ? ticket.proofSeed : '',
           ...(nativeClient
-            ? {}
+            ? {
+                ...(nativeDirectDeliveryMode ? { directDeliveryMode: nativeDirectDeliveryMode } : {}),
+                ...(nativeDirectStreamUrl ? { directStreamUrl: nativeDirectStreamUrl } : {}),
+                ...(nativeDirectGatewayPath ? { directGatewayPath: nativeDirectGatewayPath } : {}),
+              }
             : {
                 swEnvelope: sealSwEnclaveEnvelope(body.swEcdhPubHex!, {
                   bsaHash: ticket.bsaHash,
                   proofSeed: ticket.proofSeed,
                   streamType: ticket.streamType,
+                  rootHash: preUnlockedRootHash,
+                  unlockSalt: preUnlockedSalt,
+                  fileSize: ticket.fileSizeBytes || 0,
+                  mimeType: ticket.mimeType || 'video/mp4',
                   serverTimeMs: Date.now(),
                 }),
               }),
@@ -797,6 +879,22 @@ router.post('/bsa/unlock', playbackRateLimiter, antiBotStreamGuard, async (req, 
     if (!isNativeAndroidClient(req)) {
       return res.json({
         deliveryMode: 'DRM_SEALED',
+        drmEnvelope,
+        streamType: ticket.streamType,
+      });
+    }
+
+    // Verified Official Native Android APK (`X-Learnix-Native-Sig`) streams MP4 directly from Cloudflare R2 Edge
+    if (
+      isNativeAndroidClient(req) &&
+      Boolean(req.headers['x-learnix-native-sig']) &&
+      ticket.streamType === 'MP4' &&
+      /^https?:\/\//i.test(resolvedUpstream)
+    ) {
+      return res.json({
+        deliveryMode: 'CDN_EDGE',
+        cdnStreamUrl: resolvedUpstream,
+        gatewayPath,
         drmEnvelope,
         streamType: ticket.streamType,
       });

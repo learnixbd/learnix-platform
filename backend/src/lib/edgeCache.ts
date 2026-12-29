@@ -28,8 +28,8 @@ interface MediaCacheEntry {
   cachedAt: number;
 }
 
-const MAX_MEDIA_ITEM_BYTES = 2 * 1024 * 1024; // 2 MB per thumbnail/avatar
-const MAX_MEDIA_TOTAL_BYTES = 48 * 1024 * 1024; // 48 MB total LRU RAM budget
+const MAX_MEDIA_ITEM_BYTES = 8 * 1024 * 1024; // 8 MB per thumbnail/4K banner/avatar
+const MAX_MEDIA_TOTAL_BYTES = 128 * 1024 * 1024; // 128 MB total LRU RAM budget
 
 let catalogRevision = 1;
 let lastInvalidatedAt = Date.now();

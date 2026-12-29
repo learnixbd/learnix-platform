@@ -7,7 +7,9 @@ try {
   // ignore
 }
 
-const CHUNK_BYTES = 2 * 1024 * 1024; // 2 MB encrypted MessagePort frames
+const INITIAL_PROBE_BYTES = 512 * 1024; // 512 KB ultra-fast initial probe for instant moov + first keyframe
+const FIRST_MEDIA_CHUNK_BYTES = 1024 * 1024; // 1 MB second burst
+const CHUNK_BYTES = 2 * 1024 * 1024; // 2 MB steady-state encrypted MessagePort frames
 const MAX_FORWARD_BUFFER_SEC = 28;
 const RESUME_BUFFER_THRESHOLD_SEC = 18;
 const BACK_BUFFER_KEEP_SEC = 32;
@@ -126,6 +128,7 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
   let nextReadOffset = 0;
   let maxSequentialContiguousEnd = 0;
   let metadataNotified = false;
+  let firstSegmentEmitted = false;
 
   const mediaSource = new MediaSource();
   const trackStates = new Map<number, TrackPipeState>();
@@ -262,7 +265,7 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
         });
         trackStates.set(item.track.id, st);
         mp4file.setSegmentOptions(item.track.id, st, {
-          nbSamples: 90,
+          nbSamples: item.isVideo ? 20 : 32,
           rapAlignement: true,
           normalizeAudioSampleEntriesForMSE: true,
         });
@@ -304,6 +307,7 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
 
   mp4file.onSegment = (_id, st, buffer) => {
     if (destroyed || !st) return;
+    firstSegmentEmitted = true;
     st.queue.push({ buf: buffer, isInit: false });
     drainTrackQueue(st);
   };
@@ -334,10 +338,15 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
     pumping = true;
     const myEpoch = seekEpoch;
     const reqStart = nextReadOffset;
+    const activeChunkSize = !moovReady
+      ? INITIAL_PROBE_BYTES
+      : !firstSegmentEmitted
+        ? FIRST_MEDIA_CHUNK_BYTES
+        : CHUNK_BYTES;
     const reqEnd =
       totalSize > 0
-        ? Math.min(totalSize - 1, reqStart + CHUNK_BYTES - 1)
-        : reqStart + CHUNK_BYTES - 1;
+        ? Math.min(totalSize - 1, reqStart + activeChunkSize - 1)
+        : reqStart + activeChunkSize - 1;
 
     try {
       const res = await fetchEnclaveMp4Chunk(mountId, reqStart, reqEnd);

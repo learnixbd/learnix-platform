@@ -35,9 +35,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 41;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.40';
-const LATEST_DEFAULT_SIZE_MB = 5.20;
+const LATEST_DEFAULT_VERSION_CODE = 42;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.41';
+const LATEST_DEFAULT_SIZE_MB = 6.66;
+
+const DEFAULT_V1_0_41_NOTES = [
+  '- Direct in-app APK updater with live progress bar and one-tap installation inside Learnix',
+  '- Ultra-fast video startup & multi-layer edge caching for thumbnails and hero banners',
+  '- Smooth circular Dark-to-Light & Light-to-Dark theme reveal animation anchored to the theme icon',
+].join('\n');
 
 const DEFAULT_V1_0_40_NOTES = [
   '- Smooth circular Dark-to-Light & Light-to-Dark theme reveal animation anchored to the theme icon',
@@ -292,7 +298,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_40_NOTES,
+        releaseNotes: DEFAULT_V1_0_41_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -328,7 +334,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_40_NOTES,
+                releaseNotes: DEFAULT_V1_0_41_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),

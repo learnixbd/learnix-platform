@@ -374,7 +374,7 @@ export const HomePage: React.FC = () => {
                           alt=""
                           width={1920}
                           height={1080}
-                          loading={idx === 0 ? 'eager' : 'lazy'}
+                          loading={idx <= 1 ? 'eager' : 'lazy'}
                           decoding="async"
                           draggable={false}
                           className="lx-cf-cover-image"
@@ -389,7 +389,7 @@ export const HomePage: React.FC = () => {
                           alt=""
                           width={1920}
                           height={1080}
-                          loading={idx === 0 ? 'eager' : 'lazy'}
+                          loading={idx <= 1 ? 'eager' : 'lazy'}
                           fetchPriority={idx === 0 ? 'high' : 'auto'}
                           decoding="async"
                           draggable={false}

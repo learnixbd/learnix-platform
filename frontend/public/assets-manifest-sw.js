@@ -35,6 +35,7 @@
   const boundConsoleClear = rawConsoleClear ? rawConsoleClear.bind(self.console) : null;
 
   const MAX_CHUNK_BYTES = 2 * 1024 * 1024;
+  const MEDIA_EDGE_CACHE_NAME = 'lx-media-edge-v2';
   const LEGACY_IDB_NAMES = ['__lx_sw_enclave_v2__', '__lx_sw_enclave_v1__'];
 
   const activeChannels = new Set();
@@ -844,20 +845,15 @@
           return;
         }
 
-        let unlockRes = await sendTelemetryFrame(
-          baseOrigin,
-          'U',
-          bsaHash,
-          '',
-          1,
-          proofSeed,
-          clockOffsetMs,
-          ecdsaPrivateKey
-        );
+        let rootHash = typeof unsealed.rootHash === 'string' ? unsealed.rootHash : '';
+        let unlockSalt = typeof unsealed.unlockSalt === 'string' ? unsealed.unlockSalt : '';
+        let resolvedStreamType = unsealed.streamType || 'HLS';
+        let fileSize = Number(unsealed.fileSize) || 0;
+        let mimeType = unsealed.mimeType || 'video/mp4';
 
-        if (!unlockRes.ok && unlockRes.serverTimeMs > 0) {
-          clockOffsetMs = unlockRes.serverTimeMs - Date.now();
-          unlockRes = await sendTelemetryFrame(
+        // Fast-path: Single-roundtrip pre-unlocked enclave envelope from `op: 'A'` (eliminates extra HTTPS round-trip!)
+        if (!rootHash || !unlockSalt) {
+          let unlockRes = await sendTelemetryFrame(
             baseOrigin,
             'U',
             bsaHash,
@@ -867,23 +863,37 @@
             clockOffsetMs,
             ecdsaPrivateKey
           );
-        }
 
-        if (!unlockRes.ok) {
-          await replyJson({
-            ok: false,
-            status: unlockRes.status || 403,
-            error: 'Unable to complete protected media enclave handshake',
-          });
-          return;
-        }
+          if (!unlockRes.ok && unlockRes.serverTimeMs > 0) {
+            clockOffsetMs = unlockRes.serverTimeMs - Date.now();
+            unlockRes = await sendTelemetryFrame(
+              baseOrigin,
+              'U',
+              bsaHash,
+              '',
+              1,
+              proofSeed,
+              clockOffsetMs,
+              ecdsaPrivateKey
+            );
+          }
 
-        const unlockObj = JSON.parse(new TextDecoder().decode(unlockRes.bodyBuf));
-        const rootHash = unlockObj.rootHash;
-        const unlockSalt = unlockObj.unlockSalt;
-        const resolvedStreamType = unlockObj.streamType || unsealed.streamType || 'HLS';
-        const fileSize = Number(unlockObj.fileSize) || 0;
-        const mimeType = unlockObj.mimeType || 'video/mp4';
+          if (!unlockRes.ok) {
+            await replyJson({
+              ok: false,
+              status: unlockRes.status || 403,
+              error: 'Unable to complete protected media enclave handshake',
+            });
+            return;
+          }
+
+          const unlockObj = JSON.parse(new TextDecoder().decode(unlockRes.bodyBuf));
+          rootHash = unlockObj.rootHash;
+          unlockSalt = unlockObj.unlockSalt;
+          resolvedStreamType = unlockObj.streamType || unsealed.streamType || 'HLS';
+          fileSize = Number(unlockObj.fileSize) || 0;
+          mimeType = unlockObj.mimeType || 'video/mp4';
+        }
 
         if (!rootHash || !unlockSalt) {
           await replyJson({ ok: false, status: 502, error: 'Invalid enclave unlock response' });
@@ -1182,9 +1192,10 @@
     }
   });
 
-  // Strict Network Firewall: blocks any direct page/ISOLATED-world fetch to telemetry/BSA/authorize
+  // Strict Network Firewall + 0ms Local CacheStorage Edge Cache for Public Thumbnails & Banners
   self.addEventListener('fetch', (event) => {
-    const url = new URL(event.request.url);
+    const req = event.request;
+    const url = new URL(req.url);
     const pathname = url.pathname;
 
     if (
@@ -1202,6 +1213,35 @@
             'Cache-Control': 'no-store, no-cache, private',
           },
         })
+      );
+      return;
+    }
+
+    // 0ms Browser CacheStorage Edge Layer for Course Thumbnails, Hero Banners & Creator Avatars
+    if (
+      req.method === 'GET' &&
+      url.origin === self.location.origin &&
+      pathname.startsWith('/api/courses/media') &&
+      typeof caches !== 'undefined'
+    ) {
+      event.respondWith(
+        (async () => {
+          try {
+            const cache = await caches.open(MEDIA_EDGE_CACHE_NAME);
+            const cachedResp = await cache.match(req);
+            if (cachedResp) {
+              return cachedResp;
+            }
+            const netResp = await boundFetch(req);
+            const ct = (netResp.headers.get('content-type') || '').toLowerCase();
+            if (netResp.status === 200 && ct.startsWith('image/')) {
+              cache.put(req, netResp.clone()).catch(() => {});
+            }
+            return netResp;
+          } catch {
+            return boundFetch(req);
+          }
+        })()
       );
     }
   });

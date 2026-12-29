@@ -172,12 +172,47 @@ public final class ApiClient {
         return apiBaseUrl;
     }
 
+    public static String upgradeMediaEdgePath(String pathOrUrl) {
+        if (pathOrUrl == null || !pathOrUrl.contains("/api/courses/media?")) return pathOrUrl;
+        int idx = pathOrUrl.indexOf("/api/courses/media?");
+        String prefix = pathOrUrl.substring(0, idx);
+        String query = pathOrUrl.substring(idx + "/api/courses/media?".length());
+        String keyParam = null;
+        for (String part : query.split("&")) {
+            if (part.startsWith("key=")) {
+                try {
+                    keyParam = java.net.URLDecoder.decode(part.substring(4), "UTF-8");
+                } catch (Exception ignored) {
+                    keyParam = part.substring(4);
+                }
+                break;
+            }
+        }
+        if (keyParam == null || keyParam.isEmpty()) return pathOrUrl;
+        String cleanKey = keyParam.replaceFirst("^r2p\\d+::", "");
+        int slashIdx = cleanKey.lastIndexOf('/');
+        String baseName = slashIdx >= 0 ? cleanKey.substring(slashIdx + 1) : cleanKey;
+        int dotIdx = baseName.lastIndexOf('.');
+        String ext = dotIdx > 0 ? baseName.substring(dotIdx + 1).toLowerCase() : "jpg";
+        if ("jfif".equals(ext) || "pjpeg".equals(ext) || "pjp".equals(ext) || "jpeg".equals(ext)) {
+            ext = "jpg";
+        } else if (!ext.matches("jpg|png|webp|avif|gif|svg|ico|bmp")) {
+            ext = "jpg";
+        }
+        String stem = (dotIdx > 0 ? baseName.substring(0, dotIdx) : baseName)
+                .replaceAll("[^a-zA-Z0-9_-]", "_");
+        if (stem.length() > 48) stem = stem.substring(0, 48);
+        if (stem.isEmpty()) stem = "asset";
+        return prefix + "/api/courses/media/" + stem + "." + ext + "?" + query;
+    }
+
     public static String resolveUrl(String pathOrUrl) {
         if (pathOrUrl == null) return "";
-        if (pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://")) return pathOrUrl;
-        if (pathOrUrl.startsWith("/api/")) return getOriginUrl() + pathOrUrl;
-        if (pathOrUrl.startsWith("/")) return getOriginUrl() + pathOrUrl;
-        return apiBaseUrl + "/" + pathOrUrl;
+        String upgraded = upgradeMediaEdgePath(pathOrUrl);
+        if (upgraded.startsWith("http://") || upgraded.startsWith("https://")) return upgraded;
+        if (upgraded.startsWith("/api/")) return getOriginUrl() + upgraded;
+        if (upgraded.startsWith("/")) return getOriginUrl() + upgraded;
+        return apiBaseUrl + "/" + upgraded;
     }
 
     public static Gson gson() {

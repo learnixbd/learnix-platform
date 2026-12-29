@@ -138,7 +138,7 @@ async function persistDynamicR2Pools(): Promise<void> {
   });
 }
 
-function getAllActivePoolIds(): R2PoolId[] {
+export function getAllActivePoolIds(): R2PoolId[] {
   return [
     'primary',
     'overflow',
@@ -918,14 +918,24 @@ export async function abortMultipartUpload(objectKey: string, uploadId: string) 
   );
 }
 
+const presignedPlaybackCache = new Map<string, { url: string; expiresAtMs: number }>();
+
 /**
  * Generates a short-lived signed GET URL for private R2 video/asset playback.
- * Automatically routes to Primary or Overflow Cloudflare R2 account based on objectKey prefix.
+ * Automatically routes to Primary or Overflow Cloudflare R2 account based on objectKey prefix,
+ * and caches signed URLs in memory so concurrent viewers/chunks reuse the same upstream URL with 0ms signing overhead.
  */
 export async function createPresignedPlaybackUrl(
   objectKey: string,
   expiresIn = env.signedUrlTtlSeconds
 ): Promise<string | null> {
+  const cacheKey = `${objectKey}::${expiresIn >= 1800 ? 'long' : 'short'}`;
+  const now = Date.now();
+  const cached = presignedPlaybackCache.get(cacheKey);
+  if (cached && cached.expiresAtMs - now > 10 * 60 * 1000) {
+    return cached.url;
+  }
+
   const target = resolveR2Target(objectKey);
   if (!target.client) return null;
 
@@ -933,7 +943,18 @@ export async function createPresignedPlaybackUrl(
     Bucket: target.bucketName,
     Key: target.rawKey,
   });
-  return getSignedUrl(target.client, command, { expiresIn });
+  const url = await getSignedUrl(target.client, command, { expiresIn });
+  if (url && expiresIn >= 900) {
+    if (presignedPlaybackCache.size > 2000) {
+      const oldest = presignedPlaybackCache.keys().next().value;
+      if (oldest) presignedPlaybackCache.delete(oldest);
+    }
+    presignedPlaybackCache.set(cacheKey, {
+      url,
+      expiresAtMs: now + expiresIn * 1000,
+    });
+  }
+  return url;
 }
 
 export async function verifyObjectExists(objectKey: string): Promise<{ exists: boolean; size: number }> {

@@ -423,6 +423,9 @@ public final class Models {
         public String proofSeed;
         public String unlockEndpoint;
         public String streamType;
+        public String directDeliveryMode;
+        public String directStreamUrl;
+        public String directGatewayPath;
         public int expiresInSeconds;
         public List<String> qualities;
         public ProtectionPolicy protectionPolicy;

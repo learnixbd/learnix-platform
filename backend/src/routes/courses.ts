@@ -5,7 +5,13 @@ import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { env } from '../config/env';
-import { resolveR2Target } from '../lib/r2';
+import {
+  encodePoolObjectKey,
+  getAllActivePoolIds,
+  getBucketNameForPool,
+  getR2Client,
+  resolveR2Target,
+} from '../lib/r2';
 import {
   detectDocumentFormatLabel,
   resolveAndSealDocument,
@@ -27,7 +33,11 @@ import {
   primeMediaEdgeCache,
   sendEdgeCachedJson,
 } from '../lib/edgeCache';
-import { resolveMediaContentType } from '../lib/hlsCdn';
+import {
+  resolveMediaContentType,
+  sniffImageMimeFromBuffer,
+  toEdgeCachedMediaUrl,
+} from '../lib/hlsCdn';
 import {
   doesCourseBelongToCreator,
   doesCourseBelongToTeacher,
@@ -87,8 +97,8 @@ function formatCourseCard(
     slug: course.slug,
     title: course.title,
     subtitle: course.subtitle,
-    thumbnailUrl: course.thumbnailUrl,
-    coverUrl: course.coverUrl,
+    thumbnailUrl: toEdgeCachedMediaUrl(course.thumbnailUrl),
+    coverUrl: toEdgeCachedMediaUrl(course.coverUrl),
     instructorName: course.instructorName,
     instructorTitle: course.instructorTitle,
     className: course.className || null,
@@ -751,31 +761,200 @@ router.get('/creators/:creatorSlug', optionalAuth, async (req: AuthRequest, res,
   }
 });
 
+const MAX_EDGE_CACHEABLE_IMAGE_BYTES = 8 * 1024 * 1024;
+const inflightMediaLoads = new Map<
+  string,
+  Promise<{ buffer: Buffer; contentType: string; etag: string } | null>
+>();
+
+function isAllowedPublicMediaRawKey(rawKey: string): boolean {
+  const lowerRaw = rawKey.toLowerCase();
+  const isPrivateOrExecutable =
+    lowerRaw.includes('/videos/') ||
+    lowerRaw.startsWith('releases/') ||
+    lowerRaw.startsWith('system/') ||
+    /\.(mp4|m3u8|ts|m4s|cmfv|cmfa|key|apk|pdf|docx|doc|pptx|xlsx|zip|rar)$/i.test(lowerRaw);
+
+  return (
+    !isPrivateOrExecutable &&
+    ((rawKey.startsWith('courses/') &&
+      (rawKey.includes('/thumbnails/') ||
+        rawKey.includes('/covers/') ||
+        rawKey.includes('/resources/'))) ||
+      rawKey.startsWith('creators/') ||
+      rawKey.startsWith('teachers/'))
+  );
+}
+
+async function fetchAndPrimePublicMedia(
+  key: string
+): Promise<{ buffer: Buffer; contentType: string; etag: string } | null> {
+  const cached = getMediaFromEdgeCache(key);
+  if (cached) {
+    return {
+      buffer: cached.buffer,
+      contentType: cached.contentType,
+      etag: cached.etag,
+    };
+  }
+
+  const existingLoad = inflightMediaLoads.get(key);
+  if (existingLoad) return existingLoad;
+
+  const task = (async () => {
+    const target = resolveR2Target(key);
+    if (!isAllowedPublicMediaRawKey(target.rawKey)) return null;
+
+    // Candidate pools: try designated target pool first, then fallback across all active R2 pools by rawKey
+    const candidatePools = [
+      target.poolId,
+      ...getAllActivePoolIds().filter((pid) => pid !== target.poolId),
+    ];
+
+    for (const poolId of candidatePools) {
+      const client = poolId === target.poolId ? target.client : getR2Client(poolId);
+      const bucketName =
+        poolId === target.poolId ? target.bucketName : getBucketNameForPool(poolId);
+      if (!client || !bucketName) continue;
+
+      try {
+        const obj = await client.send(
+          new GetObjectCommand({ Bucket: bucketName, Key: target.rawKey })
+        );
+        if (!obj.Body || typeof (obj.Body as any).transformToByteArray !== 'function') {
+          continue;
+        }
+        const bytes = await (obj.Body as any).transformToByteArray();
+        const buf = Buffer.from(bytes);
+        if (buf.length === 0) continue;
+
+        let contentType = resolveMediaContentType(target.rawKey, obj.ContentType);
+        if (!contentType.startsWith('image/') || contentType === 'application/octet-stream') {
+          contentType = sniffImageMimeFromBuffer(buf, contentType);
+        }
+
+        const primed = primeMediaEdgeCache(key, buf, contentType);
+        if (poolId !== target.poolId) {
+          primeMediaEdgeCache(encodePoolObjectKey(poolId, target.rawKey), buf, contentType);
+        }
+        return {
+          buffer: buf,
+          contentType,
+          etag: primed?.etag || obj.ETag || `"m-${buf.length}"`,
+        };
+      } catch {
+        // Try next pool on NoSuchKey or unreachable pool
+      }
+    }
+
+    const localPath = path.join(env.localStorageDir, target.rawKey);
+    if (fs.existsSync(localPath)) {
+      const buf = fs.readFileSync(localPath);
+      let localMime = resolveMediaContentType(target.rawKey, 'application/octet-stream');
+      if (!localMime.startsWith('image/') || localMime === 'application/octet-stream') {
+        localMime = sniffImageMimeFromBuffer(buf, localMime);
+      }
+      const primed = primeMediaEdgeCache(key, buf, localMime);
+      return {
+        buffer: buf,
+        contentType: localMime,
+        etag: primed?.etag || `"m-${buf.length}"`,
+      };
+    }
+
+    return null;
+  })().finally(() => {
+    inflightMediaLoads.delete(key);
+  });
+
+  inflightMediaLoads.set(key, task);
+  return task;
+}
+
+/**
+ * Pre-warms all active courses' thumbnails, hero cover banners, lesson thumbnails,
+ * and creator/teacher avatars into the 128 MB RAM Edge Cache on startup so cold-start image loads hit in <1ms.
+ */
+export async function warmPublicMediaEdgeCache(): Promise<void> {
+  try {
+    const [courses, directory] = await Promise.all([
+      prisma.course.findMany({
+        where: { isPublished: true },
+        select: {
+          thumbnailUrl: true,
+          coverUrl: true,
+          instructorAvatar: true,
+          chapters: {
+            select: {
+              lessons: {
+                where: { isPublished: true },
+                select: { thumbnailUrl: true },
+                take: 25,
+              },
+            },
+          },
+        },
+      }),
+      getAllCreatorDirectoryEntries(false).catch(() => ({
+        creators: [] as ParsedCreatorProfile[],
+        teachers: [] as ParsedCreatorProfile[],
+      })),
+    ]);
+
+    const keys = new Set<string>();
+    const collectKey = (rawUrl?: string | null) => {
+      if (!rawUrl || !rawUrl.includes('/courses/media')) return;
+      const qIdx = rawUrl.indexOf('?');
+      if (qIdx < 0) return;
+      const k = new URLSearchParams(rawUrl.slice(qIdx + 1)).get('key');
+      if (k && k.trim()) keys.add(k.trim());
+    };
+
+    for (const c of courses) {
+      collectKey(c.thumbnailUrl);
+      collectKey(c.coverUrl);
+      collectKey(c.instructorAvatar);
+      for (const ch of c.chapters) {
+        for (const l of ch.lessons) {
+          collectKey(l.thumbnailUrl);
+        }
+      }
+    }
+    const dirEntries = Array.isArray(directory)
+      ? directory
+      : [...(directory.creators || []), ...(directory.teachers || [])];
+    for (const entry of dirEntries) {
+      collectKey(entry.avatarUrl);
+    }
+
+    const keyList = Array.from(keys);
+    const CONCURRENCY = 4;
+    let warmed = 0;
+    for (let i = 0; i < keyList.length; i += CONCURRENCY) {
+      const batch = keyList.slice(i, i + CONCURRENCY);
+      const results = await Promise.all(
+        batch.map((k) => fetchAndPrimePublicMedia(k).catch(() => null))
+      );
+      warmed += results.filter(Boolean).length;
+    }
+    if (warmed > 0) {
+      console.log(`[Learnix Edge Cache] Pre-warmed ${warmed}/${keyList.length} thumbnails & banners in RAM`);
+    }
+  } catch (err) {
+    console.warn('[Learnix Edge Cache] Media warmup skipped:', err);
+  }
+}
+
 // Public immutable media proxy strictly for thumbnails, creator/teacher avatars & note resources (never private videos)
-router.get('/media', async (req, res, next) => {
+// Supports both `/api/courses/media?key=...` and `/api/courses/media/:edgeAsset?key=...` (extension-bearing URL for Cloudflare Edge POP HITs)
+router.get(['/media', '/media/:edgeAsset'], async (req, res, next) => {
   try {
     const key = String(req.query.key || '').trim();
     if (!key || key.includes('..') || key.includes('\\')) {
       return res.status(400).json({ error: 'Invalid media key' });
     }
     const target = resolveR2Target(key);
-    const lowerRaw = target.rawKey.toLowerCase();
-    const isPrivateOrExecutable =
-      lowerRaw.includes('/videos/') ||
-      lowerRaw.startsWith('releases/') ||
-      lowerRaw.startsWith('system/') ||
-      /\.(mp4|m3u8|ts|m4s|cmfv|cmfa|key|apk|pdf|docx|doc|pptx|xlsx|zip|rar)$/i.test(lowerRaw);
-
-    const allowed =
-      !isPrivateOrExecutable &&
-      ((target.rawKey.startsWith('courses/') &&
-        (target.rawKey.includes('/thumbnails/') ||
-          target.rawKey.includes('/covers/') ||
-          target.rawKey.includes('/resources/'))) ||
-        target.rawKey.startsWith('creators/') ||
-        target.rawKey.startsWith('teachers/'));
-
-    if (!allowed) {
+    if (!isAllowedPublicMediaRawKey(target.rawKey)) {
       return res.status(403).json({
         error:
           'Direct file access or external downloading is disabled. Open slides and handouts inside Learnix Secure Reader.',
@@ -784,10 +963,13 @@ router.get('/media', async (req, res, next) => {
 
     const edgeCacheControl =
       'public, max-age=31536000, s-maxage=31536000, immutable, stale-while-revalidate=86400';
+    res.removeHeader('Set-Cookie');
+    res.removeHeader('Vary');
     res.setHeader('Cache-Control', edgeCacheControl);
     res.setHeader('CDN-Cache-Control', 'public, max-age=31536000, immutable');
     res.setHeader('Cloudflare-CDN-Cache-Control', 'public, max-age=31536000, immutable');
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Timing-Allow-Origin', '*');
 
     // 1. Sub-millisecond RAM Edge Buffer Cache Check
     const cachedMedia = getMediaFromEdgeCache(key);
@@ -802,64 +984,20 @@ router.get('/media', async (req, res, next) => {
       return res.status(200).send(cachedMedia.buffer);
     }
 
-    res.setHeader('X-Learnix-Edge-Cache', 'MISS');
-
-    if (target.client) {
-      const obj = await target.client.send(
-        new GetObjectCommand({ Bucket: target.bucketName, Key: target.rawKey })
-      );
-      const contentType =
-        obj.ContentType || resolveMediaContentType(target.rawKey, 'application/octet-stream');
-      const contentLen = Number(obj.ContentLength || 0);
-
-      res.setHeader('Content-Type', contentType);
-      if (contentLen > 0) res.setHeader('Content-Length', String(contentLen));
-      if (obj.ETag) {
-        res.setHeader('ETag', obj.ETag);
-        if (req.headers['if-none-match'] === obj.ETag) {
-          return res.status(304).end();
-        }
+    // 2. Coalesced R2 / Multi-Pool Fallback Fetch + RAM Prime (<= 8 MB)
+    const loaded = await fetchAndPrimePublicMedia(key);
+    if (loaded) {
+      res.setHeader('ETag', loaded.etag);
+      res.setHeader('X-Learnix-Edge-Cache', loaded.buffer.length <= MAX_EDGE_CACHEABLE_IMAGE_BYTES ? 'MISS-PRIMED' : 'MISS');
+      if (req.headers['if-none-match'] === loaded.etag) {
+        return res.status(304).end();
       }
-
-      // Cache small public images/avatars (<= 2 MB) in LRU RAM so subsequent requests serve in <1ms
-      const isSmallImage = contentType.startsWith('image/') && contentLen > 0 && contentLen <= 2 * 1024 * 1024;
-      if (isSmallImage && obj.Body && typeof (obj.Body as any).transformToByteArray === 'function') {
-        const bytes = await (obj.Body as any).transformToByteArray();
-        const buf = Buffer.from(bytes);
-        const primed = primeMediaEdgeCache(key, buf, contentType);
-        if (primed) res.setHeader('ETag', primed.etag);
-        return res.status(200).send(buf);
-      }
-
-      if (obj.Body && typeof (obj.Body as any).pipe === 'function') {
-        (obj.Body as NodeJS.ReadableStream).pipe(res);
-        return;
-      }
-      if (obj.Body && typeof (obj.Body as any).transformToByteArray === 'function') {
-        const bytes = await (obj.Body as any).transformToByteArray();
-        const buf = Buffer.from(bytes);
-        if (contentType.startsWith('image/')) {
-          primeMediaEdgeCache(key, buf, contentType);
-        }
-        return res.send(buf);
-      }
-      return res.status(404).json({ error: 'Media not found' });
+      res.setHeader('Content-Type', loaded.contentType);
+      res.setHeader('Content-Length', String(loaded.buffer.length));
+      return res.status(200).send(loaded.buffer);
     }
 
-    const localPath = path.join(env.localStorageDir, target.rawKey);
-    if (!fs.existsSync(localPath)) {
-      return res.status(404).json({ error: 'Media not found' });
-    }
-    const stat = fs.statSync(localPath);
-    const localMime = resolveMediaContentType(target.rawKey, 'application/octet-stream');
-    if (localMime.startsWith('image/') && stat.size <= 2 * 1024 * 1024) {
-      const buf = fs.readFileSync(localPath);
-      const primed = primeMediaEdgeCache(key, buf, localMime);
-      if (primed) res.setHeader('ETag', primed.etag);
-      res.setHeader('Content-Type', localMime);
-      return res.status(200).send(buf);
-    }
-    return res.sendFile(localPath);
+    return res.status(404).json({ error: 'Media not found' });
   } catch (err) {
     next(err);
   }
@@ -1113,11 +1251,11 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
         title: course.title,
         subtitle: course.subtitle,
         description: course.description,
-        thumbnailUrl: course.thumbnailUrl,
-        coverUrl: course.coverUrl,
+        thumbnailUrl: toEdgeCachedMediaUrl(course.thumbnailUrl),
+        coverUrl: toEdgeCachedMediaUrl(course.coverUrl),
         instructorName: course.instructorName,
         instructorTitle: course.instructorTitle,
-        instructorAvatar: course.instructorAvatar,
+        instructorAvatar: course.instructorAvatar ? toEdgeCachedMediaUrl(course.instructorAvatar) : null,
         instructorBio: course.instructorBio,
         category: course.category,
         className: course.className || null,
@@ -1158,7 +1296,7 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
                 description: l.description,
                 topic: l.topic || null,
                 lectureNumber: l.lectureNumber,
-                thumbnailUrl: l.thumbnailUrl || null,
+                thumbnailUrl: l.thumbnailUrl ? toEdgeCachedMediaUrl(l.thumbnailUrl) : null,
                 durationSec: l.durationSec,
                 isDemo: l.isDemo,
                 allowDownload: isNativeAndroidClient(req) && l.allowDownload && canWatch,

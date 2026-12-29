@@ -57,7 +57,7 @@
                 android:paddingTop="5dp"
                 android:paddingEnd="14dp"
                 android:paddingBottom="5dp"
-                android:text="NEW · v1.0.15"
+                android:text="NEW · v1.0.41"
                 android:textColor="@color/update_pill_text"
                 android:textSize="11.5sp"
                 android:textStyle="bold" />
@@ -70,12 +70,12 @@
                 android:layout_marginTop="14dp"
                 android:gravity="center"
                 android:lineSpacingExtra="2dp"
-                android:text="New Version v1.0.15 Available"
+                android:text="New Version Available"
                 android:textColor="@color/text_primary"
                 android:textSize="22sp"
                 android:textStyle="bold" />
 
-            <!-- Short polite Bengali prompt (no feature list) -->
+            <!-- Short polite Bengali prompt -->
             <TextView
                 android:id="@+id/tvUpdateSubtitle"
                 android:layout_width="match_parent"
@@ -83,16 +83,76 @@
                 android:layout_marginTop="10dp"
                 android:gravity="center"
                 android:lineSpacingExtra="3dp"
-                android:text="অনুগ্রহ করে সর্বশেষ ভার্সনটি আপডেট করুন।"
+                android:text="অনুগ্রহ করে অ্যাপের ভেতরেই সর্বশেষ ভার্সনটি আপডেট করুন।"
                 android:textColor="@color/text_secondary"
                 android:textSize="15sp" />
+
+            <!-- In-App Download Progress Section (visible while downloading/installing) -->
+            <LinearLayout
+                android:id="@+id/layoutUpdateProgress"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="18dp"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tvUpdateProgressStatus"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="Downloading update..."
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvUpdateProgressPercent"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="0%"
+                        android:textColor="@color/update_pill_text"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <ProgressBar
+                    android:id="@+id/pbUpdateDownload"
+                    style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="match_parent"
+                    android:layout_height="8dp"
+                    android:layout_marginTop="8dp"
+                    android:indeterminate="false"
+                    android:max="100"
+                    android:progress="0"
+                    android:progressBackgroundTint="#2664748B"
+                    android:progressTint="#2563EB" />
+
+                <TextView
+                    android:id="@+id/tvUpdateProgressBytes"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:gravity="end"
+                    android:text="0.00 MB"
+                    android:textColor="@color/text_muted"
+                    android:textSize="11.5sp" />
+            </LinearLayout>
 
             <!-- Large colourful premium Update CTA button -->
             <LinearLayout
                 android:id="@+id/btnUpdateNow"
                 android:layout_width="match_parent"
                 android:layout_height="60dp"
-                android:layout_marginTop="26dp"
+                android:layout_marginTop="24dp"
                 android:background="@drawable/bg_update_cta_btn"
                 android:clickable="true"
                 android:elevation="8dp"
@@ -103,6 +163,7 @@
                 android:paddingEnd="20dp">
 
                 <ImageView
+                    android:id="@+id/ivUpdateBtnIcon"
                     android:layout_width="22dp"
                     android:layout_height="22dp"
                     android:layout_marginEnd="10dp"
@@ -110,6 +171,7 @@
                     android:src="@drawable/ic_update_sparkle" />
 
                 <TextView
+                    android:id="@+id/tvUpdateBtnLabel"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:letterSpacing="0.02"

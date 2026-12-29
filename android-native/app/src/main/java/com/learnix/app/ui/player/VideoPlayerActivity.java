@@ -2001,6 +2001,27 @@ public class VideoPlayerActivity extends AppCompatActivity {
     private void unlockBsaAndPlay(Models.VideoAuthorizeResponse auth) {
         String proofSeed = auth.playback.proofSeed;
         String bsaHash = auth.playback.bsaHash;
+
+        // Zero-extra-roundtrip Fast Start: use pre-unlocked Edge / BSA stream credentials directly from /authorize
+        if ("CDN_EDGE".equalsIgnoreCase(auth.playback.directDeliveryMode)
+                && auth.playback.directStreamUrl != null
+                && !auth.playback.directStreamUrl.isEmpty()) {
+            OkHttpClient edgeClient = new OkHttpClient.Builder()
+                    .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+                    .connectionPool(new okhttp3.ConnectionPool(8, 5, java.util.concurrent.TimeUnit.MINUTES))
+                    .cache(new okhttp3.Cache(new File(getCacheDir(), "learnix_edge_stream_cache"), 120L * 1024L * 1024L))
+                    .retryOnConnectionFailure(true)
+                    .build();
+            startExoPlayer(edgeClient, auth.playback.directStreamUrl, auth.resumePositionSec);
+            return;
+        }
+        if (auth.playback.directGatewayPath != null && !auth.playback.directGatewayPath.isEmpty()) {
+            OkHttpClient bsaClient = ApiClient.createBsaStreamClient(proofSeed);
+            startExoPlayer(bsaClient, ApiClient.resolveUrl(auth.playback.directGatewayPath), auth.resumePositionSec);
+            return;
+        }
+
         OkHttpClient bsaClient = ApiClient.createBsaStreamClient(proofSeed);
 
         ApiClient.runBackground(() -> {
@@ -2054,7 +2075,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 .setDataSourceFactory(dataSourceFactory);
 
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(20_000, 90_000, 800, 1_500)
+                .setBufferDurationsMs(20_000, 90_000, 250, 600)
                 .setBackBuffer(30_000, true)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build();

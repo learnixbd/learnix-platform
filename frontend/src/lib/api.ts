@@ -294,6 +294,44 @@ export async function apiFetchBinary(
   return new Uint8Array(ab);
 }
 
+async function normalizeUploadedImageFile(
+  file: File,
+  scope: 'creator' | 'teacher' | 'thumbnail' | 'cover' | 'resource'
+): Promise<File> {
+  if (scope === 'resource' || typeof document === 'undefined') return file;
+  const lowerName = file.name.toLowerCase();
+  const isAvifOrJfif = /\.(avif|jfif|heic|heif)$/i.test(lowerName) || file.type === 'image/avif';
+  const isOversized = file.size > 420 * 1024;
+  if (!isAvifOrJfif && !isOversized) return file;
+
+  try {
+    const bitmap = await createImageBitmap(file);
+    const maxW = scope === 'cover' ? 1920 : scope === 'thumbnail' ? 1280 : 640;
+    const scale = bitmap.width > maxW ? maxW / bitmap.width : 1;
+    const targetW = Math.max(1, Math.round(bitmap.width * scale));
+    const targetH = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      bitmap.close();
+      return file;
+    }
+    ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+    bitmap.close();
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/jpeg', scope === 'cover' ? 0.9 : 0.86)
+    );
+    if (!blob || blob.size === 0) return file;
+    const stem = file.name.replace(/\.[^.]+$/, '') || scope;
+    return new File([blob], `${stem}.jpg`, { type: 'image/jpeg' });
+  } catch {
+    return file;
+  }
+}
+
 export async function apiUploadSmallAsset(
   file: File,
   scope: 'creator' | 'teacher' | 'thumbnail' | 'cover' | 'resource',
@@ -305,8 +343,9 @@ export async function apiUploadSmallAsset(
   poolIndex: number;
   fileSizeBytes: number;
 }> {
+  const normalized = await normalizeUploadedImageFile(file, scope);
   const form = new FormData();
-  form.append('file', file);
+  form.append('file', normalized);
   form.append('scope', scope);
   form.append('targetId', targetId);
   return apiFetch('/admin/uploads/small-asset', {
@@ -315,10 +354,36 @@ export async function apiUploadSmallAsset(
   });
 }
 
+export function upgradeMediaEdgePath(pathOrUrl: string): string {
+  if (!pathOrUrl || !pathOrUrl.includes('/api/courses/media?')) return pathOrUrl;
+  const idx = pathOrUrl.indexOf('/api/courses/media?');
+  const prefix = pathOrUrl.slice(0, idx);
+  const query = pathOrUrl.slice(idx + '/api/courses/media?'.length);
+  const params = new URLSearchParams(query);
+  const key = params.get('key');
+  if (!key) return pathOrUrl;
+  const cleanKey = key.replace(/^r2p\d+::/, '');
+  const baseName = cleanKey.split('/').pop() || 'media.jpg';
+  const dotIdx = baseName.lastIndexOf('.');
+  let ext = dotIdx > 0 ? baseName.slice(dotIdx + 1).toLowerCase() : 'jpg';
+  if (ext === 'jfif' || ext === 'pjpeg' || ext === 'pjp' || ext === 'jpeg') {
+    ext = 'jpg';
+  } else if (!/^(jpg|png|webp|avif|gif|svg|ico|bmp)$/.test(ext)) {
+    ext = 'jpg';
+  }
+  const stem =
+    (dotIdx > 0 ? baseName.slice(0, dotIdx) : baseName)
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 48) || 'asset';
+  return `${prefix}/api/courses/media/${stem}.${ext}?${query}`;
+}
+
 export function resolveApiUrl(pathOrUrl: string): string {
-  if (pathOrUrl.startsWith('http://') || pathOrUrl.startsWith('https://')) return pathOrUrl;
+  if (!pathOrUrl) return '';
+  const upgraded = upgradeMediaEdgePath(pathOrUrl);
+  if (upgraded.startsWith('http://') || upgraded.startsWith('https://')) return upgraded;
   const origin = API_BASE.replace(/\/api$/, '');
-  return `${origin}${pathOrUrl}`;
+  return `${origin}${upgraded}`;
 }
 
 export function formatDuration(seconds: number): string {

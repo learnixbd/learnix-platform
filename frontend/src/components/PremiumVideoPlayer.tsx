@@ -329,6 +329,7 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
               }
               video.playbackRate = playbackRate;
               setBuffering(false);
+              video.play().catch(() => {});
             });
 
             hls.on(Hls.Events.LEVEL_SWITCHED, (_evt, data) => {
@@ -375,6 +376,7 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
                 ]);
               }
               setBuffering(false);
+              video.play().catch(() => {});
             },
             onFatalError: (msg) => {
               if (!cancelled) {
