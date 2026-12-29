@@ -42,9 +42,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 50;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.49';
-const LATEST_DEFAULT_SIZE_MB = 7.52;
+const LATEST_DEFAULT_VERSION_CODE = 51;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.50';
+const LATEST_DEFAULT_SIZE_MB = 8.08;
+
+const DEFAULT_V1_0_50_NOTES = [
+  '- Updated Home header with custom Learnix brand wordmark and 1:1 Exam Hub with live OMR sheet & Trophy Leaderboard',
+  '- Redesigned royal-purple Course Checkout with official bKash & Nagad icons, live offer timer & shimmer enroll CTA',
+  '- Optimized server memory footprint and high-speed Cloudflare edge routing',
+].join('\n');
 
 const DEFAULT_V1_0_49_NOTES = [
   '- Fixed top status-bar scroll overlap across Course Details, Chapters, Creator hubs, Question Bank & Profile',
@@ -333,17 +339,46 @@ interface CachedApkBinary {
   loadedAt: number;
 }
 
+interface CachedApkMeta {
+  versionName: string;
+  filename: string;
+  sha256: string;
+  etag: string;
+  byteLength: number;
+}
+
 let cachedRelease: AppReleaseInfo | null = null;
 let cachedHistory: AppReleaseHistoryItem[] | null = null;
 let cacheExpiresAt = 0;
 let cachedApkBinary: CachedApkBinary | null = null;
+let cachedApkMeta: CachedApkMeta | null = null;
+let apkBufferReleaseTimer: NodeJS.Timeout | null = null;
 let inflightApkLoad: Promise<CachedApkBinary | null> | null = null;
+
+function touchApkBufferTtl(): void {
+  if (apkBufferReleaseTimer) {
+    clearTimeout(apkBufferReleaseTimer);
+    apkBufferReleaseTimer = null;
+  }
+  if (!cachedApkBinary) return;
+  apkBufferReleaseTimer = setTimeout(() => {
+    apkBufferReleaseTimer = null;
+    // Free ~8 MB APK buffer when idle while preserving verified SHA-256 & ETag metadata
+    cachedApkBinary = null;
+  }, 120_000);
+  apkBufferReleaseTimer.unref();
+}
 
 export function invalidateAppReleaseCache(): void {
   cachedRelease = null;
   cachedHistory = null;
   cacheExpiresAt = 0;
   cachedApkBinary = null;
+  cachedApkMeta = null;
+  if (apkBufferReleaseTimer) {
+    clearTimeout(apkBufferReleaseTimer);
+    apkBufferReleaseTimer = null;
+  }
   inflightApkLoad = null;
 }
 
@@ -365,6 +400,7 @@ export async function loadAndCacheActiveApkBinary(
     cleanVersion = rel.latestVersionName.replace(/^v/i, '').trim() || 'latest';
   }
   if (cachedApkBinary && cachedApkBinary.versionName === cleanVersion) {
+    touchApkBufferTtl();
     return cachedApkBinary;
   }
   if (inflightApkLoad) {
@@ -391,6 +427,14 @@ export async function loadAndCacheActiveApkBinary(
             loadedAt: Date.now(),
           };
           cachedApkBinary = entry;
+          cachedApkMeta = {
+            versionName: cleanVersion,
+            filename: downloadFilename,
+            sha256,
+            etag: entry.etag,
+            byteLength: bundledBytes.length,
+          };
+          touchApkBufferTtl();
 
           // Ensure Cloudflare R2 pool also has this exact release object & old releases are pruned
           void (async () => {
@@ -455,6 +499,14 @@ export async function loadAndCacheActiveApkBinary(
           loadedAt: Date.now(),
         };
         cachedApkBinary = entry;
+        cachedApkMeta = {
+          versionName: cleanVersion,
+          filename: downloadFilename,
+          sha256,
+          etag: entry.etag,
+          byteLength: bytes.length,
+        };
+        touchApkBufferTtl();
         return entry;
       } catch {
         // try next pool
@@ -475,6 +527,14 @@ export async function loadAndCacheActiveApkBinary(
           loadedAt: Date.now(),
         };
         cachedApkBinary = entry;
+        cachedApkMeta = {
+          versionName: cleanVersion,
+          filename: downloadFilename,
+          sha256,
+          etag: entry.etag,
+          byteLength: bytes.length,
+        };
+        touchApkBufferTtl();
         return entry;
       }
     }
@@ -522,7 +582,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_49_NOTES,
+        releaseNotes: DEFAULT_V1_0_50_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -558,7 +618,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_49_NOTES,
+                releaseNotes: DEFAULT_V1_0_50_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
@@ -582,7 +642,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
 
   const cleanVer = row.latestVersionName.replace(/^v/i, '').trim() || LATEST_DEFAULT_VERSION_NAME;
   const canonicalApkUrl = `${baseUrl}/api/app/download/Learnix-v${cleanVer}-signed.apk`;
-  if (!cachedApkBinary || cachedApkBinary.versionName !== cleanVer) {
+  if (!cachedApkMeta || cachedApkMeta.versionName !== cleanVer) {
     void loadAndCacheActiveApkBinary(cleanVer);
   }
 
@@ -595,12 +655,12 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
     releaseNotes: row.releaseNotes,
     websiteDownloadUrl: row.websiteDownloadUrl,
     apkDownloadUrl: canonicalApkUrl,
-    ...(cachedApkBinary && cachedApkBinary.versionName === cleanVer
-      ? { apkSha256: cachedApkBinary.sha256 }
+    ...(cachedApkMeta && cachedApkMeta.versionName === cleanVer
+      ? { apkSha256: cachedApkMeta.sha256 }
       : {}),
     fileSizeMb:
-      cachedApkBinary && cachedApkBinary.versionName === cleanVer
-        ? Number((cachedApkBinary.buffer.length / (1024 * 1024)).toFixed(2))
+      cachedApkMeta && cachedApkMeta.versionName === cleanVer
+        ? Number((cachedApkMeta.byteLength / (1024 * 1024)).toFixed(2))
         : row.fileSizeMb,
     updatedAt: row.updatedAt.toISOString(),
   };

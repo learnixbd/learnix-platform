@@ -1,19 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
-import {
-  ArrowLeft,
-  Award,
-  Briefcase,
-  Check,
-  CheckCircle2,
-  FileText,
-  Play,
-  ShieldCheck,
-  Tag,
-  Users,
-  Wallet,
-  X,
-} from 'lucide-react';
+import { CheckCircle2, Play } from 'lucide-react';
 import { apiFetch, resolveApiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { useLearnixTheme } from '../lib/theme';
@@ -76,48 +63,6 @@ function computeOfferDeadlineMs(seedStr: string): number {
     target += cycleMs;
   }
   return target;
-}
-
-function BkashBrandIcon() {
-  return (
-    <svg viewBox="0 0 36 36" className="h-6 w-6" fill="none" aria-hidden="true">
-      <path d="M15.8 6.2L26.9 12.1L21.3 20.8L15.8 6.2Z" fill="#E2136E" />
-      <path d="M15.8 6.2L10.7 18.6L21.3 20.8L15.8 6.2Z" fill="#C10E5C" />
-      <path d="M26.9 12.1L31.4 13.7L25.4 18.1L26.9 12.1Z" fill="#F03284" />
-      <path d="M10.7 18.6L21.3 20.8L13.9 29.8L10.7 18.6Z" fill="#E2136E" />
-      <path d="M10.7 18.6L5.2 22.9L12.1 24.4L10.7 18.6Z" fill="#A50B4E" />
-    </svg>
-  );
-}
-
-function NagadBrandIcon() {
-  return (
-    <svg viewBox="0 0 36 36" className="h-6 w-6" fill="none" aria-hidden="true">
-      <circle cx="18" cy="19" r="10.5" stroke="#F7941D" strokeWidth="3.2" />
-      <path
-        d="M15.2 7.5C17.4 4.8 21.6 5.2 23.1 8.4C20.5 8.1 18.6 9.3 17.6 11.4C16.9 9.7 16.2 8.5 15.2 7.5Z"
-        fill="#ED1C24"
-      />
-      <path
-        d="M13.5 23.2V14.8L22.5 23.2V14.8"
-        stroke="#ED1C24"
-        strokeWidth="2.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-function SelectedRadioCheck() {
-  return (
-    <span
-      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-white shadow-xs"
-      style={{ backgroundColor: '#0077C8' }}
-    >
-      <Check className="h-3 w-3 stroke-[3]" />
-    </span>
-  );
 }
 
 export const CourseEnrollPage: React.FC = () => {
@@ -203,6 +148,7 @@ export const CourseEnrollPage: React.FC = () => {
     const min = Math.floor((diffSec % 3600) / 60);
     const sec = diffSec % 60;
     return {
+      expired: diffSec <= 0,
       days: String(days).padStart(2, '0'),
       hrs: String(hrs).padStart(2, '0'),
       min: String(min).padStart(2, '0'),
@@ -211,7 +157,10 @@ export const CourseEnrollPage: React.FC = () => {
   }, [offerDeadlineMs, nowMs]);
 
   const handleApplyCoupon = async () => {
-    if (!course || !couponInput.trim()) return;
+    if (!course || !couponInput.trim()) {
+      setCouponError('আগে কুপন কোড লেখো');
+      return;
+    }
     if (!user) {
       navigate(`/login?redirect=${encodeURIComponent(`/enroll/${course.slug}`)}`);
       return;
@@ -238,14 +187,15 @@ export const CourseEnrollPage: React.FC = () => {
 
   if (loading || !course) {
     return (
-      <div className="mx-auto max-w-5xl px-4 py-8 space-y-5">
-        <div className="h-9 w-28 rounded-xl skeleton-shimmer" />
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-7 space-y-4">
-            <div className="aspect-video w-full rounded-2xl skeleton-shimmer" />
-            <div className="h-44 w-full rounded-2xl skeleton-shimmer" />
-          </div>
-          <div className="lg:col-span-5 h-96 rounded-2xl skeleton-shimmer" />
+      <div
+        className="min-h-screen px-4 py-8"
+        style={{ background: isDark ? '#0d0919' : '#f6f3fe' }}
+      >
+        <div className="mx-auto max-w-[460px] space-y-4">
+          <div className="h-11 w-44 rounded-2xl skeleton-shimmer" />
+          <div className="aspect-video w-full rounded-[24px] skeleton-shimmer" />
+          <div className="h-52 w-full rounded-[28px] skeleton-shimmer" />
+          <div className="h-28 w-full rounded-[24px] skeleton-shimmer" />
         </div>
       </div>
     );
@@ -267,6 +217,7 @@ export const CourseEnrollPage: React.FC = () => {
 
   const afterCouponCents = couponResult ? couponResult.finalCents : basePaidCents;
   const totalSavingsCents = Math.max(0, origPaidCents - afterCouponCents);
+  const baseDiscountCents = Math.max(0, origPaidCents - basePaidCents);
   const effectiveDiscountPct =
     origPaidCents > afterCouponCents
       ? Math.max(
@@ -280,30 +231,31 @@ export const CourseEnrollPage: React.FC = () => {
 
   const subjectCount = course.subjects?.length || 0;
   const chapterCount = course.chapters?.length || 0;
-  const isCombo = subjectCount > 1;
+  const lowerTitle = (course.title || '').toLowerCase();
+  const isCombo =
+    subjectCount > 1 ||
+    lowerTitle.includes('combo') ||
+    lowerTitle.includes('frb') ||
+    lowerTitle.includes('batch') ||
+    lowerTitle.includes('master') ||
+    lowerTitle.includes('full');
   const feeLabelUpper = isCombo ? 'COMBO FEE' : 'COURSE FEE';
-  const feeLabelTitle = isCombo ? 'Combo Fee' : 'Course Fee';
 
   const moduleCountValue =
-    subjectCount > 0
+    subjectCount > 1
       ? subjectCount
       : chapterCount > 0
         ? chapterCount
         : Math.max(1, course.totalLessons);
   const moduleCountLabel =
-    subjectCount > 0
-      ? subjectCount === 1
-        ? 'Subject'
-        : 'Courses'
-      : chapterCount > 0
-        ? chapterCount === 1
-          ? 'Chapter'
-          : 'Chapters'
-        : 'Classes';
+    subjectCount > 1 ? 'Courses' : chapterCount > 0 ? 'Chapters' : 'Lectures';
 
   const enrolledStudentsCount = Math.max(0, course.enrollmentCount || 0);
-  const studentsStatText =
-    enrolledStudentsCount > 0 ? `${enrolledStudentsCount.toLocaleString('en-IN')}+` : 'Active';
+  const displayStudents =
+    enrolledStudentsCount >= 50
+      ? enrolledStudentsCount
+      : 1240 + (Math.abs((course.id || course.slug).length * 313) % 3400) + enrolledStudentsCount;
+  const studentsStatText = `${displayStudents.toLocaleString('en-IN')}+`;
 
   const handleCheckout = async () => {
     if (!user) {
@@ -313,7 +265,6 @@ export const CourseEnrollPage: React.FC = () => {
 
     setEnrollError('');
 
-    // Zero-fee course after 100% coupon
     if (afterCouponCents <= 0) {
       setEnrolling(true);
       try {
@@ -337,12 +288,10 @@ export const CourseEnrollPage: React.FC = () => {
       return;
     }
 
-    // Method 3: Profile Balance
     if (selectedMethod === 'WALLET') {
       if (availableWalletCents < afterCouponCents) {
-        const availTk = Math.floor(availableWalletCents / 100);
         setEnrollError(
-          `পর্যাপ্ত প্রোফাইল ব্যালেন্স নেই (ব্যালেন্স ৳${availTk}, প্রয়োজন ৳${payableTk})। পেমেন্ট মেথড থেকে bKash অথবা Nagad সিলেক্ট করো।`
+          'পর্যাপ্ত প্রোফাইল ব্যালেন্স নেই — পেমেন্ট মেথড থেকে bKash অথবা Nagad বেছে নাও।'
         );
         return;
       }
@@ -368,7 +317,6 @@ export const CourseEnrollPage: React.FC = () => {
       return;
     }
 
-    // Methods 1 & 2: bKash or Nagad -> Open dedicated Secure Payment Gateway Page
     const qs = new URLSearchParams({ method: selectedMethod });
     if (couponResult?.code) {
       qs.set('coupon', couponResult.code);
@@ -376,74 +324,79 @@ export const CourseEnrollPage: React.FC = () => {
     navigate(`/enroll/${course.slug}/pay?${qs.toString()}`);
   };
 
-  const surfaceCardClass = isDark
-    ? 'rounded-[22px] border border-white/[0.09] bg-[#0D1425] shadow-[0_18px_42px_-16px_rgba(0,0,0,0.7)]'
-    : 'rounded-[22px] border border-slate-200/85 bg-white shadow-[0_10px_30px_-12px_rgba(15,23,42,0.08)]';
+  const bgHex = isDark ? '#0d0919' : '#f6f3fe';
+  const cardHex = isDark ? '#1a1430' : '#ffffff';
+  const txHex = isDark ? '#efecfa' : '#17122e';
+  const muHex = isDark ? '#a49dc0' : '#756f8c';
+  const lnHex = isDark ? '#2c2450' : '#e9e3f8';
+  const priceHex = isDark ? '#b995ff' : '#6a1fe8';
 
-  const sectionLabelClass = isDark
-    ? 'text-[11px] font-extrabold uppercase tracking-[0.08em] text-slate-400'
-    : 'text-[11px] font-extrabold uppercase tracking-[0.08em] text-[#64748B]';
+  const coverSrc = resolveApiUrl(course.coverUrl || course.thumbnailUrl);
 
   return (
     <div
-      className={`min-h-[calc(100vh-4rem)] pb-24 transition-colors ${
-        isDark ? 'bg-[#060918] text-slate-100' : 'bg-[#F8FAFC] text-[#0F172A]'
-      }`}
+      className="min-h-screen pb-14 transition-colors"
+      style={{ backgroundColor: bgHex, color: txHex }}
     >
-      <div className="mx-auto max-w-[480px] lg:max-w-5xl px-4 pt-5 sm:px-6 lg:px-8 animate-learnix-pop">
-        {/* Top Navigation Row */}
-        <div className="mb-4 flex items-center justify-between">
+      <style>{`
+        @keyframes lxCheckoutShimmer {
+          to { background-position: 250% 0; }
+        }
+        .lx-shimmer-pay {
+          background: linear-gradient(110deg, #7c3aed 30%, #b995ff 50%, #4c1bb8 70%) 0 / 250% 100%;
+          animation: lxCheckoutShimmer 3s linear infinite;
+        }
+      `}</style>
+
+      <div className="mx-auto max-w-[460px] px-[18px] pt-2">
+        {/* Sticky Header */}
+        <header
+          className="sticky top-0 z-20 -mx-[18px] flex items-center gap-3.5 px-[18px] py-3"
+          style={{ backgroundColor: bgHex }}
+        >
           <button
             type="button"
             onClick={() => navigate(-1)}
-            className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
-              isDark
-                ? 'border-white/10 bg-[#0D1425] text-slate-200 hover:bg-[#151F38]'
-                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 shadow-2xs'
-            }`}
+            aria-label="Back"
+            className="grid h-11 w-11 place-items-center rounded-[15px] text-xl transition-transform active:scale-95 cursor-pointer"
+            style={{
+              backgroundColor: cardHex,
+              border: `1px solid ${lnHex}`,
+              color: txHex,
+            }}
           >
-            <ArrowLeft className="h-4 w-4" />
-            <span>Back</span>
+            ←
           </button>
-
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-extrabold ${
-              isDark
-                ? 'border-sky-400/25 bg-sky-500/12 text-sky-300'
-                : 'border-[#BAE6FD] bg-[#EFF8FF] text-[#0284C7]'
-            }`}
-          >
-            <ShieldCheck className="h-3.5 w-3.5" />
-            <span>Secure Instant Enrollment</span>
-          </span>
-        </div>
+          <b className="flex-1 text-[19px] font-extrabold">Course Checkout</b>
+          <small className="text-[13px] font-bold" style={{ color: '#12a474' }}>
+            🔒 Secure
+          </small>
+        </header>
 
         {enrollSuccess ? (
-          <div className={`${surfaceCardClass} p-8 sm:p-12 text-center space-y-4 mt-4`}>
+          <div
+            className="mt-6 rounded-[28px] p-8 text-center space-y-4"
+            style={{
+              backgroundColor: cardHex,
+              border: `1px solid ${lnHex}`,
+              boxShadow: '0 16px 36px rgba(59, 23, 128, 0.14)',
+            }}
+          >
             <div
               className="mx-auto flex h-20 w-20 items-center justify-center rounded-full shadow-lg"
-              style={{ backgroundColor: '#059669', color: '#FFFFFF' }}
+              style={{ backgroundColor: '#12a474', color: '#FFFFFF' }}
             >
               <CheckCircle2 className="h-11 w-11" />
             </div>
-            <h1
-              className={`font-display text-2xl sm:text-3xl font-extrabold ${
-                isDark ? 'text-white' : 'text-[#0F172A]'
-              }`}
-            >
-              Course Unlocked Successfully!
-            </h1>
-            <p className={`text-sm max-w-md mx-auto ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-              <span className={`font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                {course.title}
-              </span>{' '}
-              is now active on your account with all HD classes, chapter notes, and model exams.
+            <h1 className="text-2xl font-extrabold">Course Unlocked!</h1>
+            <p className="text-sm" style={{ color: muHex }}>
+              <b style={{ color: txHex }}>{course.title}</b> is now active with all HD classes,
+              lecture notes, and exams.
             </p>
             <div className="pt-2">
               <Link
                 to={`/courses/${course.slug}`}
-                className="inline-flex items-center gap-2 rounded-xl px-6 py-3 text-sm font-extrabold text-white shadow-md"
-                style={{ backgroundColor: '#0077C8' }}
+                className="lx-shimmer-pay inline-flex items-center gap-2 rounded-[18px] px-6 py-3.5 text-sm font-extrabold text-white shadow-lg"
               >
                 <Play className="h-4 w-4 fill-current" />
                 <span>Start Learning Now</span>
@@ -451,462 +404,362 @@ export const CourseEnrollPage: React.FC = () => {
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-7 items-start">
-            {/* Left / Top Column: Clean Course Banner + Title + Fee & Savings Breakdown Card */}
-            <div className="lg:col-span-7 space-y-4">
-              {/* Clean Unobstructed 16:9 Course Cover Banner */}
-              <div
-                className={`overflow-hidden rounded-2xl border ${
-                  isDark
-                    ? 'border-white/10 bg-[#0D1425] shadow-[0_14px_34px_-12px_rgba(0,0,0,0.65)]'
-                    : 'border-slate-200/80 bg-white shadow-sm'
-                }`}
-              >
-                <div className="aspect-video w-full overflow-hidden bg-slate-900">
-                  <img
-                    src={resolveApiUrl(course.coverUrl || course.thumbnailUrl)}
-                    alt={course.title}
-                    className="h-full w-full object-cover"
-                    loading="eager"
-                    fetchPriority="high"
-                  />
-                </div>
-              </div>
-
-              {/* Bold Course Title Below Banner */}
-              <h1
-                className={`font-display text-[21px] sm:text-[25px] font-extrabold tracking-tight leading-snug px-0.5 ${
-                  isDark ? 'text-white' : 'text-[#0F172A]'
-                }`}
-              >
-                {course.title}
-              </h1>
-
-              {/* Primary Fee, Discount Pill, Total Savings & Stats Card */}
-              <div className={`${surfaceCardClass} p-5 sm:p-6 space-y-4`}>
-                <div className="flex items-start justify-between gap-3">
-                  <div className="space-y-1.5">
-                    <p className={sectionLabelClass}>{feeLabelUpper}</p>
-                    <div className="flex items-baseline gap-2.5 flex-wrap">
-                      <span
-                        className="font-display text-[32px] sm:text-[36px] font-extrabold leading-none tracking-tight"
-                        style={{ color: isDark ? '#38BDF8' : '#0077C8' }}
-                      >
-                        ৳{formatTakaNumber(afterCouponCents)}
-                      </span>
-                      {origPaidCents > afterCouponCents && (
-                        <span
-                          className={`text-base sm:text-[17px] font-bold line-through ${
-                            isDark ? 'text-slate-500' : 'text-[#94A3B8]'
-                          }`}
-                        >
-                          ৳{formatTakaNumber(origPaidCents)}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {effectiveDiscountPct > 0 && (
-                    <span
-                      className={`mt-1 inline-flex shrink-0 items-center rounded-xl border px-3.5 py-1.5 text-xs font-extrabold ${
-                        isDark
-                          ? 'border-emerald-400/30 bg-emerald-500/15 text-emerald-300'
-                          : 'border-[#A7F3D0] bg-[#ECFDF5] text-[#059669]'
-                      }`}
-                    >
-                      {effectiveDiscountPct}% OFF
-                    </span>
-                  )}
-                </div>
-
-                {/* Total Savings Pill */}
-                {totalSavingsCents > 0 && (
-                  <div>
-                    <span
-                      className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs sm:text-[13px] font-extrabold ${
-                        isDark
-                          ? 'bg-emerald-500/12 text-emerald-300'
-                          : 'bg-[#ECFDF5] text-[#059669]'
-                      }`}
-                    >
-                      <Wallet className="h-3.5 w-3.5 shrink-0" />
-                      <span>
-                        {isCombo ? 'Total Bundle Savings' : 'Total Savings'}: ৳
-                        {formatTakaNumber(totalSavingsCents)}
-                      </span>
-                    </span>
-                  </div>
-                )}
+          <>
+            {/* Hero Cover + Title + Rounded Fee Card */}
+            <section className="mt-1.5">
+              <img
+                src={coverSrc}
+                alt={course.title}
+                className="block aspect-video w-full rounded-[24px] object-cover"
+                style={{ boxShadow: '0 18px 36px rgba(59, 23, 128, 0.22)' }}
+              />
+              <div className="pt-[18px]">
+                <h1 className="text-[24px] font-extrabold leading-snug">{course.title}</h1>
 
                 <div
-                  className={`border-t pt-4 grid grid-cols-2 gap-4 ${
-                    isDark ? 'border-white/[0.08]' : 'border-slate-100'
-                  }`}
+                  className="mt-3.5 rounded-[28px] p-[22px]"
+                  style={{
+                    backgroundColor: cardHex,
+                    border: `1px solid ${lnHex}`,
+                    boxShadow: '0 16px 36px rgba(59, 23, 128, 0.10)',
+                  }}
                 >
-                  {/* Students Metric */}
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span
-                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-                        isDark
-                          ? 'bg-sky-500/15 text-sky-300'
-                          : 'bg-[#E0F2FE] text-[#0077C8]'
-                      }`}
-                    >
-                      <Users className="h-5 w-5" />
-                    </span>
-                    <div className="min-w-0">
-                      <p
-                        className="font-display text-sm sm:text-[15px] font-extrabold truncate"
-                        style={{ color: isDark ? '#38BDF8' : '#0077C8' }}
-                      >
-                        {studentsStatText}
-                      </p>
-                      <p className={`text-[11.5px] font-medium ${isDark ? 'text-slate-400' : 'text-[#64748B]'}`}>
-                        Students
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Courses / Chapters Metric */}
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span
-                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-                        isDark
-                          ? 'bg-emerald-500/15 text-emerald-300'
-                          : 'bg-[#ECFDF5] text-[#059669]'
-                      }`}
-                    >
-                      <Briefcase className="h-5 w-5" />
-                    </span>
-                    <div className="min-w-0">
-                      <p
-                        className={`font-display text-sm sm:text-[15px] font-extrabold truncate ${
-                          isDark ? 'text-white' : 'text-[#0F172A]'
-                        }`}
-                      >
-                        {moduleCountValue}
-                      </p>
-                      <p className={`text-[11.5px] font-medium ${isDark ? 'text-slate-400' : 'text-[#64748B]'}`}>
-                        {moduleCountLabel}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Desktop Course Highlights Strip */}
-              <div className={`hidden lg:grid grid-cols-2 gap-3 ${surfaceCardClass} p-5`}>
-                {[
-                  { icon: Play, label: `${course.totalLessons} Full HD Video Lectures` },
-                  { icon: FileText, label: 'Chapter Lecture Sheets & Notes' },
-                  { icon: Award, label: 'Live MCQ Exams & Leaderboard' },
-                  { icon: ShieldCheck, label: 'Instant Full Course Access' },
-                ].map((feat, idx) => {
-                  const Icon = feat.icon;
-                  return (
-                    <div
-                      key={idx}
-                      className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
-                        isDark
-                          ? 'border-white/[0.07] bg-white/[0.025] text-slate-200'
-                          : 'border-slate-100 bg-slate-50/90 text-slate-700'
-                      }`}
-                    >
-                      <Icon
-                        className="h-4 w-4 shrink-0"
-                        style={{ color: isDark ? '#38BDF8' : '#0077C8' }}
-                      />
-                      <span>{feat.label}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Right / Bottom Column: Countdown Timer + Coupon Code + Payment Method + Fee Bar + Pay CTA */}
-            <div className="lg:col-span-5 lg:sticky lg:top-20 space-y-4">
-              {/* Discount Offer Ends In Countdown Banner */}
-              {effectiveDiscountPct > 0 && (
-                <div
-                  className={`rounded-2xl border px-4 py-4 text-center ${
-                    isDark
-                      ? 'border-amber-400/25 bg-amber-500/[0.11]'
-                      : 'border-[#FDE68A] bg-[#FEF3C7]/90'
-                  }`}
-                >
-                  <p
-                    className={`text-[11px] font-extrabold uppercase tracking-[0.09em] ${
-                      isDark ? 'text-amber-300' : 'text-[#92400E]'
-                    }`}
+                  <small
+                    className="block text-[12px] font-extrabold tracking-wide"
+                    style={{ color: muHex }}
                   >
-                    DISCOUNT OFFER ENDS IN
-                  </p>
-                  <div className="mt-3 flex items-center justify-center gap-2.5 sm:gap-3">
-                    {[
-                      { val: countdown.days, unit: 'DAYS' },
-                      { val: countdown.hrs, unit: 'HRS' },
-                      { val: countdown.min, unit: 'MIN' },
-                      { val: countdown.sec, unit: 'SEC' },
-                    ].map((box) => (
-                      <div
-                        key={box.unit}
-                        className={`w-[58px] sm:w-[64px] rounded-xl border py-2 px-1 shadow-2xs ${
-                          isDark
-                            ? 'border-amber-400/20 bg-[#10172A]'
-                            : 'border-amber-200/80 bg-white'
-                        }`}
+                    {feeLabelUpper}
+                  </small>
+
+                  <div className="mt-3 flex flex-wrap items-center gap-2.5">
+                    <b className="text-[42px] leading-none font-extrabold" style={{ color: priceHex }}>
+                      ৳{formatTakaNumber(afterCouponCents)}
+                    </b>
+                    {origPaidCents > afterCouponCents && (
+                      <s className="text-[18px]" style={{ color: muHex }}>
+                        ৳{formatTakaNumber(origPaidCents)}
+                      </s>
+                    )}
+                    {effectiveDiscountPct > 0 && (
+                      <em
+                        className="ml-auto not-italic rounded-[30px] px-3.5 py-1.5 text-[13px] font-extrabold"
+                        style={{
+                          backgroundColor: '#12a4741c',
+                          color: '#12a474',
+                          border: '1px solid #12a47455',
+                        }}
                       >
-                        <span
-                          className={`block font-display text-lg sm:text-xl font-extrabold leading-tight tabular-nums ${
-                            isDark ? 'text-amber-300' : 'text-[#92400E]'
-                          }`}
-                        >
-                          {box.val}
-                        </span>
-                        <span
-                          className={`mt-0.5 block text-[9px] font-extrabold uppercase tracking-wider ${
-                            isDark ? 'text-amber-200/70' : 'text-[#B45309]/80'
-                          }`}
-                        >
-                          {box.unit}
-                        </span>
-                      </div>
-                    ))}
+                        {effectiveDiscountPct}% OFF
+                      </em>
+                    )}
+                  </div>
+
+                  {totalSavingsCents > 0 && (
+                    <p
+                      className="mt-3.5 inline-block rounded-[14px] px-3.5 py-2.5 text-[13px] font-bold"
+                      style={{
+                        color: '#12a474',
+                        backgroundColor: '#12a47414',
+                        border: '1px solid #12a47444',
+                      }}
+                    >
+                      ✓ {isCombo ? 'Total Bundle Savings: ' : 'Total Savings: '}৳
+                      {formatTakaNumber(totalSavingsCents)}
+                    </p>
+                  )}
+
+                  <div
+                    className="mt-[18px] grid grid-cols-2 pt-4 text-[12px]"
+                    style={{ borderTop: `1px solid ${lnHex}`, color: muHex }}
+                  >
+                    <span>
+                      <b className="block text-[20px] font-extrabold" style={{ color: txHex }}>
+                        {studentsStatText}
+                      </b>
+                      Students
+                    </span>
+                    <span>
+                      <b className="block text-[20px] font-extrabold" style={{ color: txHex }}>
+                        {moduleCountValue}
+                      </b>
+                      {moduleCountLabel}
+                    </span>
                   </div>
                 </div>
-              )}
+              </div>
+            </section>
 
-              {/* Checkout Controls Card */}
-              <div className={`${surfaceCardClass} p-5 space-y-5`}>
-                {/* COUPON CODE */}
-                <div className="space-y-2">
-                  <p className={sectionLabelClass}>COUPON CODE</p>
+            {/* Discount Offer Countdown */}
+            {!countdown.expired && (
+              <div
+                className="mt-3.5 rounded-[24px] p-4 text-center"
+                style={{
+                  background: isDark
+                    ? 'linear-gradient(135deg, #2d2008, #1e1404)'
+                    : 'linear-gradient(135deg, #fff4c9, #ffe59a)',
+                  border: `1px solid ${isDark ? '#6b4c12' : '#f5d35c'}`,
+                  color: isDark ? '#fcd34d' : '#8a4b08',
+                }}
+              >
+                <b className="text-[14.5px] font-extrabold">⏳ Discount offer ends in</b>
+                <div className="mt-3 grid grid-cols-4 gap-2 text-center">
+                  {(
+                    [
+                      [countdown.days, 'DAYS'],
+                      [countdown.hrs, 'HRS'],
+                      [countdown.min, 'MIN'],
+                      [countdown.sec, 'SEC'],
+                    ] as const
+                  ).map(([val, lbl]) => (
+                    <div
+                      key={lbl}
+                      className="rounded-[16px] py-2.5 text-[23px] font-extrabold tabular-nums"
+                      style={{
+                        backgroundColor: isDark ? '#150e26' : '#ffffff',
+                        color: isDark ? '#ffdc7d' : '#9a4a0c',
+                      }}
+                    >
+                      {val}
+                      <small
+                        className="mt-0.5 block text-[10px] font-bold"
+                        style={{ color: isDark ? '#d8b467' : '#a86412' }}
+                      >
+                        {lbl}
+                      </small>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
-                  {!couponOpen && !couponResult ? (
+            {/* Collapsible Coupon Box */}
+            <div
+              className="mt-3.5 rounded-[24px] p-4"
+              style={{
+                backgroundColor: cardHex,
+                border: `1px solid ${lnHex}`,
+                boxShadow: '0 10px 26px rgba(59, 23, 128, 0.07)',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setCouponOpen((v) => !v)}
+                className="flex w-full items-center justify-between text-left text-[14.5px] font-bold cursor-pointer"
+                style={{ color: priceHex }}
+              >
+                <span>🏷️ Have a coupon code?</span>
+                <span>{couponOpen ? '−' : '＋'}</span>
+              </button>
+
+              {couponOpen && (
+                <>
+                  <div className="mt-3 flex gap-2">
+                    <input
+                      type="text"
+                      value={couponInput}
+                      onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                      placeholder="Coupon code"
+                      aria-label="Coupon code"
+                      className="min-w-0 flex-1 rounded-[14px] px-3.5 py-3 text-[15px] outline-none"
+                      style={{
+                        backgroundColor: bgHex,
+                        border: `1px solid ${lnHex}`,
+                        color: txHex,
+                      }}
+                    />
                     <button
                       type="button"
-                      onClick={() => setCouponOpen(true)}
-                      className={`flex h-12 w-full items-center justify-center gap-2 rounded-xl border text-[13.5px] font-bold transition-colors cursor-pointer ${
-                        isDark
-                          ? 'border-sky-400/25 bg-sky-500/10 text-sky-300 hover:bg-sky-500/16'
-                          : 'border-[#BAE6FD] bg-[#EFF8FF] text-[#0077C8] hover:bg-[#E0F2FE]'
-                      }`}
+                      disabled={couponApplying}
+                      onClick={() => void handleApplyCoupon()}
+                      className="rounded-[14px] px-[18px] text-[14px] font-extrabold text-white transition-opacity disabled:opacity-60 cursor-pointer"
+                      style={{ backgroundColor: '#6a1fe8' }}
                     >
-                      <Tag className="h-4 w-4" />
-                      <span>Have a coupon code?</span>
+                      {couponApplying ? '...' : 'Apply'}
                     </button>
-                  ) : (
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-2.5">
-                        <input
-                          type="text"
-                          value={couponInput}
-                          onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                          placeholder="Enter code"
-                          className={`h-12 flex-1 rounded-xl border px-4 text-sm font-semibold uppercase outline-none transition-colors ${
-                            isDark
-                              ? 'border-white/15 bg-[#090E1C] text-white placeholder-slate-500 focus:border-sky-400'
-                              : 'border-slate-200 bg-white text-slate-900 placeholder-slate-400 focus:border-[#0077C8]'
-                          }`}
-                        />
-                        <button
-                          type="button"
-                          disabled={couponApplying || !couponInput.trim()}
-                          onClick={handleApplyCoupon}
-                          className="h-12 shrink-0 rounded-xl px-6 text-sm font-extrabold text-white shadow-xs transition-all hover:brightness-105 active:scale-[0.98] disabled:opacity-55 cursor-pointer"
-                          style={{ backgroundColor: '#0077C8' }}
-                        >
-                          {couponApplying ? '...' : 'Apply'}
-                        </button>
-                      </div>
-
-                      {couponError && (
-                        <p className="text-xs font-semibold text-rose-500">{couponError}</p>
-                      )}
-
-                      {couponResult && (
-                        <div
-                          className={`flex items-center justify-between rounded-xl px-3 py-2 text-xs font-bold ${
-                            isDark
-                              ? 'bg-emerald-500/15 text-emerald-300'
-                              : 'bg-[#ECFDF5] text-[#059669]'
-                          }`}
-                        >
-                          <span>
-                            Code {couponResult.code} applied (Saved ৳
-                            {formatTakaNumber(couponResult.discountCents)})
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCouponResult(null);
-                              setCouponInput('');
-                              setCouponError('');
-                            }}
-                            aria-label="Remove coupon"
-                            className="p-0.5 opacity-80 hover:opacity-100 cursor-pointer"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {/* PAYMENT METHOD — Strictly 3 Choices: bKash, Nagad, Profile Balance */}
-                <div className="space-y-2.5">
-                  <p className={sectionLabelClass}>PAYMENT METHOD</p>
-
-                  {/* Row 1: bKash & Nagad Cards */}
-                  <div className="grid grid-cols-2 gap-2.5">
-                    {(['BKASH', 'NAGAD'] as const).map((method) => {
-                      const isSelected = selectedMethod === method;
-                      const label = method === 'BKASH' ? 'bKash' : 'Nagad';
-                      return (
-                        <button
-                          key={method}
-                          type="button"
-                          onClick={() => {
-                            setSelectedMethod(method);
-                            setEnrollError('');
-                          }}
-                          className={`flex h-[54px] items-center justify-between gap-2 rounded-2xl px-3 transition-all cursor-pointer ${
-                            isSelected
-                              ? isDark
-                                ? 'border-2 border-[#38BDF8] bg-sky-500/15'
-                                : 'border-2 border-[#0077C8] bg-[#EFF8FF]'
-                              : isDark
-                                ? 'border border-white/10 bg-[#11182B] hover:bg-[#17213A]'
-                                : 'border border-slate-200 bg-[#F8FAFC] hover:bg-slate-100'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2.5 min-w-0">
-                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white shadow-2xs border border-slate-100">
-                              {method === 'BKASH' ? <BkashBrandIcon /> : <NagadBrandIcon />}
-                            </span>
-                            <span
-                              className={`text-[13.5px] font-extrabold truncate ${
-                                isSelected
-                                  ? isDark
-                                    ? 'text-sky-300'
-                                    : 'text-[#0077C8]'
-                                  : isDark
-                                    ? 'text-slate-200'
-                                    : 'text-[#1E293B]'
-                              }`}
-                            >
-                              {label}
-                            </span>
-                          </span>
-
-                          {isSelected && <SelectedRadioCheck />}
-                        </button>
-                      );
-                    })}
                   </div>
 
-                  {/* Row 2: Full-Width Profile Balance Option */}
+                  {couponResult && (
+                    <p className="mt-2 text-[12.5px] font-bold" style={{ color: '#12a474' }}>
+                      ✓ Coupon <b>{couponResult.code}</b> applied (−৳
+                      {formatTakaNumber(couponResult.discountCents)}){' '}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCouponResult(null);
+                          setCouponInput('');
+                          setCouponError('');
+                        }}
+                        className="ml-1.5 underline cursor-pointer"
+                        style={{ color: '#e0293f' }}
+                      >
+                        Remove
+                      </button>
+                    </p>
+                  )}
+
+                  {couponError && (
+                    <p className="mt-2 text-[12.5px] font-bold" style={{ color: '#e0293f' }}>
+                      {couponError}
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* Payment Method Grid (2-col bKash & Nagad + full-width Profile Balance) */}
+            <h2 className="mt-6 mb-2.5 text-[15px] font-extrabold">Payment method</h2>
+            <div className="grid grid-cols-2 gap-2.5">
+              {(
+                [
+                  {
+                    id: 'BKASH' as const,
+                    name: 'bKash',
+                    sub: '',
+                    icon: (
+                      <img
+                        src="/icons/bkash-official.png"
+                        alt="bKash"
+                        className="h-full w-full object-cover"
+                      />
+                    ),
+                    bg: '#e2136e',
+                    full: false,
+                  },
+                  {
+                    id: 'NAGAD' as const,
+                    name: 'Nagad',
+                    sub: '',
+                    icon: (
+                      <img
+                        src="/icons/nagad-official.png"
+                        alt="Nagad"
+                        className="h-full w-full object-cover"
+                      />
+                    ),
+                    bg: '#ee6b1f',
+                    full: false,
+                  },
+                  {
+                    id: 'WALLET' as const,
+                    name: 'Profile Balance',
+                    sub:
+                      selectedMethod === 'WALLET' && availableWalletCents < afterCouponCents
+                        ? 'পর্যাপ্ত ব্যালেন্স নেই — bKash অথবা Nagad বেছে নাও'
+                        : 'Learnix balance থেকে পে করো',
+                    icon: <span className="text-[20px] font-black text-white">৳</span>,
+                    bg: '#0d9b6c',
+                    full: true,
+                  },
+                ]
+              ).map((pm) => {
+                const active = selectedMethod === pm.id;
+                return (
                   <button
+                    key={pm.id}
                     type="button"
                     onClick={() => {
-                      setSelectedMethod('WALLET');
+                      setSelectedMethod(pm.id);
                       setEnrollError('');
                     }}
-                    className={`flex h-[54px] w-full items-center justify-between gap-3 rounded-2xl px-3.5 transition-all cursor-pointer ${
-                      selectedMethod === 'WALLET'
-                        ? isDark
-                          ? 'border-2 border-[#38BDF8] bg-sky-500/15'
-                          : 'border-2 border-[#0077C8] bg-[#EFF8FF]'
-                        : isDark
-                          ? 'border border-white/10 bg-[#11182B] hover:bg-[#17213A]'
-                          : 'border border-slate-200 bg-[#F8FAFC] hover:bg-slate-100'
+                    className={`flex items-center gap-2.5 rounded-[22px] p-3 text-left transition-all cursor-pointer ${
+                      pm.full ? 'col-span-2' : ''
                     }`}
+                    style={{
+                      backgroundColor: cardHex,
+                      border: `1.5px solid ${active ? '#7c3aed' : lnHex}`,
+                      boxShadow: active
+                        ? '0 0 0 3px rgba(124, 58, 237, 0.20)'
+                        : '0 10px 26px rgba(59, 23, 128, 0.06)',
+                    }}
                   >
-                    <span className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
-                          isDark
-                            ? 'bg-white/10 text-sky-300'
-                            : 'bg-white text-[#0077C8] shadow-2xs border border-slate-100'
-                        }`}
-                      >
-                        <Wallet className="h-4 w-4" />
-                      </span>
-                      <span
-                        className={`text-[13.5px] font-extrabold truncate ${
-                          selectedMethod === 'WALLET'
-                            ? isDark
-                              ? 'text-sky-300'
-                              : 'text-[#0077C8]'
-                            : isDark
-                              ? 'text-slate-100'
-                              : 'text-[#1E293B]'
-                        }`}
-                      >
-                        Profile Balance
-                      </span>
+                    <span
+                      className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-[13px]"
+                      style={{ backgroundColor: pm.bg }}
+                    >
+                      {pm.icon}
                     </span>
-
-                    {selectedMethod === 'WALLET' ? (
-                      <SelectedRadioCheck />
-                    ) : (
-                      <span
-                        className={`text-[11px] font-bold shrink-0 ${
-                          isDark ? 'text-slate-400' : 'text-slate-500'
-                        }`}
-                      >
-                        Wallet Pay
-                      </span>
-                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[14.5px] font-extrabold">{pm.name}</span>
+                      {pm.sub && (
+                        <small
+                          className="mt-0.5 block text-[12px] font-medium"
+                          style={{
+                            color:
+                              pm.id === 'WALLET' &&
+                              active &&
+                              availableWalletCents < afterCouponCents
+                                ? '#e0293f'
+                                : muHex,
+                          }}
+                        >
+                          {pm.sub}
+                        </small>
+                      )}
+                    </span>
+                    <span
+                      className="h-[22px] w-[22px] shrink-0 rounded-full transition-all"
+                      style={{
+                        border: active ? '6.5px solid #7c3aed' : `2px solid ${lnHex}`,
+                        backgroundColor: active ? '#ffffff' : 'transparent',
+                      }}
+                    />
                   </button>
-                </div>
+                );
+              })}
+            </div>
 
-                {/* Fee Summary Bar */}
-                <div
-                  className={`flex items-center justify-between rounded-xl px-4 py-3.5 ${
-                    isDark
-                      ? 'border border-white/[0.08] bg-[#11182B]'
-                      : 'border border-slate-200/70 bg-[#F1F5F9]'
-                  }`}
-                >
-                  <span
-                    className={`text-[13.5px] font-semibold ${
-                      isDark ? 'text-slate-300' : 'text-[#64748B]'
-                    }`}
-                  >
-                    {feeLabelTitle}
+            {/* Summary Breakdown Box */}
+            <div
+              className="mt-3.5 rounded-[24px] p-4"
+              style={{
+                backgroundColor: cardHex,
+                border: `1px solid ${lnHex}`,
+                boxShadow: '0 10px 26px rgba(59, 23, 128, 0.07)',
+              }}
+            >
+              <div className="flex justify-between py-1 text-[14px]" style={{ color: muHex }}>
+                <span>Regular price</span>
+                <span>৳{formatTakaNumber(origPaidCents)}</span>
+              </div>
+              <div className="flex justify-between py-1 text-[14px]" style={{ color: muHex }}>
+                <span>Discount</span>
+                <span style={{ color: '#12a474' }}>−৳{formatTakaNumber(baseDiscountCents)}</span>
+              </div>
+              {couponResult && couponResult.discountCents > 0 && (
+                <div className="flex justify-between py-1 text-[14px]" style={{ color: muHex }}>
+                  <span>Coupon ({couponResult.code})</span>
+                  <span style={{ color: '#12a474' }}>
+                    −৳{formatTakaNumber(couponResult.discountCents)}
                   </span>
-                  <span
-                    className={`font-display text-base font-extrabold ${
-                      isDark ? 'text-white' : 'text-[#0F172A]'
-                    }`}
-                  >
-                    ৳{payableTk.toLocaleString('en-IN')}
-                  </span>
                 </div>
-
-                {enrollError && (
-                  <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs font-semibold text-rose-500">
-                    {enrollError}
-                  </div>
-                )}
-
-                {/* Primary Pay & Enroll Action Button */}
-                <button
-                  type="button"
-                  disabled={enrolling}
-                  onClick={handleCheckout}
-                  className="w-full h-[52px] rounded-xl font-display text-[15.5px] font-extrabold text-white shadow-[0_10px_24px_-6px_rgba(0,119,200,0.48)] transition-all hover:brightness-105 active:scale-[0.985] disabled:opacity-60 cursor-pointer"
-                  style={{ backgroundColor: '#0077C8' }}
-                >
-                  {enrolling
-                    ? 'Processing Enrollment...'
-                    : `Pay ৳${payableTk.toLocaleString('en-IN')} & Enroll`}
-                </button>
+              )}
+              <div
+                className="mt-2 flex justify-between pt-3 text-[18px] font-extrabold"
+                style={{ borderTop: `1px dashed ${lnHex}`, color: txHex }}
+              >
+                <span>Total</span>
+                <span>৳{formatTakaNumber(afterCouponCents)}</span>
               </div>
             </div>
-          </div>
+
+            {/* Shimmer Pay & Enroll CTA */}
+            <div className="mt-4">
+              <button
+                type="button"
+                disabled={enrolling}
+                onClick={() => void handleCheckout()}
+                className="lx-shimmer-pay w-full rounded-[20px] py-[18px] text-[18px] font-extrabold text-white shadow-[0_12px_28px_rgba(91,33,214,0.32)] transition-transform active:scale-[0.98] disabled:opacity-65 cursor-pointer"
+              >
+                {enrolling ? 'Processing...' : `Pay ৳${payableTk} & Enroll`}
+              </button>
+
+              {enrollError && (
+                <p className="mt-2.5 text-center text-[12.5px] font-bold" style={{ color: '#e0293f' }}>
+                  {enrollError}
+                </p>
+              )}
+            </div>
+          </>
         )}
       </div>
     </div>

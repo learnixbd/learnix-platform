@@ -1,0 +1,392 @@
+<!doctype html><html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><title>Course Checkout</title>
+<link rel="stylesheet" href="../fonts/ui-fonts.css">
+<style>
+:root{
+  --sat:0px;
+  --sab:0px;
+  --bg:#f6f3fe;
+  --card:#ffffff;
+  --tx:#17122e;
+  --mu:#756f8c;
+  --ln:#e9e3f8;
+  --price:#6a1fe8;
+  color-scheme:light;
+}
+[data-theme=dark]{
+  --bg:#0d0919;
+  --card:#1a1430;
+  --tx:#efecfa;
+  --mu:#a49dc0;
+  --ln:#2c2450;
+  --price:#b995ff;
+  color-scheme:dark;
+}
+*{box-sizing:border-box;margin:0;font-family:'Plus Jakarta Sans','Hind Siliguri',system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
+body{background:var(--bg);color:var(--tx)}
+[hidden]{display:none!important}
+main{max-width:430px;margin:auto;padding:0 18px 18px}
+header{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:14px;margin:0 -18px;padding:calc(12px + var(--sat)) 18px 12px;background:var(--bg)}
+header b{font-size:19px;flex:1}
+header small{color:#12a474;font-weight:700;font-size:13px}
+#back{width:44px;height:44px;border:1px solid var(--ln);border-radius:15px;background:var(--card);color:var(--tx);font-size:20px;display:grid;place-items:center;cursor:pointer}
+section,.box{animation:up .45s both}
+@keyframes up{from{opacity:0;transform:translateY(18px)}}
+
+.hero{background:none;color:var(--tx);box-shadow:none;overflow:visible;border-radius:0}
+.hero img{width:100%;aspect-ratio:16/9;object-fit:cover;display:block;border-radius:24px;margin-top:6px;background:var(--card);box-shadow:0 18px 36px #3b178028}
+.in{padding:18px 0 0}
+h1{font-size:24px;line-height:1.3}
+
+.fee{background:var(--card);border:1px solid var(--ln);border-radius:28px;padding:22px;margin-top:14px;box-shadow:0 16px 36px #3b17801a}
+.eyebrow{color:var(--mu);font-weight:800;font-size:12px;letter-spacing:.6px}
+.price{display:flex;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap}
+.price b{font-size:42px;line-height:1;color:var(--price)}
+.price s{color:var(--mu);font-size:18px}
+.price em{margin-left:auto;font-style:normal;font-weight:800;font-size:13px;background:#12a4741c;color:#12a474;border:1px solid #12a47455;border-radius:30px;padding:7px 13px}
+.save{display:inline-block;color:#12a474;background:#12a47414;border:1px solid #12a47444;border-radius:14px;padding:10px 14px;margin-top:14px;font-size:13px;font-weight:700}
+.stat{display:grid;grid-template-columns:1fr 1fr;margin-top:18px;padding-top:16px;border-top:1px solid var(--ln);text-align:left;font-size:12px;color:var(--mu)}
+.stat b{display:block;font-size:20px;color:var(--tx)}
+
+.box{background:var(--card);border:1px solid var(--ln);border-radius:24px;padding:16px;margin-top:14px;box-shadow:0 10px 26px #3b178012}
+h2{font-size:15px;margin:24px 0 10px}
+
+#offer{background:linear-gradient(135deg,#fff4c9,#ffe59a);border-color:#f5d35c;color:#8a4b08;text-align:center}
+#cd{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px;text-align:center}
+#cd div{background:#fff;color:#9a4a0c;border-radius:16px;padding:10px 0;font-size:24px;font-weight:800;font-variant-numeric:tabular-nums}
+#cd small{display:block;font-size:10px;color:#a86412;margin-top:2px}
+[data-theme=dark] #offer{background:linear-gradient(135deg,#2d2008,#1e1404);border-color:#6b4c12;color:#fcd34d}
+[data-theme=dark] #cd div{background:#150e26;color:#ffdc7d}
+[data-theme=dark] #cd small{color:#d8b467}
+
+details summary{list-style:none;font-weight:700;color:var(--price);display:flex;justify-content:space-between;align-items:center;cursor:pointer}
+details summary::-webkit-details-marker{display:none}
+details .cpRow{display:flex;gap:8px;margin-top:12px}
+input[type=text]{flex:1;min-width:0;padding:13px;border-radius:14px;border:1px solid var(--ln);background:var(--bg);color:var(--tx);font-size:15px;outline:none}
+input[type=text]:focus{border-color:#7c3aed}
+details button{border:0;border-radius:14px;padding:0 18px;background:#6a1fe8;color:#fff;font-weight:800;cursor:pointer}
+#msg{font-size:12.5px;color:var(--mu);margin-top:8px;line-height:1.4}
+#msg.ok{color:#12a474;font-weight:700}
+#msg.err{color:#e0293f;font-weight:700}
+#rmCoupon{background:none;border:0;color:#e0293f;font-weight:800;font-size:12px;margin-left:8px;padding:0;text-decoration:underline;cursor:pointer}
+
+#pms{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pm{display:flex;align-items:center;gap:10px;cursor:pointer;margin:0;padding:12px;transition:.22s}
+.pm i{width:40px;height:40px;flex:none;border-radius:13px;overflow:hidden;display:grid;place-items:center;font-style:normal;font-weight:900;font-size:20px;color:#fff;background:var(--c)}
+.pm i img{width:100%;height:100%;object-fit:cover;display:block}
+.pm span{flex:1;min-width:0;font-weight:800;font-size:14.5px}
+.pm small{display:none;font-weight:500;font-size:12px;color:var(--mu);margin-top:2px}
+#pms .pm:last-child{grid-column:1/-1}
+#pms .pm:last-child small{display:block}
+.pm input{appearance:none;-webkit-appearance:none;width:22px;height:22px;flex:none;border-radius:50%;border:2px solid var(--ln);transition:.22s}
+.pm.sel{border-color:#7c3aed;box-shadow:0 0 0 3px #7c3aed33}
+.pm input:checked{border:6.5px solid #7c3aed;background:#fff}
+
+.row{display:flex;justify-content:space-between;padding:5px 0;color:var(--mu);font-size:14px}
+.row.t{border-top:1px dashed var(--ln);margin-top:8px;padding-top:12px;color:var(--tx);font-weight:800;font-size:18px}
+
+footer{max-width:430px;margin:auto;padding:8px 18px calc(24px + var(--sab));background:none;box-shadow:none}
+#pay{width:100%;border:0;border-radius:20px;padding:18px;font-size:18px;font-weight:800;color:#fff;background:linear-gradient(110deg,#7c3aed 30%,#b995ff 50%,#4c1bb8 70%) 0/250% 100%;animation:sh 3s linear infinite;cursor:pointer;box-shadow:0 12px 28px #5b21d645}
+#pay:active{transform:scale(.97)}
+#pay:disabled{opacity:.65;cursor:wait}
+@keyframes sh{to{background-position:250% 0}}
+footer p{text-align:center;font-size:12px;color:#e0293f;font-weight:700;margin-top:8px;min-height:18px}
+
+#okModal{position:fixed;inset:0;z-index:40;background:#0d0919cc;backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:24px}
+.okBox{width:100%;max-width:360px;background:var(--card);border:1px solid var(--ln);border-radius:28px;padding:28px 22px;text-align:center;box-shadow:0 24px 48px #0006;animation:up .3s both}
+.okRing{width:72px;height:72px;border-radius:50%;margin:0 auto 14px;background:#12a47422;color:#12a474;font-size:36px;font-weight:900;display:grid;place-items:center;border:2px solid #12a47455}
+.okBox h3{font-size:22px;margin-bottom:6px}
+.okBox p{font-size:13.5px;color:var(--mu);line-height:1.45}
+</style></head><body>
+<main>
+  <header>
+    <button id="back" aria-label="Back">←</button>
+    <b>Course Checkout</b>
+    <small>🔒 Secure</small>
+  </header>
+
+  <section class="hero">
+    <img id="coverImg" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Course Cover">
+    <div class="in">
+      <h1 id="cTitle">Loading course...</h1>
+      <div class="fee">
+        <small class="eyebrow" id="feeLabel">COURSE FEE</small>
+        <div class="price">
+          <b id="curPrice">৳0</b>
+          <s id="origPrice">৳0</s>
+          <em id="offBadge">0% OFF</em>
+        </div>
+        <p class="save" id="saveBadge">✓ Total Savings: ৳0</p>
+        <div class="stat">
+          <span><b id="stStudents">0+</b>Students</span>
+          <span><b id="stUnits">0</b><i style="font-style:normal" id="stUnitsLbl">Chapters</i></span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="box" id="offer">
+    <b>⏳ Discount offer ends in</b>
+    <div id="cd"></div>
+  </div>
+
+  <div class="box">
+    <details id="cpDetails">
+      <summary><span>🏷️ Have a coupon code?</span><span>＋</span></summary>
+      <div class="cpRow">
+        <input type="text" id="code" placeholder="Coupon code" aria-label="Coupon code" autocapitalize="characters">
+        <button id="apply" type="button">Apply</button>
+      </div>
+      <p id="msg"></p>
+    </details>
+  </div>
+
+  <h2>Payment method</h2>
+  <div id="pms"></div>
+
+  <div class="box">
+    <div class="row"><span>Regular price</span><span id="sumOrig">৳0</span></div>
+    <div class="row"><span>Discount</span><span id="sumDisc" style="color:#12a474">−৳0</span></div>
+    <div class="row" id="sumCouponRow" hidden><span id="sumCouponLbl">Coupon</span><span id="sumCouponVal" style="color:#12a474">−৳0</span></div>
+    <div class="row t"><span>Total</span><span id="sumTotal">৳0</span></div>
+  </div>
+</main>
+
+<footer>
+  <button id="pay" type="button">Pay &amp; Enroll</button>
+  <p id="note"></p>
+</footer>
+
+<div id="okModal" hidden>
+  <div class="okBox">
+    <div class="okRing">✓</div>
+    <h3>Course Unlocked!</h3>
+    <p id="okSub">Your course is now active with full HD classes, notes &amp; exams.</p>
+  </div>
+</div>
+
+<script>
+(()=>{
+  const $ = id => document.getElementById(id);
+  const bridge = () => window.LearnixCheckoutBridge || null;
+  let offerEndMs = Date.now() + 7 * 86400000;
+  let method = 'BKASH';
+  let state = {
+    title: '',
+    isCombo: false,
+    origTk: 0,
+    basePaidTk: 0,
+    finalTk: 0,
+    offPct: 0,
+    couponCode: '',
+    couponDiscTk: 0,
+    walletBalanceTk: 0
+  };
+
+  function fmtComma(n) {
+    return '৳' + Math.max(0, Math.round(Number(n) || 0)).toLocaleString('en-IN');
+  }
+  function fmtPlain(n) {
+    return '৳' + Math.max(0, Math.round(Number(n) || 0));
+  }
+
+  function tick() {
+    const s = Math.floor((offerEndMs - Date.now()) / 1000);
+    if (s <= 0) {
+      $('offer').hidden = true;
+      return;
+    }
+    $('offer').hidden = false;
+    $('cd').innerHTML = [
+      [s / 86400, 'DAYS'],
+      [(s / 3600) % 24, 'HRS'],
+      [(s / 60) % 60, 'MIN'],
+      [s % 60, 'SEC']
+    ].map(([v, l]) => `<div>${String(Math.floor(v)).padStart(2, '0')}<small>${l}</small></div>`).join('');
+  }
+  tick();
+  setInterval(tick, 1000);
+
+  const METHODS = [
+    ['BKASH', 'bKash', 'Mobile banking', '<img src="bkash.png" alt="bKash">', '#e2136e'],
+    ['NAGAD', 'Nagad', 'Mobile banking', '<img src="nagad.png" alt="Nagad">', '#ee6b1f'],
+    ['WALLET', 'Profile Balance', 'Learnix balance থেকে পে করো', '৳', '#0d9b6c']
+  ];
+
+  function buildPaymentCards() {
+    const pms = $('pms');
+    pms.innerHTML = '';
+    METHODS.forEach(([code, name, desc, iconHtml, color], idx) => {
+      const lbl = document.createElement('label');
+      lbl.className = 'box pm' + (method === code ? ' sel' : '');
+      lbl.style.cssText = `--c:${color}`;
+      lbl.innerHTML = `<i>${iconHtml}</i><span>${name}<small id="pmSub_${code}">${desc}</small></span><input type="radio" name="p" ${method === code ? 'checked' : ''}>`;
+      const inp = lbl.querySelector('input');
+      inp.onchange = () => {
+        method = code;
+        $('note').textContent = '';
+        pms.querySelectorAll('.pm').forEach((el, k) => {
+          el.classList.toggle('sel', METHODS[k][0] === method);
+        });
+        syncWalletHint();
+      };
+      pms.appendChild(lbl);
+    });
+  }
+  buildPaymentCards();
+
+  function syncWalletHint() {
+    const sub = $('pmSub_WALLET');
+    if (!sub) return;
+    if (method === 'WALLET' && state.finalTk > 0 && state.walletBalanceTk < state.finalTk) {
+      sub.textContent = 'পর্যাপ্ত ব্যালেন্স নেই — bKash অথবা Nagad বেছে নাও';
+      sub.style.color = '#e0293f';
+    } else {
+      sub.textContent = 'Learnix balance থেকে পে করো';
+      sub.style.color = '';
+    }
+  }
+
+  function renderPrices() {
+    $('feeLabel').textContent = state.isCombo ? 'COMBO FEE' : 'COURSE FEE';
+    $('curPrice').textContent = fmtComma(state.finalTk);
+    $('origPrice').textContent = fmtComma(state.origTk);
+    $('offBadge').textContent = Math.max(0, state.offPct) + '% OFF';
+    const totalSaved = Math.max(0, state.origTk - state.finalTk);
+    $('saveBadge').textContent = '✓ ' + (state.isCombo ? 'Total Bundle Savings: ' : 'Total Savings: ') + fmtComma(totalSaved);
+
+    const baseDisc = Math.max(0, state.origTk - state.basePaidTk);
+    $('sumOrig').textContent = fmtComma(state.origTk);
+    $('sumDisc').textContent = '−' + fmtComma(baseDisc);
+
+    if (state.couponCode && state.couponDiscTk > 0) {
+      $('sumCouponRow').hidden = false;
+      $('sumCouponLbl').textContent = 'Coupon (' + state.couponCode + ')';
+      $('sumCouponVal').textContent = '−' + fmtComma(state.couponDiscTk);
+    } else {
+      $('sumCouponRow').hidden = true;
+    }
+
+    $('sumTotal').textContent = fmtComma(state.finalTk);
+    $('pay').textContent = 'Pay ' + fmtPlain(state.finalTk) + ' & Enroll';
+    syncWalletHint();
+  }
+
+  window.__lxSetInsets = (topPx, botPx) => {
+    document.documentElement.style.setProperty('--sat', Math.max(0, Number(topPx) || 0) + 'px');
+    document.documentElement.style.setProperty('--sab', Math.max(0, Number(botPx) || 0) + 'px');
+  };
+
+  window.__lxSetTheme = (theme) => {
+    document.documentElement.dataset.theme = theme === 'dark' ? 'dark' : 'light';
+  };
+
+  window.__lxHydrateCheckout = (d) => {
+    if (!d) return;
+    if (d.coverUrl) $('coverImg').src = d.coverUrl;
+    if (d.title) {
+      state.title = d.title;
+      $('cTitle').textContent = d.title;
+    }
+    state.isCombo = !!d.isCombo;
+    state.origTk = Number(d.origTk || 0);
+    state.basePaidTk = Number(d.basePaidTk || 0);
+    state.finalTk = Number(d.finalTk ?? state.basePaidTk);
+    state.offPct = Number(d.offPct || 0);
+    state.couponCode = d.couponCode || '';
+    state.couponDiscTk = Number(d.couponDiscTk || 0);
+    state.walletBalanceTk = Number(d.walletBalanceTk || 0);
+
+    if (d.studentsText) $('stStudents').textContent = d.studentsText;
+    if (d.unitsCount !== undefined) $('stUnits').textContent = d.unitsCount;
+    if (d.unitsLabel) $('stUnitsLbl').textContent = d.unitsLabel;
+    if (d.offerDeadlineMs) {
+      offerEndMs = Number(d.offerDeadlineMs);
+      tick();
+    }
+    renderPrices();
+  };
+
+  window.__lxOnCouponResult = (ok, payload) => {
+    $('apply').disabled = false;
+    $('apply').textContent = 'Apply';
+    const msgEl = $('msg');
+    if (ok && payload) {
+      state.couponCode = payload.code || '';
+      state.couponDiscTk = Number(payload.discountTk || 0);
+      state.finalTk = Number(payload.finalTk ?? state.basePaidTk);
+      state.offPct = Number(payload.offPct ?? state.offPct);
+      msgEl.className = 'ok';
+      msgEl.innerHTML = `✓ Coupon <b>${state.couponCode}</b> applied (−${fmtPlain(state.couponDiscTk)}) <button type="button" id="rmCoupon">Remove</button>`;
+      const rm = $('rmCoupon');
+      if (rm) {
+        rm.onclick = () => {
+          state.couponCode = '';
+          state.couponDiscTk = 0;
+          state.finalTk = state.basePaidTk;
+          state.offPct = state.origTk > state.basePaidTk
+            ? Math.round(((state.origTk - state.basePaidTk) / state.origTk) * 100)
+            : 0;
+          $('code').value = '';
+          msgEl.className = '';
+          msgEl.textContent = '';
+          const b = bridge();
+          if (b && b.clearCoupon) b.clearCoupon();
+          renderPrices();
+        };
+      }
+      renderPrices();
+    } else {
+      msgEl.className = 'err';
+      msgEl.textContent = typeof payload === 'string' && payload ? payload : 'Invalid or expired coupon code';
+    }
+  };
+
+  window.__lxSetPayBusy = (busy, errText) => {
+    $('pay').disabled = !!busy;
+    if (busy) {
+      $('pay').textContent = 'Processing...';
+    } else {
+      renderPrices();
+    }
+    $('note').textContent = errText || '';
+  };
+
+  window.__lxShowUnlocked = (courseTitle) => {
+    $('pay').disabled = false;
+    if (courseTitle) {
+      $('okSub').textContent = courseTitle + ' is now active with full HD lectures, notes & exams.';
+    }
+    $('okModal').hidden = false;
+  };
+
+  $('apply').onclick = () => {
+    const val = $('code').value.trim();
+    if (!val) {
+      $('msg').className = 'err';
+      $('msg').textContent = 'আগে কুপন কোড লেখো';
+      return;
+    }
+    $('apply').disabled = true;
+    $('apply').textContent = '...';
+    $('msg').className = '';
+    $('msg').textContent = '';
+    const b = bridge();
+    if (b && b.applyCoupon) b.applyCoupon(val);
+  };
+
+  $('pay').onclick = () => {
+    $('note').textContent = '';
+    const b = bridge();
+    if (b && b.submitCheckout) {
+      b.submitCheckout(method);
+    }
+  };
+
+  $('back').onclick = () => {
+    const b = bridge();
+    if (b && b.goBack) b.goBack();
+    else history.back();
+  };
+})();
+</script>
+</body></html>

@@ -917,11 +917,6 @@ export async function warmPublicMediaEdgeCache(): Promise<void> {
       collectKey(c.thumbnailUrl);
       collectKey(c.coverUrl);
       collectKey(c.instructorAvatar);
-      for (const ch of c.chapters) {
-        for (const l of ch.lessons) {
-          collectKey(l.thumbnailUrl);
-        }
-      }
     }
     const dirEntries = Array.isArray(directory)
       ? directory
@@ -930,8 +925,9 @@ export async function warmPublicMediaEdgeCache(): Promise<void> {
       collectKey(entry.avatarUrl);
     }
 
-    const keyList = Array.from(keys);
-    const CONCURRENCY = 4;
+    // Cap startup RAM prewarm to top 20 small hero/creator assets so container memory stays lean
+    const keyList = Array.from(keys).slice(0, 20);
+    const CONCURRENCY = 2;
     let warmed = 0;
     for (let i = 0; i < keyList.length; i += CONCURRENCY) {
       const batch = keyList.slice(i, i + CONCURRENCY);

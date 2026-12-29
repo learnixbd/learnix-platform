@@ -1,12 +1,11 @@
 import crypto from 'crypto';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import { Worker } from 'worker_threads';
 import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import { prisma } from './prisma';
+import { env } from '../config/env';
 
 export interface PdfSourceDescriptor {
   cacheKey: string;
@@ -25,7 +24,8 @@ export interface PdfDocumentMeta {
   fileSize: number;
 }
 
-const CACHE_ROOT = path.join(os.tmpdir(), 'learnix-pdf-page-engine');
+// Store PDF disk cache inside localStorageDir (overlayfs disk) instead of /tmp (tmpfs RAM on Render!)
+const CACHE_ROOT = path.join(env.localStorageDir, '.pdf-page-engine');
 const DOCS_CACHE_DIR = path.join(CACHE_ROOT, 'docs');
 const PAGES_CACHE_DIR = path.join(CACHE_ROOT, 'pages');
 const META_CACHE_DIR = path.join(CACHE_ROOT, 'meta');
@@ -34,9 +34,10 @@ fs.mkdirSync(DOCS_CACHE_DIR, { recursive: true });
 fs.mkdirSync(PAGES_CACHE_DIR, { recursive: true });
 fs.mkdirSync(META_CACHE_DIR, { recursive: true });
 
-const MAX_DOC_DISK_CACHE_BYTES = 550 * 1024 * 1024; // 550 MB rolling SSD cache for raw PDFs
-const MAX_PAGE_DISK_CACHE_BYTES = 260 * 1024 * 1024; // 260 MB rolling SSD cache for rendered slide JPEGs
-const MAX_HOT_PAGE_RAM_BYTES = 48 * 1024 * 1024; // 48 MB sub-millisecond RAM LRU cache for active pages
+const MAX_DOC_DISK_CACHE_BYTES = 96 * 1024 * 1024; // 96 MB rolling disk cache for raw PDFs
+const MAX_PAGE_DISK_CACHE_BYTES = 48 * 1024 * 1024; // 48 MB rolling disk cache for rendered slide JPEGs
+const MAX_HOT_PAGE_RAM_BYTES = 10 * 1024 * 1024; // 10 MB bounded RAM LRU cache for active pages
+const WORKER_IDLE_SHUTDOWN_MS = 60_000; // Reclaim ~150 MB MuPDF WASM heap after 60s of inactivity
 
 interface HotPageEntry {
   buffer: Buffer;
@@ -52,11 +53,29 @@ const inflightPageRenders = new Map<string, Promise<Buffer>>();
 const backgroundWarmSeen = new Set<string>();
 
 let pdfWorker: Worker | null = null;
+let pdfWorkerIdleTimer: NodeJS.Timeout | null = null;
 let nextJobId = 1;
 const pendingWorkerJobs = new Map<
   number,
   { resolve: (val: any) => void; reject: (err: Error) => void }
 >();
+
+function scheduleIdleWorkerCleanup(): void {
+  if (pdfWorkerIdleTimer) {
+    clearTimeout(pdfWorkerIdleTimer);
+    pdfWorkerIdleTimer = null;
+  }
+  if (!pdfWorker || pendingWorkerJobs.size > 0) return;
+  pdfWorkerIdleTimer = setTimeout(() => {
+    pdfWorkerIdleTimer = null;
+    if (pdfWorker && pendingWorkerJobs.size === 0) {
+      const w = pdfWorker;
+      pdfWorker = null;
+      void w.terminate().catch(() => {});
+    }
+  }, WORKER_IDLE_SHUTDOWN_MS);
+  pdfWorkerIdleTimer.unref();
+}
 
 function resolveWorkerEntry(): { scriptPath: string; execArgv?: string[] } {
   const jsPath = path.join(__dirname, 'pdfPageWorker.js');
@@ -127,14 +146,20 @@ function callPdfWorker<T>(payload: Record<string, unknown>): Promise<T> {
     pendingWorkerJobs.set(id, {
       resolve: (val) => {
         clearTimeout(timer);
+        scheduleIdleWorkerCleanup();
         resolve(val as T);
       },
       reject: (err) => {
         clearTimeout(timer);
+        scheduleIdleWorkerCleanup();
         reject(err);
       },
     });
 
+    if (pdfWorkerIdleTimer) {
+      clearTimeout(pdfWorkerIdleTimer);
+      pdfWorkerIdleTimer = null;
+    }
     worker.postMessage({ id, ...payload });
   });
 }
@@ -456,73 +481,11 @@ export async function warmPagesInBackground(
 
 /**
  * Startup & post-upload background prewarmer:
- * Quietly indexes and pre-renders the first 5 pages of existing course PDFs in the background
- * so students experience 0-second instant slide opening without downloading any PDF file.
+ * Kept strictly lazy on 512 MiB containers so MuPDF WASM (~150 MB) only spawns when a student actually opens a PDF,
+ * and automatically shuts down 60s after the last render job.
  */
 export function startBackgroundCoursePdfPrewarmer(
-  resolveSourceFn: (fileUrl: string) => Promise<PdfSourceDescriptor | null>
+  _resolveSourceFn: (fileUrl: string) => Promise<PdfSourceDescriptor | null>
 ): void {
-  setTimeout(async () => {
-    try {
-      const candidateUrls: string[] = [];
-      const seenUrls = new Set<string>();
-
-      const notes = await prisma.courseNote.findMany({
-        orderBy: { createdAt: 'desc' },
-        take: 25,
-        select: { fileUrl: true },
-      });
-      for (const n of notes) {
-        if (n.fileUrl && !seenUrls.has(n.fileUrl)) {
-          seenUrls.add(n.fileUrl);
-          candidateUrls.push(n.fileUrl);
-        }
-      }
-
-      const lessons = await prisma.lesson.findMany({
-        orderBy: { createdAt: 'desc' },
-        take: 40,
-        select: { resourcesJson: true },
-      });
-      for (const l of lessons) {
-        if (!l.resourcesJson) continue;
-        try {
-          const arr = JSON.parse(l.resourcesJson);
-          if (Array.isArray(arr)) {
-            for (const item of arr) {
-              const u = typeof item?.fileUrl === 'string' ? item.fileUrl : item?.url;
-              if (typeof u === 'string' && u && !seenUrls.has(u)) {
-                seenUrls.add(u);
-                candidateUrls.push(u);
-              }
-            }
-          }
-        } catch {
-          // ignore
-        }
-      }
-
-      let warmedCount = 0;
-      for (const rawUrl of candidateUrls.slice(0, 14)) {
-        if (backgroundWarmSeen.has(rawUrl)) continue;
-        backgroundWarmSeen.add(rawUrl);
-        try {
-          const src = await resolveSourceFn(rawUrl);
-          if (!src) continue;
-          const meta = await inspectAndPreparePdfDocument(src);
-          await warmPagesInBackground(src, 1, Math.min(5, meta.pageCount), 1360);
-          warmedCount++;
-        } catch {
-          // non-PDF or unreachable URL; skip quietly
-        }
-      }
-      if (warmedCount > 0) {
-        console.log(
-          `[Learnix PDF Server] Pre-warmed ${warmedCount} course PDF deck(s) into instant page cache`
-        );
-      }
-    } catch (err) {
-      console.warn('[Learnix PDF Server] Startup prewarm skipped:', err);
-    }
-  }, 3500).unref();
+  void backgroundWarmSeen;
 }

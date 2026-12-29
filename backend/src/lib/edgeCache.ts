@@ -28,8 +28,8 @@ interface MediaCacheEntry {
   cachedAt: number;
 }
 
-const MAX_MEDIA_ITEM_BYTES = 8 * 1024 * 1024; // 8 MB per thumbnail/4K banner/avatar
-const MAX_MEDIA_TOTAL_BYTES = 128 * 1024 * 1024; // 128 MB total LRU RAM budget
+const MAX_MEDIA_ITEM_BYTES = 2 * 1024 * 1024; // 2 MB per thumbnail/banner/avatar in RAM (larger assets stream via Cloudflare CDN edge)
+const MAX_MEDIA_TOTAL_BYTES = 24 * 1024 * 1024; // 24 MB bounded LRU RAM budget to prevent 512 MiB container OOM
 
 let catalogRevision = 1;
 let lastInvalidatedAt = Date.now();

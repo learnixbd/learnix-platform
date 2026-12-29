@@ -156,31 +156,41 @@ public class SecurePaymentGatewayActivity extends AppCompatActivity {
         logoRow.setLayoutParams(lrLp);
 
         if (isBkash) {
+            ImageView ivBird = new ImageView(this);
+            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(36), dp(36));
+            bLp.setMarginEnd(dp(7));
+            ivBird.setLayoutParams(bLp);
+            ivBird.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            GradientDrawable clipBg = new GradientDrawable();
+            clipBg.setCornerRadius(dp(10));
+            ivBird.setBackground(clipBg);
+            ivBird.setClipToOutline(true);
+            ivBird.setImageResource(R.drawable.ic_bkash_official);
+            logoRow.addView(ivBird);
+
             TextView tvBk = new TextView(this);
             tvBk.setText("bKash");
             tvBk.setTextColor(brandColor);
             tvBk.setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f);
-            tvBk.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            tvBk.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
             logoRow.addView(tvBk);
-
-            ImageView ivBird = new ImageView(this);
-            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(30), dp(30));
-            bLp.setMarginStart(dp(4));
-            ivBird.setLayoutParams(bLp);
-            ivBird.setImageResource(R.drawable.ic_bkash_bird);
-            logoRow.addView(ivBird);
         } else {
             ImageView ivFlame = new ImageView(this);
-            LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(dp(28), dp(28));
-            fLp.setMarginEnd(dp(5));
+            LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(dp(38), dp(38));
+            fLp.setMarginEnd(dp(7));
             ivFlame.setLayoutParams(fLp);
-            ivFlame.setImageResource(R.drawable.ic_nagad_flame);
+            ivFlame.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            GradientDrawable clipBg = new GradientDrawable();
+            clipBg.setCornerRadius(dp(10));
+            ivFlame.setBackground(clipBg);
+            ivFlame.setClipToOutline(true);
+            ivFlame.setImageResource(R.drawable.ic_nagad_official);
             logoRow.addView(ivFlame);
 
             TextView tvNg = new TextView(this);
-            tvNg.setText("নগদ");
+            tvNg.setText("Nagad");
             tvNg.setTextColor(Color.parseColor("#DC2626"));
-            tvNg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f);
+            tvNg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
             tvNg.setTypeface(Typeface.DEFAULT_BOLD);
             logoRow.addView(tvNg);
         }

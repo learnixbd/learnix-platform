@@ -31,46 +31,35 @@ function generateInvoiceId(seed: string): string {
 
 function BkashTopLogo() {
   return (
-    <div className="flex items-center justify-center gap-1.5 select-none">
+    <div className="flex items-center justify-center gap-2.5 select-none">
+      <img
+        src="/icons/bkash-official.png"
+        alt="bKash"
+        className="h-9 w-9 rounded-[10px] object-cover shadow-xs"
+      />
       <span
-        className="font-display text-[26px] font-bold tracking-tight"
-        style={{ color: '#D12053' }}
+        className="font-display text-[25px] font-bold tracking-tight"
+        style={{ color: '#E2136E' }}
       >
         bKash
       </span>
-      <svg viewBox="0 0 42 38" className="h-9 w-10" fill="none" aria-hidden="true">
-        <path d="M16.5 3.5L30.2 10.8L23.2 21.6L16.5 3.5Z" fill="#E2136E" />
-        <path d="M16.5 3.5L10.1 18.8L23.2 21.6L16.5 3.5Z" fill="#C10E5C" />
-        <path d="M30.2 10.8L37.4 13.1L28.6 18.9L30.2 10.8Z" fill="#F03284" />
-        <path d="M10.1 18.8L23.2 21.6L14.1 33.4L10.1 18.8Z" fill="#E2136E" />
-        <path d="M10.1 18.8L3.4 24.1L11.8 26.0L10.1 18.8Z" fill="#A50B4E" />
-      </svg>
     </div>
   );
 }
 
 function NagadTopLogo() {
   return (
-    <div className="flex items-center justify-center gap-2 select-none">
-      <svg viewBox="0 0 40 40" className="h-9 w-9" fill="none" aria-hidden="true">
-        <circle cx="20" cy="21" r="12" stroke="#F7941D" strokeWidth="3.5" />
-        <path
-          d="M16.8 7.2C19.6 4.0 24.5 4.6 26.4 8.4C23.3 8.0 21.0 9.5 19.8 12.0C18.9 9.9 18.0 8.5 16.8 7.2Z"
-          fill="#ED1C24"
-        />
-        <path
-          d="M15.0 26.0V16.0L25.0 26.0V16.0"
-          stroke="#ED1C24"
-          strokeWidth="2.8"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
+    <div className="flex items-center justify-center gap-2.5 select-none">
+      <img
+        src="/icons/nagad-official.png"
+        alt="Nagad"
+        className="h-10 w-10 rounded-[10px] object-cover shadow-xs"
+      />
       <span
-        className="font-display text-[25px] font-extrabold tracking-tight"
+        className="font-display text-[24px] font-extrabold tracking-tight"
         style={{ color: '#ED1C24' }}
       >
-        নগদ
+        Nagad
       </span>
     </div>
   );

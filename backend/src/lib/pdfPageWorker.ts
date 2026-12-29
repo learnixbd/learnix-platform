@@ -41,7 +41,7 @@ function getMupdf(): Promise<any> {
   return mupdfPromise;
 }
 
-const MAX_OPEN_DOCS = 2;
+const MAX_OPEN_DOCS = 1;
 const openDocs = new Map<string, CachedOpenPdf>();
 
 function destroyDocQuietly(doc: any): void {

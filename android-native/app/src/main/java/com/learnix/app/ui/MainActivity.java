@@ -12,6 +12,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.fragment.app.Fragment;
 
@@ -125,6 +126,23 @@ public class MainActivity extends AppCompatActivity {
         }
 
         ThemeManager.attachPendingRevealIfAny(this);
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                Fragment current = getSupportFragmentManager().findFragmentById(R.id.fragmentContainer);
+                if (current instanceof ExamsFragment && ((ExamsFragment) current).handleBackPressed()) {
+                    return;
+                }
+                if (currentTab != TAB_HOME) {
+                    selectTab(TAB_HOME);
+                    return;
+                }
+                setEnabled(false);
+                getOnBackPressedDispatcher().onBackPressed();
+                setEnabled(true);
+            }
+        });
     }
 
     @Override
@@ -187,9 +205,26 @@ public class MainActivity extends AppCompatActivity {
         selectTab(TAB_DOWNLOADS);
     }
 
+    public void setFloatingNavHidden(boolean hidden) {
+        if (floatingNavBar != null) {
+            floatingNavBar.setVisibility(hidden ? View.GONE : View.VISIBLE);
+        }
+        if (hidden) {
+            // #fx fullscreen exam/drilldown overlay uses a deep royal-purple top header
+            UiInsets.setLightStatusBarIcons(this, false);
+        } else {
+            boolean darkIcons = !(currentTab == TAB_PROFILE && ApiClient.isLoggedIn())
+                    && !ThemeManager.isDarkMode(this);
+            UiInsets.setLightStatusBarIcons(this, darkIcons);
+        }
+    }
+
     private void selectTab(int tab) {
         if (tab == currentTab && getSupportFragmentManager().findFragmentById(R.id.fragmentContainer) != null) {
             return;
+        }
+        if (floatingNavBar != null) {
+            floatingNavBar.setVisibility(View.VISIBLE);
         }
         boolean shouldAnimateNav = currentTab >= 0;
         currentTab = tab;

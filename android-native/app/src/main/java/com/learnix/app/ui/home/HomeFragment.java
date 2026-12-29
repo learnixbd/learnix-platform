@@ -250,11 +250,12 @@ public class HomeFragment extends Fragment {
         headerBg.setCornerRadii(new float[]{0f, 0f, 0f, 0f, r26, r26, r26, r26});
         homeTopBar.setBackground(headerBg);
 
-        TextView tvBrandLearn = root.findViewById(R.id.tvBrandLearn);
-        TextView tvBrandIx = root.findViewById(R.id.tvBrandIx);
-        tvBrandLearn.setTextColor(Color.parseColor(isDarkTheme ? "#EFECFA" : "#1A1823"));
-        tvBrandIx.getPaint().setShader(null);
-        tvBrandIx.setTextColor(Color.parseColor(isDarkTheme ? "#9B5CFF" : "#6A1FE8"));
+        ImageView ivBrandWordmark = root.findViewById(R.id.ivHomeBrandWordmark);
+        if (ivBrandWordmark != null) {
+            ivBrandWordmark.setImageResource(
+                    isDarkTheme ? R.drawable.ic_learnix_wordmark_dark : R.drawable.ic_learnix_wordmark_light
+            );
+        }
 
         // .ib { width: 42px; height: 42px; border-radius: 14px; background: #fff }
         ImageButton btnSearch = root.findViewById(R.id.btnHeaderSearch);

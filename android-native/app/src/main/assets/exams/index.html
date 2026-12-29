@@ -1,0 +1,1045 @@
+<!doctype html><html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><title>Learnix exam</title>
+<link rel="stylesheet" href="../fonts/ui-fonts.css">
+<style>
+:root{
+  --sat:36px;
+  --sab:0px;
+  --bg:#f7f5fc;
+  --fx-bg:#f4f3f8;
+  --card:#ffffff;
+  --tx:#17122e;
+  --mu:#756f8c;
+  --ln:#e4def4;
+  --seg:#ede8fa;
+  --pill-bg:#ede5ff;
+  --pill-tx:#5b16d0;
+  --nav-bg:#ffffffd9;
+  --nav-tx:#4c1d95;
+  color-scheme:light;
+}
+[data-theme=dark]{
+  --bg:#0d0919;
+  --fx-bg:#0d0919;
+  --card:#1a1430;
+  --tx:#efecfa;
+  --mu:#a49dc0;
+  --ln:#2c2450;
+  --seg:#1f1738;
+  --pill-bg:#2a1f4d;
+  --pill-tx:#c4a6ff;
+  --nav-bg:#1a1430e6;
+  --nav-tx:#e2d4ff;
+  color-scheme:dark;
+}
+*{box-sizing:border-box;font-family:'Hind Siliguri','Plus Jakarta Sans',system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--tx)}
+#topShield{position:fixed;top:0;left:0;right:0;height:var(--sat);background:var(--bg);z-index:6;pointer-events:none}
+main{max-width:430px;margin:auto;padding:var(--sat) 18px 124px}
+#q{width:100%;margin:12px 0;padding:15px 20px;border-radius:30px;border:1.5px solid var(--ln);background:var(--card);color:var(--tx);font-size:16px;outline:none}
+#q:focus{border-color:#7c3aed}
+.gr{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+[hidden]{display:none!important}
+
+.hh{display:flex;gap:10px;align-items:flex-start;padding-top:8px}
+.hh>div{flex:1}
+.hh h1{margin:0;font-size:25px;line-height:1.25}
+.hh p{margin:4px 0 10px;font-size:13px;color:var(--mu)}
+.hh span,h2 em{font:700 13px inherit;color:var(--pill-tx);background:var(--pill-bg);border-radius:20px;padding:6px 13px;display:inline-block}
+h2 em{font-style:normal}
+#lbi{width:48px;height:48px;flex:none;border:0;border-radius:17px;font-size:23px;background:var(--card);box-shadow:0 6px 18px #5b21d630;display:grid;place-items:center;cursor:pointer}
+
+.stat{display:flex;margin:16px 0;padding:18px 0;border-radius:26px;color:#fff;text-align:center;font-size:13px;background:linear-gradient(110deg,#9155f7,#5b21d6);box-shadow:0 12px 26px #4c1bb836}
+.stat div{flex:1}
+.stat div+div{border-left:1px solid #fff4}
+.stat b{display:block;font-size:23px}
+
+#live{margin:16px 0;padding:20px;border-radius:26px;color:#fff;background:linear-gradient(135deg,#e11d48,#5b0b52);box-shadow:0 12px 26px #9f123938}
+#live em{font:800 12px inherit;background:#fff;color:#e11d48;border-radius:20px;padding:4px 11px;display:inline-block;animation:pl 1.2s infinite}
+@keyframes pl{50%{opacity:.45}}
+#live b{display:block;font-size:21px;margin-top:10px}
+#live span{font-size:13px;color:#ffe4ec}
+#live button{display:block;width:100%;margin-top:14px;border:0;border-radius:15px;padding:13px;background:#fff;color:#9f1239;font:700 15px inherit;cursor:pointer}
+
+main .md{display:flex;padding:5px;border-radius:18px;background:var(--seg);border:0;margin-bottom:14px}
+main .md button{flex:1;border:0;border-radius:14px;padding:11px;background:none;color:var(--mu);font:700 16px inherit;transition:.25s;cursor:pointer}
+main .md .on{background:var(--card);color:var(--pill-tx);box-shadow:0 5px 14px #0002}
+
+#bp h2{display:flex;justify-content:space-between;align-items:center;font-size:19px;margin:14px 0 12px}
+
+#bank .sb,#ms .sb{
+  aspect-ratio:1;border:0;position:relative;overflow:hidden;text-align:left;padding:18px;
+  display:flex;flex-direction:column;justify-content:space-between;color:#fff;
+  border-radius:30px!important;
+  background:linear-gradient(135deg,color-mix(in srgb,var(--c),#000 30%),var(--c) 55%,color-mix(in srgb,var(--c),#fff 35%));
+  box-shadow:0 10px 20px #0002;transition:transform .2s;animation:up .35s both;cursor:pointer
+}
+.sb:active{transform:scale(.95)}
+.sb:after{content:"";position:absolute;right:-30px;top:-30px;width:90px;height:90px;border-radius:50%;background:#fff;opacity:.11}
+#bank b,#ms b{font-size:18px;line-height:1.45;position:relative;z-index:1}
+#bank i,#ms i{line-height:1;margin-right:-4px;position:absolute;right:16px;bottom:14px;font-size:56px;font-style:normal;font-weight:800;opacity:.92}
+.sb i svg{display:block;width:54px;height:54px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;transform:rotate(-8deg)}
+#bank small,#ms small{margin:0 0 -6px -6px;white-space:nowrap;background:#fff;color:#17122e;border-radius:14px;padding:7px 12px;font-size:14px;font-weight:700;align-self:flex-start;z-index:1}
+@keyframes up{from{opacity:0;transform:translateY(14px)}}
+
+.row{width:100%;display:flex;align-items:center;gap:14px;text-align:left;margin-top:14px;padding:16px;border:1px solid var(--ln);border-radius:24px;background:var(--card);box-shadow:0 8px 18px #2d146014;font:13px inherit;color:var(--mu);cursor:pointer;transition:transform .18s}
+.row:active{transform:scale(.98)}
+.row i{width:52px;height:52px;flex:none;border-radius:17px;display:grid;place-items:center;color:#fff;font-style:normal;font-size:24px}
+.row span{flex:1}
+.row b{display:block;font-size:17px;color:var(--tx)}
+.row u{text-decoration:none;font-size:22px;color:var(--mu)}
+
+#nav{
+  position:fixed;z-index:7;top:0;left:0;right:0;max-width:430px;margin:auto;
+  display:flex;align-items:center;justify-content:space-between;
+  padding:calc(var(--sat) + 10px) 18px 10px;
+  background:var(--nav-bg);-webkit-backdrop-filter:blur(16px) saturate(1.6);backdrop-filter:blur(16px) saturate(1.6);
+  border-radius:0 0 24px 24px;box-shadow:0 8px 24px #2a0e6e1f;
+  transform:translateY(-110%);visibility:hidden;transition:transform .32s cubic-bezier(.2,.8,.2,1),visibility .32s
+}
+#nav.show{transform:none;visibility:visible}
+#nav b{font-size:21px;color:var(--nav-tx)}
+#nav button{width:40px;height:40px;border:0;border-radius:14px;background:var(--pill-bg);font-size:19px;display:grid;place-items:center;cursor:pointer}
+
+/* Fullscreen drill-down / exam / result / leaderboard overlay */
+#fx{position:fixed;inset:0;z-index:50;background:var(--fx-bg);overflow:auto;color:var(--tx)}
+#fx .w{max-width:430px;margin:auto;padding:0 18px calc(40px + var(--sab))}
+#fx .w>:not(header){animation:up .3s both}
+#fx header{
+  position:sticky;top:0;z-index:5;margin:0 -18px 16px;
+  padding:calc(var(--sat) + 8px) 18px 14px;
+  display:flex;gap:12px;align-items:center;
+  background:linear-gradient(130deg,#4c1d95,#160540);color:#fff;
+  border-radius:0 0 26px 26px;box-shadow:0 10px 24px #2a0e6e40
+}
+#fx h1{font-size:19px;margin:0;flex:1;line-height:1.3}
+#fx button{cursor:pointer;color:inherit;transition:.18s}
+#fx button:active{transform:scale(.96)}
+.bk{border:0;background:#ffffff26;color:#fff;border-radius:14px;width:42px;height:42px;font-size:20px;display:grid;place-items:center;flex:none}
+
+.g4{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.g4 button{aspect-ratio:1;border:0;border-radius:28px;position:relative;overflow:hidden;text-align:left;padding:20px;display:flex;flex-direction:column;justify-content:space-between;color:#fff!important;font-size:24px;font-weight:800;text-shadow:2px 2px 3px #0005;box-shadow:0 12px 24px #0002}
+.g4 button:after{content:"";position:absolute;width:75%;aspect-ratio:1;border-radius:50%;right:-18%;bottom:-18%;background:#fff2}
+.g4 i{position:absolute;right:16px;bottom:30px;font-size:58px;font-style:normal;z-index:1}
+.g4 small{background:#fff;color:#111;border-radius:14px;padding:7px 12px;font-size:14px;text-shadow:none;align-self:flex-start;margin:0 0 -10px -10px;z-index:2}
+
+.it{display:flex;width:100%;justify-content:space-between;align-items:center;text-align:left;border:2px solid var(--ln);background:var(--card);color:var(--tx);border-radius:20px;padding:15px 16px;margin-bottom:10px;font-weight:700;font-size:15px;box-shadow:0 6px 16px #2d14600d}
+.it.on{border-color:#6a1fe8;background:color-mix(in srgb,#6a1fe8 13%,var(--card))}
+.it.ok{border-color:#12a150;background:color-mix(in srgb,#12a150 14%,var(--card))}
+.it.no{border-color:#e0293f;background:color-mix(in srgb,#e0293f 14%,var(--card));animation:shk .3s}
+@keyframes shk{33%{transform:translateX(-7px)}66%{transform:translateX(7px)}}
+
+.pr{display:flex;gap:8px;margin-bottom:12px}
+.pr .it{justify-content:center;margin:0;padding:13px 8px}
+#fx h3{font-size:14px;color:var(--mu);margin:16px 2px 8px}
+#fx .cta{width:100%;border:0;border-radius:18px;padding:16px;margin-top:14px;color:#fff;font-weight:800;font-size:16px;background:linear-gradient(100deg,#8b46f6,#4c1bb8);box-shadow:0 10px 24px #5b21d650}
+#fx .cta.sec{background:var(--card);color:var(--pill-tx);border:1.5px solid var(--ln);box-shadow:none}
+
+.pg{display:flex;justify-content:space-between;margin-bottom:10px;font-weight:700;color:var(--pill-tx)}
+.bar{height:8px;background:var(--seg);border-radius:9px;margin-bottom:18px;overflow:hidden}
+.bar s{display:block;height:100%;border-radius:9px;background:#6a1fe8;transition:width .4s}
+
+.qc{background:var(--card);border:1px solid var(--ln);border-radius:24px;padding:18px;font-weight:700;font-size:17px;line-height:1.55;margin-bottom:14px}
+.qc .it{margin:10px 0 0;font-size:14.5px;box-shadow:none}
+.qc u{text-decoration:none;display:inline-grid;place-items:center;width:28px;height:28px;flex:none;border:2px solid #777291;border-radius:50%;font-size:13px}
+.qc .op{justify-content:flex-start;gap:12px}
+.qc .op.on,.qc .sm.on{border-color:#6a1fe8;background:color-mix(in srgb,#6a1fe8 14%,var(--card))}
+.op.on u{background:#6a1fe8;border-color:#6a1fe8;color:#fff}
+.ex{font-weight:500;font-size:14px;background:var(--pill-bg);color:var(--tx);border-radius:14px;padding:12px;margin:12px 0 0;line-height:1.5}
+
+#fx:has(.bot) .w{padding-bottom:calc(124px + var(--sab))}
+.bot{
+  position:fixed;left:12px;right:12px;bottom:calc(10px + var(--sab));max-width:406px;margin:auto;
+  display:flex;align-items:center;justify-content:space-between;padding:10px 16px;
+  border-radius:22px;background:#1f0b52;color:#fff;font-weight:800;box-shadow:0 10px 26px #1f0b5270;z-index:6
+}
+#fx #sub{border:0;border-radius:14px;padding:11px 18px;background:#fff;color:#3b1290;font:800 14px inherit}
+#fx .fab{
+  position:fixed;right:max(14px,calc(50% - 200px));bottom:calc(88px + var(--sab));z-index:6;
+  height:52px;min-width:52px;padding:0 16px;border:0;border-radius:30px;
+  background:linear-gradient(135deg,#9155f7,#4c1bb8);color:#fff;font-size:19px;
+  display:flex;align-items:center;justify-content:center;box-shadow:0 8px 20px #4c1bb870
+}
+.fab span{max-width:0;overflow:hidden;white-space:nowrap;font-size:14px;font-weight:700;transition:.3s}
+.fab.wide span{max-width:110px;margin-left:8px}
+
+.sh{position:fixed;inset:0;z-index:8;background:#0008;display:flex;align-items:flex-end}
+.sh>div{width:100%;max-width:430px;max-height:75%;overflow:auto;margin:auto auto 0;background:var(--card);color:var(--tx);border-radius:28px 28px 0 0;padding:16px 16px calc(20px + var(--sab));text-align:center;animation:sl .28s}
+@keyframes sl{from{transform:translateY(100%)}}
+.sh h3{margin:6px;color:var(--tx)!important;font-size:17px!important}
+.sh p{font-size:12px;color:var(--mu);margin:0 0 12px}
+.sh .x{float:right;border:0;background:none;font-size:20px;color:var(--tx)}
+.om{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#fx .om button{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border:1.5px solid var(--ln);border-radius:12px;background:var(--card);color:var(--tx)}
+#fx .om button.f{background:color-mix(in srgb,#6a1fe8 14%,var(--card));border-color:#8b46f6}
+.om u{text-decoration:none;width:23px;height:23px;border:1.5px solid #999;border-radius:50%;display:grid;place-items:center;font-size:11px}
+.om u.f{background:#6a1fe8;border-color:#6a1fe8;color:#fff}
+
+.ring{width:170px;height:170px;border-radius:50%;margin:10px auto 20px;display:grid;place-items:center;background:conic-gradient(#12a150 var(--p),var(--seg) 0)}
+.ring b{width:136px;height:136px;border-radius:50%;background:var(--fx-bg);display:grid;place-items:center;font-size:30px}
+
+.pod{display:flex;align-items:flex-end;gap:8px;margin:-16px -18px 16px;padding:28px 16px 0;background:linear-gradient(160deg,#2b0b6b,#160540);border-radius:0 0 30px 30px;color:#fff;text-align:center}
+#fx header:has(~.pod){border-radius:0;box-shadow:none;background:#2b0b6b}
+.pod>div{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center}
+.pod em{font-style:normal;font-size:28px;line-height:1;margin-bottom:2px}
+.pf{width:46px;height:46px;flex:none;border-radius:50%;display:grid;place-items:center;background:#ede5ff;color:#3b1290;font-weight:800;font-size:19px}
+.pod .pf{width:62px;height:62px;font-size:24px;border:4px solid var(--m)}
+.pod .p1 .pf{width:76px;height:76px}
+.pod b{margin-top:6px;font-size:13.5px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pod small{color:#cfc0f5;font-size:11.5px;margin-bottom:8px}
+.pod s{text-decoration:none;width:100%;border-radius:18px 18px 0 0;background:linear-gradient(var(--m),#ffffff14);font:800 30px inherit;padding-top:10px;text-shadow:0 2px 6px #0006}
+.p1{--m:#f5b50a}.p2{--m:#9fb0c8}.p3{--m:#d9824b}
+.p1 s{height:112px}.p2 s{height:80px}.p3 s{height:60px}
+.pod .me b{color:#fde68a}
+
+.mine{display:flex;align-items:center;gap:16px;padding:16px 20px;margin-bottom:14px;border-radius:22px;color:#fff;background:linear-gradient(110deg,#9155f7,#4c1bb8)}
+.mine small{display:block;font-size:12px;color:#e5d8ff}
+.mine b{font-size:30px}
+.mine p{margin:0;flex:1;font-size:13.5px;text-align:right;line-height:1.4}
+
+.lr{display:flex;align-items:center;gap:12px;padding:12px 16px;margin-bottom:10px;border-radius:20px;background:var(--card);border:2px solid var(--ln);box-shadow:0 6px 16px #2d146012}
+.lr i{font-style:normal;font-weight:800;color:var(--mu);min-width:22px}
+.lr b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lr span:last-child{font-size:13px;color:var(--mu);font-weight:700}
+.lr.me{border-color:#6a1fe8;background:color-mix(in srgb,#6a1fe8 12%,var(--card))}
+
+.ldr{text-align:center;padding:48px 16px;color:var(--mu);font-weight:700}
+</style></head><body>
+<div id="topShield"></div>
+<div id="nav"><b>Learnix</b><button id="navLbBtn" aria-label="লিডারবোর্ড">🏆</button></div>
+
+<main>
+  <div class="hh">
+    <div>
+      <h1>প্রশ্নব্যাংক ও আর্কাইভ</h1>
+      <p>বিষয় ও অধ্যায়ভিত্তিক বোর্ড প্রশ্ন ও ব্যাখ্যাসহ উত্তরপত্র</p>
+      <span id="clsBadge">SSC · বিজ্ঞান</span>
+    </div>
+    <button id="lbi" aria-label="লিডারবোর্ড">🏆</button>
+  </div>
+
+  <div class="stat">
+    <div><b id="s1">০</b>সমাধান</div>
+    <div><b id="s2">০ দিন</b>স্ট্রিক</div>
+    <div><b id="s3">০</b>পয়েন্ট</div>
+  </div>
+
+  <div id="live">
+    <em>● LIVE</em>
+    <b id="liveTitle">SSC বিজ্ঞান লাইভ মডেল টেস্ট</b>
+    <span id="liveNote">এখন চলছে · ১০টি প্রশ্ন, ১০ মিনিট</span>
+    <button id="liveBtn">এখনই অংশ নাও</button>
+  </div>
+
+  <div class="md">
+    <button class="on" data-tab="0">প্রশ্নব্যাংক</button>
+    <button data-tab="1">পরীক্ষা</button>
+  </div>
+
+  <div id="bp">
+    <input id="q" type="search" placeholder="বিষয় খুঁজুন..." aria-label="বিষয় খুঁজুন">
+    <h2>বিষয়ভিত্তিক প্রশ্নব্যাংক <em id="subCountBadge">১২টি বিষয়</em></h2>
+    <div class="gr" id="bank"></div>
+  </div>
+
+  <div id="ep" hidden>
+    <button class="row" data-go="mock">
+      <i style="background:#6a1fe8">📝</i>
+      <span><b>মক টেস্ট</b>বিষয় ও অধ্যায় বেছে পরীক্ষা দাও</span>
+      <u>›</u>
+    </button>
+    <button class="row" data-go="quick">
+      <i style="background:#e8890c">⚡</i>
+      <span><b>দ্রুত অনুশীলন</b>৫টি প্রশ্ন, ৫ মিনিট</span>
+      <u>›</u>
+    </button>
+  </div>
+</main>
+
+<div id="fx" hidden></div>
+
+<script>
+(()=>{
+  const bridge = () => window.LearnixExamsBridge || null;
+  const bn = n => String(n).replace(/\d/g, d => '০১২৩৪৫৬৭৮৯'[d]);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  // Default 12 vivid 3D subject card templates matching Learnix_exam.html
+  const SUBJECT_TEMPLATES = [
+    { key:'religion', match:['religion','ধর্ম','ইসলাম'], bn:'ধর্ম ও নৈতিক শিক্ষা', color:'#3b35b0', defCnt:3161, icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6C9 4 6 4 3 5v14c3-1 6-1 9 1 3-2 6-2 9-1V5c-3-1-6-1-9 1zv14"/></svg>' },
+    { key:'bgs', match:['bangladesh','global','bgs','বাংলাদেশ ও বিশ্বপরিচয়'], bn:'বাংলাদেশ ও বিশ্বপরিচয়', color:'#056647', defCnt:3429, icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M2.5 12h19"/></svg>' },
+    { key:'ict', match:['ict','information','তথ্য ও যোগাযোগ'], bn:'তথ্য ও যোগাযোগ প্রযুক্তি', color:'#2c0d8c', defCnt:1838, icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="12" rx="2"/><path d="M2 20h20"/></svg>' },
+    { key:'biology', match:['biology','জীববিজ্ঞান'], bn:'জীববিজ্ঞান', color:'#0b6b2e', defCnt:2385, icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20C3 10 9 4 20 3c1 11-5 17-16 17zM4 20l10-10"/></svg>' },
+    { key:'chemistry', match:['chemistry','রসায়ন'], bn:'রসায়ন', color:'#6a0d85', defCnt:2661, icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6l-6 10q-1 2 1 2h14q2 0 1-2L14 9V3M7 15h10"/></svg>' },
+    { key:'physics', match:['physics','পদার্থবিজ্ঞান'], bn:'পদার্থবিজ্ঞান', color:'#0b3da8', defCnt:2727, icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="12" rx="10" ry="4"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(120 12 12)"/><circle cx="12" cy="12" r="1.3"/></svg>' },
+    { key:'higher-math', match:['higher math','উচ্চতর গণিত'], bn:'উচ্চতর গণিত', color:'#7a4300', defCnt:3769, icon:'π' },
+    { key:'general-math', match:['general math','সাধারণ গণিত','গণিত'], bn:'সাধারণ গণিত', color:'#b4430c', defCnt:4650, icon:'Σ' },
+    { key:'english-2', match:['english 2nd','ইংরেজি ২য়'], bn:'ইংরেজি ২য় পত্র', color:'#c01c22', defCnt:210, icon:'a' },
+    { key:'english-1', match:['english 1st','ইংরেজি ১ম'], bn:'ইংরেজি ১ম পত্র', color:'#8f0a14', defCnt:1358, icon:'A' },
+    { key:'bangla-2', match:['bangla 2nd','বাংলা ২য়'], bn:'বাংলা ২য় পত্র', color:'#c67b00', defCnt:3185, icon:'আ' },
+    { key:'bangla-1', match:['bangla 1st','বাংলা ১ম'], bn:'বাংলা ১ম পত্র', color:'#8a7a0c', defCnt:6634, icon:'অ' },
+  ];
+
+  const FALLBACK_Q = [
+    ['বাংলাদেশের স্বাধীনতা দিবস কবে?',['২১ ফেব্রুয়ারি','২৬ মার্চ','১৬ ডিসেম্বর','১৪ এপ্রিল'],1,'১৯৭১ সালের ২৬ মার্চ স্বাধীনতা ঘোষণা করা হয়।'],
+    ['পানির রাসায়নিক সংকেত কোনটি?',['CO₂','O₂','H₂O','NaCl'],2,'পানির অণুতে ২টি হাইড্রোজেন ও ১টি অক্সিজেন পরমাণু থাকে।'],
+    ['১ বাইট = কত বিট?',['৪','৮','১৬','৩২'],1,'বিট হলো তথ্যের ক্ষুদ্রতম একক, আর ৮ বিটে ১ বাইট।'],
+    ['বাংলাদেশের জাতীয় ফুল কোনটি?',['শাপলা','গোলাপ','জবা','বেলি'],0,'সাদা শাপলা বাংলাদেশের জাতীয় ফুল।'],
+    ['সূর্য কোন দিকে ওঠে?',['পশ্চিম','উত্তর','দক্ষিণ','পূর্ব'],3,'পৃথিবী পশ্চিম থেকে পূর্বে ঘোরে, তাই সূর্যকে পূর্ব দিকে উঠতে দেখা যায়।']
+  ];
+
+  const FORMAT_TYPES = [
+    ['MCQ','#e8ae0c','📝','MCQ'],
+    ['CQ','#e02a20','📄','CQ'],
+    ['ক ভাণ্ডার','#2a65ee','📚','KA_VANDAR'],
+    ['খ ভাণ্ডার','#1e8c36','📗','KHA_VANDAR']
+  ];
+
+  let subjectCards = [];
+  let liveExamObj = null;
+  let totalSolved = 0, streakDays = 0, totalPoints = 0;
+
+  const fx = document.getElementById('fx');
+  let S = {}, st = [], tm = null;
+  const pendingBridgeCbs = {};
+  let reqSeq = 1;
+
+  function callNativeAsync(methodName, payloadObj) {
+    return new Promise((resolve, reject) => {
+      const b = bridge();
+      if (!b || typeof b[methodName] !== 'function') {
+        reject(new Error('Bridge unavailable'));
+        return;
+      }
+      const id = 'cb_' + (reqSeq++);
+      pendingBridgeCbs[id] = { resolve, reject };
+      try {
+        b[methodName](id, JSON.stringify(payloadObj || {}));
+      } catch (e) {
+        delete pendingBridgeCbs[id];
+        reject(e);
+      }
+    });
+  }
+
+  window.__lxBridgeCallback = (cbId, ok, data) => {
+    const entry = pendingBridgeCbs[cbId];
+    if (!entry) return;
+    delete pendingBridgeCbs[cbId];
+    if (ok) entry.resolve(data);
+    else entry.reject(new Error(typeof data === 'string' ? data : (data && data.error) || 'Request failed'));
+  };
+
+  window.__lxSetInsets = (topPx, botPx) => {
+    document.documentElement.style.setProperty('--sat', Math.max(24, Number(topPx) || 36) + 'px');
+    document.documentElement.style.setProperty('--sab', Math.max(0, Number(botPx) || 0) + 'px');
+  };
+
+  window.__lxSetTheme = (theme) => {
+    document.documentElement.dataset.theme = theme === 'dark' ? 'dark' : 'light';
+  };
+
+  function setBusyOverlay(busy) {
+    const b = bridge();
+    if (b && typeof b.onBusyChanged === 'function') {
+      try { b.onBusyChanged(!!busy); } catch (_) {}
+    }
+  }
+
+  function buildSubjectCatalog(backendSubjects) {
+    const list = Array.isArray(backendSubjects) ? backendSubjects : [];
+    const usedBackend = new Set();
+    const cards = SUBJECT_TEMPLATES.map(tpl => {
+      let matched = null;
+      for (const s of list) {
+        const lower = String(s.name || '').toLowerCase();
+        if (tpl.match.some(m => lower.includes(m))) {
+          matched = s;
+          usedBackend.add(s.name);
+          break;
+        }
+      }
+      return {
+        bnName: tpl.bn,
+        backendName: matched ? matched.name : tpl.bn,
+        color: tpl.color,
+        icon: tpl.icon,
+        count: matched && matched.totalQuestions > 0 ? matched.totalQuestions : tpl.defCnt,
+        chapters: matched && Array.isArray(matched.chapters) && matched.chapters.length > 0
+          ? matched.chapters.map(c => c.name)
+          : ['অধ্যায় ১','অধ্যায় ২','অধ্যায় ৩','অধ্যায় ৪','অধ্যায় ৫','অধ্যায় ৬'],
+        formats: matched && matched.formats ? matched.formats : null,
+      };
+    });
+
+    const extraColors = ['#4f46e5','#0d9488','#9333ea','#c2410c'];
+    let ei = 0;
+    for (const s of list) {
+      if (usedBackend.has(s.name) || !s.totalQuestions) continue;
+      cards.push({
+        bnName: s.name,
+        backendName: s.name,
+        color: extraColors[ei++ % extraColors.length],
+        icon: String(s.name).trim().charAt(0).toUpperCase() || '★',
+        count: s.totalQuestions,
+        chapters: Array.isArray(s.chapters) && s.chapters.length > 0
+          ? s.chapters.map(c => c.name)
+          : ['অধ্যায় ১','অধ্যায় ২','অধ্যায় ৩'],
+        formats: s.formats || null,
+      });
+    }
+    subjectCards = cards;
+    renderSubjectGrid();
+  }
+
+  function renderSubjectGrid() {
+    const bankEl = document.getElementById('bank');
+    const qVal = (document.getElementById('q').value || '').trim().toLowerCase();
+    document.getElementById('subCountBadge').textContent = bn(subjectCards.length) + 'টি বিষয়';
+    bankEl.innerHTML = subjectCards.map((c, idx) => {
+      const hay = (c.bnName + ' ' + c.backendName).toLowerCase();
+      const hid = qVal && !hay.includes(qVal) ? ' hidden' : '';
+      return `<button class="sb" data-idx="${idx}" style="--c:${c.color}"${hid}><b>${esc(c.bnName)}</b><i>${c.icon}</i><small>✎ ${bn(c.count)}</small></button>`;
+    }).join('');
+    bankEl.querySelectorAll('.sb').forEach(btn => {
+      btn.onclick = () => {
+        const card = subjectCards[+btn.dataset.idx];
+        if (!card) return;
+        const isBankTab = document.querySelector('.md button[data-tab="0"]').classList.contains('on');
+        S = {
+          card,
+          sub: card.bnName,
+          backendSub: card.backendName,
+          bank: isBankTab,
+          t: 0,
+          ch: new Set(),
+          n: 10,
+          m: 10,
+          neg: 0
+        };
+        st = [];
+        openView(typesView);
+      };
+    });
+  }
+
+  function updateSummaryDom() {
+    document.getElementById('s1').textContent = bn(totalSolved);
+    document.getElementById('s2').textContent = bn(streakDays) + ' দিন';
+    document.getElementById('s3').textContent = bn(Math.round(totalPoints * 10) / 10);
+  }
+
+  window.__lxHydrateQb = (data) => {
+    if (!data) return;
+    if (data.userSummary) {
+      totalSolved = Number(data.userSummary.totalSolved || 0);
+      streakDays = Number(data.userSummary.streakDays || 0);
+      totalPoints = Number(data.userSummary.points || 0);
+      updateSummaryDom();
+    }
+    if (data.userBadge && String(data.userBadge).trim()) {
+      document.getElementById('clsBadge').textContent = data.userBadge;
+    } else if (data.classification) {
+      const bName = data.classification.batchName || data.classification.className || 'SSC';
+      const gMap = { Science:'বিজ্ঞান', Humanities:'মানবিক', Arts:'মানবিক', Commerce:'ব্যবসায় শিক্ষা', 'Business Studies':'ব্যবসায় শিক্ষা' };
+      const gRaw = data.classification.groupName || 'Science';
+      document.getElementById('clsBadge').textContent = bName + ' · ' + (gMap[gRaw] || gRaw);
+    }
+    if (Array.isArray(data.modelTests) && data.modelTests.length > 0) {
+      liveExamObj = data.modelTests[0];
+      document.getElementById('liveTitle').textContent = liveExamObj.title;
+      document.getElementById('liveNote').textContent = 'এখন চলছে · ' + bn(liveExamObj.questionCount || 20) + 'টি প্রশ্ন, ' + bn(liveExamObj.durationMinutes || 20) + ' মিনিট';
+    } else {
+      liveExamObj = null;
+      const badgeTxt = document.getElementById('clsBadge').textContent.split('·')[0].trim() || 'SSC';
+      document.getElementById('liveTitle').textContent = badgeTxt + ' বিজ্ঞান লাইভ মডেল টেস্ট';
+      document.getElementById('liveNote').textContent = 'এখন চলছে · ১০টি প্রশ্ন, ১০ মিনিট';
+    }
+    buildSubjectCatalog(data.subjects || []);
+  };
+
+  function showFx(title, html) {
+    clearInterval(tm);
+    fx.hidden = false;
+    setBusyOverlay(true);
+    document.body.style.overflow = 'hidden';
+    fx.scrollTop = 0;
+    fx.innerHTML = `<div class="w"><header><button class="bk" aria-label="Back">←</button><h1>${esc(title)}</h1></header>${html}</div>`;
+    fx.querySelector('.bk').onclick = goBack;
+  }
+
+  function openView(fn) {
+    st.push(fn);
+    fn();
+  }
+
+  function goBack() {
+    st.pop();
+    if (st.length) {
+      st[st.length - 1]();
+    } else {
+      clearInterval(tm);
+      fx.hidden = true;
+      setBusyOverlay(false);
+      document.body.style.overflow = '';
+    }
+  }
+
+  window.__lxHandleBack = () => {
+    if (!fx.hidden) {
+      const openSheet = fx.querySelector('.sh:not([hidden])');
+      if (openSheet) {
+        openSheet.hidden = true;
+        return true;
+      }
+      goBack();
+      return true;
+    }
+    return false;
+  };
+
+  const bindAll = (sel, fn) => fx.querySelectorAll(sel).forEach((el, i) => el.onclick = () => fn(i, el));
+
+  function typesView() {
+    const total = (S.card && S.card.count) || 400;
+    const counts = [
+      Math.max(10, Math.round(total * 0.55)),
+      Math.max(6, Math.round(total * 0.20)),
+      Math.max(5, Math.round(total * 0.13)),
+      Math.max(5, Math.round(total * 0.12))
+    ];
+    showFx(S.sub, `<div class="g4">${FORMAT_TYPES.map((t, idx) =>
+      `<button style="background:${t[1]}">${t[0]}<i>${t[2]}</i><small>✎ ${bn(counts[idx])}</small></button>`
+    ).join('')}</div>`);
+    bindAll('.g4 button', i => {
+      S.t = i;
+      S.formatCode = FORMAT_TYPES[i][3];
+      S.ch = new Set();
+      openView(chaptersView);
+    });
+  }
+
+  function chaptersView() {
+    const chList = (S.card && Array.isArray(S.card.chapters) && S.card.chapters.length > 0)
+      ? S.card.chapters
+      : ['অধ্যায় ১','অধ্যায় ২','অধ্যায় ৩','অধ্যায় ৪','অধ্যায় ৫','অধ্যায় ৬'];
+
+    showFx('অধ্যায় বাছাই',
+      chList.map((name, idx) =>
+        `<button class="it ${S.ch.has(idx)?'on':''}" data-idx="${idx}"><span>${esc(name)}</span><span>${S.ch.has(idx)?'✓':'+'}</span></button>`
+      ).join('') + `<button class="cta">পরবর্তী</button>`
+    );
+
+    bindAll('.it', (i, el) => {
+      const idx = +el.dataset.idx;
+      S.ch.has(idx) ? S.ch.delete(idx) : S.ch.add(idx);
+      el.classList.toggle('on', S.ch.has(idx));
+      el.lastElementChild.textContent = S.ch.has(idx) ? '✓' : '+';
+    });
+
+    const cta = fx.querySelector('.cta');
+    cta.onclick = () => {
+      if (!S.ch.size) {
+        cta.textContent = 'অন্তত একটি অধ্যায় বাছুন';
+        return;
+      }
+      S.selectedChapterNames = Array.from(S.ch).map(idx => chList[idx]).filter(Boolean);
+      if (S.bank) openView(readBankView);
+      else if (S.quick) startExamSession();
+      else openView(customBuilderView);
+    };
+  }
+
+  function normalizeQuestionsFromBackend(list) {
+    if (!Array.isArray(list) || !list.length) return null;
+    return list.map(q => {
+      const opts = Array.isArray(q.options) && q.options.length > 0
+        ? q.options
+        : [{id:'A',text:'বিকল্প ক'},{id:'B',text:'বিকল্প খ'},{id:'C',text:'বিকল্প গ'},{id:'D',text:'বিকল্প ঘ'}];
+      let ansIdx = opts.findIndex(o => o.id === q.correctOption);
+      if (ansIdx < 0) ansIdx = 0;
+      return {
+        id: q.id || '',
+        prompt: q.prompt || '',
+        opts: opts.map(o => o.text),
+        optIds: opts.map(o => o.id),
+        ansIdx,
+        correctAnswerText: q.correctAnswerText || (opts[ansIdx] ? opts[ansIdx].text : ''),
+        exp: q.explanation || 'সঠিক উত্তরটি বোর্ড পাঠ্যবইয়ের আলোকে যাচাইকৃত।'
+      };
+    });
+  }
+
+  async function readBankView() {
+    showFx('প্রশ্নব্যাংক', `<div class="ldr">প্রশ্ন ও উত্তরপত্র লোড হচ্ছে...</div>`);
+    let qs = null;
+    try {
+      const resp = await callNativeAsync('fetchStudyChapters', {
+        subject: S.backendSub || S.sub,
+        chapters: S.selectedChapterNames || [],
+        questionFormat: S.formatCode || 'MCQ',
+        limit: 50
+      });
+      qs = normalizeQuestionsFromBackend(resp && resp.questions);
+    } catch (_) {}
+
+    if (!qs || !qs.length) {
+      qs = FALLBACK_Q.map((q, idx) => ({
+        id: 'fb_' + idx,
+        prompt: q[0],
+        opts: q[1],
+        optIds: ['A','B','C','D'],
+        ansIdx: q[2],
+        correctAnswerText: q[1][q[2]],
+        exp: q[3]
+      }));
+    }
+
+    showFx(S.sub + ' · প্রশ্নব্যাংক', qs.map((q, i) =>
+      `<div class="qc">${bn(i + 1)}. ${esc(q.prompt)}${
+        S.t
+          ? `<div class="it ok">উত্তর: ${esc(q.correctAnswerText)}</div>`
+          : q.opts.map((o, j) => `<div class="it ${j === q.ansIdx ? 'ok' : ''}">${esc(o)}</div>`).join('')
+      }${q.exp ? `<p class="ex"><b>ব্যাখ্যা:</b> ${esc(q.exp)}</p>` : ''}</div>`
+    ).join(''));
+  }
+
+  function customBuilderView() {
+    S.n = S.n || 10;
+    S.m = S.m || 10;
+    if (S.neg === undefined) S.neg = 0;
+    const row = (label, key, opts) =>
+      `<h3>${label}</h3><div class="pr" data-k="${key}">${opts.map(([v, txt]) =>
+        `<button class="it ${S[key] == v ? 'on' : ''}" data-v="${v}">${txt}</button>`
+      ).join('')}</div>`;
+
+    showFx('পরীক্ষা সাজাও',
+      row('প্রশ্ন সংখ্যা', 'n', [[10,'১০'],[25,'২৫'],[50,'৫০']]) +
+      row('সময়', 'm', [[10,'১০ মিনিট'],[25,'২৫ মিনিট'],[50,'৫০ মিনিট']]) +
+      (S.t ? '' : row('নেগেটিভ মার্কিং', 'neg', [[0,'নেই'],[0.25,'০.২৫']])) +
+      `<button class="cta">পরীক্ষা শুরু করো</button>`
+    );
+
+    bindAll('.pr .it', (_i, el) => {
+      S[el.parentNode.dataset.k] = +el.dataset.v;
+      customBuilderView();
+    });
+    fx.querySelector('.cta').onclick = () => startExamSession();
+  }
+
+  async function startExamSession() {
+    showFx(S.sub || 'পরীক্ষা', `<div class="ldr">তোমার প্রশ্নপত্র প্রস্তুত হচ্ছে...</div>`);
+    S.attemptId = null;
+    let loadedQs = null;
+
+    try {
+      let resp;
+      if (S.liveExamId) {
+        resp = await callNativeAsync('startPublishedExam', { examId: S.liveExamId });
+      } else {
+        resp = await callNativeAsync('startCustomAttempt', {
+          mode: S.quick ? 'QUICK_PRACTICE' : 'MOCK',
+          subject: S.backendSub || S.sub || 'Physics',
+          chapters: S.selectedChapterNames || [],
+          questionType: S.formatCode || 'MCQ',
+          questionCount: S.n || 10,
+          durationMinutes: S.m || 10,
+          negativeMarking: S.t ? 0 : (S.neg || 0)
+        });
+      }
+      if (resp && resp.attemptId && Array.isArray(resp.questions) && resp.questions.length > 0) {
+        S.attemptId = resp.attemptId;
+        if (resp.exam && resp.exam.durationMinutes) S.m = resp.exam.durationMinutes;
+        loadedQs = resp.questions.map(q => {
+          const opts = Array.isArray(q.options) && q.options.length > 0
+            ? q.options
+            : [{id:'A',text:'বিকল্প ক'},{id:'B',text:'বিকল্প খ'},{id:'C',text:'বিকল্প গ'},{id:'D',text:'বিকল্প ঘ'}];
+          return {
+            id: q.id,
+            prompt: q.prompt,
+            opts: opts.map(o => o.text),
+            optIds: opts.map(o => o.id),
+            ansIdx: -1,
+            exp: ''
+          };
+        });
+      }
+    } catch (_) {}
+
+    if (!loadedQs || !loadedQs.length) {
+      const pool = [...FALLBACK_Q];
+      for (let i = pool.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [pool[i], pool[j]] = [pool[j], pool[i]];
+      }
+      const targetN = S.n || 5;
+      loadedQs = Array.from({ length: targetN }, (_, i) => {
+        const item = pool[i % pool.length];
+        return {
+          id: 'local_' + i,
+          prompt: item[0],
+          opts: item[1],
+          optIds: ['A','B','C','D'],
+          ansIdx: item[2],
+          exp: item[3]
+        };
+      });
+    }
+
+    S.qs = loadedQs;
+    S.n = loadedQs.length;
+    S.a = new Array(S.n).fill(null);
+    S.counted = 0;
+    S.left = (S.m || 10) * 60;
+    S.i = 0;
+    S.end = Date.now() + S.left * 1000;
+
+    // Replace current view in stack or push
+    openView(S.quick ? quickOneView : fullExamView);
+  }
+
+  function fullExamView() {
+    const K = ['ক','খ','গ','ঘ','ঙ','চ'];
+    const mc = !S.t;
+
+    showFx(S.sub, S.qs.map((q, i) =>
+      `<div class="qc" id="x${i}">${bn(i + 1)}. ${esc(q.prompt)}${
+        mc
+          ? q.opts.map((o, j) =>
+              `<button class="it op ${S.a[i] === j ? 'on' : ''}" data-i="${i}" data-j="${j}"><u>${K[j] || K[0]}</u><span>${esc(o)}</span></button>`
+            ).join('')
+          : `<button class="it rv">উত্তর দেখো</button><div hidden><div class="it ok">${esc(q.opts[0] || '')}</div><div class="pr"><button class="it sm" data-i="${i}" data-j="0">✓ পেরেছি</button><button class="it sm" data-i="${i}" data-j="-1">✗ পারিনি</button></div></div>`
+      }</div>`
+    ).join(''));
+
+    fx.insertAdjacentHTML('beforeend',
+      `<div class="bot"><span id="ck"></span><button id="sub">সাবমিট করো</button><span id="cnt"></span></div>` +
+      `<button class="fab" aria-label="প্রশ্ন লিস্ট">☰<span>প্রশ্ন লিস্ট</span></button>` +
+      `<div class="sh" hidden><div><button class="x" aria-label="বন্ধ">✕</button><h3>OMR শিট</h3><p>ভরাট মানে দাগানো। নম্বরে চাপলে সেই প্রশ্নে যাবে।</p><div class="om"></div></div></div>`
+    );
+
+    const g = s => fx.querySelector(s);
+    const sh = g('.sh');
+    const doneCnt = () => S.a.filter(a => a !== null).length;
+    const syncCnt = () => { const el = g('#cnt'); if (el) el.textContent = bn(doneCnt()) + '/' + bn(S.n); };
+    syncCnt();
+
+    fx.querySelectorAll('.op,.sm').forEach(b => {
+      b.onclick = () => {
+        const i = +b.dataset.i;
+        const j = +b.dataset.j;
+        S.a[i] = j;
+        const card = fx.querySelector('#x' + i);
+        if (card) {
+          card.querySelectorAll('.op,.sm').forEach(sib => sib.classList.toggle('on', sib === b));
+        }
+        syncCnt();
+      };
+    });
+
+    fx.querySelectorAll('.rv').forEach(b => {
+      b.onclick = () => { b.hidden = true; b.nextElementSibling.hidden = false; };
+    });
+
+    let scrollTimer;
+    fx.onscroll = () => {
+      const fab = g('.fab');
+      if (!fab) return;
+      fab.classList.add('wide');
+      clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(() => fab.classList.remove('wide'), 900);
+    };
+
+    g('.fab').onclick = () => {
+      g('.om').innerHTML = S.qs.map((q, i) =>
+        `<button class="${S.a[i] !== null ? 'f' : ''}" data-i="${i}"><b>${bn(i + 1)}</b>${
+          mc ? q.opts.slice(0, 4).map((_o, j) => `<u class="${S.a[i] === j ? 'f' : ''}">${K[j]}</u>`).join('') : ''
+        }</button>`
+      ).join('');
+      sh.hidden = false;
+      sh.querySelectorAll('.om button').forEach(b => {
+        b.onclick = () => {
+          sh.hidden = true;
+          const target = g('#x' + b.dataset.i);
+          if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        };
+      });
+    };
+
+    sh.onclick = e => { if (e.target === sh || e.target.closest('.x')) sh.hidden = true; };
+
+    g('#sub').onclick = e => {
+      const rem = S.n - doneCnt();
+      if (rem > 0 && !e.target.dataset.sure) {
+        e.target.dataset.sure = '1';
+        e.target.textContent = bn(rem) + 'টি বাকি, আবার চাপো';
+        return;
+      }
+      finishExam();
+    };
+
+    const tick = () => {
+      const l = Math.max(0, Math.round((S.end - Date.now()) / 1000));
+      const ck = g('#ck');
+      if (ck) ck.textContent = bn(Math.floor(l / 60)) + ':' + bn(String(l % 60).padStart(2, '0'));
+      if (!l) finishExam();
+    };
+    tick();
+    tm = setInterval(tick, 1000);
+  }
+
+  function quickOneView() {
+    const i = S.i;
+    const q = S.qs[i];
+    const last = i === S.n - 1;
+    const K = ['ক','খ','গ','ঘ','ঙ','চ'];
+
+    showFx(S.sub,
+      `<div class="pg"><span>প্রশ্ন ${bn(i + 1)}/${bn(S.n)}</span><b id="ck"></b></div>` +
+      `<div class="bar"><s style="width:${((i + 1) / S.n) * 100}%"></s></div>` +
+      `<div class="qc">${esc(q.prompt)}${q.opts.map((o, j) =>
+        `<button class="it op ${S.a[i] === j ? 'on' : ''}"><u>${K[j] || K[0]}</u><span>${esc(o)}</span></button>`
+      ).join('')}</div>` +
+      `<button class="cta">${last ? 'সাবমিট করো' : 'পরের প্রশ্ন'}</button>`
+    );
+
+    bindAll('.op', (j, b) => {
+      fx.querySelectorAll('.op').forEach(x => x.classList.toggle('on', x === b));
+      S.a[i] = j;
+    });
+    fx.querySelector('.cta').onclick = () => {
+      if (last) finishExam();
+      else { S.i++; quickOneView(); }
+    };
+
+    const tick = () => {
+      const l = Math.max(0, Math.round((S.end - Date.now()) / 1000));
+      const ck = fx.querySelector('#ck');
+      if (ck) ck.textContent = bn(Math.floor(l / 60)) + ':' + bn(String(l % 60).padStart(2, '0'));
+      if (!l) finishExam();
+    };
+    tick();
+    if (Date.now() < S.end) tm = setInterval(tick, 1000);
+  }
+
+  async function finishExam() {
+    clearInterval(tm);
+    st.pop();
+    showFx('ফলাফল', `<div class="ldr">উত্তরপত্র মূল্যায়ন করা হচ্ছে...</div>`);
+
+    if (S.attemptId && !S.submittedResult) {
+      try {
+        const answersPayload = S.qs.map((q, idx) => {
+          const pickedIdx = S.a[idx];
+          const optId = (pickedIdx !== null && pickedIdx >= 0 && q.optIds && q.optIds[pickedIdx])
+            ? q.optIds[pickedIdx]
+            : null;
+          return { questionId: q.id, selectedOption: optId };
+        });
+        const res = await callNativeAsync('submitAttemptBulk', {
+          attemptId: S.attemptId,
+          answers: answersPayload
+        });
+        if (res && res.attempt) {
+          S.submittedResult = res;
+          if (Array.isArray(res.review)) {
+            res.review.forEach((rv, idx) => {
+              if (!S.qs[idx]) return;
+              const opts = Array.isArray(rv.options) ? rv.options : [];
+              if (opts.length) {
+                S.qs[idx].opts = opts.map(o => o.text);
+                S.qs[idx].optIds = opts.map(o => o.id);
+              }
+              const cIdx = S.qs[idx].optIds.indexOf(rv.correctOption);
+              S.qs[idx].ansIdx = cIdx >= 0 ? cIdx : 0;
+              const sIdx = rv.selectedOption ? S.qs[idx].optIds.indexOf(rv.selectedOption) : -1;
+              S.a[idx] = sIdx >= 0 ? sIdx : null;
+              S.qs[idx].exp = rv.explanation || '';
+            });
+          }
+        }
+      } catch (_) {}
+    }
+
+    openView(resultView);
+  }
+
+  function resultView() {
+    let r = 0, w = 0, sc = 0, maxSc = S.n;
+    if (S.submittedResult && S.submittedResult.attempt) {
+      const att = S.submittedResult.attempt;
+      r = Number(att.correctCount || 0);
+      w = Number(att.incorrectCount || 0);
+      sc = Number(att.score || 0);
+      maxSc = Number(att.maxScore || S.n);
+    } else {
+      for (let i = 0; i < S.n; i++) {
+        const a = S.a[i];
+        if (a === S.qs[i].ansIdx) r++;
+        else if (a !== null) w++;
+      }
+      sc = Math.max(0, Number((r - w * (S.t ? 0 : (S.neg || 0))).toFixed(2)));
+    }
+
+    if (!S.counted) {
+      S.counted = 1;
+      totalSolved += r;
+      totalPoints = Number((totalPoints + sc).toFixed(2));
+      if (streakDays <= 0 && (r > 0 || w > 0)) streakDays = 1;
+      updateSummaryDom();
+      const b = bridge();
+      if (b && typeof b.refreshQuestionBankSilently === 'function') {
+        try { b.refreshQuestionBankSilently(); } catch (_) {}
+      }
+    }
+
+    const pct = maxSc > 0 ? Math.min(100, Math.max(0, (sc / maxSc) * 100)) : 0;
+    const skipped = Math.max(0, S.n - r - w);
+
+    showFx('ফলাফল',
+      `<div class="ring" style="--p:${pct}%"><b>${bn(sc)}/${bn(maxSc)}</b></div>` +
+      `<div class="pr"><div class="it ok">সঠিক ${bn(r)}</div><div class="it no">ভুল ${bn(w)}</div><div class="it">বাদ ${bn(skipped)}</div></div>` +
+      `<button class="cta" id="lbBtn">🏆 লিডারবোর্ড</button>` +
+      `<button class="cta sec" id="slBtn">সমাধান দেখো</button>`
+    );
+
+    fx.querySelector('#lbBtn').onclick = () => openView(leaderboardView);
+    fx.querySelector('#slBtn').onclick = () => openView(solveReviewView);
+  }
+
+  function solveReviewView() {
+    showFx('সমাধান', S.qs.map((q, i) => {
+      const picked = S.a[i];
+      const corr = q.ansIdx >= 0 ? q.ansIdx : 0;
+      const wrongHtml = picked !== corr
+        ? `<div class="it no">${picked === null ? 'উত্তর দাওনি' : esc(q.opts[picked] || 'পারোনি')}</div>`
+        : '';
+      const expHtml = q.exp ? `<p class="ex"><b>ব্যাখ্যা:</b> ${esc(q.exp)}</p>` : '';
+      return `<div class="qc">${bn(i + 1)}. ${esc(q.prompt)}<div class="it ok">✓ ${esc(q.opts[corr] || '')}</div>${wrongHtml}${expHtml}</div>`;
+    }).join(''));
+  }
+
+  async function leaderboardView() {
+    showFx('লিডারবোর্ড', `<div class="ldr">লিডারবোর্ড লোড হচ্ছে...</div>`);
+    let entries = null, myRank = 1, myPts = totalPoints, gap = 0;
+
+    try {
+      const lb = await callNativeAsync('fetchLeaderboard', {});
+      if (lb && Array.isArray(lb.entries) && lb.entries.length > 0) {
+        entries = lb.entries;
+        myRank = lb.myRank || 1;
+        myPts = lb.myPoints ?? totalPoints;
+        gap = lb.pointsToNext ?? 0;
+      }
+    } catch (_) {}
+
+    if (!entries || entries.length < 3) {
+      const base = entries ? [...entries] : [{ rank: 1, name: 'তুমি', points: totalPoints, isMe: true }];
+      const fillers = [['রাফি', 45], ['নুসরাত', 32], ['তানভীর', 18], ['মিম', 10]];
+      for (const [fn, fp] of fillers) {
+        if (base.length >= 5) break;
+        if (!base.some(e => e.name === fn)) base.push({ rank: 0, name: fn, points: fp, isMe: false });
+      }
+      base.sort((a, b) => b.points - a.points);
+      base.forEach((e, idx) => { e.rank = idx + 1; });
+      const meIdx = Math.max(0, base.findIndex(e => e.isMe));
+      myRank = meIdx + 1;
+      myPts = base[meIdx] ? base[meIdx].points : totalPoints;
+      gap = meIdx > 0 ? Math.max(0, Number((base[meIdx - 1].points - myPts).toFixed(2))) : 0;
+      entries = base;
+    }
+
+    const av = p => `<span class="pf">${esc(String(p.name || 'শ').trim().charAt(0).toUpperCase())}</span>`;
+    const podiumOrder = [1, 0, 2];
+    const podHtml = `<div class="pod">${podiumOrder.map(idx => {
+      const p = entries[idx] || { name: '—', points: 0, isMe: false };
+      return `<div class="p${idx + 1} ${p.isMe ? 'me' : ''}">${idx === 0 ? '<em>👑</em>' : ''}${av(p)}<b>${esc(p.isMe ? p.name + ' (তুমি)' : p.name)}</b><small>${bn(p.points)} পয়েন্ট</small><s>${bn(idx + 1)}</s></div>`;
+    }).join('')}</div>`;
+
+    const msg = myRank === 1
+      ? 'তুমি সবার উপরে আছো'
+      : gap > 0
+        ? `উপরের জনকে ছুঁতে আর ${bn(gap)} পয়েন্ট দরকার`
+        : 'উপরের জনের সমান পয়েন্ট তোমার';
+
+    const mineHtml = `<div class="mine"><div><small>তোমার অবস্থান</small><b>#${bn(myRank)}</b></div><p>${msg}</p></div>`;
+    const restHtml = entries.slice(3).map(p =>
+      `<div class="lr ${p.isMe ? 'me' : ''}"><i>${bn(p.rank)}</i>${av(p)}<b>${esc(p.isMe ? p.name + ' (তুমি)' : p.name)}</b><span>${bn(p.points)} পয়েন্ট</span></div>`
+    ).join('');
+
+    showFx('লিডারবোর্ড', podHtml + mineHtml + restHtml);
+  }
+
+  function selectSubjectForExamView() {
+    showFx('বিষয় বাছাই', `<div class="gr" id="ms">${subjectCards.map((c, idx) =>
+      `<button class="sb" data-idx="${idx}" style="--c:${c.color}"><b>${esc(c.bnName)}</b><i>${c.icon}</i><small>✎ ${bn(c.count)}</small></button>`
+    ).join('')}</div>`);
+    bindAll('#ms .sb', (_i, el) => {
+      const card = subjectCards[+el.dataset.idx];
+      if (!card) return;
+      S.card = card;
+      S.sub = card.bnName;
+      S.backendSub = card.backendName;
+      S.formatCode = 'MCQ';
+      S.t = 0;
+      S.ch = new Set();
+      openView(chaptersView);
+    });
+  }
+
+  window.go = k => {
+    st = [];
+    if (k === 'lb') {
+      openView(leaderboardView);
+      return;
+    }
+    if (k === 'live') {
+      const firstCard = subjectCards[5] || subjectCards[0];
+      S = {
+        card: firstCard,
+        sub: liveExamObj ? liveExamObj.title : document.getElementById('liveTitle').textContent,
+        backendSub: liveExamObj ? liveExamObj.subject : (firstCard ? firstCard.backendName : 'Physics'),
+        liveExamId: liveExamObj ? liveExamObj.id : null,
+        t: 0,
+        formatCode: 'MCQ',
+        ch: new Set(),
+        bank: false,
+        quick: false,
+        n: liveExamObj ? (liveExamObj.questionCount || 10) : 10,
+        m: liveExamObj ? (liveExamObj.durationMinutes || 10) : 10,
+        neg: 0.25
+      };
+      startExamSession();
+      return;
+    }
+    S = { sub: 'মক টেস্ট', t: 0, formatCode: 'MCQ', ch: new Set(), bank: false, mock: 1, n: 10, m: 10, neg: 0 };
+    if (k === 'quick') {
+      S.quick = 1;
+      S.n = 5;
+      S.m = 5;
+    }
+    openView(selectSubjectForExamView);
+  };
+
+  // Wire main tabs, search, leaderboard buttons & live test button
+  document.querySelectorAll('.md button').forEach((b, idx, all) => {
+    b.onclick = () => {
+      all.forEach(x => x.classList.toggle('on', x === b));
+      document.getElementById('bp').hidden = idx === 1;
+      document.getElementById('ep').hidden = idx === 0;
+    };
+  });
+  document.getElementById('q').oninput = () => renderSubjectGrid();
+  document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => window.go(b.dataset.go));
+  document.getElementById('lbi').onclick = () => window.go('lb');
+  document.getElementById('navLbBtn').onclick = () => window.go('lb');
+  document.getElementById('liveBtn').onclick = () => window.go('live');
+
+  const navEl = document.getElementById('nav');
+  const onWinScroll = () => navEl.classList.toggle('show', window.scrollY > 60);
+  window.addEventListener('scroll', onWinScroll, { passive: true });
+  onWinScroll();
+
+  buildSubjectCatalog([]);
+})();
+</script>
+</body></html>

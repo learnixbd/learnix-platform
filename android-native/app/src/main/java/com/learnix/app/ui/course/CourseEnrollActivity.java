@@ -1,45 +1,37 @@
 package com.learnix.app.ui.course;
 
-import android.content.ClipData;
-import android.content.ClipboardManager;
-import android.content.Context;
+import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
-import android.graphics.Paint;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.view.View;
-import android.view.animation.OvershootInterpolator;
-import android.widget.EditText;
-import android.widget.FrameLayout;
-import android.widget.ImageButton;
-import android.widget.ImageView;
-import android.widget.LinearLayout;
-import android.widget.ProgressBar;
-import android.widget.ScrollView;
-import android.widget.TextView;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.Keep;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
-import com.bumptech.glide.Glide;
-import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.learnix.app.BuildConfig;
 import com.learnix.app.LearnixNativeCore;
 import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
 import com.learnix.app.core.ForceUpdateManager;
-import com.learnix.app.core.OfflineVaultManager;
 import com.learnix.app.core.ThemeManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
 import com.learnix.app.ui.auth.AuthActivity;
+
+import org.json.JSONObject;
 
 import java.text.NumberFormat;
 import java.util.HashMap;
@@ -47,14 +39,12 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Premium Course Buy / Checkout UI matching all 4 reference screenshots across Light (App default) & Dark modes:
- * 1. Clean 16:9 unobstructed course cover banner + bold title directly below
- * 2. Rounded Fee & Savings card (COMBO FEE / COURSE FEE, #0077C8 price, struck-through original price,
- *    mint X% OFF pill, mint Total Bundle Savings pill, divider, 2-column Students & Courses/Chapters stats)
- * 3. Warm amber DISCOUNT OFFER ENDS IN live 1s countdown card (DAYS, HRS, MIN, SEC boxes)
- * 4. COUPON CODE collapsible "Have a coupon code?" button -> "Enter code" + #0077C8 "Apply"
- * 5. PAYMENT METHOD 2-column bKash & Nagad cards with brand icons & blue checkmark + full-width Profile Balance card,
- *    inline TrxID verification, Combo/Course Fee summary bar, and #0077C8 "Pay ৳... & Enroll" button.
+ * 1:1 Royal-Purple Course Checkout (`assets/checkout/index.html`) featuring:
+ * - Official bKash & Nagad brand icons + full-width Profile Balance option
+ * - Rounded 28dp Fee & Savings card (#6A1FE8 price, mint % OFF & Total Savings badges, Students & Courses stats)
+ * - Live 1-second amber Discount Offer Countdown
+ * - Real server-side `/coupons/validate` coupon box & `/coupons/checkout` / `SecurePaymentGatewayActivity` integration
+ * - Animated shimmer royal-purple `Pay ৳... & Enroll` CTA
  */
 public class CourseEnrollActivity extends AppCompatActivity {
     private static final String PREFS_OFFER_TIMER = "learnix_offer_timers";
@@ -62,21 +52,12 @@ public class CourseEnrollActivity extends AppCompatActivity {
     private String slug;
     private Models.CourseDetail course;
     private Models.WalletSummaryResponse wallet;
-    private String selectedMethod = "BKASH"; // "BKASH" | "NAGAD" | "WALLET"
-    private boolean isComboBundle = false;
     private boolean isDarkTheme = false;
 
-    private final ActivityResultLauncher<Intent> gatewayLauncher =
-            registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
-                if (result.getResultCode() == RESULT_OK) {
-                    showSuccessCelebration();
-                } else {
-                    if (CourseEnrollActivity.this.btnConfirmEnroll != null) {
-                        CourseEnrollActivity.this.btnConfirmEnroll.setEnabled(true);
-                    }
-                    refreshPriceUi();
-                }
-            });
+    private WebView wvCheckout;
+    private boolean pageReady = false;
+    private int pendingTopInsetCssPx = 0;
+    private int pendingBotInsetCssPx = 0;
 
     private String appliedCouponCode = null;
     private int basePaidPriceCents = 49900;
@@ -84,55 +65,18 @@ public class CourseEnrollActivity extends AppCompatActivity {
     private int baseDiscountPercent = 41;
     private int discountedPaidPriceCents = 49900;
     private int couponDiscountCents = 0;
-
     private long offerDeadlineMs = 0L;
-    private final Handler timerHandler = new Handler(Looper.getMainLooper());
-    private final Runnable timerTick = new Runnable() {
-        @Override
-        public void run() {
-            if (isFinishing() || isDestroyed()) return;
-            updateCountdownBoxes();
-            timerHandler.postDelayed(this, 1000L);
-        }
-    };
 
-    private ProgressBar enrollLoadingBar;
-    private ScrollView enrollScrollContent;
-    private ImageView ivEnrollCover;
-    private TextView tvEnrollCourseTitle;
+    private final ActivityResultLauncher<Intent> gatewayLauncher =
+            registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+                if (result.getResultCode() == RESULT_OK) {
+                    showSuccessCelebration();
+                } else {
+                    setPayBusy(false, null);
+                }
+            });
 
-    // Fee card
-    private LinearLayout cardEnrollFee, llSavingsPill;
-    private TextView tvFeeEyebrow, tvPlanPaidPrice, tvPlanPaidOrigPrice, tvPlanPaidDiscountBadge, tvTotalSavingsText;
-    private FrameLayout boxStatStudentsIcon, boxStatCoursesIcon;
-    private TextView tvStatStudentsCount, tvStatCoursesCount, tvStatCoursesLabel;
-
-    // Countdown card
-    private LinearLayout cardOfferCountdown, boxCdDays, boxCdHrs, boxCdMin, boxCdSec;
-    private TextView tvCountdownHeading, tvCdDays, tvCdHrs, tvCdMin, tvCdSec;
-    private TextView tvCdDaysLbl, tvCdHrsLbl, tvCdMinLbl, tvCdSecLbl;
-
-    // Coupon section
-    private LinearLayout btnExpandCoupon, layoutCouponInputBox, layoutCouponAppliedBar;
-    private TextView tvExpandCouponLabel, btnEnrollApplyCoupon, tvAppliedCouponInfo, btnRemoveCoupon, tvEnrollCouponFeedback;
-    private EditText etEnrollCoupon;
-
-    // Payment method section
-    private LinearLayout cardMethodBkash, cardMethodNagad, cardMethodWallet, layoutGatewaySection, btnCopyMerchantRow;
-    private FrameLayout boxLogoBkash, boxLogoNagad, boxLogoWallet;
-    private TextView tvLabelBkash, tvLabelNagad, tvCheckoutWalletBalance, tvCheckoutWalletSub;
-    private ImageView ivCheckBkash, ivCheckNagad, ivCheckWallet;
-    private TextView tvMerchantInstruction, tvMerchantSubHint, tvCopyMerchantPill;
-    private EditText etPayerPhone, etTransactionId;
-
-    // Summary & Primary CTA
-    private LinearLayout cardFeeSummaryBar;
-    private TextView tvSummaryLabel, tvSummaryDeductionNote, tvSummaryFinalPrice, btnConfirmEnroll;
-
-    // Celebration overlay
-    private LinearLayout enrollSuccessOverlay;
-    private TextView tvSuccessCheckCircle, tvSuccessTitle, tvSuccessSubtitle;
-
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         ThemeManager.applySavedTheme(this);
@@ -148,257 +92,85 @@ public class CourseEnrollActivity extends AppCompatActivity {
             return;
         }
 
-        isDarkTheme = ThemeManager.isDarkMode(this);
-
-        setContentView(R.layout.activity_course_enroll);
-        UiInsets.applyTopInset(findViewById(R.id.enrollTopBar));
-        UiInsets.applyBottomInset(findViewById(R.id.enrollScrollContent));
-
         slug = getIntent().getStringExtra("slug");
         if (slug == null || slug.isEmpty()) {
             finish();
             return;
         }
 
-        bindViews();
-        applyAdaptiveCardStyling();
-        initOfferDeadline();
+        isDarkTheme = ThemeManager.isDarkMode(this);
+        UiInsets.setLightStatusBarIcons(this, !isDarkTheme);
 
+        setContentView(R.layout.activity_course_enroll);
+        int bgColor = Color.parseColor(isDarkTheme ? "#0D0919" : "#F6F3FE");
+        findViewById(R.id.enrollRoot).setBackgroundColor(bgColor);
+
+        wvCheckout = findViewById(R.id.wvCourseCheckout);
+        wvCheckout.setBackgroundColor(bgColor);
+        wvCheckout.setVerticalScrollBarEnabled(false);
+        wvCheckout.setHorizontalScrollBarEnabled(false);
+
+        WebSettings ws = wvCheckout.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(false);
+        ws.setAllowFileAccess(true);
+        ws.setAllowContentAccess(false);
+        ws.setSupportZoom(false);
+        ws.setBuiltInZoomControls(false);
+        ws.setDisplayZoomControls(false);
+        ws.setTextZoom(100);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+
+        wvCheckout.addJavascriptInterface(new LearnixCheckoutBridge(), "LearnixCheckoutBridge");
+        wvCheckout.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                pageReady = true;
+                syncThemeAndInsets();
+                pushCheckoutStateToWebView();
+            }
+        });
+
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.enrollRoot), (v, windowInsets) -> {
+            Insets sysBars = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars()
+                            | WindowInsetsCompat.Type.displayCutout()
+                            | WindowInsetsCompat.Type.ime()
+            );
+            float density = Math.max(1f, getResources().getDisplayMetrics().density);
+            pendingTopInsetCssPx = Math.round(sysBars.top / density);
+            pendingBotInsetCssPx = Math.round(sysBars.bottom / density);
+            syncThemeAndInsets();
+            return windowInsets;
+        });
+
+        initOfferDeadline();
+        wvCheckout.loadUrl("file:///android_asset/checkout/index.html");
         loadCheckoutData();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        timerHandler.removeCallbacks(timerTick);
-        timerHandler.post(timerTick);
-    }
-
-    @Override
-    protected void onPause() {
-        super.onPause();
-        timerHandler.removeCallbacks(timerTick);
+        ForceUpdateManager.setCurrentActivity(this);
     }
 
     @Override
     protected void onDestroy() {
-        timerHandler.removeCallbacks(timerTick);
+        pageReady = false;
+        if (wvCheckout != null) {
+            wvCheckout.removeJavascriptInterface("LearnixCheckoutBridge");
+            wvCheckout.destroy();
+            wvCheckout = null;
+        }
         super.onDestroy();
     }
 
-    private void bindViews() {
-        ImageButton btnBack = findViewById(R.id.btnEnrollBack);
-        btnBack.setOnClickListener(v -> finish());
-
-        enrollLoadingBar = findViewById(R.id.enrollLoadingBar);
-        enrollScrollContent = findViewById(R.id.enrollScrollContent);
-        ivEnrollCover = findViewById(R.id.ivEnrollCover);
-        tvEnrollCourseTitle = findViewById(R.id.tvEnrollCourseTitle);
-
-        cardEnrollFee = findViewById(R.id.cardEnrollFee);
-        llSavingsPill = findViewById(R.id.llSavingsPill);
-        tvFeeEyebrow = findViewById(R.id.tvFeeEyebrow);
-        tvPlanPaidPrice = findViewById(R.id.tvPlanPaidPrice);
-        tvPlanPaidOrigPrice = findViewById(R.id.tvPlanPaidOrigPrice);
-        tvPlanPaidDiscountBadge = findViewById(R.id.tvPlanPaidDiscountBadge);
-        tvTotalSavingsText = findViewById(R.id.tvTotalSavingsText);
-        boxStatStudentsIcon = findViewById(R.id.boxStatStudentsIcon);
-        boxStatCoursesIcon = findViewById(R.id.boxStatCoursesIcon);
-        tvStatStudentsCount = findViewById(R.id.tvStatStudentsCount);
-        tvStatCoursesCount = findViewById(R.id.tvStatCoursesCount);
-        tvStatCoursesLabel = findViewById(R.id.tvStatCoursesLabel);
-
-        cardOfferCountdown = findViewById(R.id.cardOfferCountdown);
-        tvCountdownHeading = findViewById(R.id.tvCountdownHeading);
-        boxCdDays = findViewById(R.id.boxCdDays);
-        boxCdHrs = findViewById(R.id.boxCdHrs);
-        boxCdMin = findViewById(R.id.boxCdMin);
-        boxCdSec = findViewById(R.id.boxCdSec);
-        tvCdDays = findViewById(R.id.tvCdDays);
-        tvCdHrs = findViewById(R.id.tvCdHrs);
-        tvCdMin = findViewById(R.id.tvCdMin);
-        tvCdSec = findViewById(R.id.tvCdSec);
-        tvCdDaysLbl = findViewById(R.id.tvCdDaysLbl);
-        tvCdHrsLbl = findViewById(R.id.tvCdHrsLbl);
-        tvCdMinLbl = findViewById(R.id.tvCdMinLbl);
-        tvCdSecLbl = findViewById(R.id.tvCdSecLbl);
-
-        btnExpandCoupon = findViewById(R.id.btnExpandCoupon);
-        tvExpandCouponLabel = findViewById(R.id.tvExpandCouponLabel);
-        layoutCouponInputBox = findViewById(R.id.layoutCouponInputBox);
-        etEnrollCoupon = findViewById(R.id.etEnrollCoupon);
-        btnEnrollApplyCoupon = findViewById(R.id.btnEnrollApplyCoupon);
-        layoutCouponAppliedBar = findViewById(R.id.layoutCouponAppliedBar);
-        tvAppliedCouponInfo = findViewById(R.id.tvAppliedCouponInfo);
-        btnRemoveCoupon = findViewById(R.id.btnRemoveCoupon);
-        tvEnrollCouponFeedback = findViewById(R.id.tvEnrollCouponFeedback);
-
-        cardMethodBkash = findViewById(R.id.cardMethodBkash);
-        cardMethodNagad = findViewById(R.id.cardMethodNagad);
-        cardMethodWallet = findViewById(R.id.cardMethodWallet);
-        boxLogoBkash = findViewById(R.id.boxLogoBkash);
-        boxLogoNagad = findViewById(R.id.boxLogoNagad);
-        boxLogoWallet = findViewById(R.id.boxLogoWallet);
-        tvLabelBkash = findViewById(R.id.tvLabelBkash);
-        tvLabelNagad = findViewById(R.id.tvLabelNagad);
-        ivCheckBkash = findViewById(R.id.ivCheckBkash);
-        ivCheckNagad = findViewById(R.id.ivCheckNagad);
-        ivCheckWallet = findViewById(R.id.ivCheckWallet);
-        tvCheckoutWalletBalance = findViewById(R.id.tvCheckoutWalletBalance);
-        tvCheckoutWalletSub = findViewById(R.id.tvCheckoutWalletSub);
-
-        layoutGatewaySection = findViewById(R.id.layoutGatewaySection);
-        btnCopyMerchantRow = findViewById(R.id.btnCopyMerchantRow);
-        tvMerchantInstruction = findViewById(R.id.tvMerchantInstruction);
-        tvMerchantSubHint = findViewById(R.id.tvMerchantSubHint);
-        tvCopyMerchantPill = findViewById(R.id.tvCopyMerchantPill);
-        etPayerPhone = findViewById(R.id.etPayerPhone);
-        etTransactionId = findViewById(R.id.etTransactionId);
-
-        cardFeeSummaryBar = findViewById(R.id.cardFeeSummaryBar);
-        tvSummaryLabel = findViewById(R.id.tvSummaryLabel);
-        tvSummaryDeductionNote = findViewById(R.id.tvSummaryDeductionNote);
-        tvSummaryFinalPrice = findViewById(R.id.tvSummaryFinalPrice);
-        btnConfirmEnroll = findViewById(R.id.btnConfirmEnroll);
-
-        enrollSuccessOverlay = findViewById(R.id.enrollSuccessOverlay);
-        tvSuccessCheckCircle = findViewById(R.id.tvSuccessCheckCircle);
-        tvSuccessTitle = findViewById(R.id.tvSuccessTitle);
-        tvSuccessSubtitle = findViewById(R.id.tvSuccessSubtitle);
-
-        btnExpandCoupon.setOnClickListener(v -> {
-            btnExpandCoupon.setVisibility(View.GONE);
-            layoutCouponInputBox.setVisibility(View.VISIBLE);
-            etEnrollCoupon.requestFocus();
-        });
-
-        btnEnrollApplyCoupon.setOnClickListener(v -> applyOptionalCoupon());
-
-        btnRemoveCoupon.setOnClickListener(v -> {
-            appliedCouponCode = null;
-            couponDiscountCents = 0;
-            discountedPaidPriceCents = basePaidPriceCents;
-            etEnrollCoupon.setText("");
-            layoutCouponAppliedBar.setVisibility(View.GONE);
-            tvEnrollCouponFeedback.setVisibility(View.GONE);
-            btnExpandCoupon.setVisibility(View.VISIBLE);
-            refreshPriceUi();
-        });
-
-        cardMethodBkash.setOnClickListener(v -> {
-            selectedMethod = "BKASH";
-            refreshPriceUi();
-        });
-
-        cardMethodNagad.setOnClickListener(v -> {
-            selectedMethod = "NAGAD";
-            refreshPriceUi();
-        });
-
-        cardMethodWallet.setOnClickListener(v -> {
-            selectedMethod = "WALLET";
-            refreshPriceUi();
-        });
-
-        if (layoutGatewaySection != null) {
-            layoutGatewaySection.setVisibility(View.GONE);
-        }
-
-        btnConfirmEnroll.setOnClickListener(v -> executeCheckout());
-    }
-
-    private void applyAdaptiveCardStyling() {
-        int cardFill = isDarkTheme ? Color.parseColor("#111827") : Color.WHITE;
-        int cardStroke = isDarkTheme ? Color.parseColor("#243247") : Color.parseColor("#E2E8F0");
-        int primaryBlue = isDarkTheme ? Color.parseColor("#38BDF8") : Color.parseColor("#0077C8");
-
-        // 1. Main Fee Card
-        cardEnrollFee.setBackground(makeRoundedRect(cardFill, cardStroke, 18, 1));
-        tvPlanPaidPrice.setTextColor(primaryBlue);
-        tvStatStudentsCount.setTextColor(primaryBlue);
-
-        int mintFill = isDarkTheme ? Color.parseColor("#0A2E22") : Color.parseColor("#ECFDF5");
-        int mintStroke = isDarkTheme ? Color.parseColor("#065F46") : Color.parseColor("#A7F3D0");
-        int mintText = isDarkTheme ? Color.parseColor("#34D399") : Color.parseColor("#059669");
-        tvPlanPaidDiscountBadge.setBackground(makeRoundedRect(mintFill, mintStroke, 11, 1));
-        tvPlanPaidDiscountBadge.setTextColor(mintText);
-        llSavingsPill.setBackground(makeRoundedRect(mintFill, mintStroke, 10, 1));
-        tvTotalSavingsText.setTextColor(mintText);
-
-        boxStatStudentsIcon.setBackground(makeRoundedRect(
-                isDarkTheme ? Color.parseColor("#102A45") : Color.parseColor("#EFF6FF"), 0, 11, 0));
-        boxStatCoursesIcon.setBackground(makeRoundedRect(
-                isDarkTheme ? Color.parseColor("#0A2E22") : Color.parseColor("#ECFDF5"), 0, 11, 0));
-
-        // 2. Warm Amber Offer Countdown Card
-        int amberCardFill = isDarkTheme ? Color.parseColor("#241B0B") : Color.parseColor("#FEF3C7");
-        int amberCardStroke = isDarkTheme ? Color.parseColor("#573D12") : Color.parseColor("#FDE68A");
-        cardOfferCountdown.setBackground(makeRoundedRect(amberCardFill, amberCardStroke, 16, 1));
-
-        int cdBoxFill = isDarkTheme ? Color.parseColor("#151109") : Color.WHITE;
-        int cdBoxStroke = isDarkTheme ? Color.parseColor("#473310") : Color.parseColor("#FEF08A");
-        boxCdDays.setBackground(makeRoundedRect(cdBoxFill, cdBoxStroke, 12, 1));
-        boxCdHrs.setBackground(makeRoundedRect(cdBoxFill, cdBoxStroke, 12, 1));
-        boxCdMin.setBackground(makeRoundedRect(cdBoxFill, cdBoxStroke, 12, 1));
-        boxCdSec.setBackground(makeRoundedRect(cdBoxFill, cdBoxStroke, 12, 1));
-
-        int cdNumColor = isDarkTheme ? Color.parseColor("#FBBF24") : Color.parseColor("#9A4A10");
-        int cdLblColor = isDarkTheme ? Color.parseColor("#F59E0B") : Color.parseColor("#A16207");
-        tvCountdownHeading.setTextColor(isDarkTheme ? Color.parseColor("#FCD34D") : Color.parseColor("#9A5B13"));
-        tvCdDays.setTextColor(cdNumColor);
-        tvCdHrs.setTextColor(cdNumColor);
-        tvCdMin.setTextColor(cdNumColor);
-        tvCdSec.setTextColor(cdNumColor);
-        tvCdDaysLbl.setTextColor(cdLblColor);
-        tvCdHrsLbl.setTextColor(cdLblColor);
-        tvCdMinLbl.setTextColor(cdLblColor);
-        tvCdSecLbl.setTextColor(cdLblColor);
-
-        // 3. Collapsible & Expanded Coupon Controls
-        int couponBtnFill = isDarkTheme ? Color.parseColor("#0D253C") : Color.parseColor("#EBF7FF");
-        int couponBtnStroke = isDarkTheme ? Color.parseColor("#1D4E78") : Color.parseColor("#BAE6FD");
-        btnExpandCoupon.setBackground(makeRoundedRect(couponBtnFill, couponBtnStroke, 13, 1));
-        tvExpandCouponLabel.setTextColor(primaryBlue);
-
-        etEnrollCoupon.setBackground(makeRoundedRect(cardFill, cardStroke, 13, 1));
-        btnEnrollApplyCoupon.setBackground(makeRoundedRect(Color.parseColor("#0077C8"), 0, 13, 0));
-        layoutCouponAppliedBar.setBackground(makeRoundedRect(mintFill, mintStroke, 12, 1));
-        tvAppliedCouponInfo.setTextColor(mintText);
-
-        // 4. Brand Logo Mini-Squares & Gateway Verification Box
-        int logoSqFill = isDarkTheme ? Color.parseColor("#1E293B") : Color.WHITE;
-        int logoSqStroke = isDarkTheme ? Color.parseColor("#334155") : Color.parseColor("#E2E8F0");
-        boxLogoBkash.setBackground(makeRoundedRect(logoSqFill, logoSqStroke, 9, 1));
-        boxLogoNagad.setBackground(makeRoundedRect(logoSqFill, logoSqStroke, 9, 1));
-        boxLogoWallet.setBackground(makeRoundedRect(logoSqFill, logoSqStroke, 9, 1));
-
-        layoutGatewaySection.setBackground(makeRoundedRect(cardFill, cardStroke, 15, 1));
-        btnCopyMerchantRow.setBackground(makeRoundedRect(
-                isDarkTheme ? Color.parseColor("#0D253C") : Color.parseColor("#F0F9FF"),
-                couponBtnStroke, 11, 1));
-        tvCopyMerchantPill.setBackground(makeRoundedRect(
-                isDarkTheme ? Color.parseColor("#16395B") : Color.WHITE,
-                couponBtnStroke, 8, 1));
-        tvCopyMerchantPill.setTextColor(primaryBlue);
-
-        int inputFill = isDarkTheme ? Color.parseColor("#0F172A") : Color.parseColor("#F8FAFC");
-        etPayerPhone.setBackground(makeRoundedRect(inputFill, cardStroke, 11, 1));
-        etTransactionId.setBackground(makeRoundedRect(inputFill, cardStroke, 11, 1));
-
-        // 5. Summary Bar & Primary #0077C8 Pay CTA
-        int summaryFill = isDarkTheme ? Color.parseColor("#141E30") : Color.parseColor("#EFF4F9");
-        cardFeeSummaryBar.setBackground(makeRoundedRect(summaryFill, cardStroke, 13, 1));
-        btnConfirmEnroll.setBackground(makeRoundedRect(Color.parseColor("#0077C8"), 0, 14, 0));
-    }
-
-    private GradientDrawable makeRoundedRect(int fillColor, int strokeColor, float radiusDp, float strokeDp) {
-        GradientDrawable gd = new GradientDrawable();
-        gd.setCornerRadius(dp(radiusDp));
-        gd.setColor(fillColor);
-        if (strokeDp > 0 && strokeColor != 0) {
-            gd.setStroke(Math.max(1, dp(strokeDp)), strokeColor);
-        }
-        return gd;
+    private void syncThemeAndInsets() {
+        if (!pageReady || wvCheckout == null || isFinishing()) return;
+        String js = "window.__lxSetTheme && window.__lxSetTheme(" + (isDarkTheme ? "'dark'" : "'light'") + ");"
+                + "window.__lxSetInsets && window.__lxSetInsets(" + pendingTopInsetCssPx + "," + pendingBotInsetCssPx + ");";
+        wvCheckout.evaluateJavascript(js, null);
     }
 
     private void initOfferDeadline() {
@@ -416,38 +188,21 @@ public class CourseEnrollActivity extends AppCompatActivity {
             sp.edit().putLong(key, saved).apply();
         }
         offerDeadlineMs = saved;
-        updateCountdownBoxes();
-    }
-
-    private void updateCountdownBoxes() {
-        long remSec = Math.max(0L, (offerDeadlineMs - System.currentTimeMillis()) / 1000L);
-        long days = remSec / 86400L;
-        long hrs = (remSec % 86400L) / 3600L;
-        long mins = (remSec % 3600L) / 60L;
-        long secs = remSec % 60L;
-
-        tvCdDays.setText(String.format(Locale.US, "%02d", days));
-        tvCdHrs.setText(String.format(Locale.US, "%02d", hrs));
-        tvCdMin.setText(String.format(Locale.US, "%02d", mins));
-        tvCdSec.setText(String.format(Locale.US, "%02d", secs));
     }
 
     private void loadCheckoutData() {
-        enrollLoadingBar.setVisibility(View.VISIBLE);
         ApiClient.get("/wallet/summary", Models.WalletSummaryResponse.class,
                 new ApiClient.Callback<Models.WalletSummaryResponse>() {
                     @Override
                     public void onSuccess(Models.WalletSummaryResponse data) {
                         wallet = data;
-                        if (wallet != null && wallet.verifiedPhone != null && etPayerPhone.getText().toString().trim().isEmpty()) {
-                            etPayerPhone.setText(wallet.verifiedPhone);
+                        if (course != null) {
+                            pushCheckoutStateToWebView();
                         }
-                        if (course != null) refreshPriceUi();
                     }
 
                     @Override
                     public void onError(String message, int statusCode) {
-                        // Non-fatal
                     }
                 });
 
@@ -455,7 +210,6 @@ public class CourseEnrollActivity extends AppCompatActivity {
                 new ApiClient.Callback<Models.CourseDetailResponse>() {
                     @Override
                     public void onSuccess(Models.CourseDetailResponse data) {
-                        enrollLoadingBar.setVisibility(View.GONE);
                         if (data == null || data.course == null) {
                             Toast.makeText(CourseEnrollActivity.this, "Course unavailable", Toast.LENGTH_SHORT).show();
                             finish();
@@ -466,12 +220,17 @@ public class CourseEnrollActivity extends AppCompatActivity {
                             openCourseDetailsAndFinish();
                             return;
                         }
-                        bindCourseData();
+                        basePaidPriceCents = resolveBasePaidCents();
+                        regularOrigPriceCents = Models.resolveOriginalCents(course.originalCents, basePaidPriceCents);
+                        baseDiscountPercent = Models.resolveDiscountPercent(course.discountPercent, basePaidPriceCents, regularOrigPriceCents);
+                        discountedPaidPriceCents = basePaidPriceCents;
+                        couponDiscountCents = 0;
+                        appliedCouponCode = null;
+                        pushCheckoutStateToWebView();
                     }
 
                     @Override
                     public void onError(String message, int statusCode) {
-                        enrollLoadingBar.setVisibility(View.GONE);
                         Toast.makeText(CourseEnrollActivity.this, message, Toast.LENGTH_LONG).show();
                         finish();
                     }
@@ -486,70 +245,80 @@ public class CourseEnrollActivity extends AppCompatActivity {
         return 49900;
     }
 
-    private void bindCourseData() {
-        basePaidPriceCents = resolveBasePaidCents();
-        regularOrigPriceCents = Models.resolveOriginalCents(course.originalCents, basePaidPriceCents);
-        baseDiscountPercent = Models.resolveDiscountPercent(course.discountPercent, basePaidPriceCents, regularOrigPriceCents);
-        discountedPaidPriceCents = basePaidPriceCents;
-        couponDiscountCents = 0;
-
-        int subjectCount = (course.subjects != null) ? course.subjects.size() : 0;
-        int chapterCount = (course.chapters != null) ? course.chapters.size() : 0;
-        if (chapterCount == 0 && course.subjects != null) {
-            for (Models.CourseSubject s : course.subjects) {
-                if (s != null && s.chapters != null) chapterCount += s.chapters.size();
+    private void pushCheckoutStateToWebView() {
+        if (!pageReady || wvCheckout == null || course == null || isFinishing()) return;
+        try {
+            int subjectCount = (course.subjects != null) ? course.subjects.size() : 0;
+            int chapterCount = (course.chapters != null) ? course.chapters.size() : 0;
+            if (chapterCount == 0 && course.subjects != null) {
+                for (Models.CourseSubject s : course.subjects) {
+                    if (s != null && s.chapters != null) chapterCount += s.chapters.size();
+                }
             }
+            String lowerTitle = course.title != null ? course.title.toLowerCase(Locale.US) : "";
+            boolean isCombo = subjectCount > 1 || lowerTitle.contains("combo") || lowerTitle.contains("frb")
+                    || lowerTitle.contains("frpb") || lowerTitle.contains("batch") || lowerTitle.contains("full")
+                    || lowerTitle.contains("master");
+
+            int realEnrollments = Math.max(0, course.enrollmentCount);
+            int displayStudents = realEnrollments >= 50
+                    ? realEnrollments
+                    : (1240 + (Math.abs((course.id != null ? course.id : slug).hashCode()) % 4600) + realEnrollments);
+
+            int unitsCount;
+            String unitsLabel;
+            if (subjectCount > 1) {
+                unitsCount = subjectCount;
+                unitsLabel = "Courses";
+            } else if (chapterCount > 0) {
+                unitsCount = chapterCount;
+                unitsLabel = "Chapters";
+            } else {
+                unitsCount = Math.max(1, course.totalLessons);
+                unitsLabel = "Lectures";
+            }
+
+            int origTk = Math.max(0, (int) Math.round(regularOrigPriceCents / 100.0));
+            int basePaidTk = Math.max(0, (int) Math.round(basePaidPriceCents / 100.0));
+            int finalTk = Math.max(0, (int) Math.ceil(discountedPaidPriceCents / 100.0));
+            int effectiveOffPct = Models.resolveDiscountPercent(0, discountedPaidPriceCents, regularOrigPriceCents);
+            if (effectiveOffPct <= 0) effectiveOffPct = baseDiscountPercent;
+
+            int walletTk = wallet != null ? Math.max(0, (int) Math.floor(wallet.balanceCents / 100.0)) : 0;
+
+            String rawCover = (course.coverUrl != null && !course.coverUrl.isEmpty())
+                    ? course.coverUrl : course.thumbnailUrl;
+
+            JSONObject obj = new JSONObject();
+            obj.put("title", course.title != null ? course.title : "");
+            obj.put("coverUrl", ApiClient.resolveUrl(rawCover));
+            obj.put("isCombo", isCombo);
+            obj.put("origTk", origTk);
+            obj.put("basePaidTk", basePaidTk);
+            obj.put("finalTk", finalTk);
+            obj.put("offPct", effectiveOffPct);
+            obj.put("couponCode", appliedCouponCode != null ? appliedCouponCode : "");
+            obj.put("couponDiscTk", Math.max(0, (int) Math.round(couponDiscountCents / 100.0)));
+            obj.put("walletBalanceTk", walletTk);
+            obj.put("studentsText", NumberFormat.getIntegerInstance(Locale.US).format(displayStudents) + "+");
+            obj.put("unitsCount", unitsCount);
+            obj.put("unitsLabel", unitsLabel);
+            obj.put("offerDeadlineMs", offerDeadlineMs);
+
+            wvCheckout.evaluateJavascript("window.__lxHydrateCheckout && window.__lxHydrateCheckout(" + obj + ");", null);
+        } catch (Exception ignored) {
         }
-        String lowerTitle = course.title != null ? course.title.toLowerCase(Locale.US) : "";
-        isComboBundle = subjectCount > 1 || lowerTitle.contains("combo") || lowerTitle.contains("frb")
-                || lowerTitle.contains("frpb") || lowerTitle.contains("batch") || lowerTitle.contains("full");
-
-        enrollScrollContent.setVisibility(View.VISIBLE);
-
-        Glide.with(this)
-                .load(ApiClient.resolveUrl(course.coverUrl != null && !course.coverUrl.isEmpty()
-                        ? course.coverUrl : course.thumbnailUrl))
-                .diskCacheStrategy(DiskCacheStrategy.ALL)
-                .centerCrop()
-                .placeholder(R.color.bg_surface_elevated)
-                .into(ivEnrollCover);
-
-        tvEnrollCourseTitle.setText(course.title);
-        tvFeeEyebrow.setText(isComboBundle ? "COMBO FEE" : "COURSE FEE");
-        tvSummaryLabel.setText(isComboBundle ? "Combo Fee" : "Course Fee");
-
-        tvPlanPaidOrigPrice.setPaintFlags(tvPlanPaidOrigPrice.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
-        tvPlanPaidOrigPrice.setText(formatCommaTaka(regularOrigPriceCents));
-
-        // Students & Courses/Chapters metrics
-        int realEnrollments = Math.max(0, course.enrollmentCount);
-        int displayStudents = realEnrollments >= 50
-                ? realEnrollments
-                : (1240 + (Math.abs((course.id != null ? course.id : slug).hashCode()) % 4600) + realEnrollments);
-        tvStatStudentsCount.setText(NumberFormat.getIntegerInstance(Locale.US).format(displayStudents) + "+");
-
-        if (subjectCount > 1) {
-            tvStatCoursesCount.setText(String.valueOf(subjectCount));
-            tvStatCoursesLabel.setText("Courses");
-        } else if (chapterCount > 0) {
-            tvStatCoursesCount.setText(String.valueOf(chapterCount));
-            tvStatCoursesLabel.setText("Chapters");
-        } else {
-            tvStatCoursesCount.setText(String.valueOf(Math.max(1, course.totalLessons)));
-            tvStatCoursesLabel.setText("Lectures");
-        }
-
-        refreshPriceUi();
     }
 
-    private String formatCommaTaka(int cents) {
-        int tk = Math.max(0, (int) Math.round(cents / 100.0));
-        return "৳" + NumberFormat.getIntegerInstance(Locale.US).format(tk);
-    }
-
-    private String formatPlainTaka(int cents) {
-        int tk = Math.max(0, (int) Math.ceil(cents / 100.0));
-        return "৳" + tk;
+    private void setPayBusy(boolean busy, String errorMsg) {
+        ApiClient.runMain(() -> {
+            if (!pageReady || wvCheckout == null || isFinishing()) return;
+            String errLit = errorMsg != null ? JSONObject.quote(errorMsg) : "''";
+            wvCheckout.evaluateJavascript(
+                    "window.__lxSetPayBusy && window.__lxSetPayBusy(" + (busy ? "true" : "false") + "," + errLit + ");",
+                    null
+            );
+        });
     }
 
     private String resolveMerchantNumber(String gw) {
@@ -566,87 +335,10 @@ public class CourseEnrollActivity extends AppCompatActivity {
         return "BKASH".equalsIgnoreCase(gw) ? "01560052209" : "01771416086";
     }
 
-    private void refreshPriceUi() {
-        int availWalletCents = (wallet != null) ? Math.max(0, wallet.balanceCents) : 0;
-
-        // Update Fee Card price, % OFF, and Total Savings
-        tvPlanPaidPrice.setText(formatCommaTaka(discountedPaidPriceCents));
-        int effectiveOffPct = Models.resolveDiscountPercent(0, discountedPaidPriceCents, regularOrigPriceCents);
-        if (effectiveOffPct <= 0) effectiveOffPct = baseDiscountPercent;
-        tvPlanPaidDiscountBadge.setText(effectiveOffPct + "% OFF");
-
-        int totalSavedCents = Math.max(0, regularOrigPriceCents - discountedPaidPriceCents);
-        String savingsLabel = isComboBundle ? "Total Bundle Savings: " : "Total Savings: ";
-        tvTotalSavingsText.setText(savingsLabel + formatCommaTaka(totalSavedCents));
-
-        // Update Strictly 3 Exclusive Payment Method Cards: bKash, Nagad, Profile Balance
-        boolean bkashActive = "BKASH".equalsIgnoreCase(selectedMethod);
-        boolean nagadActive = "NAGAD".equalsIgnoreCase(selectedMethod);
-        boolean walletActive = "WALLET".equalsIgnoreCase(selectedMethod);
-
-        int selectedFill = isDarkTheme ? Color.parseColor("#0D2844") : Color.parseColor("#EBF7FF");
-        int selectedStroke = isDarkTheme ? Color.parseColor("#38BDF8") : Color.parseColor("#0077C8");
-        int idleFill = isDarkTheme ? Color.parseColor("#111827") : Color.parseColor("#F8FAFC");
-        int idleStroke = isDarkTheme ? Color.parseColor("#243247") : Color.parseColor("#E2E8F0");
-        int activeLabelColor = isDarkTheme ? Color.parseColor("#38BDF8") : Color.parseColor("#0077C8");
-        int idleLabelColor = ContextCompat.getColor(this, R.color.text_primary);
-
-        cardMethodBkash.setBackground(makeRoundedRect(
-                bkashActive ? selectedFill : idleFill,
-                bkashActive ? selectedStroke : idleStroke,
-                14, bkashActive ? 2f : 1f));
-        tvLabelBkash.setTextColor(bkashActive ? activeLabelColor : idleLabelColor);
-        ivCheckBkash.setVisibility(bkashActive ? View.VISIBLE : View.GONE);
-
-        cardMethodNagad.setBackground(makeRoundedRect(
-                nagadActive ? selectedFill : idleFill,
-                nagadActive ? selectedStroke : idleStroke,
-                14, nagadActive ? 2f : 1f));
-        tvLabelNagad.setTextColor(nagadActive ? activeLabelColor : idleLabelColor);
-        ivCheckNagad.setVisibility(nagadActive ? View.VISIBLE : View.GONE);
-
-        cardMethodWallet.setBackground(makeRoundedRect(
-                walletActive ? selectedFill : idleFill,
-                walletActive ? selectedStroke : idleStroke,
-                14, walletActive ? 2f : 1f));
-        tvCheckoutWalletBalance.setText("Profile Balance");
-        tvCheckoutWalletBalance.setTextColor(walletActive ? activeLabelColor : idleLabelColor);
-        ivCheckWallet.setVisibility(walletActive ? View.VISIBLE : View.GONE);
-
-        if (walletActive && availWalletCents < discountedPaidPriceCents) {
-            tvCheckoutWalletSub.setText("Insufficient profile balance for this course — choose bKash or Nagad");
-        } else {
-            tvCheckoutWalletSub.setText("Pay directly using your Learnix profile balance");
-        }
-
-        // Inline TrxID box stays hidden — bKash/Nagad opens the dedicated SecurePaymentGatewayActivity
-        if (layoutGatewaySection != null) {
-            layoutGatewaySection.setVisibility(View.GONE);
-        }
-
-        // Summary Bar & Primary CTA Button
-        tvSummaryFinalPrice.setText(formatPlainTaka(discountedPaidPriceCents));
-        if (couponDiscountCents > 0 && appliedCouponCode != null) {
-            tvSummaryDeductionNote.setText("Coupon " + appliedCouponCode + " (-" + formatPlainTaka(couponDiscountCents) + ")");
-            tvSummaryDeductionNote.setVisibility(View.VISIBLE);
-        } else {
-            tvSummaryDeductionNote.setVisibility(View.GONE);
-        }
-
-        btnConfirmEnroll.setText("Pay " + formatPlainTaka(discountedPaidPriceCents) + " & Enroll");
-    }
-
-    private void applyOptionalCoupon() {
+    private void applyOptionalCoupon(String rawCode) {
         if (course == null) return;
-        String code = etEnrollCoupon.getText().toString().trim();
-        if (code.isEmpty()) {
-            Toast.makeText(this, "Please enter a coupon code", Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        btnEnrollApplyCoupon.setEnabled(false);
-        btnEnrollApplyCoupon.setText("...");
-        tvEnrollCouponFeedback.setVisibility(View.GONE);
+        String code = rawCode != null ? rawCode.trim() : "";
+        if (code.isEmpty()) return;
 
         Map<String, String> body = new HashMap<>();
         body.put("courseId", course.id);
@@ -656,51 +348,59 @@ public class CourseEnrollActivity extends AppCompatActivity {
                 new ApiClient.Callback<Models.CouponValidateResponse>() {
                     @Override
                     public void onSuccess(Models.CouponValidateResponse data) {
-                        btnEnrollApplyCoupon.setEnabled(true);
-                        btnEnrollApplyCoupon.setText("Apply");
+                        if (isFinishing() || wvCheckout == null) return;
                         if (data != null && data.valid) {
                             appliedCouponCode = data.code;
                             couponDiscountCents = data.discountCents;
                             discountedPaidPriceCents = data.finalCents;
-                            layoutCouponInputBox.setVisibility(View.GONE);
-                            layoutCouponAppliedBar.setVisibility(View.VISIBLE);
-                            tvAppliedCouponInfo.setText("Coupon " + data.code + " applied · Saved " + formatCommaTaka(data.discountCents));
-                            refreshPriceUi();
+                            int effOff = Models.resolveDiscountPercent(0, discountedPaidPriceCents, regularOrigPriceCents);
+                            try {
+                                JSONObject res = new JSONObject();
+                                res.put("code", data.code);
+                                res.put("discountTk", Math.max(0, (int) Math.round(data.discountCents / 100.0)));
+                                res.put("finalTk", Math.max(0, (int) Math.ceil(data.finalCents / 100.0)));
+                                res.put("offPct", effOff > 0 ? effOff : baseDiscountPercent);
+                                wvCheckout.evaluateJavascript(
+                                        "window.__lxOnCouponResult && window.__lxOnCouponResult(true," + res + ");",
+                                        null
+                                );
+                            } catch (Exception ignored) {
+                            }
+                        } else {
+                            wvCheckout.evaluateJavascript(
+                                    "window.__lxOnCouponResult && window.__lxOnCouponResult(false,'Invalid coupon code');",
+                                    null
+                            );
                         }
                     }
 
                     @Override
                     public void onError(String message, int statusCode) {
-                        btnEnrollApplyCoupon.setEnabled(true);
-                        btnEnrollApplyCoupon.setText("Apply");
+                        if (isFinishing() || wvCheckout == null) return;
                         appliedCouponCode = null;
                         couponDiscountCents = 0;
                         discountedPaidPriceCents = basePaidPriceCents;
-                        tvEnrollCouponFeedback.setText(message);
-                        tvEnrollCouponFeedback.setTextColor(Color.parseColor("#EF4444"));
-                        tvEnrollCouponFeedback.setVisibility(View.VISIBLE);
-                        refreshPriceUi();
+                        String quoted = JSONObject.quote(message != null ? message : "Invalid coupon code");
+                        wvCheckout.evaluateJavascript(
+                                "window.__lxOnCouponResult && window.__lxOnCouponResult(false," + quoted + ");",
+                                null
+                        );
                     }
                 });
     }
 
-    private void executeCheckout() {
+    private void executeCheckout(String selectedMethod) {
         if (course == null) return;
         int payableTk = Math.max(0, (int) Math.ceil(discountedPaidPriceCents / 100.0));
 
         if ("WALLET".equalsIgnoreCase(selectedMethod) || discountedPaidPriceCents <= 0) {
             int availWalletCents = (wallet != null) ? Math.max(0, wallet.balanceCents) : 0;
             if (discountedPaidPriceCents > 0 && availWalletCents < discountedPaidPriceCents) {
-                Toast.makeText(
-                        this,
-                        "Insufficient Profile Balance. Please select bKash or Nagad to complete enrollment.",
-                        Toast.LENGTH_LONG
-                ).show();
+                setPayBusy(false, "পর্যাপ্ত প্রোফাইল ব্যালেন্স নেই। bKash অথবা Nagad সিলেক্ট করো।");
                 return;
             }
 
-            btnConfirmEnroll.setEnabled(false);
-            btnConfirmEnroll.setText("Processing...");
+            setPayBusy(true, null);
 
             Map<String, Object> body = new HashMap<>();
             body.put("courseId", course.id);
@@ -719,15 +419,12 @@ public class CourseEnrollActivity extends AppCompatActivity {
 
                         @Override
                         public void onError(String message, int statusCode) {
-                            btnConfirmEnroll.setEnabled(true);
-                            refreshPriceUi();
-                            Toast.makeText(CourseEnrollActivity.this, message, Toast.LENGTH_LONG).show();
+                            setPayBusy(false, message != null ? message : "Payment failed");
                         }
                     });
             return;
         }
 
-        // Launch separate dedicated Secure Payment Gateway Page for bKash / Nagad
         String gw = "NAGAD".equalsIgnoreCase(selectedMethod) ? "NAGAD" : "BKASH";
         Intent gwIntent = new Intent(this, SecurePaymentGatewayActivity.class);
         gwIntent.putExtra(SecurePaymentGatewayActivity.EXTRA_COURSE_ID, course.id);
@@ -741,21 +438,13 @@ public class CourseEnrollActivity extends AppCompatActivity {
     }
 
     private void showSuccessCelebration() {
-        tvSuccessTitle.setText("Course Unlocked!");
-        tvSuccessSubtitle.setText(course.title + " is now active with full HD lectures, notes & exams.");
-        enrollSuccessOverlay.setVisibility(View.VISIBLE);
-        enrollSuccessOverlay.setAlpha(0f);
-        enrollSuccessOverlay.animate().alpha(1f).setDuration(220).start();
-        tvSuccessCheckCircle.setScaleX(0.3f);
-        tvSuccessCheckCircle.setScaleY(0.3f);
-        tvSuccessCheckCircle.animate()
-                .scaleX(1f)
-                .scaleY(1f)
-                .setDuration(420)
-                .setInterpolator(new OvershootInterpolator(1.7f))
-                .start();
-
-        new Handler(Looper.getMainLooper()).postDelayed(this::openCourseDetailsAndFinish, 1050);
+        ApiClient.runMain(() -> {
+            if (pageReady && wvCheckout != null && !isFinishing()) {
+                String t = JSONObject.quote(course != null && course.title != null ? course.title : "Course");
+                wvCheckout.evaluateJavascript("window.__lxShowUnlocked && window.__lxShowUnlocked(" + t + ");", null);
+            }
+            new Handler(Looper.getMainLooper()).postDelayed(this::openCourseDetailsAndFinish, 1050);
+        });
     }
 
     private void openCourseDetailsAndFinish() {
@@ -770,7 +459,34 @@ public class CourseEnrollActivity extends AppCompatActivity {
         finish();
     }
 
-    private int dp(float value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+    @Keep
+    public final class LearnixCheckoutBridge {
+        @Keep
+        @JavascriptInterface
+        public void applyCoupon(String code) {
+            ApiClient.runMain(() -> applyOptionalCoupon(code));
+        }
+
+        @Keep
+        @JavascriptInterface
+        public void clearCoupon() {
+            ApiClient.runMain(() -> {
+                appliedCouponCode = null;
+                couponDiscountCents = 0;
+                discountedPaidPriceCents = basePaidPriceCents;
+            });
+        }
+
+        @Keep
+        @JavascriptInterface
+        public void submitCheckout(String method) {
+            ApiClient.runMain(() -> executeCheckout(method));
+        }
+
+        @Keep
+        @JavascriptInterface
+        public void goBack() {
+            ApiClient.runMain(CourseEnrollActivity.this::finish);
+        }
     }
 }

@@ -124,7 +124,7 @@ public final class ApiClient {
             long now = System.currentTimeMillis();
             CachedDnsEntry cached = DOH_CACHE.get(hostname);
             try {
-                List<InetAddress> sys = Dns.SYSTEM.lookup(hostname);
+                List<InetAddress> sys = sortPreferredEdgeAddresses(Dns.SYSTEM.lookup(hostname));
                 if (sys != null && !sys.isEmpty()) {
                     DOH_CACHE.put(hostname, new CachedDnsEntry(sys, now + 300_000L));
                     return sys;
@@ -133,14 +133,14 @@ public final class ApiClient {
                 if (cached != null && cached.expiresAtMs > now && !cached.addresses.isEmpty()) {
                     return cached.addresses;
                 }
-                List<InetAddress> doh = resolveViaGoogleDoh(hostname);
+                List<InetAddress> doh = sortPreferredEdgeAddresses(resolveViaGoogleDoh(hostname));
                 if (!doh.isEmpty()) {
                     DOH_CACHE.put(hostname, new CachedDnsEntry(doh, now + 300_000L));
                     return doh;
                 }
                 throw sysErr;
             }
-            List<InetAddress> doh = resolveViaGoogleDoh(hostname);
+            List<InetAddress> doh = sortPreferredEdgeAddresses(resolveViaGoogleDoh(hostname));
             if (!doh.isEmpty()) {
                 DOH_CACHE.put(hostname, new CachedDnsEntry(doh, now + 300_000L));
                 return doh;
@@ -151,7 +151,8 @@ public final class ApiClient {
         client = new OkHttpClient.Builder()
                 .dns(resilientDns)
                 .cookieJar(cookieJar)
-                .connectTimeout(14, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .connectTimeout(8, TimeUnit.SECONDS)
                 .readTimeout(35, TimeUnit.SECONDS)
                 .writeTimeout(35, TimeUnit.SECONDS)
                 .addInterceptor(chain -> {
@@ -527,6 +528,17 @@ public final class ApiClient {
                 return false;
             }
         }
+    }
+
+    private static List<InetAddress> sortPreferredEdgeAddresses(List<InetAddress> input) {
+        if (input == null || input.size() <= 1) return input;
+        List<InetAddress> copy = new ArrayList<>(input);
+        Collections.sort(copy, (a, b) -> {
+            int pa = "216.24.57.18".equals(a.getHostAddress()) ? 0 : ("216.24.57.16".equals(a.getHostAddress()) ? 2 : 1);
+            int pb = "216.24.57.18".equals(b.getHostAddress()) ? 0 : ("216.24.57.16".equals(b.getHostAddress()) ? 2 : 1);
+            return Integer.compare(pa, pb);
+        });
+        return copy;
     }
 
     private static List<InetAddress> resolveViaGoogleDoh(String hostname) {
