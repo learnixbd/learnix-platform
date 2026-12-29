@@ -40,9 +40,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 48;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.47';
-const LATEST_DEFAULT_SIZE_MB = 7.40;
+const LATEST_DEFAULT_VERSION_CODE = 49;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.48';
+const LATEST_DEFAULT_SIZE_MB = 7.52;
+
+const DEFAULT_V1_0_48_NOTES = [
+  '- Updated Learnix Log in & Sign up screen with custom Baloo 2 brand wordmark and official Google sign-in button',
+  '- Bundled Baloo 2 ExtraBold & Baloo Da 2 typography offline for instant zero-flicker rendering',
+  '- Unified royal-purple & lavender-white experience across Home, Courses, Exams & Profile',
+].join('\n');
 
 const DEFAULT_V1_0_47_NOTES = [
   '- Upgraded Home screen with dual-tone floating pill nav bar, 28dp gradient hero slides & compact Continue Learning card',
@@ -462,7 +468,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_47_NOTES,
+        releaseNotes: DEFAULT_V1_0_48_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -498,7 +504,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_47_NOTES,
+                releaseNotes: DEFAULT_V1_0_48_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
