@@ -40,9 +40,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 43;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.42';
+const LATEST_DEFAULT_VERSION_CODE = 44;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.43';
 const LATEST_DEFAULT_SIZE_MB = 6.66;
+
+const DEFAULT_V1_0_43_NOTES = [
+  '- Fixed Google Sign-In hardware chip attestation across Android 14, 15 & 16 KeyMint / StrongBox devices',
+  '- Restored clean 1:1 Web-matched Google Sign-In experience with smooth infinite course showcase',
+  '- Instant streaming PDF/DOCX reader and corruption-proof in-app APK updater',
+].join('\n');
 
 const DEFAULT_V1_0_42_NOTES = [
   '- Instant streaming PDF & DOCX lecture slide reader (opens large 150+ page handouts in seconds)',
@@ -432,7 +438,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_42_NOTES,
+        releaseNotes: DEFAULT_V1_0_43_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -468,7 +474,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_42_NOTES,
+                releaseNotes: DEFAULT_V1_0_43_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),

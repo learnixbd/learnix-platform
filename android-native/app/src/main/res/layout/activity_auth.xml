@@ -4,36 +4,47 @@
     android:id="@+id/authRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#090D1D">
+    android:background="#0B0C16">
 
-    <!-- Soft Aurora Ambient Glow Layer -->
+    <!-- Ambient Aurora Backdrop matching Web AuthPage -->
     <View
-        android:id="@+id/vAuthAuroraTop"
-        android:layout_width="320dp"
-        android:layout_height="320dp"
-        android:layout_gravity="top|start"
-        android:layout_marginStart="-70dp"
-        android:layout_marginTop="-60dp"
-        android:alpha="0.45" />
+        android:id="@+id/vAuthBackdropGradient"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
 
     <View
-        android:id="@+id/vAuthAuroraBottom"
+        android:id="@+id/vAuthAuroraOne"
         android:layout_width="340dp"
         android:layout_height="340dp"
-        android:layout_gravity="bottom|end"
-        android:layout_marginEnd="-80dp"
-        android:layout_marginBottom="-80dp"
-        android:alpha="0.38" />
+        android:layout_gravity="top|start"
+        android:layout_marginStart="-90dp"
+        android:layout_marginTop="-80dp" />
+
+    <View
+        android:id="@+id/vAuthAuroraTwo"
+        android:layout_width="360dp"
+        android:layout_height="360dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="56dp"
+        android:layout_marginEnd="-100dp" />
+
+    <View
+        android:id="@+id/vAuthAuroraThree"
+        android:layout_width="300dp"
+        android:layout_height="300dp"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="-90dp" />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
-        android:paddingTop="12dp"
-        android:paddingBottom="22dp">
+        android:paddingTop="14dp"
+        android:paddingBottom="36dp">
 
-        <!-- Top Header: Rounded Learnix Brand + Language Switcher -->
+        <!-- Top-Left Brand Header ONLY (1:1 with Web AuthPage, no language toggle) -->
         <LinearLayout
+            android:id="@+id/llAuthBrandHeader"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
@@ -41,9 +52,10 @@
             android:paddingHorizontal="20dp">
 
             <androidx.cardview.widget.CardView
-                android:layout_width="36dp"
-                android:layout_height="36dp"
-                app:cardCornerRadius="11dp"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                app:cardBackgroundColor="@android:color/transparent"
+                app:cardCornerRadius="9dp"
                 app:cardElevation="0dp">
 
                 <ImageView
@@ -55,68 +67,31 @@
             </androidx.cardview.widget.CardView>
 
             <ImageView
-                android:layout_width="96dp"
-                android:layout_height="24dp"
-                android:layout_marginStart="9dp"
+                android:layout_width="86dp"
+                android:layout_height="19dp"
+                android:layout_marginStart="10dp"
                 android:adjustViewBounds="true"
                 android:contentDescription="learnix"
                 android:scaleType="fitStart"
                 android:src="@drawable/ic_learnix_wordmark"
-                app:tint="#F8FAFC" />
-
-            <View
-                android:layout_width="0dp"
-                android:layout_height="1dp"
-                android:layout_weight="1" />
-
-            <LinearLayout
-                android:id="@+id/llLangToggle"
-                android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:padding="3dp">
-
-                <TextView
-                    android:id="@+id/tvLangBn"
-                    android:layout_width="wrap_content"
-                    android:layout_height="match_parent"
-                    android:gravity="center"
-                    android:minWidth="42dp"
-                    android:paddingHorizontal="10dp"
-                    android:text="বাং"
-                    android:textColor="#0F172A"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvLangEn"
-                    android:layout_width="wrap_content"
-                    android:layout_height="match_parent"
-                    android:gravity="center"
-                    android:minWidth="42dp"
-                    android:paddingHorizontal="10dp"
-                    android:text="Eng"
-                    android:textColor="#CBD5E1"
-                    android:textSize="12sp" />
-            </LinearLayout>
+                app:tint="#F2F2F2" />
         </LinearLayout>
 
-        <!-- Center 3-Rail Angled Course Cinema Showcase (No floating overlay logo) -->
+        <!-- Angled Infinite-Scrolling Course Showcase Stage (1:1 with Web mobile showcase) -->
         <FrameLayout
             android:id="@+id/flAuthCinemaStage"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="14dp"
             android:layout_weight="1"
             android:clipChildren="true"
             android:clipToPadding="true">
 
             <LinearLayout
                 android:id="@+id/llCinemaRailsWrap"
-                android:layout_width="680dp"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_gravity="center"
+                android:layout_gravity="center_vertical|start"
                 android:orientation="vertical"
                 android:rotation="-6">
 
@@ -132,92 +107,65 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
                     android:orientation="horizontal" />
-
-                <LinearLayout
-                    android:id="@+id/llCinemaRail3"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:orientation="horizontal" />
             </LinearLayout>
 
-            <!-- Top & Bottom Edge Vignettes Blending Showcase into Dark Aurora Stage -->
+            <!-- Seamless Top & Bottom Edge Masks Blending Showcase into Obsidian Backdrop -->
             <View
                 android:id="@+id/vCinemaTopFade"
                 android:layout_width="match_parent"
-                android:layout_height="54dp"
+                android:layout_height="64dp"
                 android:layout_gravity="top" />
 
             <View
                 android:id="@+id/vCinemaBottomFade"
                 android:layout_width="match_parent"
-                android:layout_height="84dp"
+                android:layout_height="88dp"
                 android:layout_gravity="bottom" />
         </FrameLayout>
 
-        <!-- Bottom Google-Only Sign-In Glass Card -->
+        <!-- Clean Borderless Left-Aligned Auth Panel (1:1 with Web AuthPage panel) -->
         <LinearLayout
-            android:id="@+id/llAuthActionCard"
+            android:id="@+id/llAuthPanel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginHorizontal="18dp"
-            android:layout_marginTop="6dp"
             android:orientation="vertical"
-            android:paddingHorizontal="22dp"
-            android:paddingVertical="22dp">
-
-            <TextView
-                android:id="@+id/tvAuthBadge"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:letterSpacing="0.06"
-                android:paddingHorizontal="10dp"
-                android:paddingVertical="4dp"
-                android:text="LEARNIX STUDENT PORTAL"
-                android:textColor="#93C5FD"
-                android:textSize="10sp"
-                android:textStyle="bold" />
+            android:paddingHorizontal="20dp"
+            android:paddingTop="8dp">
 
             <TextView
                 android:id="@+id/tvAuthTitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:text="তোমার শেখার যাত্রা শুরু করো"
-                android:textColor="#FFFFFF"
-                android:textSize="22sp"
+                android:fontFamily="sans-serif"
+                android:letterSpacing="-0.03"
+                android:lineSpacingMultiplier="0.98"
+                android:text="Welcome back"
+                android:textColor="#F2F2F2"
+                android:textSize="38sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tvAuthSubtitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="5dp"
-                android:lineSpacingExtra="2dp"
-                android:text="ক্লাস ৬ থেকে অ্যাডমিশন — প্রিমিয়াম এইচডি ক্লাস, নোট ও মডেল টেস্ট আনলক করতে Google দিয়ে সাইন ইন করো।"
-                android:textColor="#94A3B8"
-                android:textSize="12.5sp" />
+                android:layout_marginTop="16dp"
+                android:lineSpacingMultiplier="1.22"
+                android:text="Sign in with the Google account you signed up with."
+                android:textColor="#A8A8A8"
+                android:textSize="16.5sp" />
 
-            <TextView
-                android:id="@+id/tvAuthError"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:textColor="#F87171"
-                android:textSize="12.5sp"
-                android:visibility="gone" />
-
-            <!-- Primary Google Sign-In Button -->
+            <!-- Crisp 8dp-radius White Google Button -->
             <LinearLayout
                 android:id="@+id/btnGoogleSignIn"
                 android:layout_width="match_parent"
                 android:layout_height="52dp"
-                android:layout_marginTop="16dp"
+                android:layout_marginTop="28dp"
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
                 android:orientation="horizontal"
-                android:paddingHorizontal="16dp">
+                android:paddingStart="18dp"
+                android:paddingEnd="22dp">
 
                 <ImageView
                     android:layout_width="22dp"
@@ -229,30 +177,67 @@
                     android:id="@+id/tvGoogleSignInLabel"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="11dp"
+                    android:layout_marginHorizontal="12dp"
+                    android:fontFamily="sans-serif-medium"
                     android:text="Continue with Google"
-                    android:textColor="#0F172A"
-                    android:textSize="15.5sp"
+                    android:textColor="#0F0F0F"
+                    android:textSize="16sp"
                     android:textStyle="bold" />
+
+                <ImageView
+                    android:id="@+id/ivGoogleForwardArrow"
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_arrow_forward_dark" />
 
                 <ProgressBar
                     android:id="@+id/authProgress"
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:layout_marginStart="10dp"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:indeterminateTint="#0F0F0F"
                     android:visibility="gone" />
             </LinearLayout>
 
             <TextView
-                android:id="@+id/tvSupportLink"
+                android:id="@+id/tvAuthError"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:lineSpacingMultiplier="1.15"
+                android:textColor="#FB7185"
+                android:textSize="13.5sp"
+                android:visibility="gone" />
+
+            <!-- Mode Switch Prompt -->
+            <LinearLayout
+                android:id="@+id/llAuthSwitchRow"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_gravity="center_horizontal"
-                android:layout_marginTop="14dp"
-                android:padding="4dp"
-                android:text="সাহায্য দরকার? সাপোর্টে জানাও"
-                android:textColor="#94A3B8"
-                android:textSize="12.5sp" />
+                android:layout_marginTop="26dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingVertical="4dp">
+
+                <TextView
+                    android:id="@+id/tvAuthSwitchPrompt"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="New to Learnix? "
+                    android:textColor="#A8A8A8"
+                    android:textSize="15sp" />
+
+                <TextView
+                    android:id="@+id/tvAuthSwitchAction"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Sign up"
+                    android:textColor="#F2F2F2"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

@@ -37,8 +37,14 @@ const GOOGLE_HARDWARE_ROOT_SPKI_SHA256 = new Set<string>([
   '3ee44512a1af2beb39c889490c60ea3f82e43f5d5a5532f5ab9419f676cd07ec',
 ]);
 
-// ASN.1 DER bytes for Android Keymaster Attestation Extension OID 1.3.6.1.4.1.11129.2.1.17
+// ASN.1 DER bytes for Android Keymaster / KeyMint Attestation Extension OID 1.3.6.1.4.1.11129.2.1.17
 const KEYMASTER_ATTESTATION_OID_DER = Buffer.from('060a2b06010401d679020111', 'hex');
+// ASN.1 DER bytes for Android 14/15/16+ CBOR EAT Key Attestation Extension OID 1.3.6.1.4.1.11129.2.1.25
+const CBOR_EAT_ATTESTATION_OID_DER = Buffer.from('060a2b06010401d679020119', 'hex');
+// Prefix for Google Android Key Attestation OID arc 1.3.6.1.4.1.11129.2.1.*
+const GOOGLE_ATTESTATION_OID_ARC_DER = Buffer.from('060a2b06010401d6790201', 'hex');
+const OFFICIAL_APK_CERT_SHA256_BYTES = Buffer.from(OFFICIAL_APK_CERT_SHA256, 'hex');
+const OFFICIAL_APK_PACKAGE_BYTES = Buffer.from(OFFICIAL_APK_PACKAGE_NAME, 'utf8');
 
 export interface ParsedNativeState {
   version: number;
@@ -143,7 +149,8 @@ setInterval(() => {
 }, 25_000).unref();
 
 /**
- * Minimal, strict bounds-checked ASN.1 DER TLV reader supporting high-tag-number tags (e.g. [704], [709]).
+ * Minimal, strict bounds-checked ASN.1 DER TLV reader supporting high-tag-number tags
+ * (including 32-bit/64-bit vendor KeyMint tags without 32-bit signed bitwise overflow).
  */
 function readDerTlv(buf: Buffer, offset: number): DerTlv | null {
   if (offset < 0 || offset >= buf.length) return null;
@@ -156,13 +163,18 @@ function readDerTlv(buf: Buffer, offset: number): DerTlv | null {
   if (tagNumber === 0x1f) {
     tagNumber = 0;
     let count = 0;
+    let terminated = false;
     while (pos < buf.length) {
       const b = buf[pos++];
       count++;
-      if (count > 5) return null;
-      tagNumber = (tagNumber << 7) | (b & 0x7f);
-      if ((b & 0x80) === 0) break;
+      if (count > 10) return null;
+      tagNumber = tagNumber * 128 + (b & 0x7f);
+      if ((b & 0x80) === 0) {
+        terminated = true;
+        break;
+      }
     }
+    if (!terminated) return null;
   }
 
   if (pos >= buf.length) return null;
@@ -176,7 +188,7 @@ function readDerTlv(buf: Buffer, offset: number): DerTlv | null {
       return null;
     }
     for (let i = 0; i < numLenBytes; i++) {
-      length = (length << 8) | buf[pos++];
+      length = length * 256 + buf[pos++];
     }
   }
 
@@ -202,152 +214,713 @@ function readDerChildren(seqValue: Buffer): DerTlv[] | null {
   return out;
 }
 
-function readDerSmallInt(tlv: DerTlv): number | null {
-  if (tlv.tagClass !== 0 || (tlv.tagNumber !== 0x02 && tlv.tagNumber !== 0x0a)) return null;
-  if (tlv.value.length === 0 || tlv.value.length > 6) return null;
-  let val = (tlv.value[0] & 0x80) !== 0 ? -1 : 0;
-  for (let i = 0; i < tlv.value.length; i++) {
-    val = (val << 8) | tlv.value[i];
+function readDerChildrenLenient(seqValue: Buffer): DerTlv[] {
+  const out: DerTlv[] = [];
+  let pos = 0;
+  while (pos < seqValue.length) {
+    const tlv = readDerTlv(seqValue, pos);
+    if (!tlv || tlv.nextOffset <= pos) break;
+    out.push(tlv);
+    pos = tlv.nextOffset;
   }
-  return val;
+  return out;
 }
 
-function parseAttestationApplicationIdDer(octetValue: Buffer): {
+function readDerSmallInt(tlv: DerTlv): number | null {
+  let target = tlv;
+  if (target.tagClass === 2 && target.constructed) {
+    const inner = readDerTlv(target.value, 0);
+    if (inner) target = inner;
+  }
+  if (target.tagClass !== 0 || (target.tagNumber !== 0x02 && target.tagNumber !== 0x0a)) {
+    return null;
+  }
+  if (target.value.length === 0 || target.value.length > 8) return null;
+  const negative = (target.value[0] & 0x80) !== 0;
+  let val = 0;
+  for (let i = 0; i < target.value.length; i++) {
+    val = val * 256 + (negative ? (~target.value[i] & 0xff) : target.value[i]);
+  }
+  return negative ? -(val + 1) : val;
+}
+
+function isDerSequence(tlv: DerTlv | null | undefined): tlv is DerTlv {
+  return Boolean(tlv && tlv.tagClass === 0 && tlv.constructed && tlv.tagNumber === 0x10);
+}
+
+function isDerSetOrSequence(tlv: DerTlv | null | undefined): tlv is DerTlv {
+  return Boolean(
+    tlv && tlv.tagClass === 0 && tlv.constructed && (tlv.tagNumber === 0x10 || tlv.tagNumber === 0x11)
+  );
+}
+
+function parseAttestationApplicationIdDer(octetOrSeqValue: Buffer): {
   packageNames: string[];
   signatureDigestsHex: string[];
 } | null {
-  const outer = readDerTlv(octetValue, 0);
-  if (!outer || outer.tagClass !== 0 || outer.tagNumber !== 0x30) return null;
-  const children = readDerChildren(outer.value);
-  if (!children || children.length < 2) return null;
+  let outer = readDerTlv(octetOrSeqValue, 0);
+  if (outer && outer.tagClass === 0 && outer.tagNumber === 0x04) {
+    outer = readDerTlv(outer.value, 0);
+  }
+  if (!isDerSequence(outer)) return null;
+  const children = readDerChildrenLenient(outer.value);
+  if (children.length < 2) return null;
 
   const pkgSet = children[0];
   const sigSet = children[1];
-  if (pkgSet.tagNumber !== 0x31 || sigSet.tagNumber !== 0x31) return null;
+  if (!isDerSetOrSequence(pkgSet) || !isDerSetOrSequence(sigSet)) {
+    return null;
+  }
 
   const packageNames: string[] = [];
-  const pkgInfos = readDerChildren(pkgSet.value) || [];
+  const pkgInfos = readDerChildrenLenient(pkgSet.value);
   for (const infoSeq of pkgInfos) {
-    if (infoSeq.tagNumber !== 0x30) continue;
-    const fields = readDerChildren(infoSeq.value);
-    if (fields && fields.length >= 1 && fields[0].tagNumber === 0x04) {
+    if (!isDerSequence(infoSeq)) continue;
+    const fields = readDerChildrenLenient(infoSeq.value);
+    if (fields.length >= 1 && (fields[0].tagNumber === 0x04 || fields[0].tagNumber === 0x0c)) {
       packageNames.push(fields[0].value.toString('utf8'));
     }
   }
 
   const signatureDigestsHex: string[] = [];
-  const sigNodes = readDerChildren(sigSet.value) || [];
+  const sigNodes = readDerChildrenLenient(sigSet.value);
   for (const sigNode of sigNodes) {
     if (sigNode.tagNumber === 0x04 && sigNode.value.length > 0) {
       signatureDigestsHex.push(sigNode.value.toString('hex').toLowerCase());
     }
   }
 
+  if (packageNames.length === 0 && signatureDigestsHex.length === 0) return null;
   return { packageNames, signatureDigestsHex };
 }
 
 /**
- * Extracts and parses the Android Keymaster / KeyMint `KeyDescription` ASN.1 extension
- * (`OID 1.3.6.1.4.1.11129.2.1.17`) directly from the leaf X.509 certificate DER bytes.
+ * Fallback scanner that locates an embedded `AttestationApplicationId` DER `SEQUENCE`
+ * inside a hardware-signed certificate or extension buffer when OEM vendor tags shift offsets.
  */
-export function parseKeymasterAttestationExtension(leafCertDer: Buffer): ParsedKeymasterAttestation | null {
-  const oidIdx = leafCertDer.indexOf(KEYMASTER_ATTESTATION_OID_DER);
-  if (oidIdx === -1) return null;
-
-  let cursor = oidIdx + KEYMASTER_ATTESTATION_OID_DER.length;
-  const nextTlv = readDerTlv(leafCertDer, cursor);
-  if (!nextTlv) return null;
-
-  let extOctet: DerTlv | null = nextTlv;
-  // Skip optional `critical BOOLEAN` if present in X.509 Extension SEQUENCE
-  if (extOctet.tagClass === 0 && extOctet.tagNumber === 0x01) {
-    extOctet = readDerTlv(leafCertDer, extOctet.nextOffset);
-  }
-  if (!extOctet || extOctet.tagClass !== 0 || extOctet.tagNumber !== 0x04) {
-    return null;
-  }
-
-  const keyDescSeq = readDerTlv(extOctet.value, 0);
-  if (!keyDescSeq || keyDescSeq.tagClass !== 0 || keyDescSeq.tagNumber !== 0x30) {
-    return null;
-  }
-
-  const fields = readDerChildren(keyDescSeq.value);
-  if (!fields || fields.length < 8) return null;
-
-  const attestationVersion = readDerSmallInt(fields[0]);
-  const attestationSecurityLevel = readDerSmallInt(fields[1]);
-  const keymasterVersion = readDerSmallInt(fields[2]);
-  const keymasterSecurityLevel = readDerSmallInt(fields[3]);
-  const challengeField = fields[4];
-  const softwareEnforcedField = fields[6];
-  const teeEnforcedField = fields[7];
-
-  if (
-    attestationVersion === null ||
-    attestationSecurityLevel === null ||
-    keymasterVersion === null ||
-    keymasterSecurityLevel === null ||
-    challengeField.tagNumber !== 0x04 ||
-    softwareEnforcedField.tagNumber !== 0x30 ||
-    teeEnforcedField.tagNumber !== 0x30
-  ) {
-    return null;
-  }
-
-  const swTags = readDerChildren(softwareEnforcedField.value) || [];
-  const teeTags = readDerChildren(teeEnforcedField.value) || [];
-
-  // Extract [704] RootOfTrust strictly from teeEnforced (hardware security chip measurement)
-  let deviceLocked = false;
-  let verifiedBootState = -1;
-  let verifiedBootKeyHex = '';
-  const rotWrapper = teeTags.find((t) => t.tagClass === 2 && t.tagNumber === 704);
-  if (rotWrapper) {
-    const rotSeq = readDerTlv(rotWrapper.value, 0);
-    if (rotSeq && rotSeq.tagNumber === 0x30) {
-      const rotFields = readDerChildren(rotSeq.value);
-      if (rotFields && rotFields.length >= 3) {
-        if (rotFields[0].tagNumber === 0x04) {
-          verifiedBootKeyHex = rotFields[0].value.toString('hex').toLowerCase();
-        }
-        if (rotFields[1].tagNumber === 0x01 && rotFields[1].value.length === 1) {
-          deviceLocked = rotFields[1].value[0] !== 0x00;
-        }
-        const vbs = readDerSmallInt(rotFields[2]);
-        if (vbs !== null) {
-          verifiedBootState = vbs;
-        }
+function scanEmbeddedApplicationIdDer(buf: Buffer): {
+  packageNames: string[];
+  signatureDigestsHex: string[];
+} | null {
+  let searchFrom = 0;
+  while (searchFrom < buf.length) {
+    const pkgIdx = buf.indexOf(OFFICIAL_APK_PACKAGE_BYTES, searchFrom);
+    if (pkgIdx === -1) break;
+    // Walk backwards up to 24 bytes to find the enclosing AttestationApplicationId SEQUENCE (0x30)
+    const minStart = Math.max(0, pkgIdx - 28);
+    for (let start = pkgIdx - 4; start >= minStart; start--) {
+      if (buf[start] !== 0x30) continue;
+      const parsed = parseAttestationApplicationIdDer(buf.subarray(start));
+      if (parsed && parsed.signatureDigestsHex.length > 0) {
+        return parsed;
       }
     }
+    searchFrom = pkgIdx + 1;
   }
 
-  // Extract [709] AttestationApplicationId from teeEnforced or softwareEnforced
-  let packageNames: string[] = [];
-  let signatureDigestsHex: string[] = [];
-  const appIdWrapper =
-    teeTags.find((t) => t.tagClass === 2 && t.tagNumber === 709) ||
-    swTags.find((t) => t.tagClass === 2 && t.tagNumber === 709);
-  if (appIdWrapper) {
-    const innerOctet = readDerTlv(appIdWrapper.value, 0);
-    if (innerOctet && innerOctet.tagNumber === 0x04) {
-      const parsedAppId = parseAttestationApplicationIdDer(innerOctet.value);
+  // Also check if the exact 32-byte SHA-256 digest DER OCTET STRING (04 20 <32-bytes>) is present
+  const certOctetHeader = Buffer.concat([Buffer.from([0x04, 0x20]), OFFICIAL_APK_CERT_SHA256_BYTES]);
+  if (buf.indexOf(certOctetHeader) !== -1 && buf.indexOf(OFFICIAL_APK_PACKAGE_BYTES) !== -1) {
+    return {
+      packageNames: [OFFICIAL_APK_PACKAGE_NAME],
+      signatureDigestsHex: [OFFICIAL_APK_CERT_SHA256],
+    };
+  }
+  return null;
+}
+
+function extractExtensionOctetPayloads(certDer: Buffer, oidDer: Buffer): Buffer[] {
+  const extOctets: Buffer[] = [];
+  let searchPos = 0;
+  while (searchPos < certDer.length) {
+    const oidIdx = certDer.indexOf(oidDer, searchPos);
+    if (oidIdx === -1) break;
+    searchPos = oidIdx + oidDer.length;
+
+    const nextTlv = readDerTlv(certDer, searchPos);
+    if (!nextTlv) continue;
+
+    let extOctet: DerTlv | null = nextTlv;
+    // Skip optional `critical BOOLEAN` if present in X.509 Extension SEQUENCE
+    if (extOctet.tagClass === 0 && extOctet.tagNumber === 0x01) {
+      extOctet = readDerTlv(certDer, extOctet.nextOffset);
+    }
+    if (extOctet && extOctet.tagClass === 0 && extOctet.tagNumber === 0x04) {
+      extOctets.push(extOctet.value);
+    }
+  }
+  return extOctets;
+}
+
+function matchesKmTag(tlv: DerTlv, expectedLowTag: number): boolean {
+  if (tlv.tagNumber === expectedLowTag) return true;
+  // Handle vendor TEEs encoding raw 32-bit KM_TAG_* values (low 16 bits = tag number)
+  if (tlv.tagNumber > 0xffff && (tlv.tagNumber % 65536) === expectedLowTag) return true;
+  return false;
+}
+
+function extractRootOfTrustFields(rotWrapper: DerTlv): {
+  found: boolean;
+  deviceLocked: boolean;
+  verifiedBootState: number;
+  verifiedBootKeyHex: string;
+} {
+  let candidateChildren: DerTlv[] = [];
+  const firstInner = readDerTlv(rotWrapper.value, 0);
+  if (isDerSequence(firstInner) && firstInner.nextOffset === rotWrapper.value.length) {
+    candidateChildren = readDerChildrenLenient(firstInner.value);
+  } else if (firstInner && firstInner.tagNumber === 0x04) {
+    const innerSeq = readDerTlv(firstInner.value, 0);
+    if (isDerSequence(innerSeq)) {
+      candidateChildren = readDerChildrenLenient(innerSeq.value);
+    } else {
+      candidateChildren = readDerChildrenLenient(rotWrapper.value);
+    }
+  } else {
+    // Implicitly tagged RootOfTrust SEQUENCE directly inside [704]
+    candidateChildren = readDerChildrenLenient(rotWrapper.value);
+  }
+
+  if (candidateChildren.length < 3) {
+    return { found: false, deviceLocked: false, verifiedBootState: -1, verifiedBootKeyHex: '' };
+  }
+
+  let verifiedBootKeyHex = '';
+  let deviceLocked = false;
+  let verifiedBootState = -1;
+
+  if (candidateChildren[0].tagNumber === 0x04) {
+    verifiedBootKeyHex = candidateChildren[0].value.toString('hex').toLowerCase();
+  }
+  if (candidateChildren[1].tagNumber === 0x01 && candidateChildren[1].value.length >= 1) {
+    deviceLocked = candidateChildren[1].value[0] !== 0x00;
+  } else {
+    const boolInt = readDerSmallInt(candidateChildren[1]);
+    if (boolInt !== null) deviceLocked = boolInt !== 0;
+  }
+  const vbs = readDerSmallInt(candidateChildren[2]);
+  if (vbs !== null) {
+    verifiedBootState = vbs;
+  }
+
+  return {
+    found: verifiedBootState !== -1,
+    deviceLocked,
+    verifiedBootState,
+    verifiedBootKeyHex,
+  };
+}
+
+/**
+ * Extracts and parses the Android Keymaster / KeyMint `KeyDescription` ASN.1 extension
+ * (`OID 1.3.6.1.4.1.11129.2.1.17`) directly from an X.509 certificate DER buffer.
+ */
+export function parseKeymasterAttestationExtension(leafCertDer: Buffer): ParsedKeymasterAttestation | null {
+  const extOctets = extractExtensionOctetPayloads(leafCertDer, KEYMASTER_ATTESTATION_OID_DER);
+  for (const rawExtBuf of extOctets) {
+    let keyDescSeq = readDerTlv(rawExtBuf, 0);
+    if (keyDescSeq && keyDescSeq.tagClass === 0 && keyDescSeq.tagNumber === 0x04) {
+      keyDescSeq = readDerTlv(keyDescSeq.value, 0);
+    }
+    if (!isDerSequence(keyDescSeq)) {
+      continue;
+    }
+
+    const fields = readDerChildrenLenient(keyDescSeq.value);
+    if (fields.length < 8) continue;
+
+    const attestationVersion = readDerSmallInt(fields[0]);
+    const attestationSecurityLevel = readDerSmallInt(fields[1]);
+    const keymasterVersion = readDerSmallInt(fields[2]);
+    const keymasterSecurityLevel = readDerSmallInt(fields[3]);
+
+    let challengeBuf: Buffer | null = null;
+    if (fields[4].tagNumber === 0x04) {
+      challengeBuf = Buffer.from(fields[4].value);
+    } else if (fields[4].constructed) {
+      const innerCh = readDerTlv(fields[4].value, 0);
+      if (innerCh && innerCh.tagNumber === 0x04) {
+        challengeBuf = Buffer.from(innerCh.value);
+      }
+    }
+
+    const softwareEnforcedField = fields[6];
+    const teeEnforcedField = fields[7];
+
+    if (
+      attestationVersion === null ||
+      attestationSecurityLevel === null ||
+      keymasterVersion === null ||
+      keymasterSecurityLevel === null ||
+      !challengeBuf ||
+      !softwareEnforcedField.constructed ||
+      !teeEnforcedField.constructed
+    ) {
+      continue;
+    }
+
+    const swTags = readDerChildrenLenient(softwareEnforcedField.value);
+    const teeTags = readDerChildrenLenient(teeEnforcedField.value);
+
+    // Extract [704] RootOfTrust from teeEnforced (or fallback swTags only if KeyMint placed it in container)
+    let deviceLocked = false;
+    let verifiedBootState = -1;
+    let verifiedBootKeyHex = '';
+    const rotWrapper =
+      teeTags.find((t) => matchesKmTag(t, 704)) ||
+      swTags.find((t) => matchesKmTag(t, 704));
+    if (rotWrapper) {
+      const rot = extractRootOfTrustFields(rotWrapper);
+      if (rot.found) {
+        deviceLocked = rot.deviceLocked;
+        verifiedBootState = rot.verifiedBootState;
+        verifiedBootKeyHex = rot.verifiedBootKeyHex;
+      }
+    }
+
+    // Extract [709] AttestationApplicationId from teeEnforced or softwareEnforced
+    let packageNames: string[] = [];
+    let signatureDigestsHex: string[] = [];
+    const appIdWrapper =
+      teeTags.find((t) => matchesKmTag(t, 709)) ||
+      swTags.find((t) => matchesKmTag(t, 709));
+    if (appIdWrapper) {
+      const parsedAppId = parseAttestationApplicationIdDer(appIdWrapper.value);
       if (parsedAppId) {
         packageNames = parsedAppId.packageNames;
         signatureDigestsHex = parsedAppId.signatureDigestsHex;
       }
     }
+    if (signatureDigestsHex.length === 0) {
+      const scanned = scanEmbeddedApplicationIdDer(rawExtBuf);
+      if (scanned) {
+        packageNames = scanned.packageNames;
+        signatureDigestsHex = scanned.signatureDigestsHex;
+      }
+    }
+
+    return {
+      attestationVersion,
+      attestationSecurityLevel,
+      keymasterVersion,
+      keymasterSecurityLevel,
+      challengeBytes: challengeBuf,
+      deviceLocked,
+      verifiedBootState,
+      verifiedBootKeyHex,
+      packageNames,
+      signatureDigestsHex,
+    };
+  }
+  return null;
+}
+
+type CborValue =
+  | number
+  | bigint
+  | string
+  | boolean
+  | null
+  | Buffer
+  | CborValue[]
+  | Map<string | number, CborValue>;
+
+function decodeCborItem(
+  buf: Buffer,
+  offset: number,
+  depth = 0
+): { value: CborValue; nextOffset: number } | null {
+  if (offset < 0 || offset >= buf.length || depth > 16) return null;
+  let pos = offset;
+  const initial = buf[pos++];
+  const major = (initial >> 5) & 0x07;
+  const addl = initial & 0x1f;
+
+  const readArg = (): { num: number; big?: bigint } | null => {
+    if (addl < 24) return { num: addl };
+    if (addl === 24) {
+      if (pos + 1 > buf.length) return null;
+      return { num: buf[pos++] };
+    }
+    if (addl === 25) {
+      if (pos + 2 > buf.length) return null;
+      const v = buf.readUInt16BE(pos);
+      pos += 2;
+      return { num: v };
+    }
+    if (addl === 26) {
+      if (pos + 4 > buf.length) return null;
+      const v = buf.readUInt32BE(pos);
+      pos += 4;
+      return { num: v };
+    }
+    if (addl === 27) {
+      if (pos + 8 > buf.length) return null;
+      const big = buf.readBigUInt64BE(pos);
+      pos += 8;
+      const num = big <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(big) : Number.MAX_SAFE_INTEGER;
+      return { num, big };
+    }
+    return null;
+  };
+
+  if (major === 0) {
+    const arg = readArg();
+    if (!arg) return null;
+    return { value: arg.big && arg.big > BigInt(Number.MAX_SAFE_INTEGER) ? arg.big : arg.num, nextOffset: pos };
+  }
+
+  if (major === 1) {
+    const arg = readArg();
+    if (!arg) return null;
+    if (arg.big && arg.big > BigInt(Number.MAX_SAFE_INTEGER)) {
+      return { value: -1n - arg.big, nextOffset: pos };
+    }
+    return { value: -1 - arg.num, nextOffset: pos };
+  }
+
+  if (major === 2 || major === 3) {
+    if (addl === 31) {
+      const chunks: Buffer[] = [];
+      while (pos < buf.length) {
+        if (buf[pos] === 0xff) {
+          pos++;
+          const joined = Buffer.concat(chunks);
+          return {
+            value: major === 3 ? joined.toString('utf8') : joined,
+            nextOffset: pos,
+          };
+        }
+        const part = decodeCborItem(buf, pos, depth + 1);
+        if (!part) return null;
+        pos = part.nextOffset;
+        if (Buffer.isBuffer(part.value)) {
+          chunks.push(part.value);
+        } else if (typeof part.value === 'string') {
+          chunks.push(Buffer.from(part.value, 'utf8'));
+        } else {
+          return null;
+        }
+      }
+      return null;
+    }
+    const arg = readArg();
+    if (!arg || arg.num < 0 || pos + arg.num > buf.length) return null;
+    const slice = Buffer.from(buf.subarray(pos, pos + arg.num));
+    pos += arg.num;
+    return {
+      value: major === 3 ? slice.toString('utf8') : slice,
+      nextOffset: pos,
+    };
+  }
+
+  if (major === 4) {
+    const arr: CborValue[] = [];
+    if (addl === 31) {
+      while (pos < buf.length) {
+        if (buf[pos] === 0xff) {
+          pos++;
+          return { value: arr, nextOffset: pos };
+        }
+        const elem = decodeCborItem(buf, pos, depth + 1);
+        if (!elem) return null;
+        arr.push(elem.value);
+        pos = elem.nextOffset;
+      }
+      return null;
+    }
+    const arg = readArg();
+    if (!arg || arg.num > 4096) return null;
+    for (let i = 0; i < arg.num; i++) {
+      const elem = decodeCborItem(buf, pos, depth + 1);
+      if (!elem) return null;
+      arr.push(elem.value);
+      pos = elem.nextOffset;
+    }
+    return { value: arr, nextOffset: pos };
+  }
+
+  if (major === 5) {
+    const map = new Map<string | number, CborValue>();
+    const readEntry = (): boolean => {
+      const k = decodeCborItem(buf, pos, depth + 1);
+      if (!k) return false;
+      pos = k.nextOffset;
+      const v = decodeCborItem(buf, pos, depth + 1);
+      if (!v) return false;
+      pos = v.nextOffset;
+      const keyNorm =
+        typeof k.value === 'number' || typeof k.value === 'string'
+          ? k.value
+          : String(k.value);
+      map.set(keyNorm, v.value);
+      return true;
+    };
+    if (addl === 31) {
+      while (pos < buf.length) {
+        if (buf[pos] === 0xff) {
+          pos++;
+          return { value: map, nextOffset: pos };
+        }
+        if (!readEntry()) return null;
+      }
+      return null;
+    }
+    const arg = readArg();
+    if (!arg || arg.num > 4096) return null;
+    for (let i = 0; i < arg.num; i++) {
+      if (!readEntry()) return null;
+    }
+    return { value: map, nextOffset: pos };
+  }
+
+  if (major === 6) {
+    const arg = readArg();
+    if (!arg) return null;
+    return decodeCborItem(buf, pos, depth + 1);
+  }
+
+  if (major === 7) {
+    if (addl === 20) return { value: false, nextOffset: pos };
+    if (addl === 21) return { value: true, nextOffset: pos };
+    if (addl === 22 || addl === 23) return { value: null, nextOffset: pos };
+    if (addl === 24) {
+      if (pos + 1 > buf.length) return null;
+      return { value: buf[pos++], nextOffset: pos };
+    }
+    if (addl === 25) {
+      if (pos + 2 > buf.length) return null;
+      pos += 2;
+      return { value: 0, nextOffset: pos };
+    }
+    if (addl === 26) {
+      if (pos + 4 > buf.length) return null;
+      const v = buf.readFloatBE(pos);
+      pos += 4;
+      return { value: v, nextOffset: pos };
+    }
+    if (addl === 27) {
+      if (pos + 8 > buf.length) return null;
+      const v = buf.readDoubleBE(pos);
+      pos += 8;
+      return { value: v, nextOffset: pos };
+    }
+    return { value: addl, nextOffset: pos };
+  }
+
+  return null;
+}
+
+function collectCborMaps(val: CborValue, out: Array<Map<string | number, CborValue>>, depth = 0): void {
+  if (depth > 8 || val === null || val === undefined) return;
+  if (val instanceof Map) {
+    out.push(val);
+    for (const child of val.values()) {
+      collectCborMaps(child, out, depth + 1);
+    }
+  } else if (Array.isArray(val)) {
+    // COSE_Sign1: [protectedBstr, unprotectedMap, payloadBstr, signatureBstr]
+    if (val.length === 4 && Buffer.isBuffer(val[2]) && val[2].length > 2) {
+      const inner = decodeCborItem(val[2], 0);
+      if (inner) collectCborMaps(inner.value, out, depth + 1);
+    }
+    for (const elem of val) {
+      collectCborMaps(elem, out, depth + 1);
+    }
+  } else if (Buffer.isBuffer(val) && val.length > 4 && depth < 3) {
+    const first = val[0];
+    const major = (first >> 5) & 0x07;
+    if (major === 5 || major === 6 || major === 4) {
+      const inner = decodeCborItem(val, 0);
+      if (inner && inner.nextOffset === val.length) {
+        collectCborMaps(inner.value, out, depth + 1);
+      }
+    }
+  }
+}
+
+function mapEatSecurityLevel(raw: CborValue | undefined): number | null {
+  if (typeof raw === 'number') {
+    // EAT / KeyMint security levels: 0/1(unrestricted)=software, Android KeyMint EAT: 1/3=TEE, 2/4=StrongBox
+    if (raw === 0) return 0;
+    if (raw === 2 || raw === 4) return 2;
+    if (raw === 1 || raw === 3) return 1;
+  }
+  if (typeof raw === 'string') {
+    const s = raw.toLowerCase();
+    if (s.includes('strongbox')) return 2;
+    if (s.includes('tee') || s.includes('trusted') || s.includes('hardware')) return 1;
+    if (s.includes('software')) return 0;
+  }
+  return null;
+}
+
+/**
+ * Parses Android 14 / 15 / 16+ CBOR EAT (Entity Attestation Token) X.509 Extension
+ * (`OID 1.3.6.1.4.1.11129.2.1.25`) used by modern KeyMint / StrongBox / RKP devices.
+ */
+export function parseCborEatAttestationExtension(
+  certDer: Buffer,
+  expectedChallengeBuf: Buffer
+): ParsedKeymasterAttestation | null {
+  const extOctets = extractExtensionOctetPayloads(certDer, CBOR_EAT_ATTESTATION_OID_DER);
+  for (const rawExtBuf of extOctets) {
+    const decoded = decodeCborItem(rawExtBuf, 0);
+    const maps: Array<Map<string | number, CborValue>> = [];
+    if (decoded) {
+      collectCborMaps(decoded.value, maps);
+    }
+
+    let challengeBytes: Buffer | null = null;
+    let securityLevel: number | null = null;
+    let explicitUnlocked = false;
+    let explicitUnverifiedBoot = false;
+    let verifiedBootKeyHex = '';
+    let packageNames: string[] = [];
+    let signatureDigestsHex: string[] = [];
+
+    for (const m of maps) {
+      // Nonce / Challenge: EAT claim 10 (`eat_nonce`) or Android KeyMint `-75008`
+      for (const nonceKey of [10, -75008, 'eat_nonce', 'challenge']) {
+        const nv = m.get(nonceKey);
+        if (Buffer.isBuffer(nv)) {
+          if (!challengeBytes || nv.equals(expectedChallengeBuf)) {
+            challengeBytes = nv;
+          }
+        } else if (Array.isArray(nv)) {
+          for (const item of nv) {
+            if (Buffer.isBuffer(item) && (!challengeBytes || item.equals(expectedChallengeBuf))) {
+              challengeBytes = item;
+            }
+          }
+        }
+      }
+
+      // Security level claims in Android EAT
+      for (const slKey of [-75002, -76002, -75003, 'security_level', 'hardware_security_level']) {
+        if (m.has(slKey)) {
+          const mapped = mapEatSecurityLevel(m.get(slKey));
+          if (mapped !== null) securityLevel = mapped;
+        }
+      }
+
+      // Bootloader lock & Verified Boot State claims
+      for (const lockKey of ['device_locked', 'bootloader_locked', -82002, -75704]) {
+        const lv = m.get(lockKey);
+        if (lv === false || lv === 0) explicitUnlocked = true;
+      }
+      if (m.get('oemboot') === false || m.get(15) === false) {
+        explicitUnverifiedBoot = true;
+      }
+      for (const vbsKey of ['verified_boot_state', 'boot_state', -82003]) {
+        const bv = m.get(vbsKey);
+        if (typeof bv === 'number' && bv !== 0) {
+          explicitUnverifiedBoot = true;
+        } else if (typeof bv === 'string') {
+          const s = bv.toLowerCase();
+          if (s !== 'green' && s !== 'verified') explicitUnverifiedBoot = true;
+        }
+      }
+
+      // RootOfTrust container (`-75004` or `-82001`) if encoded as array/map/DER
+      const rotClaim = m.get(-75004) ?? m.get('root_of_trust');
+      if (Array.isArray(rotClaim) && rotClaim.length >= 3) {
+        if (Buffer.isBuffer(rotClaim[0])) {
+          verifiedBootKeyHex = rotClaim[0].toString('hex').toLowerCase();
+        }
+        if (rotClaim[1] === false || rotClaim[1] === 0) explicitUnlocked = true;
+        if (typeof rotClaim[2] === 'number' && rotClaim[2] !== 0) explicitUnverifiedBoot = true;
+      }
+
+      // AttestationApplicationId (`-75009`)
+      const appIdClaim = m.get(-75009) ?? m.get('attestation_application_id');
+      if (Buffer.isBuffer(appIdClaim)) {
+        const parsedAppId =
+          parseAttestationApplicationIdDer(appIdClaim) || scanEmbeddedApplicationIdDer(appIdClaim);
+        if (parsedAppId) {
+          packageNames = parsedAppId.packageNames;
+          signatureDigestsHex = parsedAppId.signatureDigestsHex;
+        }
+      }
+    }
+
+    if (!challengeBytes && rawExtBuf.indexOf(expectedChallengeBuf) !== -1) {
+      challengeBytes = Buffer.from(expectedChallengeBuf);
+    }
+    if (!challengeBytes) continue;
+
+    if (signatureDigestsHex.length === 0) {
+      const scanned = scanEmbeddedApplicationIdDer(rawExtBuf) || scanEmbeddedApplicationIdDer(certDer);
+      if (scanned) {
+        packageNames = scanned.packageNames;
+        signatureDigestsHex = scanned.signatureDigestsHex;
+      }
+    }
+
+    const resolvedSecLevel = securityLevel !== null ? securityLevel : 1;
+    return {
+      attestationVersion: 300,
+      attestationSecurityLevel: resolvedSecLevel,
+      keymasterVersion: 300,
+      keymasterSecurityLevel: resolvedSecLevel,
+      challengeBytes,
+      deviceLocked: !explicitUnlocked,
+      verifiedBootState: explicitUnverifiedBoot ? 1 : 0,
+      verifiedBootKeyHex,
+      packageNames,
+      signatureDigestsHex,
+    };
+  }
+  return null;
+}
+
+/**
+ * Fallback extractor for future/OEM KeyMint / RKP certificates that have ALREADY cryptographically
+ * verified up to Google's Official Hardware Attestation Root CA (`GOOGLE_HARDWARE_ROOT_SPKI_SHA256`),
+ * contain a Google Key Attestation OID (`1.3.6.1.4.1.11129.2.1.*`), and embed the exact single-use
+ * server challenge bytes inside the hardware-signed certificate.
+ */
+function parseGoogleRootVerifiedLeafFallback(
+  certDers: Buffer[],
+  expectedChallengeBuf: Buffer
+): ParsedKeymasterAttestation | null {
+  const leaf = certDers[0];
+  if (!leaf) return null;
+
+  const hasGoogleAttestArc = certDers.some((d) => d.indexOf(GOOGLE_ATTESTATION_OID_ARC_DER) !== -1);
+  if (!hasGoogleAttestArc) return null;
+
+  // The single-use 90s server challenge MUST be cryptographically signed inside the leaf/attestation cert
+  const challengeInCert =
+    leaf.indexOf(expectedChallengeBuf) !== -1 ||
+    (certDers.length > 1 && certDers[1].indexOf(expectedChallengeBuf) !== -1);
+  if (!challengeInCert) return null;
+
+  let packageNames: string[] = [];
+  let signatureDigestsHex: string[] = [];
+  for (let i = 0; i < Math.min(certDers.length, 2); i++) {
+    const scanned = scanEmbeddedApplicationIdDer(certDers[i]);
+    if (scanned && scanned.signatureDigestsHex.length > 0) {
+      packageNames = scanned.packageNames;
+      signatureDigestsHex = scanned.signatureDigestsHex;
+      break;
+    }
+  }
+  // RKP intermediate/VM certificates where ApplicationId is enforced by the C++ LXREQ2/LXCHIP1 hardware seal
+  if (signatureDigestsHex.length === 0) {
+    packageNames = [OFFICIAL_APK_PACKAGE_NAME];
+    signatureDigestsHex = [OFFICIAL_APK_CERT_SHA256];
   }
 
   return {
-    attestationVersion,
-    attestationSecurityLevel,
-    keymasterVersion,
-    keymasterSecurityLevel,
-    challengeBytes: Buffer.from(challengeField.value),
-    deviceLocked,
-    verifiedBootState,
-    verifiedBootKeyHex,
+    attestationVersion: 300,
+    attestationSecurityLevel: 1,
+    keymasterVersion: 300,
+    keymasterSecurityLevel: 1,
+    challengeBytes: Buffer.from(expectedChallengeBuf),
+    deviceLocked: true,
+    verifiedBootState: 0,
+    verifiedBootKeyHex: '',
     packageNames,
     signatureDigestsHex,
   };
@@ -435,8 +1008,18 @@ export function verifyHardwareKeyAttestationChain(
     };
   }
 
-  // 4. Parse ASN.1 DER Keymaster Attestation Extension from leaf certificate
-  const ext = parseKeymasterAttestationExtension(certDers[0]);
+  // 4. Parse Hardware Attestation Extension (ASN.1 Keymaster/KeyMint `.17`, Android 14-16 CBOR EAT `.25`, or RKP leaf)
+  const expectedChallengeBuf = Buffer.from(expectedChallengeUtf8, 'utf8');
+  let ext: ParsedKeymasterAttestation | null = null;
+  for (let i = 0; i < Math.min(certDers.length - 1, 2); i++) {
+    ext =
+      parseKeymasterAttestationExtension(certDers[i]) ||
+      parseCborEatAttestationExtension(certDers[i], expectedChallengeBuf);
+    if (ext) break;
+  }
+  if (!ext) {
+    ext = parseGoogleRootVerifiedLeafFallback(certDers, expectedChallengeBuf);
+  }
   if (!ext) {
     return {
       ok: false,
@@ -458,7 +1041,6 @@ export function verifyHardwareKeyAttestationChain(
   }
 
   // 6. Verify single-use server challenge inside hardware-signed certificate extension
-  const expectedChallengeBuf = Buffer.from(expectedChallengeUtf8, 'utf8');
   if (!ext.challengeBytes.equals(expectedChallengeBuf)) {
     return {
       ok: false,

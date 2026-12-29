@@ -210,39 +210,13 @@ public final class DeviceCrypto {
         boolean strongBoxUsed = false;
         boolean attestationChainIssued = false;
 
-        // 1. Try StrongBox Hardware Chip Attestation on Android 9+ (API 28+)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            try {
-                KeyPairGenerator kpgSb = KeyPairGenerator.getInstance(
-                        KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE);
-                KeyGenParameterSpec sbSpec = new KeyGenParameterSpec.Builder(
-                        TRIAL_ATTEST_ALIAS,
-                        KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_VERIFY
-                )
-                        .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
-                        .setDigests(KeyProperties.DIGEST_SHA256)
-                        .setAttestationChallenge(challengeBytes)
-                        .setIsStrongBoxBacked(true)
-                        .build();
-                kpgSb.initialize(sbSpec);
-                kpgSb.generateKeyPair();
-                strongBoxUsed = true;
-                attestationChainIssued = true;
-            } catch (Throwable ignored) {
-                try {
-                    ks.deleteEntry(TRIAL_ATTEST_ALIAS);
-                } catch (Exception ignoredDel) {
-                }
-            }
+        // 1. Prefer fast standard TEE Hardware KeyMint/Keymaster Attestation first (API 24+)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            throw new IllegalStateException(
+                    "Hardware security chip attestation requires Android 7.0+ with TEE Keystore."
+            );
         }
-
-        // 2. Standard TEE Hardware Keystore Attestation (API 24+) — zero software fallback
-        if (!attestationChainIssued) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
-                throw new IllegalStateException(
-                        "Hardware security chip attestation requires Android 7.0+ with TEE Keystore."
-                );
-            }
+        try {
             KeyPairGenerator kpgTee = KeyPairGenerator.getInstance(
                     KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE);
             KeyGenParameterSpec teeSpec = new KeyGenParameterSpec.Builder(
@@ -255,6 +229,41 @@ public final class DeviceCrypto {
                     .build();
             kpgTee.initialize(teeSpec);
             kpgTee.generateKeyPair();
+            Certificate[] teeChain = ks.getCertificateChain(TRIAL_ATTEST_ALIAS);
+            if (teeChain != null && teeChain.length >= 2) {
+                attestationChainIssued = true;
+            } else {
+                ks.deleteEntry(TRIAL_ATTEST_ALIAS);
+            }
+        } catch (Throwable ignored) {
+            try {
+                ks.deleteEntry(TRIAL_ATTEST_ALIAS);
+            } catch (Exception ignoredDel) {
+            }
+        }
+
+        // 2. Fallback to StrongBox Hardware Chip Attestation on Android 9+ (API 28+) if TEE unavailable
+        if (!attestationChainIssued && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            KeyPairGenerator kpgSb = KeyPairGenerator.getInstance(
+                    KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE);
+            KeyGenParameterSpec sbSpec = new KeyGenParameterSpec.Builder(
+                    TRIAL_ATTEST_ALIAS,
+                    KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_VERIFY
+            )
+                    .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
+                    .setDigests(KeyProperties.DIGEST_SHA256)
+                    .setAttestationChallenge(challengeBytes)
+                    .setIsStrongBoxBacked(true)
+                    .build();
+            kpgSb.initialize(sbSpec);
+            kpgSb.generateKeyPair();
+            strongBoxUsed = true;
+            attestationChainIssued = true;
+        }
+        if (!attestationChainIssued) {
+            throw new IllegalStateException(
+                    "Hardware security chip attestation certificate chain could not be generated on this device."
+            );
         }
 
         PrivateKey attestPriv = (PrivateKey) ks.getKey(TRIAL_ATTEST_ALIAS, null);
@@ -363,37 +372,14 @@ public final class DeviceCrypto {
         boolean strongBoxUsed = false;
         boolean attestationChainIssued = false;
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            try {
-                KeyPairGenerator kpgSb = KeyPairGenerator.getInstance(
-                        KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE);
-                KeyGenParameterSpec sbSpec = new KeyGenParameterSpec.Builder(
-                        attestAlias,
-                        KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_VERIFY
-                )
-                        .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
-                        .setDigests(KeyProperties.DIGEST_SHA256)
-                        .setAttestationChallenge(challengeBytes)
-                        .setIsStrongBoxBacked(true)
-                        .build();
-                kpgSb.initialize(sbSpec);
-                kpgSb.generateKeyPair();
-                strongBoxUsed = true;
-                attestationChainIssued = true;
-            } catch (Throwable ignored) {
-                try {
-                    ks.deleteEntry(attestAlias);
-                } catch (Exception ignoredDel) {
-                }
-            }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            throw new IllegalStateException(
+                    "Hardware security chip attestation requires Android 7.0+ with TEE Keystore."
+            );
         }
 
-        if (!attestationChainIssued) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
-                throw new IllegalStateException(
-                        "Hardware security chip attestation requires Android 7.0+ with TEE Keystore."
-                );
-            }
+        // 1. Prefer fast standard TEE Hardware KeyMint/Keymaster Attestation first (~35ms, universal ASN.1 support)
+        try {
             KeyPairGenerator kpgTee = KeyPairGenerator.getInstance(
                     KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE);
             KeyGenParameterSpec teeSpec = new KeyGenParameterSpec.Builder(
@@ -406,6 +392,41 @@ public final class DeviceCrypto {
                     .build();
             kpgTee.initialize(teeSpec);
             kpgTee.generateKeyPair();
+            Certificate[] teeChain = ks.getCertificateChain(attestAlias);
+            if (teeChain != null && teeChain.length >= 2) {
+                attestationChainIssued = true;
+            } else {
+                ks.deleteEntry(attestAlias);
+            }
+        } catch (Throwable ignored) {
+            try {
+                ks.deleteEntry(attestAlias);
+            } catch (Exception ignoredDel) {
+            }
+        }
+
+        // 2. Fallback to StrongBox Hardware Chip Attestation on Android 9+ if TEE threw
+        if (!attestationChainIssued && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            KeyPairGenerator kpgSb = KeyPairGenerator.getInstance(
+                    KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE);
+            KeyGenParameterSpec sbSpec = new KeyGenParameterSpec.Builder(
+                    attestAlias,
+                    KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_VERIFY
+            )
+                    .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
+                    .setDigests(KeyProperties.DIGEST_SHA256)
+                    .setAttestationChallenge(challengeBytes)
+                    .setIsStrongBoxBacked(true)
+                    .build();
+            kpgSb.initialize(sbSpec);
+            kpgSb.generateKeyPair();
+            strongBoxUsed = true;
+            attestationChainIssued = true;
+        }
+        if (!attestationChainIssued) {
+            throw new IllegalStateException(
+                    "Hardware security chip attestation certificate chain could not be generated on this device."
+            );
         }
 
         PrivateKey attestPriv = (PrivateKey) ks.getKey(attestAlias, null);
