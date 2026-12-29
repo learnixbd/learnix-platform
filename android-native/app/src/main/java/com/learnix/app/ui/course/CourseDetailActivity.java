@@ -90,6 +90,9 @@ public class CourseDetailActivity extends AppCompatActivity {
     private ProgressBar detailProgress;
     private ScrollView enrolledHubScroll;
     private LinearLayout enrolledHubContainer;
+    private View chaptersCollapsedBar;
+    private TextView tvChaptersCollapsedTitle;
+    private View activeChaptersHeroView;
     private ScrollView detailScroll;
     private TextView tvDetailTitle, tvDetailInstructor, tvDetailMeta, tvDetailDesc, tvDetailPrice;
     private ImageView ivDetailCover;
@@ -125,7 +128,51 @@ public class CourseDetailActivity extends AppCompatActivity {
         detailProgress = findViewById(R.id.detailProgress);
         enrolledHubScroll = findViewById(R.id.enrolledHubScroll);
         enrolledHubContainer = findViewById(R.id.enrolledHubContainer);
+        chaptersCollapsedBar = findViewById(R.id.chaptersCollapsedBar);
+        tvChaptersCollapsedTitle = findViewById(R.id.tvChaptersCollapsedTitle);
         detailScroll = findViewById(R.id.detailScroll);
+
+        if (chaptersCollapsedBar != null) {
+            GradientDrawable cbBg = new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    new int[]{Color.parseColor("#7C3AED"), Color.parseColor("#24095E")}
+            );
+            float r24 = dp(24);
+            cbBg.setCornerRadii(new float[]{0f, 0f, 0f, 0f, r24, r24, r24, r24});
+            chaptersCollapsedBar.setBackground(cbBg);
+            UiInsets.applyTopInset(chaptersCollapsedBar);
+
+            ImageButton cbBack = findViewById(R.id.btnChaptersCollapsedBack);
+            if (cbBack != null) {
+                GradientDrawable cbBackBg = new GradientDrawable();
+                cbBackBg.setCornerRadius(dp(14));
+                cbBackBg.setColor(Color.parseColor("#26FFFFFF"));
+                cbBack.setBackground(cbBackBg);
+                cbBack.setColorFilter(Color.WHITE);
+                cbBack.setOnClickListener(v -> {
+                    activeSubjectForChapters = null;
+                    renderEnrolledHub();
+                    enrolledHubScroll.scrollTo(0, 0);
+                });
+            }
+
+            enrolledHubScroll.getViewTreeObserver().addOnScrollChangedListener(() -> {
+                if (chaptersCollapsedBar == null) return;
+                if (activeSubjectForChapters == null || activeEmptyChapter != null || activeChaptersHeroView == null) {
+                    chaptersCollapsedBar.setVisibility(View.GONE);
+                    return;
+                }
+                int trigger = Math.max(dp(90), activeChaptersHeroView.getHeight() - dp(70));
+                boolean show = enrolledHubScroll.getScrollY() > trigger;
+                if (show && chaptersCollapsedBar.getVisibility() != View.VISIBLE) {
+                    chaptersCollapsedBar.setAlpha(0f);
+                    chaptersCollapsedBar.setVisibility(View.VISIBLE);
+                    chaptersCollapsedBar.animate().alpha(1f).setDuration(180L).start();
+                } else if (!show && chaptersCollapsedBar.getVisibility() == View.VISIBLE) {
+                    chaptersCollapsedBar.setVisibility(View.GONE);
+                }
+            });
+        }
 
         tvDetailTitle = findViewById(R.id.tvDetailTitle);
         tvDetailInstructor = findViewById(R.id.tvDetailInstructor);
@@ -329,6 +376,10 @@ public class CourseDetailActivity extends AppCompatActivity {
 
     private void renderEnrolledHub() {
         enrolledHubContainer.removeAllViews();
+        activeChaptersHeroView = null;
+        if (chaptersCollapsedBar != null) {
+            chaptersCollapsedBar.setVisibility(View.GONE);
+        }
 
         int primaryText = Color.parseColor(isDarkTheme ? "#F5F3FF" : "#17122E");
         int mutedText = Color.parseColor(isDarkTheme ? "#A59EC2" : "#756F8C");
@@ -378,6 +429,10 @@ public class CourseDetailActivity extends AppCompatActivity {
 
             // .hb { padding: 18px 22px 26px; border-radius: 0 0 34px 34px; background: linear-gradient(135deg,#3b118f,#160633) }
             LinearLayout hb = new LinearLayout(this);
+            activeChaptersHeroView = hb;
+            if (tvChaptersCollapsedTitle != null) {
+                tvChaptersCollapsedTitle.setText(activeSubjectForChapters.name != null ? activeSubjectForChapters.name : "");
+            }
             hb.setOrientation(LinearLayout.VERTICAL);
             hb.setPadding(dp(22), dp(18), dp(22), dp(26));
             GradientDrawable hbBg = new GradientDrawable(

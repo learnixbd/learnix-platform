@@ -37,6 +37,7 @@ import com.learnix.app.core.ThemeManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
 import com.learnix.app.ui.auth.AuthActivity;
+import com.learnix.app.ui.widget.SunMoonSwitchView;
 
 /**
  * 1:1 Pixel-Exact `#profile` implementation matching `Learnix home redesign.html`:
@@ -63,6 +64,7 @@ public class ProfileFragment extends Fragment {
     private LinearLayout contentBox;
     private LinearLayout menuContainer;
     private View profileTopBar;
+    private View profileCollapsedBar;
     private CardView avatarWrap;
     private TextView tvAvatar;
     private ImageView ivProfilePhoto;
@@ -92,7 +94,14 @@ public class ProfileFragment extends Fragment {
         fontBnBold = ResourcesCompat.getFont(ctx, R.font.hind_siliguri_bold);
 
         profileTopBar = view.findViewById(R.id.profileTopBar);
+        profileCollapsedBar = view.findViewById(R.id.profileCollapsedBar);
         UiInsets.applyTopInset(profileTopBar);
+        if (profileCollapsedBar != null) {
+            UiInsets.applyTopInset(profileCollapsedBar);
+        }
+        view.findViewById(R.id.profileRootLayout).setBackgroundColor(
+                Color.parseColor(isDarkTheme ? "#0D0919" : "#F7F5FC")
+        );
 
         guestBox = view.findViewById(R.id.profileGuestBox);
         profileScrollView = view.findViewById(R.id.profileScrollView);
@@ -117,32 +126,36 @@ public class ProfileFragment extends Fragment {
             cardReferEarn.setOnClickListener(v -> openWalletCenter("refer"));
         }
 
-        ImageButton btnTheme = view.findViewById(R.id.btnProfileTheme);
+        SunMoonSwitchView btnTheme = view.findViewById(R.id.btnProfileTheme);
         Button btnLogin = view.findViewById(R.id.btnProfileLogin);
 
-        btnTheme.setImageResource(isDarkTheme ? R.drawable.ic_moon : R.drawable.ic_sun);
-        btnTheme.setColorFilter(Color.WHITE);
-        GradientDrawable themeGlass = new GradientDrawable();
-        themeGlass.setCornerRadius(dp(14));
-        themeGlass.setColor(Color.parseColor("#26FFFFFF"));
-        btnTheme.setBackground(themeGlass);
-        if (ThemeManager.consumeIconAnimationFlag()) {
-            btnTheme.setRotation(isDarkTheme ? -65f : 65f);
-            btnTheme.setScaleX(0.78f);
-            btnTheme.setScaleY(0.78f);
-            btnTheme.animate()
-                    .rotation(0f)
-                    .scaleX(1f)
-                    .scaleY(1f)
-                    .setDuration(360L)
-                    .start();
-        }
+        boolean animateKnob = ThemeManager.consumeIconAnimationFlag();
+        btnTheme.setDarkState(isDarkTheme, animateKnob);
         btnTheme.setOnClickListener(v -> {
             if (getActivity() != null) {
                 ThemeManager.toggleTheme(getActivity(), v);
             }
         });
         btnLogin.setOnClickListener(v -> startActivity(new Intent(requireContext(), AuthActivity.class)));
+
+        if (profileScrollView != null && profileCollapsedBar != null) {
+            profileScrollView.getViewTreeObserver().addOnScrollChangedListener(() -> {
+                if (!isAdded() || profileTopBar == null || profileCollapsedBar == null) return;
+                if (contentBox.getVisibility() != View.VISIBLE) {
+                    profileCollapsedBar.setVisibility(View.GONE);
+                    return;
+                }
+                int trigger = Math.max(dp(110), profileTopBar.getHeight() - dp(70));
+                boolean show = profileScrollView.getScrollY() > trigger;
+                if (show && profileCollapsedBar.getVisibility() != View.VISIBLE) {
+                    profileCollapsedBar.setAlpha(0f);
+                    profileCollapsedBar.setVisibility(View.VISIBLE);
+                    profileCollapsedBar.animate().alpha(1f).setDuration(180L).start();
+                } else if (!show && profileCollapsedBar.getVisibility() == View.VISIBLE) {
+                    profileCollapsedBar.setVisibility(View.GONE);
+                }
+            });
+        }
 
         View.OnClickListener openPersonalTab = v -> openEditProfile("personal");
         if (avatarWrap != null) avatarWrap.setOnClickListener(openPersonalTab);
@@ -171,6 +184,16 @@ public class ProfileFragment extends Fragment {
         float r36 = dp(36);
         heroBg.setCornerRadii(new float[]{0f, 0f, 0f, 0f, r36, r36, r36, r36});
         profileTopBar.setBackground(heroBg);
+
+        if (profileCollapsedBar != null) {
+            GradientDrawable cbBg = new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    new int[]{Color.parseColor("#7C3AED"), Color.parseColor("#24095E")}
+            );
+            float r24 = dp(24);
+            cbBg.setCornerRadii(new float[]{0f, 0f, 0f, 0f, r24, r24, r24, r24});
+            profileCollapsedBar.setBackground(cbBg);
+        }
 
         GradientDrawable batchPill = new GradientDrawable();
         batchPill.setCornerRadius(dp(20));

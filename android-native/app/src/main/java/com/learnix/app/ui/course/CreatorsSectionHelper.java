@@ -98,8 +98,8 @@ public final class CreatorsSectionHelper {
         titleTv.setLayoutParams(new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         titleTv.setText(sectionTitle);
-        titleTv.setTextColor(Color.parseColor(isDark ? "#F5F3FF" : "#17122E"));
-        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+        titleTv.setTextColor(Color.parseColor(isDark ? "#EFECFA" : "#17122E"));
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
         if (fontExtraBold != null) {
             titleTv.setTypeface(fontExtraBold);
         } else {
@@ -109,14 +109,18 @@ public final class CreatorsSectionHelper {
 
         TextView seeAllTv = new TextView(ctx);
         seeAllTv.setText("See all");
-        seeAllTv.setTextColor(Color.parseColor(isDark ? "#A78BFA" : "#6A1FE8"));
-        seeAllTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        seeAllTv.setTextColor(Color.parseColor(isDark ? "#C4B5FD" : "#6A1FE8"));
+        seeAllTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         if (fontBold != null) {
             seeAllTv.setTypeface(fontBold);
         } else {
             seeAllTv.setTypeface(Typeface.DEFAULT_BOLD);
         }
-        seeAllTv.setPadding(dp(ctx, 8), dp(ctx, 4), 0, dp(ctx, 4));
+        seeAllTv.setPadding(dp(ctx, 11), dp(ctx, 5), dp(ctx, 11), dp(ctx, 5));
+        GradientDrawable seeAllPill = new GradientDrawable();
+        seeAllPill.setCornerRadius(dp(ctx, 30));
+        seeAllPill.setColor(Color.parseColor(isDark ? "#2A204D" : "#EFE8FF"));
+        seeAllTv.setBackground(seeAllPill);
         seeAllTv.setOnClickListener(v -> {
             if (!items.isEmpty()) {
                 Models.CreatorProfile first = items.get(0);
@@ -157,12 +161,12 @@ public final class CreatorsSectionHelper {
                     dp(ctx, 112), ViewGroup.LayoutParams.WRAP_CONTENT);
             if (i > 0) cardLp.setMarginStart(dp(ctx, 12));
             figureCard.setLayoutParams(cardLp);
-            figureCard.setPadding(dp(ctx, 8), dp(ctx, 12), dp(ctx, 8), dp(ctx, 12));
+            figureCard.setPadding(dp(ctx, 8), dp(ctx, 16), dp(ctx, 8), dp(ctx, 16));
 
             GradientDrawable cardBg = new GradientDrawable();
-            cardBg.setCornerRadius(dp(ctx, 20));
+            cardBg.setCornerRadius(dp(ctx, 24));
             cardBg.setColor(Color.parseColor(isDark ? "#1A1430" : "#FFFFFF"));
-            cardBg.setStroke(dp(ctx, 1), Color.parseColor(isDark ? "#2E2452" : "#122D1460"));
+            cardBg.setStroke(dp(ctx, 1), Color.parseColor(isDark ? "#2C2450" : "#EBE5FA"));
             figureCard.setBackground(cardBg);
             figureCard.setElevation(dp(ctx, 3));
 

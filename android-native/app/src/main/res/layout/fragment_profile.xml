@@ -1,11 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/profileRootLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_navy"
-    android:orientation="vertical">
+    android:background="@color/bg_navy">
 
     <ScrollView
         android:id="@+id/profileScrollView"
@@ -81,7 +80,7 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- 1:1 #profile Logged-In View matching Learnix home redesign.html -->
+            <!-- 1:1 #profile Logged-In View matching Learnix_home_redesign.html -->
             <LinearLayout
                 android:id="@+id/profileContentBox"
                 android:layout_width="match_parent"
@@ -91,7 +90,7 @@
                 android:orientation="vertical"
                 android:visibility="gone">
 
-                <!-- 1. Curved Royal Purple Hero (.hero2: linear-gradient(135deg,#8b46f6,#24095e), bottom 36dp radius, padding 30px 18px 52px) -->
+                <!-- 1. Curved Royal Purple Hero (.hero2: linear-gradient(135deg,#8b46f6,#24095e), bottom 36dp radius) -->
                 <FrameLayout
                     android:id="@+id/profileTopBar"
                     android:layout_width="match_parent"
@@ -100,18 +99,14 @@
                     android:paddingTop="14dp"
                     android:paddingBottom="52dp">
 
-                    <!-- Top-right quick Dark/Light circular reveal button -->
-                    <ImageButton
+                    <!-- 1:1 #th Animated Sun-to-Crescent-Moon Pill Switch (68dp x 36dp) -->
+                    <com.learnix.app.ui.widget.SunMoonSwitchView
                         android:id="@+id/btnProfileTheme"
-                        android:layout_width="40dp"
-                        android:layout_height="40dp"
+                        android:layout_width="68dp"
+                        android:layout_height="36dp"
                         android:layout_gravity="top|end"
-                        android:contentDescription="Switch Theme"
-                        android:padding="9dp"
-                        android:scaleType="fitCenter"
-                        android:src="@drawable/ic_moon" />
+                        android:contentDescription="Dark mode" />
 
-                    <!-- Hidden legacy back button kept for safe reference -->
                     <ImageButton
                         android:id="@+id/btnProfileBack"
                         android:layout_width="1dp"
@@ -121,11 +116,10 @@
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="14dp"
+                        android:layout_marginTop="16dp"
                         android:gravity="center_horizontal"
                         android:orientation="vertical">
 
-                        <!-- .av { width:92px; height:92px; border-radius:30px; font-size:42px; font-weight:800; color:#5b16d0; background:#fff } -->
                         <androidx.cardview.widget.CardView
                             android:id="@+id/profileAvatarWrap"
                             android:layout_width="92dp"
@@ -315,4 +309,27 @@
             </LinearLayout>
         </LinearLayout>
     </ScrollView>
-</LinearLayout>
+
+    <!-- 1:1 #cb Collapsing Sticky Royal-Purple Top Bar when scrolling past .hero2 -->
+    <LinearLayout
+        android:id="@+id/profileCollapsedBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:elevation="10dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="18dp"
+        android:paddingTop="14dp"
+        android:paddingBottom="14dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/hind_siliguri_bold"
+            android:text="প্রোফাইল"
+            android:textColor="#FFFFFF"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+</FrameLayout>

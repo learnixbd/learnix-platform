@@ -1,13 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/coursesRootLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg_navy"
     android:orientation="vertical">
 
-    <!-- 1:1 #courses Header (.th: আমার কোর্স + <em class="tg">SSC 27</em>) -->
+    <!-- 1:1 #courses Sticky Top Header (.th: 24sp ExtraBold আমার কোর্স + <em class="tg">SSC 27</em>) -->
     <LinearLayout
         android:id="@+id/coursesTopBar"
         android:layout_width="match_parent"
@@ -16,8 +15,8 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="18dp"
-        android:paddingTop="14dp"
-        android:paddingBottom="10dp">
+        android:paddingTop="16dp"
+        android:paddingBottom="14dp">
 
         <TextView
             android:id="@+id/tvCoursesPageTitle"
@@ -27,7 +26,7 @@
             android:fontFamily="@font/hind_siliguri_bold"
             android:text="আমার কোর্স"
             android:textColor="@color/text_primary"
-            android:textSize="20sp"
+            android:textSize="24sp"
             android:textStyle="bold" />
 
         <TextView
@@ -67,44 +66,69 @@
                     android:clipChildren="false"
                     android:clipToPadding="false"
                     android:orientation="vertical"
-                    android:paddingTop="4dp">
+                    android:paddingTop="2dp">
 
-                    <!-- 1:1 #courses .en Enrolled Hero Card(s) -->
+                    <!-- 1:1 #courses .er Horizontal Snap Carousel of .mc Enrolled Course Cards -->
+                    <androidx.recyclerview.widget.RecyclerView
+                        android:id="@+id/rvMyEnrolled"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:clipChildren="false"
+                        android:clipToPadding="false"
+                        android:overScrollMode="never"
+                        android:paddingHorizontal="18dp"
+                        android:paddingBottom="18dp"
+                        android:visibility="gone" />
+
+                    <!-- 1:1 #courses <h2>আরও কোর্স <small>Nটি</small></h2> + 2-column .sg > .pc cards -->
                     <LinearLayout
-                        android:id="@+id/sectionMyEnrolled"
+                        android:id="@+id/sectionBatchCourses"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:clipChildren="false"
                         android:clipToPadding="false"
                         android:orientation="vertical"
                         android:paddingHorizontal="18dp"
-                        android:visibility="gone" />
+                        android:paddingTop="4dp">
 
-                    <!-- 1:1 #courses <h3>SSC 27 Courses · N</h3> + single-column .gc cards -->
-                    <LinearLayout
-                        android:id="@+id/sectionBatchCourses"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:paddingHorizontal="18dp"
-                        android:paddingTop="6dp">
-
-                        <TextView
-                            android:id="@+id/tvBatchSectionHeader"
+                        <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="14dp"
-                            android:layout_marginBottom="10dp"
-                            android:fontFamily="@font/plus_jakarta_sans_bold"
-                            android:text="SSC 27 Courses · 0"
-                            android:textColor="@color/text_muted"
-                            android:textSize="13sp"
-                            android:textStyle="bold" />
+                            android:layout_marginTop="4dp"
+                            android:layout_marginBottom="12dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/tvBatchSectionHeader"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:fontFamily="@font/hind_siliguri_bold"
+                                android:text="আরও কোর্স"
+                                android:textColor="@color/text_primary"
+                                android:textSize="19sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvBatchCountPill"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:fontFamily="@font/hind_siliguri_bold"
+                                android:paddingHorizontal="11dp"
+                                android:paddingVertical="5dp"
+                                android:text="০টি"
+                                android:textColor="#6A1FE8"
+                                android:textSize="11.5sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
 
                         <androidx.recyclerview.widget.RecyclerView
                             android:id="@+id/rvBatchGrid"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
+                            android:clipChildren="false"
+                            android:clipToPadding="false"
                             android:nestedScrollingEnabled="false"
                             android:overScrollMode="never" />
                     </LinearLayout>
@@ -113,10 +137,10 @@
                         android:id="@+id/tvCoursesEmpty"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:fontFamily="@font/plus_jakarta_sans_medium"
+                        android:fontFamily="@font/hind_siliguri_medium"
                         android:gravity="center"
                         android:padding="28dp"
-                        android:text="No courses published for your batch yet."
+                        android:text="তোমার ব্যাচের জন্য নতুন কোর্স শীঘ্রই আসছে।"
                         android:textColor="@color/text_muted"
                         android:textSize="13.5sp"
                         android:visibility="gone" />
@@ -129,7 +153,7 @@
                         android:clipChildren="false"
                         android:clipToPadding="false"
                         android:orientation="vertical"
-                        android:paddingTop="4dp"
+                        android:paddingTop="8dp"
                         android:paddingBottom="8dp" />
                 </LinearLayout>
             </androidx.core.widget.NestedScrollView>

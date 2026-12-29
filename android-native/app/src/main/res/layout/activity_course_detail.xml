@@ -24,25 +24,63 @@
     <!-- ================================================================== -->
     <!-- 1. ENROLLED COURSE HUB (#course & #chapters & #empty)               -->
     <!-- ================================================================== -->
-    <ScrollView
-        android:id="@+id/enrolledHubScroll"
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:clipToPadding="false"
-        android:fillViewport="true"
-        android:overScrollMode="never"
-        android:visibility="gone">
+        android:layout_weight="1">
 
+        <ScrollView
+            android:id="@+id/enrolledHubScroll"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:fillViewport="true"
+            android:overScrollMode="never"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/enrolledHubContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:orientation="vertical"
+                android:paddingBottom="36dp" />
+        </ScrollView>
+
+        <!-- 1:1 #cb Collapsing Sticky Royal-Purple Top Bar for #chapters -->
         <LinearLayout
-            android:id="@+id/enrolledHubContainer"
+            android:id="@+id/chaptersCollapsedBar"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:clipChildren="false"
-            android:clipToPadding="false"
-            android:orientation="vertical"
-            android:paddingBottom="36dp" />
-    </ScrollView>
+            android:elevation="10dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="18dp"
+            android:paddingTop="12dp"
+            android:paddingBottom="12dp"
+            android:visibility="gone">
+
+            <ImageButton
+                android:id="@+id/btnChaptersCollapsedBack"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:contentDescription="Back"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_back" />
+
+            <TextView
+                android:id="@+id/tvChaptersCollapsedTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:fontFamily="@font/hind_siliguri_bold"
+                android:textColor="#FFFFFF"
+                android:textSize="17.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </FrameLayout>
 
     <!-- ================================================================== -->
     <!-- 2. UNENROLLED PREMIUM OVERVIEW & ENROLLMENT GATE                   -->

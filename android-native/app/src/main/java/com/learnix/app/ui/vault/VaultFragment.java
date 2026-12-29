@@ -102,6 +102,16 @@ public class VaultFragment extends Fragment {
         Context ctx = requireContext();
         boolean isDark = ThemeManager.isDarkMode(ctx);
 
+        View topBar = view.findViewById(R.id.vaultTopBar);
+        if (topBar != null) {
+            GradientDrawable thBg = new GradientDrawable();
+            thBg.setColor(Color.parseColor(isDark ? "#F21A1430" : "#F2FFFFFF"));
+            float r26 = dp(26);
+            thBg.setCornerRadii(new float[]{0f, 0f, 0f, 0f, r26, r26, r26, r26});
+            topBar.setBackground(thBg);
+            topBar.setElevation(dp(6));
+        }
+
         ImageButton btnBack = view.findViewById(R.id.btnVaultBack);
         if (btnBack != null) {
             GradientDrawable backBg = new GradientDrawable();

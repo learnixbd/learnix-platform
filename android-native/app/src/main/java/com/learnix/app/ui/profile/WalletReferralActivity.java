@@ -123,20 +123,26 @@ public class WalletReferralActivity extends AppCompatActivity {
 
         boolean bn = !"en".equals(SoundManager.getLanguage(this));
 
-        int pageBg = Color.parseColor(isDarkTheme ? "#0E0A1C" : "#F7F5FC");
+        int pageBg = Color.parseColor(isDarkTheme ? "#0D0919" : "#F7F5FC");
         int cardSurface = Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF");
-        int cardStroke = Color.parseColor(isDarkTheme ? "#2E2452" : "#ECE7F8");
+        int cardStroke = Color.parseColor(isDarkTheme ? "#2C2450" : "#ECE7F8");
         int primaryText = ContextCompat.getColor(this, R.color.text_primary);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(pageBg);
 
-        // 1:1 .th Top Bar (44dp rounded-15dp white back button + 19sp Bold title)
+        // 1:1 .pv > .th Rounded-26dp Sticky White Header Bar
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(18), dp(14), dp(18), dp(10));
+        topBar.setPadding(dp(18), dp(12), dp(18), dp(12));
+        GradientDrawable thBg = new GradientDrawable();
+        thBg.setColor(Color.parseColor(isDarkTheme ? "#F21A1430" : "#F2FFFFFF"));
+        float r26 = dp(26);
+        thBg.setCornerRadii(new float[]{0f, 0f, 0f, 0f, r26, r26, r26, r26});
+        topBar.setBackground(thBg);
+        topBar.setElevation(dp(6));
         UiInsets.applyTopInset(topBar);
 
         ImageButton btnBack = new ImageButton(this);

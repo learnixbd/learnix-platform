@@ -69,6 +69,9 @@ public class CreatorCoursesActivity extends AppCompatActivity {
     private ProgressBar progressBar;
     private ScrollView mainScroll;
     private LinearLayout rootBody;
+    private LinearLayout collapsedBar;
+    private TextView tvCollapsedTitle;
+    private View activeHeroHeader;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -100,7 +103,7 @@ public class CreatorCoursesActivity extends AppCompatActivity {
         fontExtraBold = ResourcesCompat.getFont(this, R.font.plus_jakarta_sans_extrabold);
         fontBnBold = ResourcesCompat.getFont(this, R.font.hind_siliguri_bold);
 
-        int pageBg = Color.parseColor(isDarkTheme ? "#0E0A1C" : "#F7F5FC");
+        int pageBg = Color.parseColor(isDarkTheme ? "#0D0919" : "#F7F5FC");
 
         FrameLayout screen = new FrameLayout(this);
         screen.setBackgroundColor(pageBg);
@@ -120,6 +123,60 @@ public class CreatorCoursesActivity extends AppCompatActivity {
         rootBody.setPadding(0, 0, 0, dp(32));
         mainScroll.addView(rootBody);
         screen.addView(mainScroll);
+
+        // 1:1 #cb Collapsing Sticky Royal-Purple Top Bar
+        collapsedBar = new LinearLayout(this);
+        collapsedBar.setOrientation(LinearLayout.HORIZONTAL);
+        collapsedBar.setGravity(Gravity.CENTER_VERTICAL);
+        collapsedBar.setPadding(dp(18), dp(12), dp(18), dp(12));
+        collapsedBar.setElevation(dp(10));
+        collapsedBar.setVisibility(View.GONE);
+        GradientDrawable cbBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.parseColor("#7C3AED"), Color.parseColor("#24095E")}
+        );
+        float r24 = dp(24);
+        cbBg.setCornerRadii(new float[]{0f, 0f, 0f, 0f, r24, r24, r24, r24});
+        collapsedBar.setBackground(cbBg);
+        UiInsets.applyTopInset(collapsedBar);
+
+        ImageButton cbBack = new ImageButton(this);
+        cbBack.setLayoutParams(new LinearLayout.LayoutParams(dp(42), dp(42)));
+        GradientDrawable cbBackBg = new GradientDrawable();
+        cbBackBg.setCornerRadius(dp(14));
+        cbBackBg.setColor(Color.parseColor("#26FFFFFF"));
+        cbBack.setBackground(cbBackBg);
+        cbBack.setPadding(dp(10), dp(10), dp(10), dp(10));
+        cbBack.setImageResource(R.drawable.ic_back);
+        cbBack.setColorFilter(Color.WHITE);
+        cbBack.setOnClickListener(v -> finish());
+        collapsedBar.addView(cbBack);
+
+        tvCollapsedTitle = new TextView(this);
+        LinearLayout.LayoutParams ctLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ctLp.setMarginStart(dp(12));
+        tvCollapsedTitle.setLayoutParams(ctLp);
+        tvCollapsedTitle.setTextColor(Color.WHITE);
+        tvCollapsedTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+        tvCollapsedTitle.setTypeface(fontExtraBold != null ? fontExtraBold : Typeface.DEFAULT_BOLD);
+        collapsedBar.addView(tvCollapsedTitle);
+
+        screen.addView(collapsedBar, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+
+        mainScroll.getViewTreeObserver().addOnScrollChangedListener(() -> {
+            if (activeHeroHeader == null || collapsedBar == null) return;
+            int trigger = Math.max(dp(90), activeHeroHeader.getHeight() - dp(70));
+            boolean show = mainScroll.getScrollY() > trigger;
+            if (show && collapsedBar.getVisibility() != View.VISIBLE) {
+                collapsedBar.setAlpha(0f);
+                collapsedBar.setVisibility(View.VISIBLE);
+                collapsedBar.animate().alpha(1f).setDuration(180L).start();
+            } else if (!show && collapsedBar.getVisibility() == View.VISIBLE) {
+                collapsedBar.setVisibility(View.GONE);
+            }
+        });
 
         progressBar = new ProgressBar(this);
         FrameLayout.LayoutParams pbLp = new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER);
@@ -175,6 +232,8 @@ public class CreatorCoursesActivity extends AppCompatActivity {
         int cardSurface = Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF");
 
         if (isTeacherEmpty) {
+            activeHeroHeader = null;
+            if (collapsedBar != null) collapsedBar.setVisibility(View.GONE);
             // 1:1 #t0..#t2 view: .th (Back + শিক্ষক) + .mt (120dp rounded-40dp avatar + Name + এই শিক্ষকের কোর্স এখানে দেখা যাবে + সব কোর্স দেখো CTA)
             LinearLayout pagePad = new LinearLayout(this);
             pagePad.setOrientation(LinearLayout.VERTICAL);
@@ -283,6 +342,10 @@ public class CreatorCoursesActivity extends AppCompatActivity {
         // 1:1 #acs view:
         // 1. Curved Purple Banner .hd { padding: 16px 18px 84px; background: linear-gradient(135deg,#8b46f6,#2a0e6e); border-radius: 0 0 34px 34px }
         LinearLayout hd = new LinearLayout(this);
+        activeHeroHeader = hd;
+        if (tvCollapsedTitle != null) {
+            tvCollapsedTitle.setText(creator.name != null ? creator.name : "Creator");
+        }
         hd.setOrientation(LinearLayout.HORIZONTAL);
         hd.setGravity(Gravity.CENTER_VERTICAL);
         hd.setPadding(dp(18), dp(16), dp(18), dp(84));

@@ -35,7 +35,7 @@ import androidx.core.view.ViewCompat;
 public final class ThemeManager {
     private static final String PREFS = "learnix_theme_prefs";
     private static final String KEY_DARK_MODE = "is_dark_mode";
-    private static final long TRANSITION_DURATION_MS = 460L;
+    private static final long TRANSITION_DURATION_MS = 560L;
     private static final long SNAPSHOT_TTL_MS = 3000L;
 
     private static PendingReveal sPendingReveal;

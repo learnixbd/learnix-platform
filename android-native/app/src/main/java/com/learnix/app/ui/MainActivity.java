@@ -74,13 +74,14 @@ public class MainActivity extends AppCompatActivity {
 
         boolean isDark = ThemeManager.isDarkMode(this);
         findViewById(R.id.mainRoot).setBackgroundColor(
-                Color.parseColor(isDark ? "#0E0A1C" : "#F7F5FC")
+                Color.parseColor(isDark ? "#0D0919" : "#F7F5FC")
         );
 
         floatingNavBar = findViewById(R.id.floatingNavBar);
         GradientDrawable navShell = new GradientDrawable();
         navShell.setCornerRadius(dp(28));
-        navShell.setColor(Color.parseColor("#F217112F"));
+        navShell.setColor(Color.parseColor(isDark ? "#F517112F" : "#F5FFFFFF"));
+        navShell.setStroke(dp(1), Color.parseColor(isDark ? "#2C2450" : "#ECE7F8"));
         floatingNavBar.setBackground(navShell);
         UiInsets.applyBottomMarginInset(floatingNavBar);
 
@@ -221,8 +222,9 @@ public class MainActivity extends AppCompatActivity {
             TransitionManager.beginDelayedTransition((ViewGroup) floatingNavBar, transition);
         }
 
+        boolean isDark = ThemeManager.isDarkMode(this);
         int activeColor = Color.WHITE;
-        int inactiveColor = Color.parseColor("#AAA3C4");
+        int inactiveColor = Color.parseColor(isDark ? "#AAA3C4" : "#8D87A6");
 
         LinearLayout[] containers = {tabHome, tabCourses, tabExams, tabDownloads, tabProfile};
         ImageView[] icons = {ivTabHome, ivTabCourses, ivTabExams, ivTabDownloads, ivTabProfile};

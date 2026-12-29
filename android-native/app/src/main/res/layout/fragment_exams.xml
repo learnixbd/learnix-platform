@@ -1,15 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/examsRootLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_navy"
-    android:orientation="vertical">
+    android:background="@color/bg_navy">
 
     <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
         android:id="@+id/examsSwipe"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1">
+        android:layout_height="match_parent">
 
         <FrameLayout
             android:layout_width="match_parent"
@@ -27,17 +26,21 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
                     android:orientation="vertical">
 
-                    <!-- 1:1 #ex Curved Royal Purple Header (.eh: linear-gradient(135deg,#7c3aed,#24095e), bottom 32dp radius) -->
+                    <!-- 1:1 #ex .eh Clean Header + Floating Royal-Purple 3-Column .es Stats Card -->
                     <LinearLayout
                         android:id="@+id/examsTopBar"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:clipChildren="false"
+                        android:clipToPadding="false"
                         android:orientation="vertical"
                         android:paddingHorizontal="18dp"
                         android:paddingTop="18dp"
-                        android:paddingBottom="20dp">
+                        android:paddingBottom="2dp">
 
                         <TextView
                             android:id="@+id/tvExamsHeaderTitle"
@@ -45,8 +48,8 @@
                             android:layout_height="wrap_content"
                             android:fontFamily="@font/hind_siliguri_bold"
                             android:text="প্রশ্নব্যাংক ও আর্কাইভ"
-                            android:textColor="#FFFFFF"
-                            android:textSize="23sp"
+                            android:textColor="@color/text_primary"
+                            android:textSize="25sp"
                             android:textStyle="bold" />
 
                         <TextView
@@ -54,40 +57,43 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
-                            android:layout_marginBottom="12dp"
+                            android:layout_marginBottom="10dp"
                             android:fontFamily="@font/hind_siliguri_medium"
                             android:text="বিষয় ও অধ্যায়ভিত্তিক বোর্ড প্রশ্ন ও ব্যাখ্যাসহ উত্তরপত্র"
-                            android:textColor="#D9CCFA"
+                            android:textColor="@color/text_muted"
                             android:textSize="12.5sp" />
 
                         <TextView
                             android:id="@+id/tvExamsClassBadge"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:fontFamily="@font/plus_jakarta_sans_bold"
+                            android:fontFamily="@font/hind_siliguri_bold"
                             android:paddingHorizontal="12dp"
                             android:paddingVertical="5dp"
-                            android:text="Class 10 · Science · SSC 27"
-                            android:textColor="#FFFFFF"
+                            android:text="SSC · বিজ্ঞান"
+                            android:textColor="#5B16D0"
                             android:textSize="12sp"
                             android:textStyle="bold" />
 
-                        <!-- 3-Column Glass Stats (.es: সমাধান | স্ট্রিক | পয়েন্ট) -->
+                        <!-- #ex .es: Floating 24dp Rounded Purple Gradient 3-Column Stats Card -->
                         <LinearLayout
+                            android:id="@+id/examsStatsCard"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="16dp"
-                            android:orientation="horizontal">
+                            android:layout_marginTop="14dp"
+                            android:elevation="6dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:paddingHorizontal="6dp"
+                            android:paddingVertical="16dp">
 
                             <LinearLayout
                                 android:id="@+id/esBoxSolved"
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
-                                android:layout_marginEnd="10dp"
                                 android:layout_weight="1"
-                                android:orientation="vertical"
-                                android:paddingHorizontal="12dp"
-                                android:paddingVertical="10dp">
+                                android:gravity="center"
+                                android:orientation="vertical">
 
                                 <TextView
                                     android:id="@+id/tvEsSolvedVal"
@@ -96,7 +102,7 @@
                                     android:fontFamily="@font/hind_siliguri_bold"
                                     android:text="০"
                                     android:textColor="#FFFFFF"
-                                    android:textSize="19sp"
+                                    android:textSize="22sp"
                                     android:textStyle="bold" />
 
                                 <TextView
@@ -104,19 +110,22 @@
                                     android:layout_height="wrap_content"
                                     android:fontFamily="@font/hind_siliguri_medium"
                                     android:text="সমাধান"
-                                    android:textColor="#EFE9FF"
+                                    android:textColor="#E4D8FF"
                                     android:textSize="12sp" />
                             </LinearLayout>
+
+                            <View
+                                android:layout_width="1dp"
+                                android:layout_height="34dp"
+                                android:background="#33FFFFFF" />
 
                             <LinearLayout
                                 android:id="@+id/esBoxStreak"
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
-                                android:layout_marginEnd="10dp"
                                 android:layout_weight="1"
-                                android:orientation="vertical"
-                                android:paddingHorizontal="12dp"
-                                android:paddingVertical="10dp">
+                                android:gravity="center"
+                                android:orientation="vertical">
 
                                 <TextView
                                     android:id="@+id/tvEsStreakVal"
@@ -125,7 +134,7 @@
                                     android:fontFamily="@font/hind_siliguri_bold"
                                     android:text="০ দিন"
                                     android:textColor="#FFFFFF"
-                                    android:textSize="19sp"
+                                    android:textSize="22sp"
                                     android:textStyle="bold" />
 
                                 <TextView
@@ -133,18 +142,22 @@
                                     android:layout_height="wrap_content"
                                     android:fontFamily="@font/hind_siliguri_medium"
                                     android:text="স্ট্রিক"
-                                    android:textColor="#EFE9FF"
+                                    android:textColor="#E4D8FF"
                                     android:textSize="12sp" />
                             </LinearLayout>
+
+                            <View
+                                android:layout_width="1dp"
+                                android:layout_height="34dp"
+                                android:background="#33FFFFFF" />
 
                             <LinearLayout
                                 android:id="@+id/esBoxPoints"
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
-                                android:orientation="vertical"
-                                android:paddingHorizontal="12dp"
-                                android:paddingVertical="10dp">
+                                android:gravity="center"
+                                android:orientation="vertical">
 
                                 <TextView
                                     android:id="@+id/tvEsPointsVal"
@@ -153,7 +166,7 @@
                                     android:fontFamily="@font/hind_siliguri_bold"
                                     android:text="০"
                                     android:textColor="#FFFFFF"
-                                    android:textSize="19sp"
+                                    android:textSize="22sp"
                                     android:textStyle="bold" />
 
                                 <TextView
@@ -161,13 +174,13 @@
                                     android:layout_height="wrap_content"
                                     android:fontFamily="@font/hind_siliguri_medium"
                                     android:text="পয়েন্ট"
-                                    android:textColor="#EFE9FF"
+                                    android:textColor="#E4D8FF"
                                     android:textSize="12sp" />
                             </LinearLayout>
                         </LinearLayout>
                     </LinearLayout>
 
-                    <!-- 1:1 Segmented Switcher (.tb: #EDE8FA track, active white card #5B16D0) -->
+                    <!-- 1:1 Segmented Switcher (.tb: #EDE9F8 track, active white card #5B16D0) -->
                     <LinearLayout
                         android:id="@+id/examsSegmentedBar"
                         android:layout_width="match_parent"
@@ -204,9 +217,11 @@
                         android:id="@+id/examsContentContainer"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:clipChildren="false"
+                        android:clipToPadding="false"
                         android:orientation="vertical"
                         android:paddingHorizontal="18dp"
-                        android:paddingTop="16dp"
+                        android:paddingTop="14dp"
                         android:paddingBottom="16dp" />
                 </LinearLayout>
             </ScrollView>
@@ -232,4 +247,27 @@
                 android:visibility="gone" />
         </FrameLayout>
     </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
-</LinearLayout>
+
+    <!-- 1:1 #cb Collapsing Sticky Royal-Purple Top Bar when scrolling past .eh -->
+    <LinearLayout
+        android:id="@+id/examsCollapsedBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:elevation="10dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="18dp"
+        android:paddingTop="14dp"
+        android:paddingBottom="14dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/hind_siliguri_bold"
+            android:text="প্রশ্নব্যাংক ও আর্কাইভ"
+            android:textColor="#FFFFFF"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+</FrameLayout>

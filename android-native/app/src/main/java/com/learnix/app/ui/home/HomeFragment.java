@@ -237,36 +237,24 @@ public class HomeFragment extends Fragment {
     }
 
     private void styleHeaderAndThemeSurfaces(View root) {
-        int pageBg = Color.parseColor(isDarkTheme ? "#0E0A1C" : "#F7F5FC");
-        int primaryText = Color.parseColor(isDarkTheme ? "#F5F3FF" : "#17122E");
-        int subText = Color.parseColor(isDarkTheme ? "#A59EC2" : "#756F8C");
+        int pageBg = Color.parseColor(isDarkTheme ? "#0D0919" : "#F7F5FC");
+        int primaryText = Color.parseColor(isDarkTheme ? "#EFECFA" : "#17122E");
+        int subText = Color.parseColor(isDarkTheme ? "#B3A8E6" : "#756F8C");
 
         homeRootLayout.setBackgroundColor(pageBg);
 
         // Header: border-radius: 0 0 26px 26px; background: #fffffff2
         GradientDrawable headerBg = new GradientDrawable();
-        headerBg.setColor(Color.parseColor(isDarkTheme ? "#F218122E" : "#F7FFFFFF"));
+        headerBg.setColor(Color.parseColor(isDarkTheme ? "#F21A1430" : "#F2FFFFFF"));
         float r26 = dp(26);
         headerBg.setCornerRadii(new float[]{0f, 0f, 0f, 0f, r26, r26, r26, r26});
         homeTopBar.setBackground(headerBg);
 
         TextView tvBrandLearn = root.findViewById(R.id.tvBrandLearn);
         TextView tvBrandIx = root.findViewById(R.id.tvBrandIx);
-        tvBrandLearn.setTextColor(primaryText);
-
-        // Gradient "ix" matching: background: linear-gradient(135deg, #9b5cff, #5b16d0)
-        tvBrandIx.post(() -> {
-            float w = Math.max(1f, tvBrandIx.getWidth());
-            float h = Math.max(1f, tvBrandIx.getHeight());
-            Shader shader = new LinearGradient(
-                    0f, 0f, w, h,
-                    Color.parseColor("#9B5CFF"),
-                    Color.parseColor("#5B16D0"),
-                    Shader.TileMode.CLAMP
-            );
-            tvBrandIx.getPaint().setShader(shader);
-            tvBrandIx.invalidate();
-        });
+        tvBrandLearn.setTextColor(Color.parseColor(isDarkTheme ? "#EFECFA" : "#1A1823"));
+        tvBrandIx.getPaint().setShader(null);
+        tvBrandIx.setTextColor(Color.parseColor(isDarkTheme ? "#9B5CFF" : "#6A1FE8"));
 
         // .ib { width: 42px; height: 42px; border-radius: 14px; background: #fff }
         ImageButton btnSearch = root.findViewById(R.id.btnHeaderSearch);
@@ -296,9 +284,17 @@ public class HomeFragment extends Fragment {
         btnCloseSearch.setBackground(backBg);
         btnCloseSearch.setColorFilter(primaryText);
 
-        // Continue Learning Card & .go purple gradient button
+        // Continue Learning Compact 42% / 58% Card & .go purple gradient button
         tvContinueHeading.setTextColor(primaryText);
         cvContinueLearning.setCardBackgroundColor(Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF"));
+        View continueInner = root.findViewById(R.id.llContinueCardInner);
+        if (continueInner != null) {
+            GradientDrawable ciBg = new GradientDrawable();
+            ciBg.setCornerRadius(dp(24));
+            ciBg.setColor(Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF"));
+            ciBg.setStroke(dp(1), Color.parseColor(isDarkTheme ? "#2C2450" : "#EBE5FA"));
+            continueInner.setBackground(ciBg);
+        }
         tvContinueTitle.setTextColor(primaryText);
         tvContinueSubtitle.setTextColor(subText);
 
@@ -306,7 +302,7 @@ public class HomeFragment extends Fragment {
                 GradientDrawable.Orientation.TL_BR,
                 new int[]{Color.parseColor("#8B46F6"), Color.parseColor("#4C1BB8")}
         );
-        goBtnBg.setCornerRadius(dp(14));
+        goBtnBg.setCornerRadius(dp(12));
         btnContinueGo.setBackground(goBtnBg);
 
         tvSearchHeader.setTextColor(primaryText);
@@ -692,17 +688,21 @@ public class HomeFragment extends Fragment {
         titleTv.setLayoutParams(new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         titleTv.setText(sectionTitle);
-        titleTv.setTextColor(Color.parseColor(isDarkTheme ? "#F5F3FF" : "#17122E"));
-        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+        titleTv.setTextColor(Color.parseColor(isDarkTheme ? "#EFECFA" : "#17122E"));
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
         titleTv.setTypeface(fontExtraBold != null ? fontExtraBold : Typeface.DEFAULT_BOLD);
         headerRow.addView(titleTv);
 
         TextView seeAllTv = new TextView(ctx);
         seeAllTv.setText("See all");
-        seeAllTv.setTextColor(Color.parseColor(isDarkTheme ? "#A78BFA" : "#6A1FE8"));
-        seeAllTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        seeAllTv.setTextColor(Color.parseColor(isDarkTheme ? "#C4B5FD" : "#6A1FE8"));
+        seeAllTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         seeAllTv.setTypeface(fontBold != null ? fontBold : Typeface.DEFAULT_BOLD);
-        seeAllTv.setPadding(dp(8), dp(4), 0, dp(4));
+        seeAllTv.setPadding(dp(11), dp(5), dp(11), dp(5));
+        GradientDrawable seeAllPill = new GradientDrawable();
+        seeAllPill.setCornerRadius(dp(30));
+        seeAllPill.setColor(Color.parseColor(isDarkTheme ? "#2A204D" : "#EFE8FF"));
+        seeAllTv.setBackground(seeAllPill);
         seeAllTv.setOnClickListener(v -> {
             if (creatorSlug != null && !creatorSlug.trim().isEmpty()) {
                 Intent intent = new Intent(ctx, CreatorCoursesActivity.class);
@@ -751,9 +751,9 @@ public class HomeFragment extends Fragment {
             int cardWidth,
             int coverHeight
     ) {
-        // .k { flex: 0 0 84%; background: #fff; border-radius: 22px; overflow: hidden; box-shadow: 0 8px 22px #3b178016 }
+        // main .k { border-radius: 24px; overflow: hidden; border: 1px solid #ebe5fa; box-shadow: 0 14px 28px #3b178014; background: #fff }
         CardView card = new CardView(ctx);
-        card.setRadius(dp(22));
+        card.setRadius(dp(24));
         card.setCardElevation(dp(4));
         card.setCardBackgroundColor(Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF"));
 
@@ -761,6 +761,11 @@ public class HomeFragment extends Fragment {
         inner.setOrientation(LinearLayout.VERTICAL);
         inner.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        GradientDrawable kBorder = new GradientDrawable();
+        kBorder.setCornerRadius(dp(24));
+        kBorder.setColor(Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF"));
+        kBorder.setStroke(dp(1), Color.parseColor(isDarkTheme ? "#2C2450" : "#EBE5FA"));
+        inner.setBackground(kBorder);
 
         ImageView iv = new ImageView(ctx);
         iv.setLayoutParams(new LinearLayout.LayoutParams(cardWidth, coverHeight));
@@ -835,11 +840,16 @@ public class HomeFragment extends Fragment {
         final Models.CourseCard activeCourse = target;
         sectionContinueCard.setVisibility(View.VISIBLE);
 
-        int bannerW = Math.max(dp(260), requireContext().getResources().getDisplayMetrics().widthPixels - dp(36));
-        int bannerH = Math.round(bannerW * 9f / 16f);
-        ViewGroup.LayoutParams imgLp = ivContinueBanner.getLayoutParams();
-        imgLp.height = bannerH;
-        ivContinueBanner.setLayoutParams(imgLp);
+        int fullCardW = Math.max(dp(260), requireContext().getResources().getDisplayMetrics().widthPixels - dp(36));
+        int thumbW = Math.round((fullCardW - dp(20)) * 0.42f);
+        int thumbH = Math.round(thumbW * 9f / 16f);
+        View thumbWrap = getView() != null ? getView().findViewById(R.id.cvContinueThumbWrap) : null;
+        if (thumbWrap != null) {
+            ViewGroup.LayoutParams wLp = thumbWrap.getLayoutParams();
+            wLp.width = thumbW;
+            wLp.height = thumbH;
+            thumbWrap.setLayoutParams(wLp);
+        }
 
         String rawImg = (activeCourse.coverUrl != null && !activeCourse.coverUrl.isEmpty())
                 ? activeCourse.coverUrl
@@ -991,13 +1001,17 @@ public class HomeFragment extends Fragment {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
             ));
-            slCard.setRadius(dp(24));
-            slCard.setCardElevation(dp(4));
-            slCard.setCardBackgroundColor(Color.parseColor("#1D1538"));
+            slCard.setRadius(dp(28));
+            slCard.setCardElevation(dp(6));
+            slCard.setCardBackgroundColor(Color.parseColor("#1D0E44"));
 
             LinearLayout col = new LinearLayout(ctx);
             col.setOrientation(LinearLayout.VERTICAL);
-            col.setBackgroundColor(Color.parseColor("#1D1538"));
+            GradientDrawable slGrad = new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    new int[]{Color.parseColor("#2B1464"), Color.parseColor("#140830")}
+            );
+            col.setBackground(slGrad);
 
             ImageView ivCover = new ImageView(ctx);
             ivCover.setLayoutParams(new LinearLayout.LayoutParams(
@@ -1031,18 +1045,19 @@ public class HomeFragment extends Fragment {
 
             TextView btnOpen = new TextView(ctx);
             LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             btnLp.topMargin = dp(10);
             btnOpen.setLayoutParams(btnLp);
-            btnOpen.setPadding(dp(18), dp(10), dp(18), dp(10));
+            btnOpen.setGravity(Gravity.CENTER);
+            btnOpen.setPadding(dp(18), dp(13), dp(18), dp(13));
             GradientDrawable btnBg = new GradientDrawable();
-            btnBg.setCornerRadius(dp(12));
+            btnBg.setCornerRadius(dp(15));
             btnBg.setColor(Color.WHITE);
             btnOpen.setBackground(btnBg);
             btnOpen.setText("Open course →");
-            btnOpen.setTextColor(Color.parseColor("#4C1BB8"));
-            btnOpen.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-            btnOpen.setTypeface(fontBold != null ? fontBold : Typeface.DEFAULT_BOLD);
+            btnOpen.setTextColor(Color.parseColor("#2A0E6E"));
+            btnOpen.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+            btnOpen.setTypeface(fontExtraBold != null ? fontExtraBold : Typeface.DEFAULT_BOLD);
             copyBox.addView(btnOpen);
 
             col.addView(copyBox);

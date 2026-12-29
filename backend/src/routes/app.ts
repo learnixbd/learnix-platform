@@ -40,9 +40,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 47;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.46';
-const LATEST_DEFAULT_SIZE_MB = 7.39;
+const LATEST_DEFAULT_VERSION_CODE = 48;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.47';
+const LATEST_DEFAULT_SIZE_MB = 7.40;
+
+const DEFAULT_V1_0_47_NOTES = [
+  '- Upgraded Home screen with dual-tone floating pill nav bar, 28dp gradient hero slides & compact Continue Learning card',
+  '- Redesigned My Courses horizontal snap enrolled cards & 2-column batch course grid',
+  '- Vivid 3D Question Bank subject cards, Model Test hub, animated Sun-Moon theme switch & sticky collapsing headers',
+].join('\n');
 
 const DEFAULT_V1_0_46_NOTES = [
   '- New animated Lix student onboarding experience with Class, Level, Batch, Version & Group personalization',
@@ -456,7 +462,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_46_NOTES,
+        releaseNotes: DEFAULT_V1_0_47_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -492,7 +498,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_46_NOTES,
+                releaseNotes: DEFAULT_V1_0_47_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
