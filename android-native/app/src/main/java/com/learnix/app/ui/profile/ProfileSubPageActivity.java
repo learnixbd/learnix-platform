@@ -108,7 +108,7 @@ public class ProfileSubPageActivity extends AppCompatActivity {
 
     private static final String PREFS_APP_SETTINGS = "learnix_app_settings_prefs";
     private static final String[] LEVEL_OPTIONS = {
-            "SSC", "HSC", "Admission", "Class 9", "Class 8", "Class 7", "Class 6"
+            "SSC", "HSC", "Alim", "Admission", "Class 9", "Class 8", "Class 7", "Class 6", "Class 5"
     };
     private static final String[] GROUP_OPTIONS = {
             "Science", "Business Studies", "Humanities", "General"
@@ -116,7 +116,8 @@ public class ProfileSubPageActivity extends AppCompatActivity {
     private static final String[] BATCH_OPTIONS = {
             "SSC 2027", "SSC 2028", "SSC 2026",
             "HSC 2027", "HSC 2028", "HSC 2026",
-            "Admission", "Class 9", "Class 8", "Class 7", "Class 6"
+            "Alim 2027", "Alim 2028", "Alim 2026",
+            "Admission", "Class 9", "Class 8", "Class 7", "Class 6", "Class 5"
     };
     private static final String[] GENDER_OPTIONS = {"ছাত্র", "ছাত্রী"};
     private static final String[] BN_DIGITS = {"০", "১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯"};

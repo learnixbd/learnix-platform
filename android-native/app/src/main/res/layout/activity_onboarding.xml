@@ -3,7 +3,7 @@
     android:id="@+id/onboardingRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#F5F6F7">
+    android:background="#F6F3FE">
 
     <WebView
         android:id="@+id/onboardingWebView"

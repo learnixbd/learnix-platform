@@ -221,8 +221,8 @@ app.use('/api/auth/google', authLimiter);
 app.use('/api/auth/forgot-password', authLimiter);
 
 app.get('/api/health', async (_req, res) => {
-  let version = '1.0.45';
-  let versionCode = 46;
+  let version = '1.0.46';
+  let versionCode = 47;
   try {
     const rel = await getAndroidReleaseConfig();
     version = rel.latestVersionName;

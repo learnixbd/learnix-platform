@@ -40,9 +40,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 46;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.45';
-const LATEST_DEFAULT_SIZE_MB = 7.05;
+const LATEST_DEFAULT_VERSION_CODE = 47;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.46';
+const LATEST_DEFAULT_SIZE_MB = 7.39;
+
+const DEFAULT_V1_0_46_NOTES = [
+  '- New animated Lix student onboarding experience with Class, Level, Batch, Version & Group personalization',
+  '- Redesigned royal-purple Learnix Community Join bottom sheet for WhatsApp & Telegram channels',
+  '- Unified lavender-white & royal-purple UI across Home, Courses, Video Player, Exams, Downloads & Profile',
+].join('\n');
 
 const DEFAULT_V1_0_45_NOTES = [
   '- Unified royal-purple & lavender-white UI redesign across Courses, Creator & Teacher hubs, Course Subjects & Chapters, Video Player, Exams & Question Bank, Downloads, Notifications, Profile, Wallet & Referral Studio',
@@ -450,7 +456,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_45_NOTES,
+        releaseNotes: DEFAULT_V1_0_46_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -486,7 +492,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_45_NOTES,
+                releaseNotes: DEFAULT_V1_0_46_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),

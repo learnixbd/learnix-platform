@@ -45,8 +45,9 @@
 -keep class androidx.credentials.** { *; }
 -keep class com.google.android.libraries.identity.googleid.** { *; }
 
-# Keep WebView JavascriptInterface methods on AuthActivity
+# Keep WebView JavascriptInterface methods on AuthActivity & OnboardingActivity
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
 -keep class com.learnix.app.ui.auth.AuthActivity$LearnixAuthBridge { *; }
+-keep class com.learnix.app.ui.auth.OnboardingActivity$LearnixOnboardingBridge { *; }
