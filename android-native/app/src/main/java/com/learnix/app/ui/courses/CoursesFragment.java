@@ -7,17 +7,12 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
-import android.text.Editable;
 import android.text.TextUtils;
-import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.inputmethod.EditorInfo;
-import android.view.inputmethod.InputMethodManager;
-import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -26,58 +21,54 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.content.ContextCompat;
+import androidx.cardview.widget.CardView;
+import androidx.core.content.res.ResourcesCompat;
 import androidx.fragment.app.Fragment;
-import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
-import com.bumptech.glide.load.resource.bitmap.CenterCrop;
-import com.bumptech.glide.load.resource.bitmap.RoundedCorners;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
+import com.learnix.app.core.ThemeManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
 import com.learnix.app.ui.course.CourseDetailActivity;
 import com.learnix.app.ui.course.CourseEnrollActivity;
 import com.learnix.app.ui.course.CreatorsSectionHelper;
-import com.learnix.app.ui.notifications.NotificationsActivity;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /**
- * Courses Page (Android App):
- * - Top Header: App Logo + learnix Wordmark + Search + Notifications
- * - Below Top Bar: Small neat Batch pill (e.g. SSC 27)
- * - Section 1 ("My Enrolled Courses"): Refined compact title + Wide 16:9 Banners scrolling horizontally RIGHT, zero prices.
- * - Section 2 ("<Batch> Courses"): Compact 2-column grid with JUST image & short title, zero prices.
- *   First click on unenrolled course opens CourseEnrollActivity.
+ * 1:1 Pixel-Exact `#courses` implementation matching `Learnix home redesign.html`:
+ * - `.th`: Left `আমার কোর্স` + right `<em class="tg">SSC 27</em>` (`#EFE7FF` bg, `#5B16D0` Bold `12sp`, `20dp` radius)
+ * - `.en`: Deep-purple (`#1B1038`) `26dp`-rounded enrolled course hero card with 16:9 full artwork,
+ *   `<small>✓ ENROLLED</small>` (`#6EE7B7`), white ExtraBold title, `5dp` `#A770FF` progress bar,
+ *   and `46dp` circular purple-gradient (`#9155F7 -> #4C1BB8`) `▶` play button
+ * - `<h3><Batch> Courses · N</h3>` + vertical single-column `#courses .gc` horizontal cards
+ *   (`18dp` radius, `10dp` padding, `1dp` `#ECE7F8` border, left `44%` `12dp`-rounded 16:9 cover, right `14sp` Bold title)
  */
 public class CoursesFragment extends Fragment {
+    private boolean isDarkTheme = false;
+    private Typeface fontBold;
+    private Typeface fontExtraBold;
+
     private SwipeRefreshLayout swipeRefresh;
     private ProgressBar progressBar;
     private TextView tvEmpty;
     private TextView tvBatchBadge;
 
-    private View headerDefault, headerSearchRow;
-    private EditText etSearch;
-
-    private View sectionMyEnrolled, sectionBatchCourses;
-    private TextView tvMyEnrolledCount, tvBatchSectionHeader, tvBatchSectionCount;
-    private RecyclerView rvEnrolledHorizontal, rvBatchGrid;
-
-    private EnrolledBannerAdapter enrolledAdapter;
-    private CompactBatchTileAdapter batchTileAdapter;
+    private LinearLayout sectionMyEnrolled;
+    private TextView tvBatchSectionHeader;
+    private RecyclerView rvBatchGrid;
+    private CompactHorizontalCourseAdapter batchTileAdapter;
 
     private String studentBatch = "SSC 27";
-    private String currentQuery = "";
     private List<Models.CourseCard> enrolledList = new ArrayList<>();
     private List<Models.CourseCard> batchList = new ArrayList<>();
     private int pendingRequests = 0;
@@ -91,6 +82,11 @@ public class CoursesFragment extends Fragment {
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
+        Context ctx = requireContext();
+        isDarkTheme = ThemeManager.isDarkMode(ctx);
+        fontBold = ResourcesCompat.getFont(ctx, R.font.plus_jakarta_sans_bold);
+        fontExtraBold = ResourcesCompat.getFont(ctx, R.font.plus_jakarta_sans_extrabold);
+
         UiInsets.applyTopInset(view.findViewById(R.id.coursesTopBar));
 
         swipeRefresh = view.findViewById(R.id.coursesSwipe);
@@ -98,72 +94,28 @@ public class CoursesFragment extends Fragment {
         tvEmpty = view.findViewById(R.id.tvCoursesEmpty);
         tvBatchBadge = view.findViewById(R.id.tvCoursesBatchBadge);
 
-        headerDefault = view.findViewById(R.id.coursesHeaderDefault);
-        headerSearchRow = view.findViewById(R.id.coursesHeaderSearchRow);
-        etSearch = view.findViewById(R.id.etCoursesSearch);
-
         sectionMyEnrolled = view.findViewById(R.id.sectionMyEnrolled);
-        sectionBatchCourses = view.findViewById(R.id.sectionBatchCourses);
-        tvMyEnrolledCount = view.findViewById(R.id.tvMyEnrolledCount);
         tvBatchSectionHeader = view.findViewById(R.id.tvBatchSectionHeader);
-        tvBatchSectionCount = view.findViewById(R.id.tvBatchSectionCount);
-        rvEnrolledHorizontal = view.findViewById(R.id.rvEnrolledHorizontal);
         rvBatchGrid = view.findViewById(R.id.rvBatchGrid);
 
-        // Horizontal wide banners scrolling right for My Enrolled Courses
-        rvEnrolledHorizontal.setLayoutManager(
-                new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false)
-        );
-        enrolledAdapter = new EnrolledBannerAdapter(this::handleCourseTap);
-        rvEnrolledHorizontal.setAdapter(enrolledAdapter);
+        // .tg { font-size: 12px; font-weight: 700; color: #5b16d0; background: #efe7ff; border-radius: 20px; padding: 6px 12px }
+        GradientDrawable tgBg = new GradientDrawable();
+        tgBg.setCornerRadius(dp(20));
+        tgBg.setColor(Color.parseColor(isDarkTheme ? "#2E2257" : "#EFE7FF"));
+        tvBatchBadge.setBackground(tgBg);
+        tvBatchBadge.setTextColor(Color.parseColor(isDarkTheme ? "#DDD6FE" : "#5B16D0"));
 
-        // Compact 2-column grid (just image + short title) for Student's Batch Courses
-        rvBatchGrid.setLayoutManager(new GridLayoutManager(requireContext(), 2));
+        rvBatchGrid.setLayoutManager(new LinearLayoutManager(ctx));
         rvBatchGrid.setNestedScrollingEnabled(false);
-        batchTileAdapter = new CompactBatchTileAdapter(this::handleCourseTap);
+        batchTileAdapter = new CompactHorizontalCourseAdapter(this::handleCourseTap);
         rvBatchGrid.setAdapter(batchTileAdapter);
 
-        View btnNotif = view.findViewById(R.id.btnCoursesNotifications);
-        if (btnNotif != null) {
-            btnNotif.setOnClickListener(v ->
-                    startActivity(new Intent(requireContext(), NotificationsActivity.class)));
-        }
-
-        View btnSearch = view.findViewById(R.id.btnCoursesSearch);
-        if (btnSearch != null) {
-            btnSearch.setOnClickListener(v -> openSearchBar());
-        }
-
-        View btnCloseSearch = view.findViewById(R.id.btnCloseCoursesSearch);
-        if (btnCloseSearch != null) {
-            btnCloseSearch.setOnClickListener(v -> closeSearchBar());
-        }
-
-        etSearch.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
-                currentQuery = etSearch.getText().toString().trim();
-                loadStudentCourses();
-                return true;
-            }
-            return false;
-        });
-
-        etSearch.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            @Override public void afterTextChanged(Editable s) {
-                String next = s != null ? s.toString().trim() : "";
-                if (!next.equals(currentQuery)) {
-                    currentQuery = next;
-                    loadStudentCourses();
-                }
-            }
-        });
-
+        swipeRefresh.setColorSchemeColors(Color.parseColor("#6A1FE8"));
         swipeRefresh.setOnRefreshListener(this::loadStudentCourses);
+
         LinearLayout creatorsContainer = view.findViewById(R.id.coursesCreatorsContainer);
         if (creatorsContainer != null) {
-            CreatorsSectionHelper.populateInto(requireContext(), creatorsContainer);
+            CreatorsSectionHelper.populateInto(ctx, creatorsContainer);
         }
         refreshHeaderAndLoad();
     }
@@ -174,42 +126,15 @@ public class CoursesFragment extends Fragment {
         refreshHeaderAndLoad();
     }
 
-    private void openSearchBar() {
-        headerDefault.setVisibility(View.GONE);
-        headerSearchRow.setVisibility(View.VISIBLE);
-        etSearch.requestFocus();
-        InputMethodManager imm = (InputMethodManager) requireContext().getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (imm != null) {
-            imm.showSoftInput(etSearch, InputMethodManager.SHOW_IMPLICIT);
-        }
-    }
-
-    private void closeSearchBar() {
-        etSearch.setText("");
-        currentQuery = "";
-        headerSearchRow.setVisibility(View.GONE);
-        headerDefault.setVisibility(View.VISIBLE);
-        InputMethodManager imm = (InputMethodManager) requireContext().getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (imm != null) {
-            imm.hideSoftInputFromWindow(etSearch.getWindowToken(), 0);
-        }
-        loadStudentCourses();
-    }
-
     private void handleCourseTap(Models.CourseCard course) {
         if (course == null || course.slug == null) return;
-        if (course.isEnrolled) {
-            Intent i = new Intent(requireContext(), CourseDetailActivity.class);
-            i.putExtra("slug", course.slug);
-            i.putExtra("title", course.title);
-            startActivity(i);
-        } else {
-            // First-time tap on unenrolled course opens Enrollment Screen
-            Intent i = new Intent(requireContext(), CourseEnrollActivity.class);
-            i.putExtra("slug", course.slug);
-            i.putExtra("title", course.title);
-            startActivity(i);
-        }
+        Intent i = new Intent(
+                requireContext(),
+                course.isEnrolled ? CourseDetailActivity.class : CourseEnrollActivity.class
+        );
+        i.putExtra("slug", course.slug);
+        i.putExtra("title", course.title);
+        startActivity(i);
         if (getActivity() != null) {
             getActivity().overridePendingTransition(R.anim.theme_fade_in, R.anim.theme_fade_out);
         }
@@ -219,7 +144,7 @@ public class CoursesFragment extends Fragment {
         String resolved = resolveStudentBatch();
         studentBatch = (resolved == null || resolved.isEmpty()) ? "SSC 27" : resolved;
         tvBatchBadge.setText(studentBatch);
-        tvBatchSectionHeader.setText(studentBatch + " Courses");
+        tvBatchSectionHeader.setText(studentBatch + " Courses · " + batchList.size());
         loadStudentCourses();
     }
 
@@ -291,9 +216,7 @@ public class CoursesFragment extends Fragment {
         tvEmpty.setVisibility(View.GONE);
         pendingRequests = 2;
 
-        String qParam = currentQuery.isEmpty() ? "" : ("&q=" + Uri.encode(currentQuery));
-
-        ApiClient.get("/courses?enrolled=true" + qParam, Models.CoursesSearchResponse.class, new ApiClient.Callback<Models.CoursesSearchResponse>() {
+        ApiClient.get("/courses?enrolled=true", Models.CoursesSearchResponse.class, new ApiClient.Callback<Models.CoursesSearchResponse>() {
             @Override
             public void onSuccess(Models.CoursesSearchResponse data) {
                 enrolledList = (data != null && data.courses != null) ? new ArrayList<>(data.courses) : new ArrayList<>();
@@ -307,7 +230,7 @@ public class CoursesFragment extends Fragment {
             }
         });
 
-        String batchPath = "/courses?batch=" + Uri.encode(studentBatch) + qParam;
+        String batchPath = "/courses?batch=" + Uri.encode(studentBatch);
         ApiClient.get(batchPath, Models.CoursesSearchResponse.class, new ApiClient.Callback<Models.CoursesSearchResponse>() {
             @Override
             public void onSuccess(Models.CoursesSearchResponse data) {
@@ -329,15 +252,9 @@ public class CoursesFragment extends Fragment {
         progressBar.setVisibility(View.GONE);
         swipeRefresh.setRefreshing(false);
 
-        if (enrolledList.isEmpty()) {
-            sectionMyEnrolled.setVisibility(View.GONE);
-        } else {
-            sectionMyEnrolled.setVisibility(View.VISIBLE);
-            tvMyEnrolledCount.setText(String.valueOf(enrolledList.size()));
-            enrolledAdapter.submit(enrolledList);
-        }
+        renderEnrolledHeroCards();
 
-        tvBatchSectionCount.setText(String.valueOf(batchList.size()));
+        tvBatchSectionHeader.setText(studentBatch + " Courses · " + batchList.size());
         batchTileAdapter.submit(batchList);
 
         if (batchList.isEmpty()) {
@@ -348,195 +265,140 @@ public class CoursesFragment extends Fragment {
         }
     }
 
+    private void renderEnrolledHeroCards() {
+        sectionMyEnrolled.removeAllViews();
+        if (enrolledList.isEmpty() || getContext() == null) {
+            sectionMyEnrolled.setVisibility(View.GONE);
+            return;
+        }
+        sectionMyEnrolled.setVisibility(View.VISIBLE);
+        Context ctx = requireContext();
+        int cardW = Math.max(dp(260), ctx.getResources().getDisplayMetrics().widthPixels - dp(36));
+        int coverH = Math.round(cardW * 9f / 16f);
+
+        for (int i = 0; i < enrolledList.size(); i++) {
+            final Models.CourseCard c = enrolledList.get(i);
+
+            // .en { border-radius: 26px; overflow: hidden; background: #1b1038; color: #fff }
+            CardView enCard = new CardView(ctx);
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) cardLp.topMargin = dp(14);
+            enCard.setLayoutParams(cardLp);
+            enCard.setRadius(dp(26));
+            enCard.setCardElevation(dp(5));
+            enCard.setCardBackgroundColor(Color.parseColor("#1B1038"));
+
+            LinearLayout col = new LinearLayout(ctx);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setBackgroundColor(Color.parseColor("#1B1038"));
+
+            ImageView ivCover = new ImageView(ctx);
+            ivCover.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, coverH));
+            ivCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            String rawImg = (c.coverUrl != null && !c.coverUrl.isEmpty()) ? c.coverUrl : c.thumbnailUrl;
+            Glide.with(this)
+                    .load(ApiClient.resolveUrl(rawImg))
+                    .diskCacheStrategy(DiskCacheStrategy.ALL)
+                    .centerCrop()
+                    .into(ivCover);
+            col.addView(ivCover);
+
+            // .en > div { display: flex; align-items: center; gap: 12px; padding: 14px 16px }
+            LinearLayout bottomRow = new LinearLayout(ctx);
+            bottomRow.setOrientation(LinearLayout.HORIZONTAL);
+            bottomRow.setGravity(Gravity.CENTER_VERTICAL);
+            bottomRow.setPadding(dp(16), dp(14), dp(16), dp(15));
+
+            LinearLayout leftCol = new LinearLayout(ctx);
+            leftCol.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams lcLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lcLp.setMarginEnd(dp(12));
+            leftCol.setLayoutParams(lcLp);
+
+            TextView tvTag = new TextView(ctx);
+            tvTag.setText("✓ ENROLLED");
+            tvTag.setTextColor(Color.parseColor("#6EE7B7"));
+            tvTag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            tvTag.setTypeface(fontExtraBold != null ? fontExtraBold : Typeface.DEFAULT_BOLD);
+            leftCol.addView(tvTag);
+
+            TextView tvTitle = new TextView(ctx);
+            LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tLp.topMargin = dp(2);
+            tvTitle.setLayoutParams(tLp);
+            tvTitle.setText(c.title != null ? c.title : "");
+            tvTitle.setTextColor(Color.WHITE);
+            tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
+            tvTitle.setTypeface(fontExtraBold != null ? fontExtraBold : Typeface.DEFAULT_BOLD);
+            tvTitle.setMaxLines(2);
+            tvTitle.setEllipsize(TextUtils.TruncateAt.END);
+            leftCol.addView(tvTitle);
+
+            // .en s { height: 5px; background: #ffffff26; border-radius: 9px; margin-top: 8px }
+            FrameLayout track = new FrameLayout(ctx);
+            LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(5));
+            trLp.topMargin = dp(8);
+            track.setLayoutParams(trLp);
+            GradientDrawable trackBg = new GradientDrawable();
+            trackBg.setCornerRadius(dp(9));
+            trackBg.setColor(Color.parseColor("#26FFFFFF"));
+            track.setBackground(trackBg);
+
+            final int pct = Math.max(8, Math.min(100, c.progressPercent > 0 ? c.progressPercent : 8));
+            View fill = new View(ctx);
+            GradientDrawable fillBg = new GradientDrawable();
+            fillBg.setCornerRadius(dp(9));
+            fillBg.setColor(Color.parseColor("#A770FF"));
+            fill.setBackground(fillBg);
+            track.addView(fill, new FrameLayout.LayoutParams(dp(24), ViewGroup.LayoutParams.MATCH_PARENT));
+            track.post(() -> {
+                int w = track.getWidth();
+                if (w > 0) {
+                    ViewGroup.LayoutParams flp = fill.getLayoutParams();
+                    flp.width = Math.max(dp(14), Math.round(w * (pct / 100f)));
+                    fill.setLayoutParams(flp);
+                }
+            });
+            leftCol.addView(track);
+            bottomRow.addView(leftCol);
+
+            // .en i { width: 46px; height: 46px; border-radius: 50%; background: linear-gradient(135deg, #9155f7, #4c1bb8) }
+            TextView playCircle = new TextView(ctx);
+            playCircle.setLayoutParams(new LinearLayout.LayoutParams(dp(46), dp(46)));
+            playCircle.setGravity(Gravity.CENTER);
+            playCircle.setText("▶");
+            playCircle.setTextColor(Color.WHITE);
+            playCircle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+            GradientDrawable playBg = new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    new int[]{Color.parseColor("#9155F7"), Color.parseColor("#4C1BB8")}
+            );
+            playBg.setShape(GradientDrawable.OVAL);
+            playCircle.setBackground(playBg);
+            bottomRow.addView(playCircle);
+
+            col.addView(bottomRow);
+            enCard.addView(col);
+            enCard.setOnClickListener(v -> handleCourseTap(c));
+            sectionMyEnrolled.addView(enCard);
+        }
+    }
+
     interface OnCourseTap {
         void onTap(Models.CourseCard course);
     }
 
-    // =========================================================================
-    // 1. Wide Horizontal Banner Adapter for "My Enrolled Courses" (Scrolling Right)
-    // =========================================================================
-    private static class EnrolledBannerAdapter extends RecyclerView.Adapter<EnrolledBannerAdapter.BannerVH> {
+    // 1:1 `#courses .gc` single-column horizontal compact card (`44%` 12dp-rounded 16:9 image + 14sp Bold title)
+    private final class CompactHorizontalCourseAdapter extends RecyclerView.Adapter<CompactHorizontalCourseAdapter.TileVH> {
         private final List<Models.CourseCard> items = new ArrayList<>();
         private final OnCourseTap onTap;
 
-        EnrolledBannerAdapter(OnCourseTap onTap) {
-            this.onTap = onTap;
-        }
-
-        void submit(List<Models.CourseCard> list) {
-            items.clear();
-            if (list != null) items.addAll(list);
-            notifyDataSetChanged();
-        }
-
-        @NonNull
-        @Override
-        public BannerVH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            Context ctx = parent.getContext();
-            float d = ctx.getResources().getDisplayMetrics().density;
-
-            FrameLayout card = new FrameLayout(ctx);
-            RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(
-                    Math.round(284 * d),
-                    Math.round(158 * d)
-            );
-            lp.setMarginEnd(Math.round(12 * d));
-            card.setLayoutParams(lp);
-            GradientDrawable frameBg = new GradientDrawable();
-            frameBg.setColor(ContextCompat.getColor(ctx, R.color.bg_surface_elevated));
-            frameBg.setCornerRadius(16 * d);
-            frameBg.setStroke(Math.round(1 * d), ContextCompat.getColor(ctx, R.color.bg_card_stroke));
-            card.setBackground(frameBg);
-            card.setClipToOutline(true);
-
-            ImageView ivThumb = new ImageView(ctx);
-            ivThumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            card.addView(ivThumb, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-            ));
-
-            // Bottom dark scrim for clean title legibility
-            View scrim = new View(ctx);
-            GradientDrawable scrimBg = new GradientDrawable(
-                    GradientDrawable.Orientation.BOTTOM_TOP,
-                    new int[]{Color.parseColor("#D9060918"), Color.parseColor("#4D060918"), Color.TRANSPARENT}
-            );
-            scrim.setBackground(scrimBg);
-            card.addView(scrim, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-            ));
-
-            // Top-left status pill
-            TextView tvBadge = new TextView(ctx);
-            tvBadge.setTextColor(Color.WHITE);
-            tvBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
-            tvBadge.setTypeface(null, Typeface.BOLD);
-            int ph = Math.round(9 * d);
-            int pv = Math.round(3.5f * d);
-            tvBadge.setPadding(ph, pv, ph, pv);
-            GradientDrawable badgeBg = new GradientDrawable();
-            badgeBg.setColor(Color.parseColor("#E6059669"));
-            badgeBg.setCornerRadius(999f);
-            tvBadge.setBackground(badgeBg);
-            FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    Gravity.TOP | Gravity.START
-            );
-            int m = Math.round(10 * d);
-            blp.setMargins(m, m, m, m);
-            card.addView(tvBadge, blp);
-
-            // Bottom title + play circle row
-            LinearLayout bottomRow = new LinearLayout(ctx);
-            bottomRow.setOrientation(LinearLayout.HORIZONTAL);
-            bottomRow.setGravity(Gravity.CENTER_VERTICAL);
-            int bp = Math.round(12 * d);
-            bottomRow.setPadding(bp, bp, bp, bp);
-            FrameLayout.LayoutParams brlp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    Gravity.BOTTOM
-            );
-
-            TextView tvTitle = new TextView(ctx);
-            tvTitle.setTextColor(Color.WHITE);
-            tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-            tvTitle.setTypeface(null, Typeface.BOLD);
-            tvTitle.setMaxLines(1);
-            tvTitle.setEllipsize(TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
-            );
-            tlp.setMarginEnd(Math.round(8 * d));
-            bottomRow.addView(tvTitle, tlp);
-
-            FrameLayout playBtn = new FrameLayout(ctx);
-            GradientDrawable playBg = new GradientDrawable();
-            playBg.setShape(GradientDrawable.OVAL);
-            playBg.setColor(Color.parseColor("#1570EF"));
-            playBtn.setBackground(playBg);
-            ImageView ivPlay = new ImageView(ctx);
-            ivPlay.setImageResource(R.drawable.ic_play);
-            int pPad = Math.round(8 * d);
-            ivPlay.setPadding(pPad, pPad, pPad, pPad);
-            playBtn.addView(ivPlay, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-            ));
-            int pSize = Math.round(32 * d);
-            bottomRow.addView(playBtn, new LinearLayout.LayoutParams(pSize, pSize));
-            card.addView(bottomRow, brlp);
-
-            // Thin bottom progress bar
-            ProgressBar pb = new ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal);
-            pb.setMax(100);
-            FrameLayout.LayoutParams pblp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    Math.round(3 * d),
-                    Gravity.BOTTOM
-            );
-            card.addView(pb, pblp);
-
-            return new BannerVH(card, ivThumb, tvBadge, tvTitle, pb, Math.round(16 * d));
-        }
-
-        @Override
-        public void onBindViewHolder(@NonNull BannerVH h, int position) {
-            Models.CourseCard c = items.get(position);
-            h.tvTitle.setText(c.title);
-            h.tvBadge.setText("✓ ENROLLED");
-
-            if (c.progressPercent > 0) {
-                h.pb.setVisibility(View.VISIBLE);
-                h.pb.setProgress(c.progressPercent);
-            } else {
-                h.pb.setVisibility(View.GONE);
-            }
-
-            String imgUrl = ApiClient.resolveUrl(c.thumbnailUrl != null ? c.thumbnailUrl : c.coverUrl);
-            Glide.with(h.itemView.getContext())
-                    .load(imgUrl)
-                    .diskCacheStrategy(DiskCacheStrategy.ALL)
-                    .transform(new CenterCrop(), new RoundedCorners(h.radiusPx))
-                    .placeholder(R.color.bg_surface_elevated)
-                    .into(h.ivThumb);
-
-            h.itemView.setOnClickListener(v -> onTap.onTap(c));
-        }
-
-        @Override
-        public int getItemCount() {
-            return items.size();
-        }
-
-        static class BannerVH extends RecyclerView.ViewHolder {
-            final ImageView ivThumb;
-            final TextView tvBadge, tvTitle;
-            final ProgressBar pb;
-            final int radiusPx;
-
-            BannerVH(@NonNull View itemView, ImageView ivThumb, TextView tvBadge, TextView tvTitle, ProgressBar pb, int radiusPx) {
-                super(itemView);
-                this.ivThumb = ivThumb;
-                this.tvBadge = tvBadge;
-                this.tvTitle = tvTitle;
-                this.pb = pb;
-                this.radiusPx = radiusPx;
-            }
-        }
-    }
-
-    // =========================================================================
-    // 2. Compact 2-Column Batch Tile Adapter (JUST Image + Short Title, No Prices)
-    // =========================================================================
-    private static class CompactBatchTileAdapter extends RecyclerView.Adapter<CompactBatchTileAdapter.TileVH> {
-        private final List<Models.CourseCard> items = new ArrayList<>();
-        private final OnCourseTap onTap;
-
-        CompactBatchTileAdapter(OnCourseTap onTap) {
+        CompactHorizontalCourseAdapter(OnCourseTap onTap) {
             this.onTap = onTap;
         }
 
@@ -550,84 +412,64 @@ public class CoursesFragment extends Fragment {
         @Override
         public TileVH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
             Context ctx = parent.getContext();
-            float d = ctx.getResources().getDisplayMetrics().density;
+            int fullW = Math.max(dp(260), ctx.getResources().getDisplayMetrics().widthPixels - dp(36));
+            int thumbW = Math.round((fullW - dp(22)) * 0.44f);
+            int thumbH = Math.round(thumbW * 9f / 16f);
 
-            LinearLayout root = new LinearLayout(ctx);
-            root.setOrientation(LinearLayout.VERTICAL);
-            GridLayoutManager.LayoutParams lp = new GridLayoutManager.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-            );
-            int gap = Math.round(5 * d);
-            lp.setMargins(gap, 0, gap, Math.round(14 * d));
-            root.setLayoutParams(lp);
+            LinearLayout row = new LinearLayout(ctx);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), dp(10), dp(12), dp(10));
+            RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = dp(12);
+            row.setLayoutParams(lp);
 
-            FrameLayout thumbFrame = new FrameLayout(ctx);
-            LinearLayout.LayoutParams tflp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    Math.round(96 * d)
-            );
-            thumbFrame.setLayoutParams(tflp);
-            GradientDrawable thumbBg = new GradientDrawable();
-            thumbBg.setColor(ContextCompat.getColor(ctx, R.color.bg_surface_elevated));
-            thumbBg.setCornerRadius(12 * d);
-            thumbBg.setStroke(Math.round(1 * d), ContextCompat.getColor(ctx, R.color.bg_card_stroke));
-            thumbFrame.setBackground(thumbBg);
-            thumbFrame.setClipToOutline(true);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(18));
+            bg.setColor(Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF"));
+            bg.setStroke(dp(1), Color.parseColor(isDarkTheme ? "#2E2452" : "#ECE7F8"));
+            row.setBackground(bg);
+            row.setElevation(dp(2));
+
+            CardView thumbCard = new CardView(ctx);
+            LinearLayout.LayoutParams tcLp = new LinearLayout.LayoutParams(thumbW, thumbH);
+            tcLp.setMarginEnd(dp(12));
+            thumbCard.setLayoutParams(tcLp);
+            thumbCard.setRadius(dp(12));
+            thumbCard.setCardElevation(0f);
+            thumbCard.setCardBackgroundColor(Color.parseColor(isDarkTheme ? "#241C42" : "#F4F0FD"));
 
             ImageView ivThumb = new ImageView(ctx);
+            ivThumb.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             ivThumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            thumbFrame.addView(ivThumb, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-            ));
-
-            TextView tvActiveDot = new TextView(ctx);
-            tvActiveDot.setText("✓");
-            tvActiveDot.setTextColor(Color.WHITE);
-            tvActiveDot.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
-            tvActiveDot.setTypeface(null, Typeface.BOLD);
-            tvActiveDot.setGravity(Gravity.CENTER);
-            GradientDrawable dotBg = new GradientDrawable();
-            dotBg.setShape(GradientDrawable.OVAL);
-            dotBg.setColor(Color.parseColor("#059669"));
-            tvActiveDot.setBackground(dotBg);
-            int dotSize = Math.round(18 * d);
-            FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(dotSize, dotSize, Gravity.TOP | Gravity.END);
-            int dm = Math.round(6 * d);
-            dlp.setMargins(dm, dm, dm, dm);
-            thumbFrame.addView(tvActiveDot, dlp);
-            root.addView(thumbFrame);
+            thumbCard.addView(ivThumb);
+            row.addView(thumbCard);
 
             TextView tvTitle = new TextView(ctx);
-            tvTitle.setTextColor(ContextCompat.getColor(ctx, R.color.text_primary));
-            tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            tvTitle.setTypeface(null, Typeface.BOLD);
-            tvTitle.setMaxLines(1);
+            tvTitle.setLayoutParams(new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            tvTitle.setTextColor(Color.parseColor(isDarkTheme ? "#F5F3FF" : "#17122E"));
+            tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+            tvTitle.setTypeface(fontBold != null ? fontBold : Typeface.DEFAULT_BOLD);
+            tvTitle.setMaxLines(2);
             tvTitle.setEllipsize(TextUtils.TruncateAt.END);
-            tvTitle.setPadding(Math.round(2 * d), Math.round(6 * d), Math.round(2 * d), 0);
-            root.addView(tvTitle, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-            ));
+            row.addView(tvTitle);
 
-            return new TileVH(root, ivThumb, tvActiveDot, tvTitle, Math.round(12 * d));
+            return new TileVH(row, ivThumb, tvTitle);
         }
 
         @Override
         public void onBindViewHolder(@NonNull TileVH h, int position) {
             Models.CourseCard c = items.get(position);
-            h.tvTitle.setText(c.title);
-            h.tvActiveDot.setVisibility(c.isEnrolled ? View.VISIBLE : View.GONE);
-
-            String imgUrl = ApiClient.resolveUrl(c.thumbnailUrl != null ? c.thumbnailUrl : c.coverUrl);
+            h.tvTitle.setText(c.title != null ? c.title : "");
+            String rawImg = (c.coverUrl != null && !c.coverUrl.isEmpty()) ? c.coverUrl : c.thumbnailUrl;
             Glide.with(h.itemView.getContext())
-                    .load(imgUrl)
+                    .load(ApiClient.resolveUrl(rawImg))
                     .diskCacheStrategy(DiskCacheStrategy.ALL)
-                    .transform(new CenterCrop(), new RoundedCorners(h.radiusPx))
-                    .placeholder(R.color.bg_surface_elevated)
+                    .centerCrop()
                     .into(h.ivThumb);
-
             h.itemView.setOnClickListener(v -> onTap.onTap(c));
         }
 
@@ -636,19 +478,20 @@ public class CoursesFragment extends Fragment {
             return items.size();
         }
 
-        static class TileVH extends RecyclerView.ViewHolder {
+        final class TileVH extends RecyclerView.ViewHolder {
             final ImageView ivThumb;
-            final TextView tvActiveDot;
             final TextView tvTitle;
-            final int radiusPx;
 
-            TileVH(@NonNull View itemView, ImageView ivThumb, TextView tvActiveDot, TextView tvTitle, int radiusPx) {
+            TileVH(@NonNull View itemView, ImageView ivThumb, TextView tvTitle) {
                 super(itemView);
                 this.ivThumb = ivThumb;
-                this.tvActiveDot = tvActiveDot;
                 this.tvTitle = tvTitle;
-                this.radiusPx = radiusPx;
             }
         }
+    }
+
+    private int dp(float value) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
     }
 }

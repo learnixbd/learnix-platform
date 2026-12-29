@@ -4,18 +4,17 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:layout_marginBottom="12dp"
-    android:background="@drawable/bg_card_surface"
     android:clickable="true"
     android:focusable="true"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:padding="10dp">
+    android:padding="14dp">
 
-    <!-- YouTube-Style 16:9 Offline Video Thumbnail Container -->
+    <!-- 1:1 .dl img: 96dp rounded-14dp 16:9 Offline Video Thumbnail -->
     <FrameLayout
         android:id="@+id/vaultThumbFrame"
-        android:layout_width="126dp"
-        android:layout_height="72dp"
+        android:layout_width="96dp"
+        android:layout_height="56dp"
         android:layout_marginEnd="12dp"
         android:clipToOutline="true">
 
@@ -26,59 +25,57 @@
             android:contentDescription="Lesson thumbnail"
             android:scaleType="centerCrop" />
 
-        <!-- Subtle center play pill -->
         <ImageView
             android:id="@+id/ivVaultPlayOverlay"
-            android:layout_width="28dp"
-            android:layout_height="28dp"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
             android:layout_gravity="center"
             android:contentDescription="Play"
-            android:padding="6dp"
+            android:padding="5dp"
             android:src="@drawable/ic_play" />
 
-        <!-- Bottom-right YouTube-style duration badge -->
         <TextView
             android:id="@+id/tvVaultDurationBadge"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="bottom|end"
-            android:layout_margin="5dp"
+            android:layout_margin="4dp"
             android:paddingHorizontal="5dp"
-            android:paddingVertical="1.5dp"
+            android:paddingVertical="1dp"
             android:text="HD"
             android:textColor="#FFFFFF"
-            android:textSize="10.5sp"
+            android:textSize="9.5sp"
             android:textStyle="bold" />
     </FrameLayout>
 
-    <!-- Title, Course & Offline Quality/Size Metadata -->
+    <!-- Title + Purple Quality Pill + Course/Size Meta -->
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
         android:orientation="vertical"
-        android:paddingEnd="6dp">
+        android:paddingEnd="8dp">
 
         <TextView
             android:id="@+id/tvVaultTitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:ellipsize="end"
-            android:lineSpacingExtra="1dp"
+            android:fontFamily="@font/plus_jakarta_sans_bold"
             android:maxLines="2"
             android:textColor="@color/text_primary"
-            android:textSize="13.8sp"
+            android:textSize="14sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/tvVaultCourse"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="3dp"
+            android:layout_marginTop="2dp"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="@color/text_secondary"
-            android:textSize="11.8sp" />
+            android:textColor="@color/text_muted"
+            android:textSize="11.5sp" />
 
         <LinearLayout
             android:layout_width="wrap_content"
@@ -89,8 +86,8 @@
 
             <com.learnix.app.ui.widget.AnimatedDownloadRingView
                 android:id="@+id/vaultDoneBadge"
-                android:layout_width="16dp"
-                android:layout_height="16dp"
+                android:layout_width="15dp"
+                android:layout_height="15dp"
                 android:layout_marginEnd="5dp" />
 
             <TextView
@@ -98,19 +95,21 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
+                android:fontFamily="@font/plus_jakarta_sans_bold"
                 android:maxLines="1"
-                android:textColor="@color/text_muted"
-                android:textSize="11.2sp"
+                android:textColor="#5B16D0"
+                android:textSize="11sp"
                 android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
 
+    <!-- 1:1 .dl button: 34dp x 34dp rounded-12dp #F4F1FB × delete button -->
     <ImageButton
         android:id="@+id/btnVaultDelete"
         android:layout_width="34dp"
         android:layout_height="34dp"
-        android:background="@drawable/bg_input_field"
         android:contentDescription="Delete"
-        android:padding="7dp"
-        android:src="@drawable/ic_delete" />
+        android:padding="8dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_close" />
 </LinearLayout>

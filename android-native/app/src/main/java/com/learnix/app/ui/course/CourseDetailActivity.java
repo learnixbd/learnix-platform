@@ -1,25 +1,19 @@
 package com.learnix.app.ui.course;
 
 import android.app.AlertDialog;
-import android.app.Dialog;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
-import android.net.Uri;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.Window;
 import android.widget.Button;
 import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -29,14 +23,15 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.cardview.widget.CardView;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.res.ResourcesCompat;
 
 import com.bumptech.glide.Glide;
 import com.learnix.app.BuildConfig;
 import com.learnix.app.LearnixNativeCore;
 import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
-import com.learnix.app.core.BrowserLauncher;
 import com.learnix.app.core.ForceUpdateManager;
 import com.learnix.app.core.ThemeManager;
 import com.learnix.app.core.UiInsets;
@@ -44,11 +39,9 @@ import com.learnix.app.data.Models;
 import com.learnix.app.ui.MainActivity;
 import com.learnix.app.ui.auth.AuthActivity;
 import com.learnix.app.ui.exams.TakeExamActivity;
-import com.learnix.app.ui.notifications.NotificationsActivity;
 import com.learnix.app.ui.player.VideoPlayerActivity;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -57,33 +50,42 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Enrolled Course Hub (Screenshots 1, 2, 3):
- * - Level 1: Rounded Top Course Card (< Back + Bold Course Title), Pill Tabs (Subjects | Notices | Exams | Notes),
- *   and Rounded Subject Cards with 16:9 Academic Gradient Banner + #1570EF 01/02 Pill Badge + • SUBJECT + > Chevron.
- * - Level 2: Inside a Subject -> Rounded Top Chapters Card (< Back, • CHAPTERS, Subject Title, #1570EF accent bar,
- *   "X chapters" badge) + Rounded Chapter Cards opening VideoPlayerActivity for the first lesson.
- * - Unenrolled Premium Courses show clean overview + Enroll Now CTA to CourseEnrollActivity.
+ * 1:1 Pixel-Exact `#course`, `#chapters`, `#empty`, and `#c1` implementation matching `Learnix home redesign.html`:
+ * - Level 1 (`#course`):
+ *   - `.th`: `44dp` rounded-`15dp` white back button + Course Title + green `<em class="tg ok">✓ Enrolled</em>` (`#DCFCE7` / `#047857`)
+ *   - `.seg.ct`: 4-tab `#EDE8FA` rounded-`18dp` segmented control (`Subjects` | `Notices` | `Exams` | `Notes`), active white card `#5B16D0`
+ *   - `.bx.sj`: Rounded-`24dp` white subject cards (`138dp x 78dp` rounded-`16dp` subject artwork, `<small>SUBJECT 01</small>` `#6A1FE8` + `18sp` ExtraBold subject name, right `38dp x 38dp` rounded-`13dp` `#6A1FE8` purple box with white `›`)
+ *   - `#c1` empty course state when 0 subjects/lessons exist yet (`ক্লাস শীঘ্রই আসছে` + `ক্লাস যোগ হলে তোমাকে জানানো হবে` + `অন্য কোর্স দেখো`)
+ * - Level 2 (`#chapters`):
+ *   - `.hb`: Curved royal-nebula purple header (`#3B118F -> #160633`, bottom corners `34dp`, `42dp` `#FFFFFF26` back button, uppercase `#CDB6FF` course title, `30sp` ExtraBold white subject title, `#D9CCFA` `Nটি অধ্যায়`)
+ *   - `.cl .li`: Rounded-`22dp` white chapter cards with `52dp x 52dp` rounded-`17dp` purple-gradient (`#9155F7 -> #4C1BB8`) Bangla-numbered (`০১`, `০২`...) badge + chapter title + `<small>অধ্যায়</small>` + `›`
+ * - Level 3 (`#empty`): Shown when tapping an empty chapter (`ক্লাস শীঘ্রই আসছে` · `এই অধ্যায়ের ভিডিও এখনো যোগ হয়নি`).
  */
 public class CourseDetailActivity extends AppCompatActivity {
     private static final int[][] SUBJECT_GRADIENTS = new int[][]{
-            {Color.parseColor("#04132C"), Color.parseColor("#0D4792")},
-            {Color.parseColor("#1B1A05"), Color.parseColor("#5C530E")},
-            {Color.parseColor("#19072E"), Color.parseColor("#5B189A")},
-            {Color.parseColor("#2B0709"), Color.parseColor("#8C1A20")},
-            {Color.parseColor("#042415"), Color.parseColor("#0F7342")},
-            {Color.parseColor("#041F29"), Color.parseColor("#0E6B87")},
-            {Color.parseColor("#290722"), Color.parseColor("#85186E")},
-            {Color.parseColor("#261405"), Color.parseColor("#854611")}
+            {Color.parseColor("#3B118F"), Color.parseColor("#6A1FE8")},
+            {Color.parseColor("#1E3A8A"), Color.parseColor("#2563EB")},
+            {Color.parseColor("#065F46"), Color.parseColor("#059669")},
+            {Color.parseColor("#701A75"), Color.parseColor("#A21CAF")},
+            {Color.parseColor("#7C2D12"), Color.parseColor("#EA580C")},
+            {Color.parseColor("#881337"), Color.parseColor("#E11D48")}
     };
+    private static final String[] BN_DIGITS = {"০", "১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯"};
+
+    private boolean isDarkTheme = false;
+    private Typeface fontMedium;
+    private Typeface fontBold;
+    private Typeface fontExtraBold;
+    private Typeface fontBnBold;
 
     private String slug;
     private Models.CourseDetail course;
     private boolean needsReloadOnResume = false;
 
-    // Enrolled Course Hub state
+    // Enrolled Course Hub navigation state
     private String hubTab = "subjects"; // subjects | notices | exams | notes
     private Models.CourseSubject activeSubjectForChapters = null;
-    private int activeSubjectIndex = 0;
+    private Models.Chapter activeEmptyChapter = null;
 
     private ProgressBar detailProgress;
     private ScrollView enrolledHubScroll;
@@ -103,8 +105,13 @@ public class CourseDetailActivity extends AppCompatActivity {
         LearnixNativeCore.verifyOrDie(this, BuildConfig.DEBUG);
         ForceUpdateManager.setCurrentActivity(this);
 
+        isDarkTheme = ThemeManager.isDarkMode(this);
+        fontMedium = ResourcesCompat.getFont(this, R.font.plus_jakarta_sans_medium);
+        fontBold = ResourcesCompat.getFont(this, R.font.plus_jakarta_sans_bold);
+        fontExtraBold = ResourcesCompat.getFont(this, R.font.plus_jakarta_sans_extrabold);
+        fontBnBold = ResourcesCompat.getFont(this, R.font.hind_siliguri_bold);
+
         setContentView(R.layout.activity_course_detail);
-        UiInsets.applyTopInset(findViewById(R.id.detailTopBar));
         UiInsets.applyBottomInset(findViewById(R.id.enrolledHubScroll));
         UiInsets.applyBottomInset(findViewById(R.id.detailScroll));
 
@@ -113,22 +120,6 @@ public class CourseDetailActivity extends AppCompatActivity {
         ImageButton btnBack = findViewById(R.id.btnDetailBack);
         if (btnBack != null) {
             btnBack.setOnClickListener(v -> finish());
-        }
-
-        ImageButton btnDownloads = findViewById(R.id.btnDetailDownloads);
-        if (btnDownloads != null) {
-            btnDownloads.setOnClickListener(v -> {
-                Intent mainIntent = new Intent(this, MainActivity.class);
-                mainIntent.putExtra(MainActivity.EXTRA_OPEN_TAB, "downloads");
-                mainIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                startActivity(mainIntent);
-            });
-        }
-
-        ImageButton btnNotifications = findViewById(R.id.btnDetailNotifications);
-        if (btnNotifications != null) {
-            btnNotifications.setOnClickListener(v ->
-                    startActivity(new Intent(this, NotificationsActivity.class)));
         }
 
         detailProgress = findViewById(R.id.detailProgress);
@@ -146,7 +137,6 @@ public class CourseDetailActivity extends AppCompatActivity {
         btnEnroll = findViewById(R.id.btnEnroll);
 
         btnEnroll.setOnClickListener(v -> handleEnroll());
-
         loadCourse();
     }
 
@@ -162,6 +152,12 @@ public class CourseDetailActivity extends AppCompatActivity {
 
     @Override
     public void onBackPressed() {
+        if (activeEmptyChapter != null) {
+            activeEmptyChapter = null;
+            renderEnrolledHub();
+            enrolledHubScroll.scrollTo(0, 0);
+            return;
+        }
         if (activeSubjectForChapters != null) {
             activeSubjectForChapters = null;
             renderEnrolledHub();
@@ -192,6 +188,7 @@ public class CourseDetailActivity extends AppCompatActivity {
                         }
                         course = data.course;
                         activeSubjectForChapters = null;
+                        activeEmptyChapter = null;
                         hubTab = "subjects";
                         renderCourse();
                     }
@@ -206,9 +203,7 @@ public class CourseDetailActivity extends AppCompatActivity {
 
     private void renderCourse() {
         if (course == null) return;
-        // Strict enrollment lock: non-demo lessons remain locked on ALL courses until explicit enrollment
-        boolean hasFullAccess = course.isEnrolled;
-        if (hasFullAccess) {
+        if (course.isEnrolled) {
             detailScroll.setVisibility(View.GONE);
             enrolledHubScroll.setVisibility(View.VISIBLE);
             renderEnrolledHub();
@@ -227,9 +222,6 @@ public class CourseDetailActivity extends AppCompatActivity {
         return 49900;
     }
 
-    // =========================================================================
-    // ENROLLED COURSE HUB (Screenshots 1, 2, 3)
-    // =========================================================================
     private List<Models.CourseSubject> buildNormalizedSubjects() {
         List<Models.CourseSubject> result = new ArrayList<>();
         Set<String> assignedChapterIds = new HashSet<>();
@@ -324,122 +316,147 @@ public class CourseDetailActivity extends AppCompatActivity {
         return hay.contains("notice") || hay.contains("নোটিশ") || hay.contains("announcement");
     }
 
-    private static String stripHeadline(String raw) {
-        if (raw == null) return "Learnix";
-        String[] parts = raw.split("\\s*[-–—|]\\s*");
-        return parts.length > 0 && !parts[0].trim().isEmpty() ? parts[0].trim() : raw.trim();
+    private static String toBnNumber(int num, boolean twoDigits) {
+        String raw = twoDigits ? String.format(Locale.US, "%02d", num) : String.valueOf(num);
+        StringBuilder sb = new StringBuilder(raw.length());
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c >= '0' && c <= '9') sb.append(BN_DIGITS[c - '0']);
+            else sb.append(c);
+        }
+        return sb.toString();
     }
 
     private void renderEnrolledHub() {
         enrolledHubContainer.removeAllViews();
-        int primaryText = ContextCompat.getColor(this, R.color.text_primary);
-        int mutedText = ContextCompat.getColor(this, R.color.text_muted);
-        int cardSurface = ContextCompat.getColor(this, R.color.hub_card_surface);
-        int cardStroke = ContextCompat.getColor(this, R.color.bg_card_stroke);
-        int tintCircleBg = ContextCompat.getColor(this, R.color.hub_icon_tint_bg);
-        int royalBlue = Color.parseColor("#1570EF");
 
+        int primaryText = Color.parseColor(isDarkTheme ? "#F5F3FF" : "#17122E");
+        int mutedText = Color.parseColor(isDarkTheme ? "#A59EC2" : "#756F8C");
+        int cardSurface = Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF");
+        int cardStroke = Color.parseColor(isDarkTheme ? "#2E2452" : "#ECE7F8");
+
+        // =====================================================================
+        // LEVEL 3: #empty (Empty Chapter View)
+        // =====================================================================
+        if (activeEmptyChapter != null) {
+            LinearLayout page = new LinearLayout(this);
+            page.setOrientation(LinearLayout.VERTICAL);
+            page.setPadding(dp(18), dp(10), dp(18), dp(24));
+            UiInsets.applyTopInset(page);
+
+            page.addView(buildThTopBar(
+                    activeEmptyChapter.title != null && !activeEmptyChapter.title.isEmpty()
+                            ? activeEmptyChapter.title
+                            : "অধ্যায়",
+                    null,
+                    false,
+                    () -> {
+                        activeEmptyChapter = null;
+                        renderEnrolledHub();
+                        enrolledHubScroll.scrollTo(0, 0);
+                    }
+            ));
+
+            page.addView(buildMtEmptyState(
+                    R.drawable.ic_book_open,
+                    "ক্লাস শীঘ্রই আসছে",
+                    "এই অধ্যায়ের ভিডিও এখনো যোগ হয়নি",
+                    null,
+                    null
+            ));
+            enrolledHubContainer.addView(page);
+            return;
+        }
+
+        // =====================================================================
+        // LEVEL 2: #chapters (Subject Chapters View with Curved Royal Nebula .hb)
+        // =====================================================================
         if (activeSubjectForChapters != null) {
-            // =================================================================
-            // LEVEL 2: CHAPTERS VIEW INSIDE SELECTED SUBJECT (Screenshot 3)
-            // =================================================================
-            LinearLayout topCard = createSurfaceCard(cardSurface, cardStroke, 24);
-            topCard.setPadding(dp(20), dp(18), dp(20), dp(20));
-
-            topCard.addView(createBackPillRow(tintCircleBg, royalBlue, primaryText, () -> {
-                activeSubjectForChapters = null;
-                renderEnrolledHub();
-                enrolledHubScroll.scrollTo(0, 0);
-            }));
-
-            // • CHAPTERS label
-            LinearLayout chapTagRow = new LinearLayout(this);
-            chapTagRow.setOrientation(LinearLayout.HORIZONTAL);
-            chapTagRow.setGravity(Gravity.CENTER_VERTICAL);
-            LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            tagLp.topMargin = dp(16);
-            chapTagRow.setLayoutParams(tagLp);
-
-            View dot = new View(this);
-            GradientDrawable dotBg = new GradientDrawable();
-            dotBg.setShape(GradientDrawable.OVAL);
-            dotBg.setColor(royalBlue);
-            dot.setBackground(dotBg);
-            LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(8), dp(8));
-            dotLp.setMarginEnd(dp(7));
-            dot.setLayoutParams(dotLp);
-            chapTagRow.addView(dot);
-
-            TextView tvTag = new TextView(this);
-            tvTag.setText("CHAPTERS");
-            tvTag.setTextColor(royalBlue);
-            tvTag.setTextSize(11.5f);
-            tvTag.setTypeface(null, Typeface.BOLD);
-            tvTag.setLetterSpacing(0.1f);
-            chapTagRow.addView(tvTag);
-            topCard.addView(chapTagRow);
-
-            // Bold Subject Title
-            TextView tvSubTitle = new TextView(this);
-            tvSubTitle.setText(activeSubjectForChapters.name);
-            tvSubTitle.setTextColor(primaryText);
-            tvSubTitle.setTextSize(22f);
-            tvSubTitle.setTypeface(null, Typeface.BOLD);
-            tvSubTitle.setLineSpacing(dp(2), 1.0f);
-            LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            stLp.topMargin = dp(8);
-            tvSubTitle.setLayoutParams(stLp);
-            topCard.addView(tvSubTitle);
-
-            // Short #1570EF blue accent bar
-            View accentBar = new View(this);
-            GradientDrawable barBg = new GradientDrawable();
-            barBg.setColor(royalBlue);
-            barBg.setCornerRadius(dp(3));
-            accentBar.setBackground(barBg);
-            LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(dp(42), dp(4));
-            barLp.topMargin = dp(12);
-            accentBar.setLayoutParams(barLp);
-            topCard.addView(accentBar);
-
-            // "X chapters" soft pill
             List<Models.Chapter> chapters = activeSubjectForChapters.chapters != null
                     ? activeSubjectForChapters.chapters
                     : new ArrayList<>();
-            TextView tvCountPill = new TextView(this);
-            tvCountPill.setText(chapters.size() + (chapters.size() == 1 ? " chapter" : " chapters"));
-            tvCountPill.setTextColor(mutedText);
-            tvCountPill.setTextSize(12.5f);
-            tvCountPill.setTypeface(null, Typeface.BOLD);
-            tvCountPill.setPadding(dp(14), dp(7), dp(14), dp(7));
-            GradientDrawable countBg = new GradientDrawable();
-            countBg.setColor(ContextCompat.getColor(this, R.color.bg_surface));
-            countBg.setCornerRadius(dp(11));
-            countBg.setStroke(dp(1), cardStroke);
-            tvCountPill.setBackground(countBg);
-            LinearLayout.LayoutParams cpLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            cpLp.topMargin = dp(14);
-            tvCountPill.setLayoutParams(cpLp);
-            topCard.addView(tvCountPill);
 
-            enrolledHubContainer.addView(topCard);
+            // .hb { padding: 18px 22px 26px; border-radius: 0 0 34px 34px; background: linear-gradient(135deg,#3b118f,#160633) }
+            LinearLayout hb = new LinearLayout(this);
+            hb.setOrientation(LinearLayout.VERTICAL);
+            hb.setPadding(dp(22), dp(18), dp(22), dp(26));
+            GradientDrawable hbBg = new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    new int[]{Color.parseColor("#4C1BB8"), Color.parseColor("#3B118F"), Color.parseColor("#160633")}
+            );
+            float r34 = dp(34);
+            hbBg.setCornerRadii(new float[]{0f, 0f, 0f, 0f, r34, r34, r34, r34});
+            hb.setBackground(hbBg);
+            UiInsets.applyTopInset(hb);
+
+            ImageButton btnBack = new ImageButton(this);
+            LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(dp(42), dp(42));
+            backLp.bottomMargin = dp(18);
+            btnBack.setLayoutParams(backLp);
+            GradientDrawable backBg = new GradientDrawable();
+            backBg.setCornerRadius(dp(14));
+            backBg.setColor(Color.parseColor("#26FFFFFF"));
+            btnBack.setBackground(backBg);
+            btnBack.setPadding(dp(10), dp(10), dp(10), dp(10));
+            btnBack.setImageResource(R.drawable.ic_back);
+            btnBack.setColorFilter(Color.WHITE);
+            btnBack.setOnClickListener(v -> {
+                activeSubjectForChapters = null;
+                renderEnrolledHub();
+                enrolledHubScroll.scrollTo(0, 0);
+            });
+            hb.addView(btnBack);
+
+            TextView tvCourseTag = new TextView(this);
+            tvCourseTag.setText(course.title != null ? course.title.toUpperCase(Locale.US) : "LEARNIX COURSE");
+            tvCourseTag.setTextColor(Color.parseColor("#CDB6FF"));
+            tvCourseTag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            tvCourseTag.setTypeface(fontBold != null ? fontBold : Typeface.DEFAULT_BOLD);
+            tvCourseTag.setLetterSpacing(0.12f);
+            hb.addView(tvCourseTag);
+
+            TextView tvSubjectHeading = new TextView(this);
+            LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            shLp.topMargin = dp(4);
+            shLp.bottomMargin = dp(4);
+            tvSubjectHeading.setLayoutParams(shLp);
+            tvSubjectHeading.setText(activeSubjectForChapters.name != null ? activeSubjectForChapters.name : "");
+            tvSubjectHeading.setTextColor(Color.WHITE);
+            tvSubjectHeading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f);
+            tvSubjectHeading.setTypeface(fontBnBold != null ? fontBnBold : Typeface.DEFAULT_BOLD);
+            hb.addView(tvSubjectHeading);
+
+            TextView tvChapCount = new TextView(this);
+            tvChapCount.setText(toBnNumber(chapters.size(), false) + "টি অধ্যায়");
+            tvChapCount.setTextColor(Color.parseColor("#D9CCFA"));
+            tvChapCount.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+            tvChapCount.setTypeface(fontMedium != null ? fontMedium : Typeface.DEFAULT);
+            hb.addView(tvChapCount);
+
+            enrolledHubContainer.addView(hb);
+
+            LinearLayout listPad = new LinearLayout(this);
+            listPad.setOrientation(LinearLayout.VERTICAL);
+            listPad.setPadding(dp(18), dp(16), dp(18), dp(12));
 
             if (chapters.isEmpty()) {
-                enrolledHubContainer.addView(createEmptyHubCard(
-                        cardSurface, cardStroke, primaryText, mutedText,
-                        "No chapters uploaded yet",
-                        "Recorded classes for " + activeSubjectForChapters.name + " will appear here soon."
+                listPad.addView(buildMtEmptyState(
+                        R.drawable.ic_book_open,
+                        "অধ্যায় শীঘ্রই আসছে",
+                        "নতুন অধ্যায় যোগ হলে এখানে দেখাবে",
+                        null,
+                        null
                 ));
+                enrolledHubContainer.addView(listPad);
                 return;
             }
 
-            int[] gradColors = SUBJECT_GRADIENTS[activeSubjectIndex % SUBJECT_GRADIENTS.length];
+            // .cl .li { background:#fff; border-radius:22px; margin-bottom:12px; padding:16px; border:1px solid #ece7f8 }
             for (int i = 0; i < chapters.size(); i++) {
-                Models.Chapter chapter = chapters.get(i);
-                String badgeNum = String.format(Locale.US, "%02d", i + 1);
+                final Models.Chapter chapter = chapters.get(i);
+                int lessonCount = chapter.lessons != null ? chapter.lessons.size() : 0;
+
                 Models.Lesson firstLesson = null;
                 if (chapter.lessons != null && !chapter.lessons.isEmpty()) {
                     for (Models.Lesson l : chapter.lessons) {
@@ -450,241 +467,661 @@ public class CourseDetailActivity extends AppCompatActivity {
                     }
                     if (firstLesson == null) firstLesson = chapter.lessons.get(0);
                 }
-                String thumbUrl = (firstLesson != null && firstLesson.thumbnailUrl != null && !firstLesson.thumbnailUrl.isEmpty())
-                        ? firstLesson.thumbnailUrl
-                        : null;
                 final Models.Lesson targetLesson = firstLesson;
 
-                View card = createMediaHubCard(
-                        cardSurface, cardStroke, tintCircleBg, royalBlue, primaryText,
-                        gradColors, thumbUrl, chapter.title, badgeNum, "CHAPTER", chapter.title,
-                        v -> {
-                            if (targetLesson != null) {
-                                openPlayer(targetLesson);
-                            } else {
-                                Toast.makeText(this, "No lectures uploaded in this chapter yet.", Toast.LENGTH_SHORT).show();
-                            }
-                        }
+                LinearLayout li = new LinearLayout(this);
+                li.setOrientation(LinearLayout.HORIZONTAL);
+                li.setGravity(Gravity.CENTER_VERTICAL);
+                li.setPadding(dp(16), dp(16), dp(16), dp(16));
+                LinearLayout.LayoutParams liLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                liLp.bottomMargin = dp(12);
+                li.setLayoutParams(liLp);
+
+                GradientDrawable liBg = new GradientDrawable();
+                liBg.setCornerRadius(dp(22));
+                liBg.setColor(cardSurface);
+                liBg.setStroke(dp(1), cardStroke);
+                li.setBackground(liBg);
+                li.setElevation(dp(3));
+
+                // .cl .li i { width:52px; height:52px; border-radius:17px; background:linear-gradient(135deg,#9155f7,#4c1bb8) }
+                TextView badge = new TextView(this);
+                LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(52), dp(52));
+                bLp.setMarginEnd(dp(14));
+                badge.setLayoutParams(bLp);
+                badge.setGravity(Gravity.CENTER);
+                badge.setText(toBnNumber(i + 1, true));
+                badge.setTextColor(Color.WHITE);
+                badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+                badge.setTypeface(fontBnBold != null ? fontBnBold : Typeface.DEFAULT_BOLD);
+                GradientDrawable badgeBg = new GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        new int[]{Color.parseColor("#9155F7"), Color.parseColor("#4C1BB8")}
                 );
-                enrolledHubContainer.addView(card);
+                badgeBg.setCornerRadius(dp(17));
+                badge.setBackground(badgeBg);
+                li.addView(badge);
+
+                LinearLayout mid = new LinearLayout(this);
+                mid.setOrientation(LinearLayout.VERTICAL);
+                mid.setLayoutParams(new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                TextView tvChTitle = new TextView(this);
+                tvChTitle.setText(chapter.title != null ? chapter.title : ("অধ্যায় " + toBnNumber(i + 1, true)));
+                tvChTitle.setTextColor(primaryText);
+                tvChTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+                tvChTitle.setTypeface(fontBnBold != null ? fontBnBold : Typeface.DEFAULT_BOLD);
+                tvChTitle.setMaxLines(2);
+                tvChTitle.setEllipsize(TextUtils.TruncateAt.END);
+                mid.addView(tvChTitle);
+
+                TextView tvChSub = new TextView(this);
+                tvChSub.setText(lessonCount > 0
+                        ? (toBnNumber(lessonCount, false) + "টি ক্লাস · অধ্যায়")
+                        : "অধ্যায়");
+                tvChSub.setTextColor(mutedText);
+                tvChSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                tvChSub.setPadding(0, dp(2), 0, 0);
+                mid.addView(tvChSub);
+                li.addView(mid);
+
+                TextView chevron = new TextView(this);
+                chevron.setText("›");
+                chevron.setTextColor(Color.parseColor("#B0A9C6"));
+                chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f);
+                chevron.setPadding(dp(8), 0, dp(2), 0);
+                li.addView(chevron);
+
+                li.setOnClickListener(v -> {
+                    if (targetLesson != null) {
+                        openPlayer(targetLesson);
+                    } else {
+                        activeEmptyChapter = chapter;
+                        renderEnrolledHub();
+                        enrolledHubScroll.scrollTo(0, 0);
+                    }
+                });
+                listPad.addView(li);
             }
+
+            enrolledHubContainer.addView(listPad);
             return;
         }
 
         // =====================================================================
-        // LEVEL 1: COURSE SUBJECTS HUB (Screenshots 1 & 2)
+        // LEVEL 1: #course (Course Subjects Hub)
         // =====================================================================
-        LinearLayout topCourseCard = createSurfaceCard(cardSurface, cardStroke, 24);
-        topCourseCard.setPadding(dp(20), dp(18), dp(20), dp(22));
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(dp(18), dp(10), dp(18), dp(24));
+        UiInsets.applyTopInset(page);
 
-        LinearLayout headerTopRow = new LinearLayout(this);
-        headerTopRow.setOrientation(LinearLayout.HORIZONTAL);
-        headerTopRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout backRow = createBackPillRow(tintCircleBg, royalBlue, primaryText, this::finish);
-        LinearLayout.LayoutParams backWrapLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        FrameLayout backHolder = new FrameLayout(this);
-        backHolder.setLayoutParams(backWrapLp);
-        backHolder.addView(backRow);
-        headerTopRow.addView(backHolder);
+        page.addView(buildThTopBar(
+                course.title != null ? course.title : "Course",
+                "✓ Enrolled",
+                true,
+                this::finish
+        ));
 
-        TextView tvTierPill = new TextView(this);
-        tvTierPill.setTextSize(11.5f);
-        tvTierPill.setTypeface(null, Typeface.BOLD);
-        tvTierPill.setPadding(dp(12), dp(6), dp(12), dp(6));
-        tvTierPill.setText("✓ Enrolled");
-        tvTierPill.setTextColor(Color.parseColor("#10B981"));
-        GradientDrawable enrolledBg = new GradientDrawable();
-        enrolledBg.setColor(Color.parseColor("#1F10B981"));
-        enrolledBg.setCornerRadius(dp(14));
-        enrolledBg.setStroke(dp(1), Color.parseColor("#4D10B981"));
-        tvTierPill.setBackground(enrolledBg);
-        headerTopRow.addView(tvTierPill);
-        topCourseCard.addView(headerTopRow);
+        List<Models.CourseSubject> subjects = buildNormalizedSubjects();
+        List<Models.CourseNote> allNotes = collectAllCourseNotes();
+        List<Models.ExamSummary> allExams = collectAllCourseExams();
 
-        TextView tvCourseHeading = new TextView(this);
-        tvCourseHeading.setText(course.title);
-        tvCourseHeading.setTextColor(primaryText);
-        tvCourseHeading.setTextSize(22f);
-        tvCourseHeading.setTypeface(null, Typeface.BOLD);
-        tvCourseHeading.setLineSpacing(dp(3), 1.0f);
-        LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(
+        // If the enrolled course has 0 subjects, 0 notes, and 0 exams yet -> #c1 style Banner + ক্লাস শীঘ্রই আসছে
+        if (subjects.isEmpty() && allNotes.isEmpty() && allExams.isEmpty()) {
+            String rawBanner = (course.coverUrl != null && !course.coverUrl.isEmpty())
+                    ? course.coverUrl
+                    : course.thumbnailUrl;
+            if (rawBanner != null && !rawBanner.isEmpty()) {
+                int cardW = Math.max(dp(260), getResources().getDisplayMetrics().widthPixels - dp(36));
+                int coverH = Math.round(cardW * 9f / 16f);
+                CardView bannerBox = new CardView(this);
+                LinearLayout.LayoutParams bbLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, coverH);
+                bbLp.topMargin = dp(4);
+                bannerBox.setLayoutParams(bbLp);
+                bannerBox.setRadius(dp(22));
+                bannerBox.setCardElevation(dp(3));
+                ImageView ivBn = new ImageView(this);
+                ivBn.setLayoutParams(new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                ivBn.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                Glide.with(this).load(ApiClient.resolveUrl(rawBanner)).centerCrop().into(ivBn);
+                bannerBox.addView(ivBn);
+                page.addView(bannerBox);
+            }
+
+            page.addView(buildMtEmptyState(
+                    R.drawable.ic_book_open,
+                    "ক্লাস শীঘ্রই আসছে",
+                    "ক্লাস যোগ হলে তোমাকে জানানো হবে",
+                    "অন্য কোর্স দেখো",
+                    () -> {
+                        Intent mainIntent = new Intent(this, MainActivity.class);
+                        mainIntent.putExtra(MainActivity.EXTRA_OPEN_TAB, "courses");
+                        mainIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                        startActivity(mainIntent);
+                        finish();
+                    }
+            ));
+            enrolledHubContainer.addView(page);
+            return;
+        }
+
+        // 4-Tab Segmented Bar .seg.ct: Subjects | Notices | Exams | Notes
+        LinearLayout seg = new LinearLayout(this);
+        seg.setOrientation(LinearLayout.HORIZONTAL);
+        seg.setPadding(dp(5), dp(5), dp(5), dp(5));
+        LinearLayout.LayoutParams segLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        chLp.topMargin = dp(16);
-        tvCourseHeading.setLayoutParams(chLp);
-        topCourseCard.addView(tvCourseHeading);
-        enrolledHubContainer.addView(topCourseCard);
+        segLp.bottomMargin = dp(16);
+        seg.setLayoutParams(segLp);
+        GradientDrawable segBg = new GradientDrawable();
+        segBg.setCornerRadius(dp(18));
+        segBg.setColor(Color.parseColor(isDarkTheme ? "#221A3D" : "#EDE8FA"));
+        seg.setBackground(segBg);
 
-        // Horizontal Pill Tabs: Subjects | Notices | Exams | Notes
-        HorizontalScrollView tabHsv = new HorizontalScrollView(this);
-        tabHsv.setHorizontalScrollBarEnabled(false);
-        LinearLayout.LayoutParams hsvLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hsvLp.topMargin = dp(14);
-        hsvLp.bottomMargin = dp(4);
-        tabHsv.setLayoutParams(hsvLp);
-
-        LinearLayout tabRow = new LinearLayout(this);
-        tabRow.setOrientation(LinearLayout.HORIZONTAL);
-        tabRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        Object[][] tabDefs = new Object[][]{
-                {"subjects", "Subjects", R.drawable.ic_book_open},
-                {"notices", "Notices", R.drawable.ic_bell_custom},
-                {"exams", "Exams", R.drawable.ic_exams},
-                {"notes", "Notes", R.drawable.ic_doc_sheet}
+        String[][] tabDefs = new String[][]{
+                {"subjects", "Subjects"},
+                {"notices", "Notices"},
+                {"exams", "Exams"},
+                {"notes", "Notes"}
         };
 
-        for (Object[] def : tabDefs) {
-            final String tabKey = (String) def[0];
-            String tabLabel = (String) def[1];
-            int iconRes = (int) def[2];
-            boolean active = tabKey.equals(hubTab);
+        for (String[] def : tabDefs) {
+            final String key = def[0];
+            boolean active = key.equals(hubTab);
 
-            LinearLayout pill = new LinearLayout(this);
-            pill.setOrientation(LinearLayout.HORIZONTAL);
-            pill.setGravity(Gravity.CENTER_VERTICAL);
-            pill.setPadding(dp(15), dp(10), dp(16), dp(10));
-            LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            pLp.setMarginEnd(dp(10));
-            pill.setLayoutParams(pLp);
+            TextView btnTab = new TextView(this);
+            btnTab.setLayoutParams(new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            btnTab.setGravity(Gravity.CENTER);
+            btnTab.setPadding(dp(4), dp(10), dp(4), dp(10));
+            btnTab.setText(def[1]);
+            btnTab.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            btnTab.setTypeface(fontBold != null ? fontBold : Typeface.DEFAULT_BOLD);
 
-            GradientDrawable pBg = new GradientDrawable();
-            pBg.setColor(cardSurface);
-            pBg.setCornerRadius(dp(15));
-            pBg.setStroke(dp(active ? 2 : 1), active ? royalBlue : cardStroke);
-            pill.setBackground(pBg);
+            if (active) {
+                GradientDrawable onBg = new GradientDrawable();
+                onBg.setCornerRadius(dp(14));
+                onBg.setColor(cardSurface);
+                btnTab.setBackground(onBg);
+                btnTab.setTextColor(Color.parseColor(isDarkTheme ? "#DDD6FE" : "#5B16D0"));
+                btnTab.setElevation(dp(2));
+            } else {
+                btnTab.setTextColor(Color.parseColor(isDarkTheme ? "#A59EC2" : "#5B5578"));
+            }
 
-            ImageView iv = new ImageView(this);
-            iv.setLayoutParams(new LinearLayout.LayoutParams(dp(17), dp(17)));
-            iv.setImageResource(iconRes);
-            iv.setColorFilter(active ? royalBlue : mutedText);
-            pill.addView(iv);
-
-            TextView tv = new TextView(this);
-            tv.setText(tabLabel);
-            tv.setTextColor(active ? primaryText : mutedText);
-            tv.setTextSize(13.5f);
-            tv.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
-            LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            tLp.setMarginStart(dp(7));
-            tv.setLayoutParams(tLp);
-            pill.addView(tv);
-
-            pill.setOnClickListener(v -> {
-                hubTab = tabKey;
+            btnTab.setOnClickListener(v -> {
+                hubTab = key;
                 renderEnrolledHub();
             });
-            tabRow.addView(pill);
+            seg.addView(btnTab);
         }
-        tabHsv.addView(tabRow);
-        enrolledHubContainer.addView(tabHsv);
+        page.addView(seg);
 
-        // Render active tab content
         if ("subjects".equals(hubTab)) {
-            List<Models.CourseSubject> subjects = buildNormalizedSubjects();
             if (subjects.isEmpty()) {
-                enrolledHubContainer.addView(createEmptyHubCard(
-                        cardSurface, cardStroke, primaryText, mutedText,
-                        "No subjects added yet",
-                        "Subjects and recorded lectures will appear here once published."
+                page.addView(buildMtEmptyState(
+                        R.drawable.ic_book_open,
+                        "ক্লাস শীঘ্রই আসছে",
+                        "ক্লাস যোগ হলে তোমাকে জানানো হবে",
+                        null,
+                        null
                 ));
             } else {
                 for (int i = 0; i < subjects.size(); i++) {
-                    final int sIdx = i;
                     final Models.CourseSubject sub = subjects.get(i);
-                    String badgeNum = String.format(Locale.US, "%02d", i + 1);
+                    String subCode = String.format(Locale.US, "SUBJECT %02d", i + 1);
                     int[] gradColors = SUBJECT_GRADIENTS[i % SUBJECT_GRADIENTS.length];
                     String firstThumb = findFirstSubjectThumbnail(sub);
 
-                    View card = createMediaHubCard(
-                            cardSurface, cardStroke, tintCircleBg, royalBlue, primaryText,
-                            gradColors, firstThumb, stripHeadline(sub.name), badgeNum, "SUBJECT", sub.name,
+                    page.addView(buildSubjectCard(
+                            cardSurface,
+                            cardStroke,
+                            primaryText,
+                            gradColors,
+                            firstThumb,
+                            subCode,
+                            sub.name != null ? sub.name : ("Subject " + (i + 1)),
                             v -> {
-                                activeSubjectIndex = sIdx;
                                 activeSubjectForChapters = sub;
                                 renderEnrolledHub();
                                 enrolledHubScroll.scrollTo(0, 0);
                             }
-                    );
-                    enrolledHubContainer.addView(card);
+                    ));
                 }
             }
         } else if ("notices".equals(hubTab)) {
             List<Models.CourseNote> notices = new ArrayList<>();
-            for (Models.CourseNote n : collectAllCourseNotes()) {
+            for (Models.CourseNote n : allNotes) {
                 if (isNoticeNote(n)) notices.add(n);
             }
             if (notices.isEmpty()) {
-                enrolledHubContainer.addView(createEmptyHubCard(
-                        cardSurface, cardStroke, primaryText, mutedText,
+                page.addView(buildMtEmptyState(
+                        R.drawable.ic_bell_custom,
                         "No course notices yet",
-                        "Batch announcements and class schedule updates will appear here."
+                        "Batch announcements and class schedule updates will appear here.",
+                        null,
+                        null
                 ));
             } else {
-                for (Models.CourseNote notice : notices) {
-                    enrolledHubContainer.addView(createResourceRowCard(
-                            cardSurface, cardStroke, tintCircleBg, royalBlue, primaryText, mutedText,
-                            R.drawable.ic_bell_custom,
-                            notice.title,
-                            notice.description != null && !notice.description.isEmpty()
-                                    ? notice.description
-                                    : "Course announcement",
-                            v -> openNoteOrDialog(notice)
-                    ));
-                }
+                page.addView(buildGroupedResourceBox(notices, null));
             }
         } else if ("exams".equals(hubTab)) {
-            List<Models.ExamSummary> exams = collectAllCourseExams();
-            if (exams.isEmpty()) {
-                enrolledHubContainer.addView(createEmptyHubCard(
-                        cardSurface, cardStroke, primaryText, mutedText,
+            if (allExams.isEmpty()) {
+                page.addView(buildMtEmptyState(
+                        R.drawable.ic_exams,
                         "No exams scheduled yet",
-                        "Model tests and chapter exams for this course will appear here."
+                        "Model tests and chapter exams will appear here.",
+                        null,
+                        null
                 ));
             } else {
-                for (Models.ExamSummary ex : exams) {
-                    enrolledHubContainer.addView(createResourceRowCard(
-                            cardSurface, cardStroke, tintCircleBg, royalBlue, primaryText, mutedText,
-                            R.drawable.ic_exams,
-                            ex.title,
-                            ex.questionCount + " Qs · " + ex.durationMinutes + " min · " + (int) ex.totalMarks + " marks",
-                            v -> {
-                                Intent i = new Intent(this, TakeExamActivity.class);
-                                i.putExtra("examId", ex.id);
-                                i.putExtra("examTitle", ex.title);
-                                startActivity(i);
-                            }
-                    ));
-                }
+                page.addView(buildGroupedResourceBox(null, allExams));
             }
         } else if ("notes".equals(hubTab)) {
             List<Models.CourseNote> studyNotes = new ArrayList<>();
-            for (Models.CourseNote n : collectAllCourseNotes()) {
+            for (Models.CourseNote n : allNotes) {
                 if (!isNoticeNote(n)) studyNotes.add(n);
             }
             if (studyNotes.isEmpty()) {
-                enrolledHubContainer.addView(createEmptyHubCard(
-                        cardSurface, cardStroke, primaryText, mutedText,
-                        "No handouts uploaded yet",
-                        "Lecture sheets, session notes, practice sets, and solutions will appear here."
+                page.addView(buildMtEmptyState(
+                        R.drawable.ic_doc_sheet,
+                        "No notes uploaded yet",
+                        "Lecture sheets, session notes, and practice PDFs will appear here.",
+                        null,
+                        null
                 ));
             } else {
-                for (Models.CourseNote note : studyNotes) {
-                    enrolledHubContainer.addView(createResourceRowCard(
-                            cardSurface, cardStroke, tintCircleBg, royalBlue, primaryText, mutedText,
-                            R.drawable.ic_doc_sheet,
-                            note.title,
-                            note.topic != null && !note.topic.isEmpty()
-                                    ? note.topic
-                                    : (note.description != null ? note.description : "Download class handout"),
-                            v -> openNoteOrDialog(note)
-                    ));
-                }
+                page.addView(buildGroupedResourceBox(studyNotes, null));
             }
         }
+
+        enrolledHubContainer.addView(page);
+    }
+
+    private LinearLayout buildThTopBar(String title, String rightBadge, boolean okGreenBadge, Runnable onBack) {
+        int primaryText = Color.parseColor(isDarkTheme ? "#F5F3FF" : "#17122E");
+        int cardSurface = Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF");
+        int cardStroke = Color.parseColor(isDarkTheme ? "#2E2452" : "#ECE7F8");
+
+        LinearLayout th = new LinearLayout(this);
+        th.setOrientation(LinearLayout.HORIZONTAL);
+        th.setGravity(Gravity.CENTER_VERTICAL);
+        th.setPadding(0, dp(6), 0, dp(16));
+
+        ImageButton btnBack = new ImageButton(this);
+        btnBack.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
+        GradientDrawable backBg = new GradientDrawable();
+        backBg.setCornerRadius(dp(15));
+        backBg.setColor(cardSurface);
+        backBg.setStroke(dp(1), cardStroke);
+        btnBack.setBackground(backBg);
+        btnBack.setElevation(dp(3));
+        btnBack.setPadding(dp(11), dp(11), dp(11), dp(11));
+        btnBack.setImageResource(R.drawable.ic_back);
+        btnBack.setColorFilter(primaryText);
+        btnBack.setOnClickListener(v -> onBack.run());
+        th.addView(btnBack);
+
+        TextView tvTitle = new TextView(this);
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tLp.setMarginStart(dp(14));
+        tLp.setMarginEnd(dp(10));
+        tvTitle.setLayoutParams(tLp);
+        tvTitle.setText(title);
+        tvTitle.setTextColor(primaryText);
+        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f);
+        tvTitle.setTypeface(fontExtraBold != null ? fontExtraBold : Typeface.DEFAULT_BOLD);
+        tvTitle.setMaxLines(2);
+        tvTitle.setEllipsize(TextUtils.TruncateAt.END);
+        th.addView(tvTitle);
+
+        if (rightBadge != null && !rightBadge.isEmpty()) {
+            TextView pill = new TextView(this);
+            pill.setText(rightBadge);
+            pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            pill.setTypeface(fontBold != null ? fontBold : Typeface.DEFAULT_BOLD);
+            pill.setPadding(dp(12), dp(6), dp(12), dp(6));
+            GradientDrawable pBg = new GradientDrawable();
+            pBg.setCornerRadius(dp(20));
+            if (okGreenBadge) {
+                pBg.setColor(Color.parseColor(isDarkTheme ? "#123829" : "#DCFCE7"));
+                pill.setTextColor(Color.parseColor(isDarkTheme ? "#6EE7B7" : "#047857"));
+            } else {
+                pBg.setColor(Color.parseColor(isDarkTheme ? "#2E2257" : "#EFE7FF"));
+                pill.setTextColor(Color.parseColor(isDarkTheme ? "#DDD6FE" : "#5B16D0"));
+            }
+            pill.setBackground(pBg);
+            th.addView(pill);
+        }
+
+        return th;
+    }
+
+    private View buildSubjectCard(
+            int surfaceColor,
+            int strokeColor,
+            int primaryTextColor,
+            int[] gradColors,
+            String thumbUrl,
+            String subjectCode,
+            String subjectName,
+            View.OnClickListener onClick
+    ) {
+        // #course .sj { display:flex; padding:14px; border-radius:24px; margin-bottom:14px; border:1px solid #ece7f8 }
+        LinearLayout sj = new LinearLayout(this);
+        sj.setOrientation(LinearLayout.HORIZONTAL);
+        sj.setGravity(Gravity.CENTER_VERTICAL);
+        sj.setPadding(dp(14), dp(14), dp(14), dp(14));
+        LinearLayout.LayoutParams sjLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sjLp.bottomMargin = dp(14);
+        sj.setLayoutParams(sjLp);
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(24));
+        bg.setColor(surfaceColor);
+        bg.setStroke(dp(1), strokeColor);
+        sj.setBackground(bg);
+        sj.setElevation(dp(3));
+
+        // Left 138dp x 78dp rounded-16dp artwork card
+        FrameLayout artFrame = new FrameLayout(this);
+        LinearLayout.LayoutParams afLp = new LinearLayout.LayoutParams(dp(134), dp(76));
+        afLp.setMarginEnd(dp(13));
+        artFrame.setLayoutParams(afLp);
+        artFrame.setClipToOutline(true);
+        GradientDrawable artBg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, gradColors);
+        artBg.setCornerRadius(dp(16));
+        artFrame.setBackground(artBg);
+
+        if (thumbUrl != null && !thumbUrl.isEmpty()) {
+            ImageView iv = new ImageView(this);
+            iv.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            Glide.with(this).load(ApiClient.resolveUrl(thumbUrl)).centerCrop().into(iv);
+            artFrame.addView(iv);
+        } else {
+            TextView tvArt = new TextView(this);
+            tvArt.setText(subjectName);
+            tvArt.setTextColor(Color.WHITE);
+            tvArt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            tvArt.setTypeface(fontBnBold != null ? fontBnBold : Typeface.DEFAULT_BOLD);
+            tvArt.setGravity(Gravity.CENTER);
+            tvArt.setMaxLines(2);
+            tvArt.setEllipsize(TextUtils.TruncateAt.END);
+            tvArt.setPadding(dp(10), dp(8), dp(10), dp(8));
+            artFrame.addView(tvArt, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        sj.addView(artFrame);
+
+        // Middle: <small>SUBJECT 01</small> + 18sp Bold Name
+        LinearLayout mid = new LinearLayout(this);
+        mid.setOrientation(LinearLayout.VERTICAL);
+        mid.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView tvSmall = new TextView(this);
+        tvSmall.setText(subjectCode);
+        tvSmall.setTextColor(Color.parseColor(isDarkTheme ? "#A770FF" : "#6A1FE8"));
+        tvSmall.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        tvSmall.setTypeface(fontExtraBold != null ? fontExtraBold : Typeface.DEFAULT_BOLD);
+        mid.addView(tvSmall);
+
+        TextView tvName = new TextView(this);
+        LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nLp.topMargin = dp(2);
+        tvName.setLayoutParams(nLp);
+        tvName.setText(subjectName);
+        tvName.setTextColor(primaryTextColor);
+        tvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
+        tvName.setTypeface(fontBnBold != null ? fontBnBold : Typeface.DEFAULT_BOLD);
+        tvName.setMaxLines(2);
+        tvName.setEllipsize(TextUtils.TruncateAt.END);
+        mid.addView(tvName);
+
+        sj.addView(mid);
+
+        // Right 38dp x 38dp rounded-13dp #6A1FE8 box with white ›
+        TextView arrowBox = new TextView(this);
+        LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(dp(38), dp(38));
+        abLp.setMarginStart(dp(8));
+        arrowBox.setLayoutParams(abLp);
+        arrowBox.setGravity(Gravity.CENTER);
+        arrowBox.setText("›");
+        arrowBox.setTextColor(Color.WHITE);
+        arrowBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
+        arrowBox.setTypeface(fontBold != null ? fontBold : Typeface.DEFAULT_BOLD);
+        GradientDrawable abBg = new GradientDrawable();
+        abBg.setCornerRadius(dp(13));
+        abBg.setColor(Color.parseColor("#6A1FE8"));
+        arrowBox.setBackground(abBg);
+        sj.addView(arrowBox);
+
+        sj.setOnClickListener(onClick);
+        return sj;
+    }
+
+    private View buildGroupedResourceBox(
+            List<Models.CourseNote> notes,
+            List<Models.ExamSummary> exams
+    ) {
+        int surfaceColor = Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF");
+        int strokeColor = Color.parseColor(isDarkTheme ? "#2E2452" : "#ECE7F8");
+        int dividerColor = Color.parseColor(isDarkTheme ? "#261E45" : "#F0ECF9");
+        int primaryText = Color.parseColor(isDarkTheme ? "#F5F3FF" : "#17122E");
+        int subText = Color.parseColor(isDarkTheme ? "#A59EC2" : "#8B86A0");
+
+        LinearLayout bx = new LinearLayout(this);
+        bx.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bxBg = new GradientDrawable();
+        bxBg.setCornerRadius(dp(22));
+        bxBg.setColor(surfaceColor);
+        bxBg.setStroke(dp(1), strokeColor);
+        bx.setBackground(bxBg);
+        bx.setElevation(dp(3));
+
+        if (notes != null) {
+            for (int i = 0; i < notes.size(); i++) {
+                final Models.CourseNote note = notes.get(i);
+                if (i > 0) {
+                    View div = new View(this);
+                    div.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+                    div.setBackgroundColor(dividerColor);
+                    bx.addView(div);
+                }
+                String sub = note.docFormat != null && !note.docFormat.isEmpty()
+                        ? note.docFormat.toUpperCase(Locale.US)
+                        : (note.topic != null && !note.topic.isEmpty() ? note.topic : "PDF");
+                bx.addView(buildLiRow(
+                        isNoticeNote(note) ? R.drawable.ic_bell_custom : R.drawable.ic_doc_sheet,
+                        note.title != null ? note.title : "Lecture sheet",
+                        sub,
+                        primaryText,
+                        subText,
+                        v -> openNoteOrDialog(note)
+                ));
+            }
+        }
+
+        if (exams != null) {
+            for (int i = 0; i < exams.size(); i++) {
+                final Models.ExamSummary ex = exams.get(i);
+                if (i > 0) {
+                    View div = new View(this);
+                    div.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+                    div.setBackgroundColor(dividerColor);
+                    bx.addView(div);
+                }
+                String sub = ex.questionCount + " Qs · " + ex.durationMinutes + " min";
+                bx.addView(buildLiRow(
+                        R.drawable.ic_exams,
+                        ex.title != null ? ex.title : "Course Exam",
+                        sub,
+                        primaryText,
+                        subText,
+                        v -> {
+                            Intent intent = new Intent(this, TakeExamActivity.class);
+                            intent.putExtra("examId", ex.id);
+                            intent.putExtra("examTitle", ex.title);
+                            startActivity(intent);
+                        }
+                ));
+            }
+        }
+
+        return bx;
+    }
+
+    private View buildLiRow(
+            int iconRes,
+            String title,
+            String subtitle,
+            int primaryText,
+            int subText,
+            View.OnClickListener onClick
+    ) {
+        LinearLayout li = new LinearLayout(this);
+        li.setOrientation(LinearLayout.HORIZONTAL);
+        li.setGravity(Gravity.CENTER_VERTICAL);
+        li.setPadding(dp(14), dp(13), dp(14), dp(13));
+
+        FrameLayout iconBox = new FrameLayout(this);
+        LinearLayout.LayoutParams ibLp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        ibLp.setMarginEnd(dp(12));
+        iconBox.setLayoutParams(ibLp);
+        GradientDrawable ibBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                isDarkTheme
+                        ? new int[]{Color.parseColor("#2E2257"), Color.parseColor("#241945")}
+                        : new int[]{Color.parseColor("#F4EFFF"), Color.parseColor("#E6DCFF")}
+        );
+        ibBg.setCornerRadius(dp(13));
+        iconBox.setBackground(ibBg);
+
+        ImageView iv = new ImageView(this);
+        iv.setLayoutParams(new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+        iv.setImageResource(iconRes);
+        iv.setColorFilter(Color.parseColor(isDarkTheme ? "#C4B5FD" : "#5B16D0"));
+        iconBox.addView(iv);
+        li.addView(iconBox);
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView tvT = new TextView(this);
+        tvT.setText(title);
+        tvT.setTextColor(primaryText);
+        tvT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        tvT.setTypeface(fontBold != null ? fontBold : Typeface.DEFAULT_BOLD);
+        tvT.setMaxLines(2);
+        tvT.setEllipsize(TextUtils.TruncateAt.END);
+        col.addView(tvT);
+
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView tvS = new TextView(this);
+            tvS.setText(subtitle);
+            tvS.setTextColor(subText);
+            tvS.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            tvS.setPadding(0, dp(2), 0, 0);
+            col.addView(tvS);
+        }
+        li.addView(col);
+
+        TextView chev = new TextView(this);
+        chev.setText("›");
+        chev.setTextColor(Color.parseColor("#B0A9C6"));
+        chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
+        chev.setPadding(dp(8), 0, dp(2), 0);
+        li.addView(chev);
+
+        li.setOnClickListener(onClick);
+        return li;
+    }
+
+    private View buildMtEmptyState(
+            int iconRes,
+            String heading,
+            String subtitle,
+            String ctaLabel,
+            Runnable onCta
+    ) {
+        int primaryText = Color.parseColor(isDarkTheme ? "#F5F3FF" : "#17122E");
+        int mutedText = Color.parseColor(isDarkTheme ? "#A59EC2" : "#756F8C");
+
+        LinearLayout mt = new LinearLayout(this);
+        mt.setOrientation(LinearLayout.VERTICAL);
+        mt.setGravity(Gravity.CENTER_HORIZONTAL);
+        mt.setPadding(dp(16), dp(64), dp(16), dp(48));
+
+        FrameLayout iconBox = new FrameLayout(this);
+        LinearLayout.LayoutParams ibLp = new LinearLayout.LayoutParams(dp(100), dp(100));
+        ibLp.bottomMargin = dp(18);
+        iconBox.setLayoutParams(ibLp);
+        GradientDrawable ibBg = new GradientDrawable();
+        ibBg.setCornerRadius(dp(34));
+        ibBg.setColor(Color.parseColor(isDarkTheme ? "#2A204D" : "#EFE7FF"));
+        iconBox.setBackground(ibBg);
+
+        ImageView iv = new ImageView(this);
+        iv.setLayoutParams(new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER));
+        iv.setImageResource(iconRes);
+        iv.setColorFilter(Color.parseColor(isDarkTheme ? "#C4B5FD" : "#5B16D0"));
+        iconBox.addView(iv);
+        mt.addView(iconBox);
+
+        TextView tvH = new TextView(this);
+        tvH.setText(heading);
+        tvH.setTextColor(primaryText);
+        tvH.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
+        tvH.setTypeface(fontBnBold != null ? fontBnBold : Typeface.DEFAULT_BOLD);
+        tvH.setGravity(Gravity.CENTER);
+        mt.addView(tvH);
+
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView tvS = new TextView(this);
+            LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            sLp.topMargin = dp(8);
+            tvS.setLayoutParams(sLp);
+            tvS.setText(subtitle);
+            tvS.setTextColor(mutedText);
+            tvS.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            tvS.setGravity(Gravity.CENTER);
+            mt.addView(tvS);
+        }
+
+        if (ctaLabel != null && onCta != null) {
+            TextView btnCta = new TextView(this);
+            LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
+            cLp.topMargin = dp(20);
+            btnCta.setLayoutParams(cLp);
+            btnCta.setGravity(Gravity.CENTER);
+            btnCta.setText(ctaLabel);
+            btnCta.setTextColor(Color.WHITE);
+            btnCta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+            btnCta.setTypeface(fontBnBold != null ? fontBnBold : Typeface.DEFAULT_BOLD);
+            GradientDrawable ctaBg = new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    new int[]{Color.parseColor("#8B46F6"), Color.parseColor("#4C1BB8")}
+            );
+            ctaBg.setCornerRadius(dp(17));
+            btnCta.setBackground(ctaBg);
+            btnCta.setOnClickListener(v -> onCta.run());
+            mt.addView(btnCta);
+        }
+
+        return mt;
     }
 
     private String findFirstSubjectThumbnail(Models.CourseSubject sub) {
@@ -698,308 +1135,6 @@ public class CourseDetailActivity extends AppCompatActivity {
             }
         }
         return null;
-    }
-
-    private LinearLayout createSurfaceCard(int surfaceColor, int strokeColor, int radiusDp) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(surfaceColor);
-        bg.setCornerRadius(dp(radiusDp));
-        bg.setStroke(dp(1), strokeColor);
-        card.setBackground(bg);
-        return card;
-    }
-
-    private LinearLayout createBackPillRow(int circleBgColor, int blueColor, int textColor, Runnable onBackClick) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        ImageView ivBack = new ImageView(this);
-        LinearLayout.LayoutParams ivLp = new LinearLayout.LayoutParams(dp(34), dp(34));
-        ivBack.setLayoutParams(ivLp);
-        ivBack.setPadding(dp(8), dp(8), dp(8), dp(8));
-        ivBack.setImageResource(R.drawable.ic_back);
-        ivBack.setColorFilter(blueColor);
-        GradientDrawable cBg = new GradientDrawable();
-        cBg.setShape(GradientDrawable.OVAL);
-        cBg.setColor(circleBgColor);
-        ivBack.setBackground(cBg);
-        row.addView(ivBack);
-
-        TextView tvBack = new TextView(this);
-        tvBack.setText("Back");
-        tvBack.setTextColor(textColor);
-        tvBack.setTextSize(15f);
-        tvBack.setTypeface(null, Typeface.BOLD);
-        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tLp.setMarginStart(dp(10));
-        tvBack.setLayoutParams(tLp);
-        row.addView(tvBack);
-
-        row.setOnClickListener(v -> onBackClick.run());
-        return row;
-    }
-
-    private View createMediaHubCard(
-            int surfaceColor,
-            int strokeColor,
-            int circleBgColor,
-            int blueColor,
-            int primaryTextColor,
-            int[] bannerGradColors,
-            String thumbUrl,
-            String bannerHeadline,
-            String badgeNumber,
-            String tagLabel,
-            String mainTitle,
-            View.OnClickListener onClick
-    ) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.HORIZONTAL);
-        card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setPadding(dp(13), dp(13), dp(14), dp(13));
-        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cardLp.topMargin = dp(12);
-        card.setLayoutParams(cardLp);
-
-        GradientDrawable cBg = new GradientDrawable();
-        cBg.setColor(surfaceColor);
-        cBg.setCornerRadius(dp(22));
-        cBg.setStroke(dp(1), strokeColor);
-        card.setBackground(cBg);
-
-        // Left 16:9 Academic Banner + #1570EF Pill Badge (01, 02...)
-        FrameLayout bannerFrame = new FrameLayout(this);
-        LinearLayout.LayoutParams bfLp = new LinearLayout.LayoutParams(dp(124), dp(72));
-        bfLp.setMarginEnd(dp(13));
-        bannerFrame.setLayoutParams(bfLp);
-        bannerFrame.setClipToOutline(true);
-
-        GradientDrawable bannerGrad = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR, bannerGradColors);
-        bannerGrad.setCornerRadius(dp(14));
-        bannerFrame.setBackground(bannerGrad);
-
-        if (thumbUrl != null && !thumbUrl.isEmpty()) {
-            ImageView ivThumb = new ImageView(this);
-            ivThumb.setLayoutParams(new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            ivThumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            ivThumb.setAlpha(0.38f);
-            Glide.with(this).load(ApiClient.resolveUrl(thumbUrl)).centerCrop().into(ivThumb);
-            bannerFrame.addView(ivThumb);
-        }
-
-        TextView tvBannerText = new TextView(this);
-        tvBannerText.setText(bannerHeadline);
-        tvBannerText.setTextColor(Color.parseColor("#FCD34D"));
-        tvBannerText.setTextSize(11f);
-        tvBannerText.setTypeface(null, Typeface.BOLD);
-        tvBannerText.setGravity(Gravity.CENTER);
-        tvBannerText.setMaxLines(2);
-        tvBannerText.setEllipsize(TextUtils.TruncateAt.END);
-        tvBannerText.setPadding(dp(8), dp(6), dp(8), dp(10));
-        bannerFrame.addView(tvBannerText, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        TextView tvBadge = new TextView(this);
-        tvBadge.setText(badgeNumber);
-        tvBadge.setTextColor(Color.WHITE);
-        tvBadge.setTextSize(10.5f);
-        tvBadge.setTypeface(null, Typeface.BOLD);
-        tvBadge.setPadding(dp(8), dp(2), dp(8), dp(2));
-        GradientDrawable badgeBg = new GradientDrawable();
-        badgeBg.setColor(blueColor);
-        badgeBg.setCornerRadius(dp(8));
-        badgeBg.setStroke(dp(1), Color.parseColor("#55FFFFFF"));
-        tvBadge.setBackground(badgeBg);
-        FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM | Gravity.END);
-        badgeLp.setMargins(0, 0, dp(6), dp(5));
-        tvBadge.setLayoutParams(badgeLp);
-        bannerFrame.addView(tvBadge);
-
-        card.addView(bannerFrame);
-
-        // Center Column: • SUBJECT / • CHAPTER + Bold 2-line Title
-        LinearLayout midCol = new LinearLayout(this);
-        midCol.setOrientation(LinearLayout.VERTICAL);
-        midCol.setLayoutParams(new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        LinearLayout tagRow = new LinearLayout(this);
-        tagRow.setOrientation(LinearLayout.HORIZONTAL);
-        tagRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        View dot = new View(this);
-        GradientDrawable dotBg = new GradientDrawable();
-        dotBg.setShape(GradientDrawable.OVAL);
-        dotBg.setColor(blueColor);
-        dot.setBackground(dotBg);
-        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(6), dp(6));
-        dotLp.setMarginEnd(dp(5));
-        dot.setLayoutParams(dotLp);
-        tagRow.addView(dot);
-
-        TextView tvTag = new TextView(this);
-        tvTag.setText(tagLabel);
-        tvTag.setTextColor(blueColor);
-        tvTag.setTextSize(10.5f);
-        tvTag.setTypeface(null, Typeface.BOLD);
-        tvTag.setLetterSpacing(0.08f);
-        tagRow.addView(tvTag);
-        midCol.addView(tagRow);
-
-        TextView tvTitle = new TextView(this);
-        tvTitle.setText(mainTitle);
-        tvTitle.setTextColor(primaryTextColor);
-        tvTitle.setTextSize(15.5f);
-        tvTitle.setTypeface(null, Typeface.BOLD);
-        tvTitle.setMaxLines(2);
-        tvTitle.setEllipsize(TextUtils.TruncateAt.END);
-        tvTitle.setLineSpacing(dp(2), 1.0f);
-        LinearLayout.LayoutParams mtLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        mtLp.topMargin = dp(4);
-        tvTitle.setLayoutParams(mtLp);
-        midCol.addView(tvTitle);
-
-        card.addView(midCol);
-
-        // Right Light-Blue Circular > Chevron
-        ImageView ivChevron = new ImageView(this);
-        LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(dp(34), dp(34));
-        chLp.setMarginStart(dp(8));
-        ivChevron.setLayoutParams(chLp);
-        ivChevron.setPadding(dp(8), dp(8), dp(8), dp(8));
-        ivChevron.setImageResource(R.drawable.ic_chevron_right);
-        ivChevron.setColorFilter(blueColor);
-        GradientDrawable chBg = new GradientDrawable();
-        chBg.setShape(GradientDrawable.OVAL);
-        chBg.setColor(circleBgColor);
-        ivChevron.setBackground(chBg);
-        card.addView(ivChevron);
-
-        card.setOnClickListener(onClick);
-        return card;
-    }
-
-    private View createResourceRowCard(
-            int surfaceColor,
-            int strokeColor,
-            int iconBoxColor,
-            int blueColor,
-            int primaryTextColor,
-            int mutedTextColor,
-            int iconRes,
-            String title,
-            String subtitle,
-            View.OnClickListener onClick
-    ) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.HORIZONTAL);
-        card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setPadding(dp(15), dp(15), dp(15), dp(15));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(12);
-        card.setLayoutParams(lp);
-
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(surfaceColor);
-        bg.setCornerRadius(dp(20));
-        bg.setStroke(dp(1), strokeColor);
-        card.setBackground(bg);
-
-        ImageView ivIcon = new ImageView(this);
-        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(dp(44), dp(44));
-        iLp.setMarginEnd(dp(13));
-        ivIcon.setLayoutParams(iLp);
-        ivIcon.setPadding(dp(11), dp(11), dp(11), dp(11));
-        ivIcon.setImageResource(iconRes);
-        ivIcon.setColorFilter(blueColor);
-        GradientDrawable ibg = new GradientDrawable();
-        ibg.setColor(iconBoxColor);
-        ibg.setCornerRadius(dp(14));
-        ivIcon.setBackground(ibg);
-        card.addView(ivIcon);
-
-        LinearLayout textCol = new LinearLayout(this);
-        textCol.setOrientation(LinearLayout.VERTICAL);
-        textCol.setLayoutParams(new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView tvTitle = new TextView(this);
-        tvTitle.setText(title);
-        tvTitle.setTextColor(primaryTextColor);
-        tvTitle.setTextSize(15f);
-        tvTitle.setTypeface(null, Typeface.BOLD);
-        tvTitle.setMaxLines(1);
-        tvTitle.setEllipsize(TextUtils.TruncateAt.END);
-        textCol.addView(tvTitle);
-
-        TextView tvSub = new TextView(this);
-        tvSub.setText(subtitle);
-        tvSub.setTextColor(mutedTextColor);
-        tvSub.setTextSize(12.5f);
-        tvSub.setMaxLines(2);
-        tvSub.setEllipsize(TextUtils.TruncateAt.END);
-        tvSub.setPadding(0, dp(2), 0, 0);
-        textCol.addView(tvSub);
-
-        card.addView(textCol);
-
-        ImageView ivOpen = new ImageView(this);
-        LinearLayout.LayoutParams oLp = new LinearLayout.LayoutParams(dp(20), dp(20));
-        oLp.setMarginStart(dp(8));
-        ivOpen.setLayoutParams(oLp);
-        ivOpen.setImageResource(R.drawable.ic_external_open);
-        ivOpen.setColorFilter(mutedTextColor);
-        card.addView(ivOpen);
-
-        card.setOnClickListener(onClick);
-        return card;
-    }
-
-    private View createEmptyHubCard(
-            int surfaceColor,
-            int strokeColor,
-            int primaryTextColor,
-            int mutedTextColor,
-            String heading,
-            String subtitle
-    ) {
-        LinearLayout card = createSurfaceCard(surfaceColor, strokeColor, 22);
-        card.setGravity(Gravity.CENTER);
-        card.setPadding(dp(24), dp(34), dp(24), dp(34));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(14);
-        card.setLayoutParams(lp);
-
-        TextView tvH = new TextView(this);
-        tvH.setText(heading);
-        tvH.setTextColor(primaryTextColor);
-        tvH.setTextSize(15f);
-        tvH.setTypeface(null, Typeface.BOLD);
-        tvH.setGravity(Gravity.CENTER);
-        card.addView(tvH);
-
-        TextView tvS = new TextView(this);
-        tvS.setText(subtitle);
-        tvS.setTextColor(mutedTextColor);
-        tvS.setTextSize(12.5f);
-        tvS.setGravity(Gravity.CENTER);
-        tvS.setPadding(0, dp(6), 0, 0);
-        card.addView(tvS);
-        return card;
     }
 
     private void openNoteOrDialog(Models.CourseNote note) {
@@ -1067,7 +1202,7 @@ public class CourseDetailActivity extends AppCompatActivity {
         ssb.append(origLabel);
         int strikeEnd = ssb.length();
         ssb.setSpan(new android.text.style.StrikethroughSpan(), strikeStart, strikeEnd, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        ssb.setSpan(new android.text.style.ForegroundColorSpan(Color.parseColor("#94A3B8")), strikeStart, strikeEnd, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        ssb.setSpan(new android.text.style.ForegroundColorSpan(Color.parseColor("#9A94AE")), strikeStart, strikeEnd, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         if (discPct > 0) {
             ssb.append("  (").append(String.valueOf(discPct)).append("% OFF)");
         }
@@ -1085,7 +1220,7 @@ public class CourseDetailActivity extends AppCompatActivity {
         if (course.chapters == null || course.chapters.isEmpty()) {
             TextView tv = new TextView(this);
             tv.setText("No preview lessons uploaded yet.");
-            tv.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
+            tv.setTextColor(ContextCompat.getColor(this, R.color.text_muted));
             tv.setTextSize(13f);
             tv.setPadding(0, dp(14), 0, dp(14));
             curriculumContainer.addView(tv);
@@ -1095,7 +1230,7 @@ public class CourseDetailActivity extends AppCompatActivity {
         for (Models.Chapter ch : course.chapters) {
             TextView chHeader = new TextView(this);
             chHeader.setText(ch.title);
-            chHeader.setTextColor(Color.parseColor("#1570EF"));
+            chHeader.setTextColor(Color.parseColor("#6A1FE8"));
             chHeader.setTextSize(14f);
             chHeader.setTypeface(null, Typeface.BOLD);
             chHeader.setPadding(0, dp(14), 0, dp(8));
@@ -1148,17 +1283,11 @@ public class CourseDetailActivity extends AppCompatActivity {
         Intent enrollIntent = new Intent(this, CourseEnrollActivity.class);
         enrollIntent.putExtra("slug", course.slug);
         enrollIntent.putExtra("title", course.title);
-        enrollIntent.putExtra("fromDetail", true);
         startActivity(enrollIntent);
-        overridePendingTransition(R.anim.theme_fade_in, R.anim.theme_fade_out);
     }
 
-    @Override
-    protected void onDestroy() {
-        super.onDestroy();
-    }
-
-    private int dp(int val) {
-        return Math.round(val * getResources().getDisplayMetrics().density);
+    private int dp(float value) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
     }
 }

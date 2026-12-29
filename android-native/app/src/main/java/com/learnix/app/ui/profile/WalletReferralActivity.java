@@ -19,7 +19,6 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
@@ -30,6 +29,7 @@ import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.res.ResourcesCompat;
 
 import com.learnix.app.BuildConfig;
 import com.learnix.app.LearnixNativeCore;
@@ -50,11 +50,13 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Clean separated Premium Referral Studio ("refer") and Luxury Virtual Balance Card ("balance"):
- * - Zero "Add Balance / Top-up" UI anywhere
- * - Referral Studio displays Active Referrals count, Referral Link + Code, Copy Link,
- *   Facebook Share, WhatsApp Share, Active Referrals list, and Hardware-Verified Claim form
- * - Balance Card displays a sleek virtual wallet card with available balance & transaction history
+ * 1:1 Pixel-Exact `#wallet` & `#refer` implementation matching `Learnix home redesign.html`:
+ * - `.th`: `44dp` rounded-`15dp` white back button + `19sp` Bold `ব্যালেন্স কার্ড` / `রেফার প্রোগ্রাম`
+ * - `.wc`: Royal Nebula Purple card (`135deg #4C1BB8 -> #3B118F -> #160633`, `28dp` radius, `22dp` padding, `46sp` Bangla-digit balance / active referral count)
+ * - `#wallet`: `.bx.pad` `ব্যালেন্স অ্যাক্টিভিটি` (live transactions or `এখনো কোনো লেনদেন হয়নি`)
+ * - `#refer`: `.bx.pad` `তোমার রেফার কোড` with dashed `#B99AF8` `.code` box (`24sp`, `letter-spacing` wide, `#5B16D0`),
+ *   purple gradient `.cta` `রেফার লিংক কপি করো`, 2-column `.two` `WhatsApp` (`#16A34A`) & `Facebook` (`#1668E8`) share buttons,
+ *   active referrals card, and hardware-verified `বন্ধুর রেফার কোড ব্যবহার করো` claim form.
  */
 public class WalletReferralActivity extends AppCompatActivity {
     public static final String EXTRA_INITIAL_TAB = "initial_tab"; // "refer" | "balance"
@@ -62,6 +64,12 @@ public class WalletReferralActivity extends AppCompatActivity {
 
     private static final UUID WIDEVINE_UUID =
             new UUID(0xEDEF8BA979D64ACEL, 0xA3C827DCD51D21EDL);
+    private static final String[] BN_DIGITS = {"০", "১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯"};
+
+    private boolean isDarkTheme = false;
+    private Typeface fontBold;
+    private Typeface fontExtraBold;
+    private Typeface fontBnBold;
 
     private boolean isBalanceMode = false;
     private String defaultPhone = "";
@@ -77,13 +85,12 @@ public class WalletReferralActivity extends AppCompatActivity {
 
     // Refer mode views
     private TextView tvActiveReferCount;
-    private TextView tvMyReferLink;
-    private TextView tvMyReferCodeBadge;
+    private TextView tvMyReferCodeBox;
     private LinearLayout sectionActiveReferList;
     private LinearLayout boxClaimRefer;
     private EditText etFriendReferCode;
     private EditText etClaimPhone;
-    private Button btnSubmitClaim;
+    private TextView btnSubmitClaim;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -103,46 +110,60 @@ public class WalletReferralActivity extends AppCompatActivity {
             return;
         }
 
+        isDarkTheme = ThemeManager.isDarkMode(this);
+        fontBold = ResourcesCompat.getFont(this, R.font.plus_jakarta_sans_bold);
+        fontExtraBold = ResourcesCompat.getFont(this, R.font.plus_jakarta_sans_extrabold);
+        fontBnBold = ResourcesCompat.getFont(this, R.font.hind_siliguri_bold);
+
         String reqTab = getIntent().getStringExtra(EXTRA_INITIAL_TAB);
         isBalanceMode = "balance".equalsIgnoreCase(reqTab) || "wallet".equalsIgnoreCase(reqTab);
 
         String passedPhone = getIntent().getStringExtra(EXTRA_DEFAULT_PHONE);
         if (passedPhone != null) defaultPhone = passedPhone;
 
-        boolean bn = "bn".equals(SoundManager.getLanguage(this));
+        boolean bn = !"en".equals(SoundManager.getLanguage(this));
+
+        int pageBg = Color.parseColor(isDarkTheme ? "#0E0A1C" : "#F7F5FC");
+        int cardSurface = Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF");
+        int cardStroke = Color.parseColor(isDarkTheme ? "#2E2452" : "#ECE7F8");
+        int primaryText = ContextCompat.getColor(this, R.color.text_primary);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(ContextCompat.getColor(this, R.color.bg_navy));
+        root.setBackgroundColor(pageBg);
 
-        // Top Bar
+        // 1:1 .th Top Bar (44dp rounded-15dp white back button + 19sp Bold title)
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(12), dp(10), dp(12), dp(10));
+        topBar.setPadding(dp(18), dp(14), dp(18), dp(10));
         UiInsets.applyTopInset(topBar);
 
         ImageButton btnBack = new ImageButton(this);
-        btnBack.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
-        btnBack.setBackgroundResource(R.drawable.bg_input_field);
-        btnBack.setPadding(dp(8), dp(8), dp(8), dp(8));
+        btnBack.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
+        GradientDrawable backBg = new GradientDrawable();
+        backBg.setCornerRadius(dp(15));
+        backBg.setColor(cardSurface);
+        backBg.setStroke(dp(1), cardStroke);
+        btnBack.setBackground(backBg);
+        btnBack.setElevation(dp(2));
+        btnBack.setPadding(dp(11), dp(11), dp(11), dp(11));
         btnBack.setImageResource(R.drawable.ic_back);
+        btnBack.setColorFilter(primaryText);
         btnBack.setOnClickListener(v -> finish());
         topBar.addView(btnBack);
 
         TextView tvTitle = new TextView(this);
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tLp.setMarginStart(dp(12));
+        tLp.setMarginStart(dp(14));
         tvTitle.setLayoutParams(tLp);
-        if (isBalanceMode) {
-            tvTitle.setText(bn ? "ব্যালেন্স কার্ড" : "Balance Card");
-        } else {
-            tvTitle.setText(bn ? "রেফার প্রোগ্রাম" : "Referral Studio");
-        }
-        tvTitle.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
-        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
-        tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tvTitle.setText(isBalanceMode
+                ? (bn ? "ব্যালেন্স কার্ড" : "Balance Card")
+                : (bn ? "রেফার প্রোগ্রাম" : "Referral Studio"));
+        tvTitle.setTextColor(primaryText);
+        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19.5f);
+        tvTitle.setTypeface(fontBnBold != null ? fontBnBold : Typeface.DEFAULT_BOLD);
         topBar.addView(tvTitle);
         root.addView(topBar);
 
@@ -157,12 +178,13 @@ public class WalletReferralActivity extends AppCompatActivity {
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         scroll.setClipToPadding(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.setPadding(0, 0, 0, dp(36));
         UiInsets.applyBottomInset(scroll);
 
         mainBody = new LinearLayout(this);
         mainBody.setOrientation(LinearLayout.VERTICAL);
-        mainBody.setPadding(dp(16), dp(10), dp(16), dp(28));
+        mainBody.setPadding(dp(18), dp(8), dp(18), dp(28));
         mainBody.setVisibility(View.GONE);
 
         if (isBalanceMode) {
@@ -178,18 +200,33 @@ public class WalletReferralActivity extends AppCompatActivity {
         loadWalletSummary(bn);
     }
 
+    private static String toBn(int num) {
+        String s = String.valueOf(Math.max(0, num));
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c >= '0' && c <= '9') sb.append(BN_DIGITS[c - '0']);
+            else sb.append(c);
+        }
+        return sb.toString();
+    }
+
+    private GradientDrawable buildRoyalNebulaWcDrawable() {
+        GradientDrawable wcBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.parseColor("#5B16D0"), Color.parseColor("#3B118F"), Color.parseColor("#160633")}
+        );
+        wcBg.setCornerRadius(dp(28));
+        return wcBg;
+    }
+
     private void buildLuxuryBalanceView(boolean bn) {
-        // Luxury Virtual Wallet Card
+        // 1:1 #wallet .wc Royal Nebula Wallet Card
         LinearLayout walletCard = new LinearLayout(this);
         walletCard.setOrientation(LinearLayout.VERTICAL);
-        walletCard.setPadding(dp(22), dp(22), dp(22), dp(20));
-        GradientDrawable cardBg = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                new int[]{Color.parseColor("#042F2E"), Color.parseColor("#065F46"), Color.parseColor("#0D9488")}
-        );
-        cardBg.setCornerRadius(dp(22));
-        cardBg.setStroke(dp(1), Color.parseColor("#336EE7B7"));
-        walletCard.setBackground(cardBg);
+        walletCard.setPadding(dp(22), dp(22), dp(22), dp(22));
+        walletCard.setBackground(buildRoyalNebulaWcDrawable());
+        walletCard.setElevation(dp(6));
 
         LinearLayout topChipRow = new LinearLayout(this);
         topChipRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -199,20 +236,20 @@ public class WalletReferralActivity extends AppCompatActivity {
         tvBrand.setLayoutParams(new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         tvBrand.setText("LEARNIX WALLET");
-        tvBrand.setTextColor(Color.parseColor("#A7F3D0"));
-        tvBrand.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        tvBrand.setTypeface(Typeface.DEFAULT_BOLD);
-        tvBrand.setLetterSpacing(0.12f);
+        tvBrand.setTextColor(Color.parseColor("#CDB6FF"));
+        tvBrand.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        tvBrand.setTypeface(fontExtraBold != null ? fontExtraBold : Typeface.DEFAULT_BOLD);
+        tvBrand.setLetterSpacing(0.14f);
         topChipRow.addView(tvBrand);
 
         TextView tvBadge = new TextView(this);
-        tvBadge.setText("VERIFIED CARD");
+        tvBadge.setText("VERIFIED");
         tvBadge.setTextColor(Color.WHITE);
-        tvBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
-        tvBadge.setTypeface(Typeface.DEFAULT_BOLD);
-        tvBadge.setPadding(dp(10), dp(4), dp(10), dp(4));
+        tvBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        tvBadge.setTypeface(fontBold != null ? fontBold : Typeface.DEFAULT_BOLD);
+        tvBadge.setPadding(dp(10), dp(5), dp(10), dp(5));
         GradientDrawable bBg = new GradientDrawable();
-        bBg.setColor(Color.parseColor("#29FFFFFF"));
+        bBg.setColor(Color.parseColor("#24FFFFFF"));
         bBg.setCornerRadius(dp(10));
         tvBadge.setBackground(bBg);
         topChipRow.addView(tvBadge);
@@ -221,24 +258,24 @@ public class WalletReferralActivity extends AppCompatActivity {
         TextView tvAvailLbl = new TextView(this);
         tvAvailLbl.setPadding(0, dp(18), 0, dp(2));
         tvAvailLbl.setText(bn ? "উপলব্ধ ব্যালেন্স" : "Available Balance");
-        tvAvailLbl.setTextColor(Color.parseColor("#D1FAE5"));
-        tvAvailLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tvAvailLbl.setTextColor(Color.parseColor("#EFE9FF"));
+        tvAvailLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         walletCard.addView(tvAvailLbl);
 
         tvCardBalanceValue = new TextView(this);
-        tvCardBalanceValue.setText("৳0");
+        tvCardBalanceValue.setText(bn ? "৳০" : "৳0");
         tvCardBalanceValue.setTextColor(Color.WHITE);
-        tvCardBalanceValue.setTextSize(TypedValue.COMPLEX_UNIT_SP, 36f);
-        tvCardBalanceValue.setTypeface(Typeface.DEFAULT_BOLD);
+        tvCardBalanceValue.setTextSize(TypedValue.COMPLEX_UNIT_SP, 44f);
+        tvCardBalanceValue.setTypeface(fontBnBold != null ? fontBnBold : Typeface.DEFAULT_BOLD);
         walletCard.addView(tvCardBalanceValue);
 
         View line = new View(this);
         LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
-        lLp.topMargin = dp(18);
-        lLp.bottomMargin = dp(12);
+        lLp.topMargin = dp(14);
+        lLp.bottomMargin = dp(14);
         line.setLayoutParams(lLp);
-        line.setBackgroundColor(Color.parseColor("#26FFFFFF"));
+        line.setBackgroundColor(Color.parseColor("#2EFFFFFF"));
         walletCard.addView(line);
 
         LinearLayout footerRow = new LinearLayout(this);
@@ -255,186 +292,145 @@ public class WalletReferralActivity extends AppCompatActivity {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         tvCardHolderName.setText(holder);
         tvCardHolderName.setTextColor(Color.WHITE);
-        tvCardHolderName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        tvCardHolderName.setTypeface(Typeface.DEFAULT_BOLD);
+        tvCardHolderName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        tvCardHolderName.setTypeface(fontExtraBold != null ? fontExtraBold : Typeface.DEFAULT_BOLD);
         tvCardHolderName.setMaxLines(1);
         tvCardHolderName.setEllipsize(TextUtils.TruncateAt.END);
         footerRow.addView(tvCardHolderName);
 
         TextView tvUseHint = new TextView(this);
         tvUseHint.setText(bn ? "কোর্স এনরোলে ব্যবহারযোগ্য" : "Ready for Course Checkout");
-        tvUseHint.setTextColor(Color.parseColor("#A7F3D0"));
-        tvUseHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-        tvUseHint.setTypeface(Typeface.DEFAULT_BOLD);
+        tvUseHint.setTextColor(Color.parseColor("#D9CCFA"));
+        tvUseHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         footerRow.addView(tvUseHint);
         walletCard.addView(footerRow);
 
         mainBody.addView(walletCard);
 
-        // Balance Transaction History Card (No Add Money UI)
-        sectionHistory = makeSurfaceCard();
+        // .bx.pad Transaction History Card
+        sectionHistory = makeBxPadCard();
         mainBody.addView(sectionHistory);
     }
 
     private void buildPremiumReferralStudioView(boolean bn) {
-        // 1. Active Referrals Hero Card
+        // 1:1 #refer .wc.rf Royal Nebula Referral Studio Hero Card
         LinearLayout hero = new LinearLayout(this);
-        hero.setOrientation(LinearLayout.HORIZONTAL);
-        hero.setGravity(Gravity.CENTER_VERTICAL);
-        hero.setPadding(dp(20), dp(20), dp(20), dp(20));
-        GradientDrawable heroBg = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                new int[]{Color.parseColor("#0F172A"), Color.parseColor("#1E3A8A"), Color.parseColor("#1570EF")}
-        );
-        heroBg.setCornerRadius(dp(22));
-        hero.setBackground(heroBg);
-
-        LinearLayout leftCol = new LinearLayout(this);
-        leftCol.setOrientation(LinearLayout.VERTICAL);
-        leftCol.setLayoutParams(new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        hero.setOrientation(LinearLayout.VERTICAL);
+        hero.setPadding(dp(22), dp(22), dp(22), dp(22));
+        hero.setBackground(buildRoyalNebulaWcDrawable());
+        hero.setElevation(dp(6));
 
         TextView tvTag = new TextView(this);
-        tvTag.setText("LEARNIX REFERRAL STUDIO");
-        tvTag.setTextColor(Color.parseColor("#93C5FD"));
-        tvTag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        tvTag.setTypeface(Typeface.DEFAULT_BOLD);
-        tvTag.setLetterSpacing(0.1f);
-        leftCol.addView(tvTag);
+        tvTag.setText("REFERRAL STUDIO");
+        tvTag.setTextColor(Color.parseColor("#CDB6FF"));
+        tvTag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        tvTag.setTypeface(fontExtraBold != null ? fontExtraBold : Typeface.DEFAULT_BOLD);
+        tvTag.setLetterSpacing(0.14f);
+        hero.addView(tvTag);
 
         TextView tvHeadline = new TextView(this);
-        tvHeadline.setPadding(0, dp(6), dp(10), 0);
-        tvHeadline.setText(bn ? "বন্ধুদের আমন্ত্রণ জানাও" : "Invite Your Study Circle");
+        tvHeadline.setPadding(0, dp(16), 0, dp(2));
+        tvHeadline.setText(bn ? "বন্ধুদের আমন্ত্রণ জানাও" : "Invite Your Friends");
         tvHeadline.setTextColor(Color.WHITE);
-        tvHeadline.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
-        tvHeadline.setTypeface(Typeface.DEFAULT_BOLD);
-        leftCol.addView(tvHeadline);
-
-        TextView tvSub = new TextView(this);
-        tvSub.setPadding(0, dp(4), dp(10), 0);
-        tvSub.setText(bn
-                ? "আলাদা ডিভাইস ও নতুন অ্যাকাউন্ট থেকে যুক্ত হওয়া অ্যাক্টিভ রেফারসমূহ"
-                : "Hardware-verified unique mobile invites");
-        tvSub.setTextColor(Color.parseColor("#DBEAFE"));
-        tvSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        leftCol.addView(tvSub);
-        hero.addView(leftCol);
-
-        // Right Active Referrals Stat Box
-        LinearLayout countBox = new LinearLayout(this);
-        countBox.setOrientation(LinearLayout.VERTICAL);
-        countBox.setGravity(Gravity.CENTER);
-        countBox.setPadding(dp(16), dp(12), dp(16), dp(12));
-        GradientDrawable cbBg = new GradientDrawable();
-        cbBg.setColor(Color.parseColor("#24FFFFFF"));
-        cbBg.setCornerRadius(dp(16));
-        cbBg.setStroke(dp(1), Color.parseColor("#40FFFFFF"));
-        countBox.setBackground(cbBg);
+        tvHeadline.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        hero.addView(tvHeadline);
 
         tvActiveReferCount = new TextView(this);
-        tvActiveReferCount.setText("0");
+        tvActiveReferCount.setText(bn ? "০" : "0");
         tvActiveReferCount.setTextColor(Color.WHITE);
-        tvActiveReferCount.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f);
-        tvActiveReferCount.setTypeface(Typeface.DEFAULT_BOLD);
-        countBox.addView(tvActiveReferCount);
+        tvActiveReferCount.setTextSize(TypedValue.COMPLEX_UNIT_SP, 44f);
+        tvActiveReferCount.setTypeface(fontBnBold != null ? fontBnBold : Typeface.DEFAULT_BOLD);
+        hero.addView(tvActiveReferCount);
 
         TextView tvCountLbl = new TextView(this);
-        tvCountLbl.setText(bn ? "অ্যাক্টিভ রেফার" : "Active Refers");
-        tvCountLbl.setTextColor(Color.parseColor("#DBEAFE"));
-        tvCountLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        tvCountLbl.setTypeface(Typeface.DEFAULT_BOLD);
-        countBox.addView(tvCountLbl);
-        hero.addView(countBox);
+        tvCountLbl.setText(bn ? "অ্যাক্টিভ রেফার" : "Active Referrals");
+        tvCountLbl.setTextColor(Color.parseColor("#D9CCFA"));
+        tvCountLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        hero.addView(tvCountLbl);
 
         mainBody.addView(hero);
 
-        // 2. Share Link & Social Buttons Card (Copy Link + WhatsApp + Facebook)
-        LinearLayout shareCard = makeSurfaceCard();
-
-        LinearLayout codeHeaderRow = new LinearLayout(this);
-        codeHeaderRow.setOrientation(LinearLayout.HORIZONTAL);
-        codeHeaderRow.setGravity(Gravity.CENTER_VERTICAL);
+        // 2. Share Code & Social Buttons Card (.bx.pad)
+        LinearLayout shareCard = makeBxPadCard();
 
         TextView tvShareHeading = new TextView(this);
-        tvShareHeading.setLayoutParams(new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        tvShareHeading.setText(bn ? "তোমার রেফার লিংক" : "Your Referral Link");
+        tvShareHeading.setText(bn ? "তোমার রেফার কোড" : "Your Referral Code");
         tvShareHeading.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
         tvShareHeading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
-        tvShareHeading.setTypeface(Typeface.DEFAULT_BOLD);
-        codeHeaderRow.addView(tvShareHeading);
+        tvShareHeading.setTypeface(fontBnBold != null ? fontBnBold : Typeface.DEFAULT_BOLD);
+        shareCard.addView(tvShareHeading);
 
-        tvMyReferCodeBadge = new TextView(this);
-        tvMyReferCodeBadge.setText("CODE: ---");
-        tvMyReferCodeBadge.setTextColor(Color.parseColor("#1570EF"));
-        tvMyReferCodeBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        tvMyReferCodeBadge.setTypeface(Typeface.DEFAULT_BOLD);
-        tvMyReferCodeBadge.setPadding(dp(10), dp(4), dp(10), dp(4));
-        tvMyReferCodeBadge.setBackground(makeRoundedFill("#1A1570EF", 8));
-        codeHeaderRow.addView(tvMyReferCodeBadge);
-        shareCard.addView(codeHeaderRow);
-
-        tvMyReferLink = new TextView(this);
-        LinearLayout.LayoutParams lkLp = new LinearLayout.LayoutParams(
+        // .code { margin-top:12px; text-align:center; font-size:24px; font-weight:800; letter-spacing:4px; color:#5b16d0; border:1.5px dashed #b99af8; border-radius:16px; padding:12px }
+        tvMyReferCodeBox = new TextView(this);
+        LinearLayout.LayoutParams cdLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lkLp.topMargin = dp(12);
-        tvMyReferLink.setLayoutParams(lkLp);
-        tvMyReferLink.setBackgroundResource(R.drawable.bg_input_field);
-        tvMyReferLink.setPadding(dp(14), dp(12), dp(14), dp(12));
-        tvMyReferLink.setText("https://learnix.krishnodiaraisaobayedhighschool.site");
-        tvMyReferLink.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
-        tvMyReferLink.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        tvMyReferLink.setMaxLines(2);
-        tvMyReferLink.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        shareCard.addView(tvMyReferLink);
+        cdLp.topMargin = dp(12);
+        tvMyReferCodeBox.setLayoutParams(cdLp);
+        tvMyReferCodeBox.setGravity(Gravity.CENTER);
+        tvMyReferCodeBox.setPadding(dp(12), dp(12), dp(12), dp(12));
+        tvMyReferCodeBox.setText("LX------");
+        tvMyReferCodeBox.setTextColor(Color.parseColor(isDarkTheme ? "#DDD6FE" : "#5B16D0"));
+        tvMyReferCodeBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f);
+        tvMyReferCodeBox.setTypeface(fontExtraBold != null ? fontExtraBold : Typeface.DEFAULT_BOLD);
+        tvMyReferCodeBox.setLetterSpacing(0.18f);
+        GradientDrawable dashedBg = new GradientDrawable();
+        dashedBg.setCornerRadius(dp(16));
+        dashedBg.setColor(Color.parseColor(isDarkTheme ? "#20183B" : "#FBFAFF"));
+        dashedBg.setStroke(Math.max(1, dp(1.5f)), Color.parseColor("#B99AF8"), dp(6), dp(4));
+        tvMyReferCodeBox.setBackground(dashedBg);
+        tvMyReferCodeBox.setOnClickListener(v -> {
+            String code = (walletData != null && walletData.referralCode != null) ? walletData.referralCode : "";
+            if (!code.isEmpty()) {
+                copyToClipboard("Learnix Referral Code", code);
+                Toast.makeText(this, bn ? "রেফার কোড কপি হয়েছে!" : "Referral code copied!", Toast.LENGTH_SHORT).show();
+            }
+        });
+        shareCard.addView(tvMyReferCodeBox);
 
-        // Full-width Copy Link button
-        Button btnCopyLink = new Button(this);
+        // .cta Purple Gradient Copy Link Button
+        TextView btnCopyLink = makePurpleCta(bn ? "রেফার লিংক কপি করো" : "Copy Referral Link");
         LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(45));
-        clLp.topMargin = dp(12);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
+        clLp.topMargin = dp(14);
         btnCopyLink.setLayoutParams(clLp);
-        btnCopyLink.setAllCaps(false);
-        btnCopyLink.setText(bn ? "রেফার লিংক কপি করো" : "Copy Referral Link");
-        btnCopyLink.setTextColor(Color.WHITE);
-        btnCopyLink.setTypeface(Typeface.DEFAULT_BOLD);
-        btnCopyLink.setBackground(makeRoundedFill("#1570EF", 12));
         btnCopyLink.setOnClickListener(v -> {
             String link = buildReferralInviteLink();
             copyToClipboard("Learnix Referral Link", link);
-            Toast.makeText(this, bn ? "রেফার লিংক কপি হয়েছে!" : "Referral link copied!", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, bn ? "রেফার লিংক কপি হয়েছে!" : "Referral link copied!", Toast.LENGTH_SHORT).show();
         });
         shareCard.addView(btnCopyLink);
 
-        // 2-Column WhatsApp & Facebook Share Row
+        // .two -> .sh.wa (#16A34A) & .sh.fb (#1668E8)
         LinearLayout socialRow = new LinearLayout(this);
         socialRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        srLp.topMargin = dp(10);
+        srLp.topMargin = dp(12);
         socialRow.setLayoutParams(srLp);
 
-        Button btnWhatsApp = new Button(this);
-        LinearLayout.LayoutParams waLp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        TextView btnWhatsApp = new TextView(this);
+        LinearLayout.LayoutParams waLp = new LinearLayout.LayoutParams(0, dp(46), 1f);
         waLp.setMarginEnd(dp(6));
         btnWhatsApp.setLayoutParams(waLp);
-        btnWhatsApp.setAllCaps(false);
+        btnWhatsApp.setGravity(Gravity.CENTER);
         btnWhatsApp.setText("WhatsApp");
         btnWhatsApp.setTextColor(Color.WHITE);
-        btnWhatsApp.setTypeface(Typeface.DEFAULT_BOLD);
-        btnWhatsApp.setBackground(makeRoundedFill("#16A34A", 12));
+        btnWhatsApp.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        btnWhatsApp.setTypeface(fontBold != null ? fontBold : Typeface.DEFAULT_BOLD);
+        btnWhatsApp.setBackground(makeRoundedFill("#16A34A", 15));
         btnWhatsApp.setOnClickListener(v -> shareOnWhatsApp());
         socialRow.addView(btnWhatsApp);
 
-        Button btnFacebook = new Button(this);
-        LinearLayout.LayoutParams fbLp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        TextView btnFacebook = new TextView(this);
+        LinearLayout.LayoutParams fbLp = new LinearLayout.LayoutParams(0, dp(46), 1f);
         fbLp.setMarginStart(dp(6));
         btnFacebook.setLayoutParams(fbLp);
-        btnFacebook.setAllCaps(false);
+        btnFacebook.setGravity(Gravity.CENTER);
         btnFacebook.setText("Facebook");
         btnFacebook.setTextColor(Color.WHITE);
-        btnFacebook.setTypeface(Typeface.DEFAULT_BOLD);
-        btnFacebook.setBackground(makeRoundedFill("#1877F2", 12));
+        btnFacebook.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        btnFacebook.setTypeface(fontBold != null ? fontBold : Typeface.DEFAULT_BOLD);
+        btnFacebook.setBackground(makeRoundedFill("#1668E8", 15));
         btnFacebook.setOnClickListener(v -> shareOnFacebook());
         socialRow.addView(btnFacebook);
 
@@ -442,39 +438,34 @@ public class WalletReferralActivity extends AppCompatActivity {
         mainBody.addView(shareCard);
 
         // 3. Active Referrals List Card
-        sectionActiveReferList = makeSurfaceCard();
+        sectionActiveReferList = makeBxPadCard();
         mainBody.addView(sectionActiveReferList);
 
-        // 4. Claim Friend's Referral Code Card
-        boxClaimRefer = makeSurfaceCard();
+        // 4. Claim Friend's Referral Code Card (.bx.pad)
+        boxClaimRefer = makeBxPadCard();
         TextView ch = new TextView(this);
         ch.setText(bn ? "বন্ধুর রেফার কোড ব্যবহার করো" : "Apply Friend's Referral Code");
         ch.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
-        ch.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
-        ch.setTypeface(Typeface.DEFAULT_BOLD);
+        ch.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        ch.setTypeface(fontBnBold != null ? fontBnBold : Typeface.DEFAULT_BOLD);
         boxClaimRefer.addView(ch);
 
+        boxClaimRefer.addView(makeFieldLabel(bn ? "রেফার কোড" : "Referral Code"));
         etFriendReferCode = makeInput(
-                bn ? "রেফার কোড (যেমন: LX8K3M9Q)" : "Friend's Referral Code",
+                bn ? "যেমন: LX8K3M9Q" : "e.g. LX8K3M9Q",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
         boxClaimRefer.addView(etFriendReferCode);
 
-        etClaimPhone = makeInput(
-                bn ? "তোমার মোবাইল নম্বর (01XXXXXXXXX)" : "Your Phone Number (01XXXXXXXXX)",
-                InputType.TYPE_CLASS_PHONE);
+        boxClaimRefer.addView(makeFieldLabel(bn ? "মোবাইল নম্বর" : "Phone Number"));
+        etClaimPhone = makeInput("01XXXXXXXXX", InputType.TYPE_CLASS_PHONE);
         if (!defaultPhone.isEmpty()) etClaimPhone.setText(defaultPhone);
         boxClaimRefer.addView(etClaimPhone);
 
-        btnSubmitClaim = new Button(this);
+        btnSubmitClaim = makePurpleCta(bn ? "কোড যাচাই করো" : "Verify & Apply Code");
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
-        subLp.topMargin = dp(12);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
+        subLp.topMargin = dp(14);
         btnSubmitClaim.setLayoutParams(subLp);
-        btnSubmitClaim.setAllCaps(false);
-        btnSubmitClaim.setText(bn ? "রেফার কোড যাচাই করো" : "Verify & Apply Code");
-        btnSubmitClaim.setTextColor(Color.WHITE);
-        btnSubmitClaim.setTypeface(Typeface.DEFAULT_BOLD);
-        btnSubmitClaim.setBackground(makeRoundedFill("#1570EF", 12));
         btnSubmitClaim.setOnClickListener(v -> submitReferralClaim(bn));
         boxClaimRefer.addView(btnSubmitClaim);
 
@@ -537,7 +528,7 @@ public class WalletReferralActivity extends AppCompatActivity {
 
     private void bindBalanceSummary(boolean bn) {
         if (tvCardBalanceValue != null) {
-            tvCardBalanceValue.setText("৳" + walletData.balanceTk);
+            tvCardBalanceValue.setText("৳" + (bn ? toBn(walletData.balanceTk) : walletData.balanceTk));
         }
         if (sectionHistory == null) return;
         sectionHistory.removeAllViews();
@@ -545,16 +536,17 @@ public class WalletReferralActivity extends AppCompatActivity {
         TextView hTitle = new TextView(this);
         hTitle.setText(bn ? "ব্যালেন্স অ্যাক্টিভিটি" : "Balance Activity");
         hTitle.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
-        hTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-        hTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        hTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        hTitle.setTypeface(fontBnBold != null ? fontBnBold : Typeface.DEFAULT_BOLD);
         sectionHistory.addView(hTitle);
 
         if (walletData.transactions == null || walletData.transactions.isEmpty()) {
             TextView empty = new TextView(this);
-            empty.setPadding(0, dp(12), 0, dp(6));
-            empty.setText(bn ? "এখনো কোনো ব্যালেন্স লেনদেন হয়নি।" : "No balance transactions yet.");
-            empty.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
-            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            empty.setPadding(0, dp(28), 0, dp(20));
+            empty.setGravity(Gravity.CENTER);
+            empty.setText(bn ? "এখনো কোনো লেনদেন হয়নি" : "No balance transactions yet.");
+            empty.setTextColor(ContextCompat.getColor(this, R.color.text_muted));
+            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
             sectionHistory.addView(empty);
             return;
         }
@@ -570,16 +562,16 @@ public class WalletReferralActivity extends AppCompatActivity {
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             noteTv.setText(tx.note != null ? tx.note : tx.type);
             noteTv.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
-            noteTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            noteTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
             row.addView(noteTv);
 
             boolean credit = tx.amountCents >= 0;
             TextView amtTv = new TextView(this);
             int absTk = (int) Math.round(Math.abs(tx.amountTk));
-            amtTv.setText((credit ? "+৳" : "-৳") + absTk);
-            amtTv.setTextColor(Color.parseColor(credit ? "#10B981" : "#EF4444"));
-            amtTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-            amtTv.setTypeface(Typeface.DEFAULT_BOLD);
+            amtTv.setText((credit ? "+৳" : "-৳") + (bn ? toBn(absTk) : absTk));
+            amtTv.setTextColor(Color.parseColor(credit ? "#059669" : "#DC2626"));
+            amtTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+            amtTv.setTypeface(fontBnBold != null ? fontBnBold : Typeface.DEFAULT_BOLD);
             row.addView(amtTv);
 
             sectionHistory.addView(row);
@@ -587,15 +579,15 @@ public class WalletReferralActivity extends AppCompatActivity {
     }
 
     private void bindReferStudioSummary(boolean bn) {
+        int totalRefs = Math.max(0, walletData.totalReferrals);
         if (tvActiveReferCount != null) {
-            tvActiveReferCount.setText(String.valueOf(Math.max(0, walletData.totalReferrals)));
+            tvActiveReferCount.setText(bn ? toBn(totalRefs) : String.valueOf(totalRefs));
         }
-        String code = walletData.referralCode != null ? walletData.referralCode : "---";
-        if (tvMyReferCodeBadge != null) {
-            tvMyReferCodeBadge.setText("CODE: " + code);
-        }
-        if (tvMyReferLink != null) {
-            tvMyReferLink.setText(buildReferralInviteLink());
+        String code = walletData.referralCode != null && !walletData.referralCode.trim().isEmpty()
+                ? walletData.referralCode.trim()
+                : "LX------";
+        if (tvMyReferCodeBox != null) {
+            tvMyReferCodeBox.setText(code);
         }
         if (walletData.verifiedPhone != null && !walletData.verifiedPhone.isEmpty()
                 && etClaimPhone != null && etClaimPhone.getText().toString().trim().isEmpty()) {
@@ -608,25 +600,19 @@ public class WalletReferralActivity extends AppCompatActivity {
         if (sectionActiveReferList == null) return;
         sectionActiveReferList.removeAllViews();
 
-        TextView listTitle = new TextView(this);
-        listTitle.setText((bn ? "অ্যাক্টিভ রেফার তালিকা (" : "Active Referrals (")
-                + Math.max(0, walletData.totalReferrals) + ")");
-        listTitle.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
-        listTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-        listTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        sectionActiveReferList.addView(listTitle);
-
         if (walletData.referrals == null || walletData.referrals.isEmpty()) {
-            TextView empty = new TextView(this);
-            empty.setPadding(0, dp(10), 0, dp(4));
-            empty.setText(bn
-                    ? "এখনো কোনো অ্যাক্টিভ রেফার নেই। উপরের WhatsApp বা Facebook বাটনে লিংক শেয়ার করো!"
-                    : "No active referrals yet. Share your link on WhatsApp or Facebook above!");
-            empty.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
-            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            sectionActiveReferList.addView(empty);
+            sectionActiveReferList.setVisibility(View.GONE);
             return;
         }
+        sectionActiveReferList.setVisibility(View.VISIBLE);
+
+        TextView listTitle = new TextView(this);
+        listTitle.setText((bn ? "অ্যাক্টিভ রেফার তালিকা (" : "Active Referrals (")
+                + (bn ? toBn(totalRefs) : totalRefs) + ")");
+        listTitle.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+        listTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        listTitle.setTypeface(fontBnBold != null ? fontBnBold : Typeface.DEFAULT_BOLD);
+        sectionActiveReferList.addView(listTitle);
 
         for (Models.WalletReferralItem item : walletData.referrals) {
             LinearLayout row = new LinearLayout(this);
@@ -642,16 +628,16 @@ public class WalletReferralActivity extends AppCompatActivity {
                     : "Learnix Student");
             nameTv.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
             nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-            nameTv.setTypeface(Typeface.DEFAULT_BOLD);
+            nameTv.setTypeface(fontBold != null ? fontBold : Typeface.DEFAULT_BOLD);
             row.addView(nameTv);
 
             TextView badgeTv = new TextView(this);
-            badgeTv.setText("Active");
-            badgeTv.setTextColor(Color.parseColor("#059669"));
+            badgeTv.setText("✓ Active");
+            badgeTv.setTextColor(Color.parseColor("#047857"));
             badgeTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-            badgeTv.setTypeface(Typeface.DEFAULT_BOLD);
+            badgeTv.setTypeface(fontBold != null ? fontBold : Typeface.DEFAULT_BOLD);
             badgeTv.setPadding(dp(10), dp(4), dp(10), dp(4));
-            badgeTv.setBackground(makeRoundedFill("#1A10B981", 8));
+            badgeTv.setBackground(makeRoundedFill(isDarkTheme ? "#123829" : "#DCFCE7", 20));
             row.addView(badgeTv);
 
             sectionActiveReferList.addView(row);
@@ -751,33 +737,71 @@ public class WalletReferralActivity extends AppCompatActivity {
         return sb.toString();
     }
 
-    private LinearLayout makeSurfaceCard() {
+    private LinearLayout makeBxPadCard() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(14);
         card.setLayoutParams(lp);
-        card.setBackgroundResource(R.drawable.bg_card_surface);
-        card.setPadding(dp(16), dp(16), dp(16), dp(16));
+        card.setPadding(dp(18), dp(18), dp(18), dp(18));
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(22));
+        bg.setColor(Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF"));
+        bg.setStroke(dp(1), Color.parseColor(isDarkTheme ? "#2E2452" : "#ECE7F8"));
+        card.setBackground(bg);
+        card.setElevation(dp(2));
         return card;
+    }
+
+    private TextView makeFieldLabel(String text) {
+        TextView tv = new TextView(this);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(14);
+        lp.bottomMargin = dp(6);
+        tv.setLayoutParams(lp);
+        tv.setText(text);
+        tv.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        tv.setTypeface(fontBnBold != null ? fontBnBold : Typeface.DEFAULT_BOLD);
+        return tv;
     }
 
     private EditText makeInput(String hint, int inputType) {
         EditText et = new EditText(this);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
-        lp.topMargin = dp(10);
-        et.setLayoutParams(lp);
-        et.setBackgroundResource(R.drawable.bg_input_field);
-        et.setPadding(dp(13), 0, dp(13), 0);
+        et.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(50)));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(15));
+        bg.setColor(Color.parseColor(isDarkTheme ? "#20183B" : "#FBFAFF"));
+        bg.setStroke(Math.max(1, dp(1.5f)), Color.parseColor(isDarkTheme ? "#342A59" : "#E4DEF4"));
+        et.setBackground(bg);
+        et.setPadding(dp(14), 0, dp(14), 0);
         et.setHint(hint);
         et.setInputType(inputType);
         et.setSingleLine(true);
         et.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
         et.setHintTextColor(ContextCompat.getColor(this, R.color.text_muted));
-        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         return et;
+    }
+
+    private TextView makePurpleCta(String label) {
+        TextView btn = new TextView(this);
+        btn.setGravity(Gravity.CENTER);
+        btn.setText(label);
+        btn.setTextColor(Color.WHITE);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        btn.setTypeface(fontBnBold != null ? fontBnBold : Typeface.DEFAULT_BOLD);
+        GradientDrawable bg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.parseColor("#8B46F6"), Color.parseColor("#4C1BB8")}
+        );
+        bg.setCornerRadius(dp(17));
+        btn.setBackground(bg);
+        return btn;
     }
 
     private GradientDrawable makeRoundedFill(String hex, float radiusDp) {

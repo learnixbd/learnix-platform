@@ -1,52 +1,52 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Pure White & Clean Light Surfaces -->
-    <color name="bg_navy">#FFFFFF</color>
-    <color name="bg_surface">#F8FAFC</color>
-    <color name="bg_surface_elevated">#F1F5F9</color>
-    <color name="bg_card_stroke">#E2E8F0</color>
-    <color name="bg_input">#F8FAFC</color>
+    <!-- Royal Lavender-White & Crisp Card Surfaces matching Learnix home redesign.html -->
+    <color name="bg_navy">#F7F5FC</color>
+    <color name="bg_surface">#FFFFFF</color>
+    <color name="bg_surface_elevated">#F4F0FD</color>
+    <color name="bg_card_stroke">#ECE7F8</color>
+    <color name="bg_input">#FBFAFF</color>
 
-    <color name="brand_indigo">#4F46E5</color>
-    <color name="brand_purple">#6D28D9</color>
-    <color name="brand_violet">#4F46E5</color>
-    <color name="brand_blue">#1570EF</color>
-    <color name="nav_active_blue">#1570EF</color>
+    <color name="brand_indigo">#6A1FE8</color>
+    <color name="brand_purple">#6A1FE8</color>
+    <color name="brand_violet">#5B16D0</color>
+    <color name="brand_blue">#6A1FE8</color>
+    <color name="nav_active_blue">#6A1FE8</color>
     <color name="nav_pill_surface">#FFFFFF</color>
-    <color name="nav_pill_stroke">#DBEAFE</color>
+    <color name="nav_pill_stroke">#E4DEF4</color>
     <color name="hub_card_surface">#FFFFFF</color>
-    <color name="hub_icon_tint_bg">#EFF6FF</color>
+    <color name="hub_icon_tint_bg">#F1EBFE</color>
 
-    <color name="text_primary">#0F172A</color>
-    <color name="text_secondary">#475569</color>
-    <color name="text_muted">#64748B</color>
+    <color name="text_primary">#17122E</color>
+    <color name="text_secondary">#4B4566</color>
+    <color name="text_muted">#756F8C</color>
 
     <color name="accent_emerald">#059669</color>
-    <color name="accent_emerald_bg">#1A10B981</color>
+    <color name="accent_emerald_bg">#DCFCE7</color>
     <color name="accent_amber">#D97706</color>
     <color name="accent_amber_bg">#22F59E0B</color>
-    <color name="accent_rose">#E11D48</color>
-    <color name="accent_rose_bg">#1AE11D48</color>
-    <color name="accent_purple_bg">#1A4F46E5</color>
+    <color name="accent_rose">#DC2626</color>
+    <color name="accent_rose_bg">#FDECEC</color>
+    <color name="accent_purple_bg">#EFE7FF</color>
 
     <!-- Adaptive component tokens -->
-    <color name="icon_circle_bg">#F1F5F9</color>
-    <color name="pill_track_bg">#F1F3F5</color>
-    <color name="skeleton_shimmer">#EFEFEF</color>
-    <color name="qb_badge_bg">#EFF6FF</color>
-    <color name="qb_badge_stroke">#BFDBFE</color>
-    <color name="qb_badge_text">#1D4ED8</color>
-    <color name="qb_answer_bg">#F8F6EE</color>
-    <color name="profile_batch_pill_bg">#FCE8EE</color>
-    <color name="profile_batch_pill_text">#9D2848</color>
-    <color name="profile_phone_pill_bg">#F0FDF4</color>
+    <color name="icon_circle_bg">#F1EBFE</color>
+    <color name="pill_track_bg">#EDE8FA</color>
+    <color name="skeleton_shimmer">#F1EEF8</color>
+    <color name="qb_badge_bg">#EFE7FF</color>
+    <color name="qb_badge_stroke">#DDD3F7</color>
+    <color name="qb_badge_text">#5B16D0</color>
+    <color name="qb_answer_bg">#F7F5FC</color>
+    <color name="profile_batch_pill_bg">#EFE7FF</color>
+    <color name="profile_batch_pill_text">#5B16D0</color>
+    <color name="profile_phone_pill_bg">#DCFCE7</color>
     <color name="profile_phone_pill_stroke">#4ADE80</color>
-    <color name="profile_phone_pill_text">#166534</color>
+    <color name="profile_phone_pill_text">#047857</color>
     <color name="update_card_bg">#FFFFFF</color>
-    <color name="update_pill_start">#EEF2FF</color>
-    <color name="update_pill_end">#FCE7F3</color>
-    <color name="update_pill_stroke">#DDD6FE</color>
-    <color name="update_pill_text">#5B21B6</color>
+    <color name="update_pill_start">#F4EFFF</color>
+    <color name="update_pill_end">#E6DCFF</color>
+    <color name="update_pill_stroke">#DDD3F7</color>
+    <color name="update_pill_text">#5B16D0</color>
 
     <color name="transparent">#00000000</color>
     <color name="white">#FFFFFF</color>

@@ -13,7 +13,9 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.LayoutInflater;
@@ -205,14 +207,21 @@ public class HomeFragment extends Fragment {
         etSearch.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
                 currentQuery = etSearch.getText().toString().trim();
-                if (currentQuery.isEmpty()) {
-                    closeSearchBar();
-                } else {
-                    runSearch();
-                }
+                runSearch();
                 return true;
             }
             return false;
+        });
+
+        etSearch.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                if (homeHeaderSearchRow.getVisibility() == View.VISIBLE) {
+                    currentQuery = s != null ? s.toString().trim() : "";
+                    runSearch();
+                }
+            }
         });
 
         swipeRefresh.setColorSchemeColors(Color.parseColor("#6A1FE8"));
@@ -267,14 +276,24 @@ public class HomeFragment extends Fragment {
 
         View searchWrap = root.findViewById(R.id.llHomeSearchInputWrap);
         GradientDrawable searchBg = new GradientDrawable();
-        searchBg.setCornerRadius(dp(14));
-        searchBg.setColor(Color.parseColor(isDarkTheme ? "#231B40" : "#F4F1FC"));
-        searchBg.setStroke(dp(1), Color.parseColor(isDarkTheme ? "#382D63" : "#E4DEF4"));
+        searchBg.setCornerRadius(dp(16));
+        searchBg.setColor(Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF"));
+        searchBg.setStroke(Math.max(1, dp(1.5f)), Color.parseColor(isDarkTheme ? "#382D63" : "#DDD3F7"));
         searchWrap.setBackground(searchBg);
         etSearch.setTextColor(primaryText);
         etSearch.setHintTextColor(subText);
 
+        TextView tvSearchTitle = root.findViewById(R.id.tvHomeSearchBarTitle);
+        if (tvSearchTitle != null) {
+            tvSearchTitle.setTextColor(primaryText);
+        }
+
         ImageButton btnCloseSearch = root.findViewById(R.id.btnCloseHomeSearch);
+        GradientDrawable backBg = new GradientDrawable();
+        backBg.setCornerRadius(dp(15));
+        backBg.setColor(Color.parseColor(isDarkTheme ? "#241C42" : "#FFFFFF"));
+        backBg.setStroke(dp(1), Color.parseColor(isDarkTheme ? "#35295E" : "#ECE7F8"));
+        btnCloseSearch.setBackground(backBg);
         btnCloseSearch.setColorFilter(primaryText);
 
         // Continue Learning Card & .go purple gradient button
@@ -431,18 +450,27 @@ public class HomeFragment extends Fragment {
     private void openSearchBar() {
         homeHeaderDefault.setVisibility(View.GONE);
         homeHeaderSearchRow.setVisibility(View.VISIBLE);
+        View chipsView = getView() != null ? getView().findViewById(R.id.hsvBatchChips) : null;
+        if (chipsView != null) chipsView.setVisibility(View.GONE);
+        rvHeroCarousel.setVisibility(View.GONE);
+        heroDotsContainer.setVisibility(View.GONE);
+        feedContainer.setVisibility(View.GONE);
+        sectionSearch.setVisibility(View.VISIBLE);
         etSearch.requestFocus();
         InputMethodManager imm = (InputMethodManager) requireContext().getSystemService(Context.INPUT_METHOD_SERVICE);
         if (imm != null) {
             imm.showSoftInput(etSearch, InputMethodManager.SHOW_IMPLICIT);
         }
+        runSearch();
     }
 
     private void closeSearchBar() {
-        etSearch.setText("");
-        currentQuery = "";
         homeHeaderSearchRow.setVisibility(View.GONE);
         homeHeaderDefault.setVisibility(View.VISIBLE);
+        etSearch.setText("");
+        currentQuery = "";
+        View chipsView = getView() != null ? getView().findViewById(R.id.hsvBatchChips) : null;
+        if (chipsView != null) chipsView.setVisibility(View.VISIBLE);
         InputMethodManager imm = (InputMethodManager) requireContext().getSystemService(Context.INPUT_METHOD_SERVICE);
         if (imm != null) {
             imm.hideSoftInputFromWindow(etSearch.getWindowToken(), 0);
@@ -831,6 +859,59 @@ public class HomeFragment extends Fragment {
         btnContinueGo.setOnClickListener(clickAction);
     }
 
+    private View buildCompactSearchCourseCard(Context ctx, Models.CourseCard course) {
+        // #search .gc: display:flex; align-items:center; padding:10px; gap:12px; border-radius:18px; border:1px solid #ece7f8
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(10), dp(10), dp(12), dp(10));
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(18));
+        bg.setColor(Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF"));
+        bg.setStroke(dp(1), Color.parseColor(isDarkTheme ? "#2E2452" : "#ECE7F8"));
+        row.setBackground(bg);
+        row.setElevation(dp(2));
+
+        int fullW = Math.max(dp(260), ctx.getResources().getDisplayMetrics().widthPixels - dp(36));
+        int thumbW = Math.round((fullW - dp(22)) * 0.44f);
+        int thumbH = Math.round(thumbW * 9f / 16f);
+
+        CardView thumbWrap = new CardView(ctx);
+        LinearLayout.LayoutParams twLp = new LinearLayout.LayoutParams(thumbW, thumbH);
+        twLp.setMarginEnd(dp(12));
+        thumbWrap.setLayoutParams(twLp);
+        thumbWrap.setRadius(dp(12));
+        thumbWrap.setCardElevation(0f);
+        thumbWrap.setCardBackgroundColor(Color.parseColor(isDarkTheme ? "#241C42" : "#F4F0FD"));
+
+        ImageView iv = new ImageView(ctx);
+        iv.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        String rawImg = (course.coverUrl != null && !course.coverUrl.isEmpty()) ? course.coverUrl : course.thumbnailUrl;
+        Glide.with(this)
+                .load(ApiClient.resolveUrl(rawImg))
+                .diskCacheStrategy(DiskCacheStrategy.ALL)
+                .centerCrop()
+                .into(iv);
+        thumbWrap.addView(iv);
+        row.addView(thumbWrap);
+
+        TextView tvTitle = new TextView(ctx);
+        tvTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tvTitle.setText(course.title != null ? course.title : "");
+        tvTitle.setTextColor(Color.parseColor(isDarkTheme ? "#F5F3FF" : "#17122E"));
+        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        tvTitle.setTypeface(fontBold != null ? fontBold : Typeface.DEFAULT_BOLD);
+        tvTitle.setMaxLines(2);
+        tvTitle.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(tvTitle);
+
+        row.setOnClickListener(v -> openCourse(course));
+        return row;
+    }
+
     private void runSearch() {
         StringBuilder ep = new StringBuilder("/courses?");
         if (!currentQuery.isEmpty()) {
@@ -848,7 +929,7 @@ public class HomeFragment extends Fragment {
         ApiClient.get(ep.toString(), Models.CoursesSearchResponse.class, new ApiClient.Callback<Models.CoursesSearchResponse>() {
             @Override
             public void onSuccess(Models.CoursesSearchResponse data) {
-                if (!isAdded()) return;
+                if (!isAdded() || homeHeaderSearchRow.getVisibility() != View.VISIBLE) return;
                 progressBar.setVisibility(View.GONE);
                 feedContainer.setVisibility(View.GONE);
                 sectionSearch.setVisibility(View.VISIBLE);
@@ -856,18 +937,16 @@ public class HomeFragment extends Fragment {
                 List<Models.CourseCard> results = (data != null && data.courses != null)
                         ? data.courses
                         : new ArrayList<>();
-                tvSearchHeader.setText("Courses (" + results.size() + ")");
+                tvSearchHeader.setVisibility(results.isEmpty() ? View.VISIBLE : View.GONE);
+                tvSearchHeader.setText(results.isEmpty() ? "কোনো কোর্স পাওয়া যায়নি" : "");
                 llSearchResultsList.removeAllViews();
 
                 Context ctx = requireContext();
-                int fullW = Math.max(dp(260), ctx.getResources().getDisplayMetrics().widthPixels - dp(36));
-                int coverH = Math.round(fullW * 9f / 16f);
-
                 for (int i = 0; i < results.size(); i++) {
-                    CardView card = buildRedesignCourseCard(ctx, results.get(i), fullW, coverH);
+                    View card = buildCompactSearchCourseCard(ctx, results.get(i));
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                    if (i > 0) lp.topMargin = dp(14);
+                    if (i > 0) lp.topMargin = dp(12);
                     card.setLayoutParams(lp);
                     llSearchResultsList.addView(card);
                 }

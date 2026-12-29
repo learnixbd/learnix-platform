@@ -2,10 +2,13 @@ package com.learnix.app.ui.notifications;
 
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.PopupMenu;
@@ -15,6 +18,7 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
@@ -70,9 +74,32 @@ public class NotificationsActivity extends AppCompatActivity {
         adapter = new NotificationAdapter();
         rvNotifications.setAdapter(adapter);
 
-        findViewById(R.id.btnNotifBack).setOnClickListener(v -> finish());
+        boolean isDark = ThemeManager.isDarkMode(this);
+        float d = getResources().getDisplayMetrics().density;
+
+        ImageButton btnBack = findViewById(R.id.btnNotifBack);
+        GradientDrawable backBg = new GradientDrawable();
+        backBg.setCornerRadius(15f * d);
+        backBg.setColor(Color.parseColor(isDark ? "#1A1430" : "#FFFFFF"));
+        backBg.setStroke(Math.max(1, Math.round(d)), Color.parseColor(isDark ? "#2E2452" : "#ECE7F8"));
+        btnBack.setBackground(backBg);
+        btnBack.setColorFilter(ContextCompat.getColor(this, R.color.text_primary));
+        btnBack.setOnClickListener(v -> finish());
+
+        View emptyIconBox = findViewById(R.id.flNotifEmptyIconBox);
+        if (emptyIconBox != null) {
+            GradientDrawable ebBg = new GradientDrawable();
+            ebBg.setCornerRadius(34f * d);
+            ebBg.setColor(Color.parseColor(isDark ? "#2A204D" : "#EFE7FF"));
+            emptyIconBox.setBackground(ebBg);
+        }
+        ImageView ivEmptyBell = findViewById(R.id.ivNotifEmptyBell);
+        if (ivEmptyBell != null) {
+            ivEmptyBell.setColorFilter(Color.parseColor(isDark ? "#C4B5FD" : "#5B16D0"));
+        }
 
         ImageButton btnSettings = findViewById(R.id.btnNotifSettings);
+        btnSettings.setColorFilter(ContextCompat.getColor(this, R.color.text_muted));
         btnSettings.setOnClickListener(v -> {
             PopupMenu menu = new PopupMenu(this, btnSettings);
             menu.getMenu().add(0, 1, 0, "Mark all as read");
@@ -86,6 +113,7 @@ public class NotificationsActivity extends AppCompatActivity {
             menu.show();
         });
 
+        swipeRefresh.setColorSchemeColors(Color.parseColor("#6A1FE8"));
         swipeRefresh.setOnRefreshListener(this::loadNotifications);
 
         skeletonPulse = ObjectAnimator.ofFloat(skeletonList, "alpha", 1f, 0.45f);
@@ -257,6 +285,27 @@ public class NotificationsActivity extends AppCompatActivity {
         @Override
         public void onBindViewHolder(@NonNull ItemVH vh, int position) {
             Models.NotificationItem n = items.get(position);
+            boolean isDark = ThemeManager.isDarkMode(NotificationsActivity.this);
+            float d = getResources().getDisplayMetrics().density;
+
+            GradientDrawable cardBg = new GradientDrawable();
+            cardBg.setCornerRadius(22f * d);
+            cardBg.setColor(Color.parseColor(isDark ? "#1A1430" : "#FFFFFF"));
+            cardBg.setStroke(Math.max(1, Math.round(d)), Color.parseColor(isDark ? "#2E2452" : "#ECE7F8"));
+            vh.cardRoot.setBackground(cardBg);
+            vh.cardRoot.setElevation(2f * d);
+
+            GradientDrawable iconBg = new GradientDrawable();
+            iconBg.setCornerRadius(15f * d);
+            iconBg.setColor(Color.parseColor(isDark ? "#2A204D" : "#EFE7FF"));
+            vh.iconBox.setBackground(iconBg);
+
+            GradientDrawable delBg = new GradientDrawable();
+            delBg.setCornerRadius(12f * d);
+            delBg.setColor(Color.parseColor(isDark ? "#241C42" : "#F4F1FB"));
+            vh.btnMore.setBackground(delBg);
+            vh.btnMore.setColorFilter(Color.parseColor(isDark ? "#C4B5FD" : "#6B6585"));
+
             vh.dot.setVisibility(n.isRead ? View.INVISIBLE : View.VISIBLE);
             vh.tvTitle.setText(n.title != null ? n.title : "Learnix");
             vh.tvMessage.setText(n.message != null ? n.message : "");
@@ -268,26 +317,12 @@ public class NotificationsActivity extends AppCompatActivity {
             } else if ("COURSE".equals(t)) {
                 vh.ivIcon.setImageResource(R.drawable.ic_nav_courses);
             } else {
-                vh.ivIcon.setImageResource(R.drawable.ic_bell_custom);
+                vh.ivIcon.setImageResource(R.drawable.ic_home_redesign_bell);
             }
+            vh.ivIcon.setColorFilter(Color.parseColor(isDark ? "#C4B5FD" : "#5B16D0"));
 
             vh.itemView.setOnClickListener(v -> markOneAsRead(n));
-            vh.btnMore.setOnClickListener(v -> {
-                PopupMenu menu = new PopupMenu(NotificationsActivity.this, vh.btnMore);
-                if (!n.isRead) menu.getMenu().add(0, 1, 0, "Mark as read");
-                menu.getMenu().add(0, 2, 1, "Remove");
-                menu.setOnMenuItemClickListener(mi -> {
-                    if (mi.getItemId() == 1) {
-                        markOneAsRead(n);
-                        return true;
-                    } else if (mi.getItemId() == 2) {
-                        deleteOne(n);
-                        return true;
-                    }
-                    return false;
-                });
-                menu.show();
-            });
+            vh.btnMore.setOnClickListener(v -> deleteOne(n));
         }
 
         @Override
@@ -297,6 +332,8 @@ public class NotificationsActivity extends AppCompatActivity {
     }
 
     private static class ItemVH extends RecyclerView.ViewHolder {
+        final View cardRoot;
+        final FrameLayout iconBox;
         final View dot;
         final ImageView ivIcon;
         final TextView tvTitle;
@@ -306,6 +343,8 @@ public class NotificationsActivity extends AppCompatActivity {
 
         ItemVH(@NonNull View itemView) {
             super(itemView);
+            cardRoot = itemView.findViewById(R.id.notifCardRoot);
+            iconBox = itemView.findViewById(R.id.flNotifIconBox);
             dot = itemView.findViewById(R.id.viewUnreadDot);
             ivIcon = itemView.findViewById(R.id.ivNotifIcon);
             tvTitle = itemView.findViewById(R.id.tvNotifTitle);

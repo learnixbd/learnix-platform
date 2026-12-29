@@ -1,36 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/notifCardRoot"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="?attr/selectableItemBackground"
+    android:layout_marginBottom="12dp"
     android:gravity="top"
     android:orientation="horizontal"
-    android:paddingStart="8dp"
-    android:paddingTop="10dp"
-    android:paddingEnd="6dp"
-    android:paddingBottom="10dp">
+    android:padding="14dp">
 
-    <!-- Unread Blue Dot -->
-    <View
-        android:id="@+id/viewUnreadDot"
-        android:layout_width="6dp"
-        android:layout_height="6dp"
-        android:layout_marginTop="17dp"
-        android:layout_marginEnd="6dp"
-        android:background="@drawable/bg_unread_dot" />
-
-    <!-- Circular Icon Avatar -->
+    <!-- 1:1 .nt > i: 46dp x 46dp rounded-15dp #EFE7FF icon box -->
     <FrameLayout
-        android:layout_width="40dp"
-        android:layout_height="40dp"
-        android:background="@drawable/bg_bell_button">
+        android:id="@+id/flNotifIconBox"
+        android:layout_width="46dp"
+        android:layout_height="46dp">
 
         <ImageView
             android:id="@+id/ivNotifIcon"
-            android:layout_width="20dp"
-            android:layout_height="20dp"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
             android:layout_gravity="center"
-            android:src="@drawable/ic_bell_custom" />
+            android:src="@drawable/ic_home_redesign_bell" />
+
+        <View
+            android:id="@+id/viewUnreadDot"
+            android:layout_width="8dp"
+            android:layout_height="8dp"
+            android:layout_gravity="top|end"
+            android:layout_margin="4dp"
+            android:background="@drawable/bg_unread_dot" />
     </FrameLayout>
 
     <!-- Title + Body + Relative Time -->
@@ -38,7 +35,7 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginStart="12dp"
-        android:layout_marginEnd="6dp"
+        android:layout_marginEnd="10dp"
         android:layout_weight="1"
         android:orientation="vertical">
 
@@ -47,6 +44,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:ellipsize="end"
+            android:fontFamily="@font/plus_jakarta_sans_bold"
             android:maxLines="1"
             android:textColor="@color/text_primary"
             android:textSize="14sp"
@@ -56,9 +54,11 @@
             android:id="@+id/tvNotifMessage"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
+            android:layout_marginTop="4dp"
             android:ellipsize="end"
-            android:maxLines="2"
+            android:fontFamily="@font/plus_jakarta_sans_medium"
+            android:lineSpacingExtra="2dp"
+            android:maxLines="3"
             android:textColor="@color/text_secondary"
             android:textSize="13sp" />
 
@@ -67,18 +67,18 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
+            android:fontFamily="@font/plus_jakarta_sans_medium"
             android:textColor="@color/text_muted"
-            android:textSize="12sp" />
+            android:textSize="11sp" />
     </LinearLayout>
 
-    <!-- 3-dot Item Menu -->
+    <!-- 1:1 .nt button: 34dp x 34dp rounded-12dp #F4F1FB × delete button -->
     <ImageButton
         android:id="@+id/btnNotifItemMore"
-        android:layout_width="32dp"
-        android:layout_height="32dp"
-        android:background="?attr/selectableItemBackgroundBorderless"
-        android:contentDescription="More"
-        android:padding="6dp"
+        android:layout_width="34dp"
+        android:layout_height="34dp"
+        android:contentDescription="Delete notification"
+        android:padding="8dp"
         android:scaleType="fitCenter"
-        android:src="@drawable/ic_more_vert" />
+        android:src="@drawable/ic_close" />
 </LinearLayout>

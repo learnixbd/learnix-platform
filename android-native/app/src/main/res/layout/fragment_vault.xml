@@ -5,64 +5,71 @@
     android:background="@color/bg_navy"
     android:orientation="vertical">
 
-    <!-- Clean Header with Left Back Arrow, Centered Bangla Title, and Storage Pill -->
-    <FrameLayout
+    <!-- 1:1 #downloads .th Header (44dp rounded-15dp white back button + 19sp Bold ডাউনলোড + optional storage) -->
+    <LinearLayout
         android:id="@+id/vaultTopBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@color/bg_navy"
-        android:paddingHorizontal="12dp"
-        android:paddingVertical="12dp">
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="18dp"
+        android:paddingTop="14dp"
+        android:paddingBottom="10dp">
 
         <ImageButton
             android:id="@+id/btnVaultBack"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:layout_gravity="start|center_vertical"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:contentDescription="ফিরে যাও"
-            android:padding="8dp"
+            android:elevation="2dp"
+            android:padding="11dp"
+            android:scaleType="fitCenter"
             android:src="@drawable/ic_back" />
 
         <TextView
             android:id="@+id/tvVaultHeaderTitle"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_gravity="center"
+            android:layout_marginStart="14dp"
+            android:layout_weight="1"
+            android:fontFamily="@font/hind_siliguri_bold"
             android:text="ডাউনলোড"
             android:textColor="@color/text_primary"
-            android:textSize="19sp"
+            android:textSize="19.5sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/tvVaultStorage"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="end|center_vertical"
-            android:paddingEnd="6dp"
-            android:textColor="@color/text_muted"
-            android:textSize="12sp"
+            android:fontFamily="@font/plus_jakarta_sans_bold"
+            android:paddingHorizontal="11dp"
+            android:paddingVertical="5dp"
+            android:textColor="#5B16D0"
+            android:textSize="11.5sp"
+            android:textStyle="bold"
             android:visibility="gone" />
-    </FrameLayout>
+    </LinearLayout>
 
     <!-- Offline Notice Banner -->
     <LinearLayout
         android:id="@+id/offlineNoticeBanner"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginHorizontal="16dp"
-        android:layout_marginTop="6dp"
+        android:layout_marginHorizontal="18dp"
+        android:layout_marginTop="4dp"
         android:layout_marginBottom="4dp"
         android:background="@drawable/bg_offline_banner"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="16dp"
-        android:paddingVertical="13dp"
+        android:paddingVertical="12dp"
         android:visibility="gone">
 
         <ImageView
-            android:layout_width="22dp"
-            android:layout_height="22dp"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
             android:contentDescription="অফলাইন"
             android:src="@drawable/ic_wifi_off" />
 
@@ -71,20 +78,20 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="12dp"
             android:layout_weight="1"
-            android:lineSpacingExtra="2dp"
+            android:fontFamily="@font/hind_siliguri_medium"
             android:text="তুমি অফলাইনে আছো। শুধু ডাউনলোড করা ক্লাসগুলো দেখা যাবে।"
             android:textColor="@color/text_secondary"
-            android:textSize="13.5sp" />
+            android:textSize="13sp" />
     </LinearLayout>
 
-    <!-- Live Active Background Downloads Container (Animated Ring + Shimmer Bar + Speed) -->
+    <!-- Live Active Background Downloads Container (.bx.dl cards) -->
     <LinearLayout
         android:id="@+id/activeDownloadsSection"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:paddingHorizontal="16dp"
-        android:paddingTop="8dp"
+        android:paddingHorizontal="18dp"
+        android:paddingTop="6dp"
         android:visibility="gone" />
 
     <FrameLayout
@@ -97,11 +104,12 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:clipToPadding="false"
-            android:paddingHorizontal="16dp"
-            android:paddingTop="10dp"
-            android:paddingBottom="116dp" />
+            android:overScrollMode="never"
+            android:paddingHorizontal="18dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="122dp" />
 
-        <!-- Clean Centered Bangla Empty State -->
+        <!-- 1:1 #downloads .mt Empty State (100dp rounded-34dp #EFE7FF icon box + কোনো ডাউনলোড নেই + কোর্স দেখো CTA) -->
         <LinearLayout
             android:id="@+id/vaultEmptyBox"
             android:layout_width="match_parent"
@@ -109,41 +117,57 @@
             android:layout_gravity="center"
             android:gravity="center"
             android:orientation="vertical"
-            android:paddingHorizontal="32dp"
-            android:paddingBottom="96dp"
+            android:paddingHorizontal="24dp"
+            android:paddingBottom="76dp"
             android:visibility="gone">
 
             <FrameLayout
-                android:layout_width="78dp"
-                android:layout_height="78dp"
-                android:background="@drawable/bg_download_empty_circle">
+                android:id="@+id/flVaultEmptyIcon"
+                android:layout_width="100dp"
+                android:layout_height="100dp">
 
-                <ImageView
-                    android:layout_width="32dp"
-                    android:layout_height="32dp"
-                    android:layout_gravity="center"
-                    android:contentDescription="ডাউনলোড"
-                    android:src="@drawable/ic_download_tray" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:text="⬇"
+                    android:textColor="#5B16D0"
+                    android:textSize="38sp"
+                    android:textStyle="bold" />
             </FrameLayout>
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="20dp"
+                android:layout_marginTop="18dp"
+                android:fontFamily="@font/hind_siliguri_bold"
                 android:text="কোনো ডাউনলোড নেই"
                 android:textColor="@color/text_primary"
-                android:textSize="18sp"
+                android:textSize="19sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
+                android:fontFamily="@font/hind_siliguri_medium"
                 android:gravity="center"
                 android:lineSpacingExtra="3dp"
                 android:text="ক্লাসের নিচে ডাউনলোড আইকনে চাপ দিয়ে কোয়ালিটি সিলেক্ট করলে ব্যাকগ্রাউন্ডে ডাউনলোড হবে"
                 android:textColor="@color/text_muted"
                 android:textSize="13.5sp" />
+
+            <TextView
+                android:id="@+id/btnVaultExploreCourses"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:layout_marginTop="18dp"
+                android:fontFamily="@font/hind_siliguri_bold"
+                android:gravity="center"
+                android:text="কোর্স দেখো"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp"
+                android:textStyle="bold" />
         </LinearLayout>
     </FrameLayout>
 </LinearLayout>

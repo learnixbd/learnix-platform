@@ -37,6 +37,7 @@ import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
 import com.learnix.app.core.OfflineDownloadService;
 import com.learnix.app.core.OfflineVaultManager;
+import com.learnix.app.core.ThemeManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.ui.MainActivity;
 import com.learnix.app.ui.player.VideoPlayerActivity;
@@ -98,9 +99,17 @@ public class VaultFragment extends Fragment {
         super.onViewCreated(view, savedInstanceState);
         UiInsets.applyTopInset(view.findViewById(R.id.vaultTopBar));
 
+        Context ctx = requireContext();
+        boolean isDark = ThemeManager.isDarkMode(ctx);
+
         ImageButton btnBack = view.findViewById(R.id.btnVaultBack);
         if (btnBack != null) {
-            btnBack.setColorFilter(ContextCompat.getColor(requireContext(), R.color.text_primary));
+            GradientDrawable backBg = new GradientDrawable();
+            backBg.setCornerRadius(dp(15));
+            backBg.setColor(Color.parseColor(isDark ? "#1A1430" : "#FFFFFF"));
+            backBg.setStroke(dp(1), Color.parseColor(isDark ? "#2E2452" : "#ECE7F8"));
+            btnBack.setBackground(backBg);
+            btnBack.setColorFilter(ContextCompat.getColor(ctx, R.color.text_primary));
             btnBack.setOnClickListener(v -> {
                 if (getActivity() instanceof MainActivity) {
                     ((MainActivity) getActivity()).navigateToHome();
@@ -111,6 +120,37 @@ public class VaultFragment extends Fragment {
         }
 
         tvStorage = view.findViewById(R.id.tvVaultStorage);
+        if (tvStorage != null) {
+            GradientDrawable stBg = new GradientDrawable();
+            stBg.setCornerRadius(dp(20));
+            stBg.setColor(Color.parseColor(isDark ? "#2E2257" : "#EFE7FF"));
+            tvStorage.setBackground(stBg);
+            tvStorage.setTextColor(Color.parseColor(isDark ? "#DDD6FE" : "#5B16D0"));
+        }
+
+        View flEmptyIcon = view.findViewById(R.id.flVaultEmptyIcon);
+        if (flEmptyIcon != null) {
+            GradientDrawable eiBg = new GradientDrawable();
+            eiBg.setCornerRadius(dp(34));
+            eiBg.setColor(Color.parseColor(isDark ? "#2A204D" : "#EFE7FF"));
+            flEmptyIcon.setBackground(eiBg);
+        }
+
+        View btnExplore = view.findViewById(R.id.btnVaultExploreCourses);
+        if (btnExplore != null) {
+            GradientDrawable ctaBg = new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    new int[]{Color.parseColor("#8B46F6"), Color.parseColor("#4C1BB8")}
+            );
+            ctaBg.setCornerRadius(dp(17));
+            btnExplore.setBackground(ctaBg);
+            btnExplore.setOnClickListener(v -> {
+                if (getActivity() instanceof MainActivity) {
+                    ((MainActivity) getActivity()).navigateToHome();
+                }
+            });
+        }
+
         emptyBox = view.findViewById(R.id.vaultEmptyBox);
         offlineNoticeBanner = view.findViewById(R.id.offlineNoticeBanner);
         activeDownloadsSection = view.findViewById(R.id.activeDownloadsSection);
@@ -181,19 +221,19 @@ public class VaultFragment extends Fragment {
     }
 
     private Drawable buildAnimatedGradientProgressDrawable() {
+        boolean isDark = getContext() != null && ThemeManager.isDarkMode(getContext());
         GradientDrawable track = new GradientDrawable();
-        track.setCornerRadius(dp(6));
-        track.setColor(Color.parseColor("#246366F1"));
+        track.setCornerRadius(dp(9));
+        track.setColor(Color.parseColor(isDark ? "#2E2257" : "#EEE8FB"));
 
         GradientDrawable fill = new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 new int[]{
-                        Color.parseColor("#4F46E5"),
-                        Color.parseColor("#7C3AED"),
-                        Color.parseColor("#06B6D4")
+                        Color.parseColor("#9155F7"),
+                        Color.parseColor("#4C1BB8")
                 }
         );
-        fill.setCornerRadius(dp(6));
+        fill.setCornerRadius(dp(9));
         ClipDrawable clipFill = new ClipDrawable(fill, Gravity.START, ClipDrawable.HORIZONTAL);
 
         LayerDrawable layers = new LayerDrawable(new Drawable[]{track, clipFill});
@@ -204,34 +244,36 @@ public class VaultFragment extends Fragment {
 
     private ActiveCardRefs createActiveCardView(@NonNull Context ctx, @NonNull String lessonId) {
         ActiveCardRefs refs = new ActiveCardRefs();
+        boolean isDark = ThemeManager.isDarkMode(ctx);
 
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setPadding(dp(10), dp(10), dp(10), dp(10));
+        card.setPadding(dp(14), dp(14), dp(14), dp(14));
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         );
-        cardLp.bottomMargin = dp(10);
+        cardLp.bottomMargin = dp(12);
         card.setLayoutParams(cardLp);
 
         GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(ContextCompat.getColor(ctx, R.color.bg_surface));
-        cardBg.setCornerRadius(dp(16));
-        cardBg.setStroke(dp(1), Color.parseColor("#406366F1"));
+        cardBg.setColor(Color.parseColor(isDark ? "#1A1430" : "#FFFFFF"));
+        cardBg.setCornerRadius(dp(22));
+        cardBg.setStroke(dp(1), Color.parseColor(isDark ? "#2E2452" : "#ECE7F8"));
         card.setBackground(cardBg);
+        card.setElevation(dp(2));
 
-        // YouTube-style 16:9 Thumbnail Box with Dark Overlay & Centered Animated Ring
+        // 1:1 .dl img: 96dp x 56dp rounded-14dp Thumbnail
         FrameLayout thumbBox = new FrameLayout(ctx);
-        LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(dp(116), dp(66));
+        LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(dp(96), dp(56));
         tbLp.setMarginEnd(dp(12));
         thumbBox.setLayoutParams(tbLp);
         GradientDrawable tbBg = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                new int[]{Color.parseColor("#1E1B4B"), Color.parseColor("#312E81")}
+                new int[]{Color.parseColor("#2A0E6E"), Color.parseColor("#6A1FE8")}
         );
-        tbBg.setCornerRadius(dp(10));
+        tbBg.setCornerRadius(dp(14));
         thumbBox.setBackground(tbBg);
         thumbBox.setClipToOutline(true);
 
@@ -244,14 +286,14 @@ public class VaultFragment extends Fragment {
         thumbBox.addView(ivThumb);
 
         View dimOverlay = new View(ctx);
-        dimOverlay.setBackgroundColor(Color.parseColor("#7A000000"));
+        dimOverlay.setBackgroundColor(Color.parseColor("#55000000"));
         thumbBox.addView(dimOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
         AnimatedDownloadRingView ring = new AnimatedDownloadRingView(ctx);
-        FrameLayout.LayoutParams ringLp = new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER);
+        FrameLayout.LayoutParams ringLp = new FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER);
         ring.setLayoutParams(ringLp);
         thumbBox.addView(ring);
 
@@ -262,7 +304,7 @@ public class VaultFragment extends Fragment {
         mid.setOrientation(LinearLayout.VERTICAL);
         mid.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // Top row: Title + Quality Pill
+        // Top row: Title + #EFE7FF/#5B16D0 Quality Pill
         LinearLayout titleRow = new LinearLayout(ctx);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -270,7 +312,7 @@ public class VaultFragment extends Fragment {
         TextView tvTitle = new TextView(ctx);
         tvTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         tvTitle.setTextColor(ContextCompat.getColor(ctx, R.color.text_primary));
-        tvTitle.setTextSize(13.5f);
+        tvTitle.setTextSize(14f);
         tvTitle.setTypeface(null, Typeface.BOLD);
         tvTitle.setMaxLines(1);
         tvTitle.setEllipsize(TextUtils.TruncateAt.END);
@@ -278,11 +320,11 @@ public class VaultFragment extends Fragment {
 
         TextView tvQuality = new TextView(ctx);
         GradientDrawable qBg = new GradientDrawable();
-        qBg.setColor(Color.parseColor("#1F4F46E5"));
+        qBg.setColor(Color.parseColor(isDark ? "#2E2257" : "#EFE7FF"));
         qBg.setCornerRadius(dp(8));
         tvQuality.setBackground(qBg);
-        tvQuality.setTextColor(ContextCompat.getColor(ctx, R.color.brand_indigo));
-        tvQuality.setTextSize(10.5f);
+        tvQuality.setTextColor(Color.parseColor(isDark ? "#DDD6FE" : "#5B16D0"));
+        tvQuality.setTextSize(10f);
         tvQuality.setTypeface(null, Typeface.BOLD);
         tvQuality.setPadding(dp(7), dp(2), dp(7), dp(2));
         LinearLayout.LayoutParams qLp = new LinearLayout.LayoutParams(
@@ -295,10 +337,9 @@ public class VaultFragment extends Fragment {
 
         mid.addView(titleRow);
 
-        // Live meta line (e.g. "52% · 14.2 MB / 27.3 MB · 2.4 MB/s")
         TextView tvMeta = new TextView(ctx);
-        tvMeta.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary));
-        tvMeta.setTextSize(11.3f);
+        tvMeta.setTextColor(ContextCompat.getColor(ctx, R.color.text_muted));
+        tvMeta.setTextSize(11f);
         LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -307,29 +348,32 @@ public class VaultFragment extends Fragment {
         tvMeta.setLayoutParams(metaLp);
         mid.addView(tvMeta);
 
-        // Sleek Gradient Progress Bar
+        // 7dp rounded-9dp purple gradient progress bar (.pg)
         ProgressBar pb = new ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal);
         pb.setMax(100);
         pb.setProgressDrawable(buildAnimatedGradientProgressDrawable());
         LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(5)
+                dp(7)
         );
-        pbLp.topMargin = dp(7);
+        pbLp.topMargin = dp(8);
         pb.setLayoutParams(pbLp);
         mid.addView(pb);
 
         card.addView(mid);
 
-        // Cancel button
+        // 34dp x 34dp rounded-12dp #F4F1FB × Cancel button
         ImageButton btnCancel = new ImageButton(ctx);
-        LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(dp(32), dp(32));
-        cancelLp.setMarginStart(dp(8));
+        LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        cancelLp.setMarginStart(dp(10));
         btnCancel.setLayoutParams(cancelLp);
         btnCancel.setImageResource(R.drawable.ic_close);
-        btnCancel.setColorFilter(ContextCompat.getColor(ctx, R.color.text_muted));
-        btnCancel.setBackgroundResource(R.drawable.bg_input_field);
-        btnCancel.setPadding(dp(7), dp(7), dp(7), dp(7));
+        btnCancel.setColorFilter(Color.parseColor(isDark ? "#C4B5FD" : "#6B6585"));
+        GradientDrawable cxBg = new GradientDrawable();
+        cxBg.setCornerRadius(dp(12));
+        cxBg.setColor(Color.parseColor(isDark ? "#241C42" : "#F4F1FB"));
+        btnCancel.setBackground(cxBg);
+        btnCancel.setPadding(dp(8), dp(8), dp(8), dp(8));
         btnCancel.setOnClickListener(v -> OfflineDownloadService.cancelDownload(ctx, lessonId));
         card.addView(btnCancel);
 
@@ -544,13 +588,22 @@ public class VaultFragment extends Fragment {
             OfflineVaultManager.VaultEntry e = items.get(position);
             Context ctx = h.itemView.getContext();
             float density = ctx.getResources().getDisplayMetrics().density;
+            boolean isDark = ThemeManager.isDarkMode(ctx);
 
-            // Style rounded 16:9 thumbnail frame
+            // 1:1 .bx.dl rounded-22dp white card with 1dp #ECE7F8 border
+            GradientDrawable rowBg = new GradientDrawable();
+            rowBg.setCornerRadius(22f * density);
+            rowBg.setColor(Color.parseColor(isDark ? "#1A1430" : "#FFFFFF"));
+            rowBg.setStroke(Math.max(1, Math.round(density)), Color.parseColor(isDark ? "#2E2452" : "#ECE7F8"));
+            h.rowRoot.setBackground(rowBg);
+            h.rowRoot.setElevation(2f * density);
+
+            // Style rounded-14dp 16:9 thumbnail frame
             GradientDrawable thumbBg = new GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,
-                    new int[]{Color.parseColor("#0F172A"), Color.parseColor("#1E3A8A")}
+                    new int[]{Color.parseColor("#2A0E6E"), Color.parseColor("#6A1FE8")}
             );
-            thumbBg.setCornerRadius(10f * density);
+            thumbBg.setCornerRadius(14f * density);
             h.thumbFrame.setBackground(thumbBg);
             h.thumbFrame.setClipToOutline(true);
 
@@ -597,7 +650,12 @@ public class VaultFragment extends Fragment {
             View.OnClickListener playClick = v -> listener.onPlay(e);
             h.rowRoot.setOnClickListener(playClick);
             h.thumbFrame.setOnClickListener(playClick);
-            h.btnDelete.setColorFilter(ContextCompat.getColor(ctx, R.color.text_muted));
+
+            GradientDrawable delBg = new GradientDrawable();
+            delBg.setCornerRadius(12f * density);
+            delBg.setColor(Color.parseColor(isDark ? "#241C42" : "#F4F1FB"));
+            h.btnDelete.setBackground(delBg);
+            h.btnDelete.setColorFilter(Color.parseColor(isDark ? "#C4B5FD" : "#6B6585"));
             h.btnDelete.setOnClickListener(v -> listener.onDelete(e));
         }
 

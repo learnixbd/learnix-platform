@@ -1,63 +1,81 @@
 package com.learnix.app.ui.profile;
 
-import android.app.AlertDialog;
+import android.content.Context;
 import android.content.Intent;
-import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
-import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.annotation.DrawableRes;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.cardview.widget.CardView;
+import androidx.core.content.ContextCompat;
+import androidx.core.content.res.ResourcesCompat;
 import androidx.fragment.app.Fragment;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.learnix.app.BuildConfig;
 import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
 import com.learnix.app.core.SoundManager;
 import com.learnix.app.core.ThemeManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
-import com.learnix.app.ui.MainActivity;
 import com.learnix.app.ui.auth.AuthActivity;
 
+/**
+ * 1:1 Pixel-Exact `#profile` implementation matching `Learnix home redesign.html`:
+ * - Curved royal-purple `.hero2` (`135deg #8B46F6 -> #24095E`, bottom corners `36dp`, `padding: 30dp 18dp 52dp`)
+ *   with `92dp x 92dp` rounded-`30dp` `.av` box, `23sp` white name, and `#FFFFFF26` batch pill (`SSC 2027 · Science`)
+ * - `-30dp` overlapping 2-column `.two` quick cards (`REFER STUDIO · রেফার প্রোগ্রাম →` & `LEARNIX WALLET · ব্যালেন্স কার্ড →`)
+ * - Grouped `.bx` rounded-`22dp` white cards with `40dp x 40dp` rounded-`13dp` `#F4EFFF -> #E6DCFF` purple icons:
+ *   - Top quick box: `প্রোফাইল সম্পূর্ণ করো`, `স্ট্রিক উইজেট যোগ করো`
+ *   - `অ্যাকাউন্ট`: `ব্যক্তিগত তথ্য`, `একাডেমিক তথ্য`, `অ্যাকাউন্ট লিঙ্কিং ও পাসওয়ার্ড`, `অ্যাভাটার এডিট`
+ *   - `আমার Learnix`: `সাবস্ক্রিপশন` (`PREMIUM+`), `হিস্ট্রি`, `গিফট`
+ *   - `আরও`: `অ্যাপ সেটিংস`, `অ্যাকাউন্ট ইনফো`, `সাপোর্ট`, `আমাদের সম্পর্কে`, `লগ আউট`, red `.dg` `অ্যাকাউন্ট ডিলিট`
+ * - Footer: `Learnix EdTech © 2026`
+ */
 public class ProfileFragment extends Fragment {
     private static final String STATE_SCROLL_Y = "profile_scroll_y";
     private static Models.DashboardResponse sLastDashboardCache;
+
+    private boolean isDarkTheme = false;
+    private Typeface fontBold;
+    private Typeface fontBnBold;
 
     private ScrollView profileScrollView;
     private LinearLayout guestBox;
     private LinearLayout contentBox;
     private LinearLayout menuContainer;
-    private View avatarWrap;
+    private View profileTopBar;
+    private CardView avatarWrap;
     private TextView tvAvatar;
     private ImageView ivProfilePhoto;
     private LearnixAvatarView customAvatarView;
     private TextView tvName;
     private TextView tvBatch;
-    private TextView tvProfileCompleteTitle;
-    private TextView tvWalletAmount;
-    private TextView tvReferCodeHint;
 
     private Models.DashboardResponse dashboardData;
     private String currentPhone = "";
-    private String currentBatch = "এসএসসি ২০২৭";
+    private String currentBatch = "SSC 2027";
+    private String currentGroup = "Science";
     private String currentInstitution = "";
-    private String currentAvatarColor = "#7C5CFA";
+    private String currentAvatarColor = "#FFFFFF";
 
     @Nullable
     @Override
@@ -68,7 +86,13 @@ public class ProfileFragment extends Fragment {
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
-        UiInsets.applyTopInset(view.findViewById(R.id.profileTopBar));
+        Context ctx = requireContext();
+        isDarkTheme = ThemeManager.isDarkMode(ctx);
+        fontBold = ResourcesCompat.getFont(ctx, R.font.plus_jakarta_sans_bold);
+        fontBnBold = ResourcesCompat.getFont(ctx, R.font.hind_siliguri_bold);
+
+        profileTopBar = view.findViewById(R.id.profileTopBar);
+        UiInsets.applyTopInset(profileTopBar);
 
         guestBox = view.findViewById(R.id.profileGuestBox);
         profileScrollView = view.findViewById(R.id.profileScrollView);
@@ -78,12 +102,11 @@ public class ProfileFragment extends Fragment {
         tvAvatar = view.findViewById(R.id.tvProfileAvatar);
         ivProfilePhoto = view.findViewById(R.id.ivProfilePhoto);
         customAvatarView = view.findViewById(R.id.customProfileAvatar);
-        if (customAvatarView != null) customAvatarView.setCircular(true);
+        if (customAvatarView != null) customAvatarView.setCircular(false);
         tvName = view.findViewById(R.id.tvProfileName);
         tvBatch = view.findViewById(R.id.tvProfileBatch);
-        tvProfileCompleteTitle = view.findViewById(R.id.tvProfileCompleteTitle);
-        tvWalletAmount = view.findViewById(R.id.tvProfileWalletAmount);
-        tvReferCodeHint = view.findViewById(R.id.tvProfileReferCodeHint);
+
+        styleStaticHeroAndQuickCards(view);
 
         View cardWalletBalance = view.findViewById(R.id.cardProfileWalletBalance);
         View cardReferEarn = view.findViewById(R.id.cardProfileReferEarn);
@@ -94,25 +117,17 @@ public class ProfileFragment extends Fragment {
             cardReferEarn.setOnClickListener(v -> openWalletCenter("refer"));
         }
 
-        ImageButton btnBack = view.findViewById(R.id.btnProfileBack);
         ImageButton btnTheme = view.findViewById(R.id.btnProfileTheme);
         Button btnLogin = view.findViewById(R.id.btnProfileLogin);
-        View cardStreakWidget = view.findViewById(R.id.cardStreakWidget);
-        View cardProfileComplete = view.findViewById(R.id.cardProfileComplete);
-        View rowLinkAccount = view.findViewById(R.id.rowProfileLinkAccount);
-        if (rowLinkAccount != null) {
-            rowLinkAccount.setOnClickListener(v -> openEditProfile("linking"));
-        }
 
-        btnBack.setOnClickListener(v -> {
-            if (getActivity() instanceof MainActivity) {
-                getActivity().getOnBackPressedDispatcher().onBackPressed();
-            }
-        });
-        boolean isDark = ThemeManager.isDarkMode(requireContext());
-        btnTheme.setImageResource(isDark ? R.drawable.ic_moon : R.drawable.ic_sun);
+        btnTheme.setImageResource(isDarkTheme ? R.drawable.ic_moon : R.drawable.ic_sun);
+        btnTheme.setColorFilter(Color.WHITE);
+        GradientDrawable themeGlass = new GradientDrawable();
+        themeGlass.setCornerRadius(dp(14));
+        themeGlass.setColor(Color.parseColor("#26FFFFFF"));
+        btnTheme.setBackground(themeGlass);
         if (ThemeManager.consumeIconAnimationFlag()) {
-            btnTheme.setRotation(isDark ? -65f : 65f);
+            btnTheme.setRotation(isDarkTheme ? -65f : 65f);
             btnTheme.setScaleX(0.78f);
             btnTheme.setScaleY(0.78f);
             btnTheme.animate()
@@ -134,16 +149,7 @@ public class ProfileFragment extends Fragment {
         tvAvatar.setOnClickListener(openPersonalTab);
         if (ivProfilePhoto != null) ivProfilePhoto.setOnClickListener(openPersonalTab);
         tvBatch.setOnClickListener(v -> openEditProfile("academic"));
-        cardStreakWidget.setOnClickListener(v -> showInfoDialog(
-                "স্ট্রিক উইজেট",
-                "প্রতিদিন অন্তত ১টি লেসন বা মডেল টেস্ট সম্পন্ন করলে তোমার ডেইলি স্ট্রিক স্বয়ংক্রিয়ভাবে বাড়বে।"
-        ));
-        cardProfileComplete.setOnClickListener(v -> {
-            boolean hasPh = currentPhone != null && currentPhone.trim().length() >= 10;
-            openEditProfile(hasPh && !currentInstitution.isEmpty() ? "academic" : "personal");
-        });
 
-        // Synchronously hydrate cached profile UI before first draw so circular theme reveal has 0ms blank layout
         if (dashboardData == null && sLastDashboardCache != null) {
             dashboardData = sLastDashboardCache;
         }
@@ -153,6 +159,42 @@ public class ProfileFragment extends Fragment {
             if (savedY > 0) {
                 profileScrollView.post(() -> profileScrollView.scrollTo(0, savedY));
             }
+        }
+    }
+
+    private void styleStaticHeroAndQuickCards(View root) {
+        // .hero2 { background: linear-gradient(135deg,#8b46f6,#24095e); border-radius: 0 0 36px 36px }
+        GradientDrawable heroBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.parseColor("#8B46F6"), Color.parseColor("#24095E")}
+        );
+        float r36 = dp(36);
+        heroBg.setCornerRadii(new float[]{0f, 0f, 0f, 0f, r36, r36, r36, r36});
+        profileTopBar.setBackground(heroBg);
+
+        GradientDrawable batchPill = new GradientDrawable();
+        batchPill.setCornerRadius(dp(20));
+        batchPill.setColor(Color.parseColor("#26FFFFFF"));
+        tvBatch.setBackground(batchPill);
+
+        int cardBgCol = Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF");
+        int borderCol = Color.parseColor(isDarkTheme ? "#2E2452" : "#ECE7F8");
+
+        View t1 = root.findViewById(R.id.cardProfileReferEarn);
+        View t2 = root.findViewById(R.id.cardProfileWalletBalance);
+        if (t1 != null) {
+            GradientDrawable b1 = new GradientDrawable();
+            b1.setCornerRadius(dp(20));
+            b1.setColor(cardBgCol);
+            b1.setStroke(dp(1), borderCol);
+            t1.setBackground(b1);
+        }
+        if (t2 != null) {
+            GradientDrawable b2 = new GradientDrawable();
+            b2.setCornerRadius(dp(20));
+            b2.setColor(cardBgCol);
+            b2.setStroke(dp(1), borderCol);
+            t2.setBackground(b2);
         }
     }
 
@@ -217,26 +259,35 @@ public class ProfileFragment extends Fragment {
             if (customAvatarView != null) customAvatarView.setVisibility(View.GONE);
             tvAvatar.setVisibility(View.GONE);
             ivProfilePhoto.setVisibility(View.VISIBLE);
-            ProfileSubPageActivity.loadAvatarImageInto(ivProfilePhoto, user.avatarUrl, 0);
+            ProfileSubPageActivity.loadAvatarImageInto(ivProfilePhoto, user.avatarUrl, dp(30));
         } else {
             if (customAvatarView != null) customAvatarView.setVisibility(View.GONE);
             if (ivProfilePhoto != null) ivProfilePhoto.setVisibility(View.GONE);
             tvAvatar.setVisibility(View.VISIBLE);
             tvAvatar.setText(displayName.substring(0, 1).toUpperCase());
-            try {
-                tvAvatar.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor(currentAvatarColor)));
-            } catch (Exception ignored) {
-                tvAvatar.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#7C5CFA")));
+            if (currentAvatarColor != null && !"#FFFFFF".equalsIgnoreCase(currentAvatarColor)) {
+                try {
+                    int parsed = Color.parseColor(currentAvatarColor);
+                    avatarWrap.setCardBackgroundColor(parsed);
+                    tvAvatar.setTextColor(Color.WHITE);
+                } catch (Exception ignored) {
+                    avatarWrap.setCardBackgroundColor(Color.WHITE);
+                    tvAvatar.setTextColor(Color.parseColor("#5B16D0"));
+                }
+            } else {
+                avatarWrap.setCardBackgroundColor(Color.WHITE);
+                tvAvatar.setTextColor(Color.parseColor("#5B16D0"));
             }
         }
-        tvBatch.setText(currentBatch);
+
+        String batchLine = currentBatch;
+        if (currentGroup != null && !currentGroup.isEmpty() && !batchLine.toLowerCase().contains(currentGroup.toLowerCase())) {
+            batchLine = batchLine + " · " + currentGroup;
+        }
+        tvBatch.setText(batchLine);
 
         boolean hasPhone = currentPhone != null && currentPhone.trim().length() >= 10;
-        tvProfileCompleteTitle.setText(hasPhone && !currentInstitution.isEmpty()
-                ? "প্রোফাইল কমপ্লিট হয়েছে"
-                : "প্রোফাইল সম্পূর্ণ করো");
-
-        renderMenuRows(hasPhone);
+        renderGroupedMenuSections(hasPhone);
         return true;
     }
 
@@ -252,7 +303,7 @@ public class ProfileFragment extends Fragment {
                 if (!isAdded()) return;
                 dashboardData = data;
                 sLastDashboardCache = data;
-                renderMenuRows(hasPhone);
+                renderGroupedMenuSections(hasPhone);
             }
 
             @Override
@@ -270,9 +321,12 @@ public class ProfileFragment extends Fragment {
         currentPhone = "";
         currentBatch = (user.academicProfile != null && user.academicProfile.batch != null && !user.academicProfile.batch.isEmpty())
                 ? user.academicProfile.batch
-                : "এসএসসি ২০২৭";
+                : "SSC 2027";
+        currentGroup = (user.academicProfile != null && user.academicProfile.group != null && !user.academicProfile.group.isEmpty())
+                ? user.academicProfile.group
+                : "Science";
         currentInstitution = "";
-        currentAvatarColor = "#7C5CFA";
+        currentAvatarColor = "#FFFFFF";
         if (user.bio == null || user.bio.trim().isEmpty()) return;
         try {
             JsonObject obj = JsonParser.parseString(user.bio).getAsJsonObject();
@@ -282,6 +336,10 @@ public class ProfileFragment extends Fragment {
             if (obj.has("batch") && !obj.get("batch").isJsonNull()) {
                 String b = obj.get("batch").getAsString().trim();
                 if (!b.isEmpty()) currentBatch = b;
+            }
+            if (obj.has("group") && !obj.get("group").isJsonNull()) {
+                String g = obj.get("group").getAsString().trim();
+                if (!g.isEmpty()) currentGroup = g;
             }
             if (obj.has("institution") && !obj.get("institution").isJsonNull()) {
                 currentInstitution = obj.get("institution").getAsString().trim();
@@ -294,186 +352,233 @@ public class ProfileFragment extends Fragment {
         }
     }
 
-    /**
-     * Renders the streamlined premium menu with আপগ্রেড, অ্যাক্টিভিটি, নোটিফিকেশনস,
-     * হোয়াটসঅ্যাপ মেসেজ, রিপোর্টেড প্রশ্ন, নীতিমালা, and গোপনীয়তা নীতি removed.
-     */
-    private void renderMenuRows(boolean hasPhone) {
+    private void renderGroupedMenuSections(boolean hasPhone) {
+        if (menuContainer == null || getContext() == null) return;
         menuContainer.removeAllViews();
-        LayoutInflater inflater = LayoutInflater.from(requireContext());
-        boolean bn = "bn".equals(SoundManager.getLanguage(requireContext()));
+        boolean bn = !"en".equals(SoundManager.getLanguage(requireContext()));
 
-        addMenuRow(inflater, bn ? "ব্যক্তিগত তথ্য" : "Personal Info", "#10B981", R.drawable.ic_profile,
-                hasPhone ? currentPhone : "+Add Phone number", () -> openEditProfile("personal"));
+        // Group 0: প্রোফাইল সম্পূর্ণ করো + স্ট্রিক উইজেট যোগ করো (.bx)
+        LinearLayout bxQuick = createBxCard();
+        addLiRow(bxQuick, R.drawable.ic_exams,
+                hasPhone && !currentInstitution.isEmpty()
+                        ? (bn ? "প্রোফাইল সম্পূর্ণ হয়েছে" : "Profile Completed")
+                        : (bn ? "প্রোফাইল সম্পূর্ণ করো" : "Complete Profile"),
+                null, false, false,
+                () -> openEditProfile(hasPhone && !currentInstitution.isEmpty() ? "academic" : "personal"));
+        addLiRow(bxQuick, R.drawable.ic_grid_white,
+                bn ? "স্ট্রিক উইজেট যোগ করো" : "Add Streak Widget",
+                null, true, false,
+                () -> openSubPage(ProfileSubPageActivity.MODE_STREAK, null));
+        menuContainer.addView(bxQuick);
 
-        addMenuRow(inflater, bn ? "একাডেমিক তথ্য" : "Academic Info", "#6366F1", R.drawable.ic_courses,
-                currentBatch, () -> openEditProfile("academic"));
+        // Group 1: <h3>অ্যাকাউন্ট</h3>
+        menuContainer.addView(createSectionH3(bn ? "অ্যাকাউন্ট" : "Account"));
+        LinearLayout bxAccount = createBxCard();
+        addLiRow(bxAccount, R.drawable.ic_profile,
+                bn ? "ব্যক্তিগত তথ্য" : "Personal Info",
+                hasPhone ? currentPhone : (bn ? "ফোন যোগ করো" : "Add phone"),
+                false, false,
+                () -> openEditProfile("personal"));
+        String shortBatch = currentBatch.replace("2027", "27").replace("2028", "28").replace("2026", "26");
+        addLiRow(bxAccount, R.drawable.ic_nav_courses,
+                bn ? "একাডেমিক তথ্য" : "Academic Info",
+                shortBatch, true, false,
+                () -> openEditProfile("academic"));
+        addLiRow(bxAccount, R.drawable.ic_user_plus_white,
+                bn ? "অ্যাকাউন্ট লিঙ্কিং ও পাসওয়ার্ড" : "Account Linking & Password",
+                null, true, false,
+                () -> openEditProfile("linking"));
+        addLiRow(bxAccount, R.drawable.ic_profile,
+                bn ? "অ্যাভাটার এডিট" : "Edit Avatar",
+                null, true, false,
+                () -> startActivity(new Intent(requireContext(), AvatarEditorActivity.class)));
+        menuContainer.addView(bxAccount);
 
-        addMenuRow(inflater, bn ? "অ্যাকাউন্ট লিঙ্কিং ও পাসওয়ার্ড" : "Account Linking & Password", "#0EA5E9", R.drawable.ic_user_plus_white,
-                null, () -> openEditProfile("linking"));
-
-        addMenuRow(inflater, bn ? "অ্যাভাটার এডিট" : "Avatar Studio", "#EC4899", R.drawable.ic_profile,
-                null, () -> startActivity(new Intent(requireContext(), AvatarEditorActivity.class)));
-
-        addMenuRow(inflater, bn ? "রেফার প্রোগ্রাম" : "Refer Program", "#1570EF", R.drawable.ic_user_plus_white,
-                null, () -> openWalletCenter("refer"));
-
-        addMenuRow(inflater, bn ? "ব্যালেন্স কার্ড" : "Balance Card", "#059669", R.drawable.ic_courses,
-                null, () -> openWalletCenter("balance"));
-
-        String subBadge = null;
-        if (dashboardData != null && dashboardData.subscription != null) {
+        // Group 2: <h3>আমার Learnix</h3>
+        menuContainer.addView(createSectionH3(bn ? "আমার Learnix" : "My Learnix"));
+        LinearLayout bxLearnix = createBxCard();
+        String subBadge = "PREMIUM+";
+        if (dashboardData != null && dashboardData.subscription != null && dashboardData.subscription.activeTier != null) {
             String tier = dashboardData.subscription.activeTier;
-            if ("PREMIUM".equals(tier) || "PAID_AD_FREE".equals(tier)) {
-                subBadge = "PREMIUM+";
+            if (!"PREMIUM".equalsIgnoreCase(tier) && !"PAID_AD_FREE".equalsIgnoreCase(tier)) {
+                subBadge = (dashboardData.enrolledCourses != null && !dashboardData.enrolledCourses.isEmpty())
+                        ? "PREMIUM+"
+                        : null;
             }
         }
-        addMenuRow(inflater, bn ? "সাবস্ক্রিপশন" : "Subscription", "#7C3AED", R.drawable.ic_courses,
-                subBadge, () -> openSubPage(ProfileSubPageActivity.MODE_SUBSCRIPTION, null));
+        addLiRow(bxLearnix, R.drawable.ic_nav_courses,
+                bn ? "সাবস্ক্রিপশন" : "Subscription",
+                subBadge, false, false,
+                () -> openSubPage(ProfileSubPageActivity.MODE_SUBSCRIPTION, null));
+        addLiRow(bxLearnix, R.drawable.ic_exams,
+                bn ? "হিস্ট্রি" : "History",
+                null, true, false,
+                () -> openSubPage(ProfileSubPageActivity.MODE_HISTORY, null));
+        addLiRow(bxLearnix, R.drawable.ic_doc_sheet,
+                bn ? "গিফট" : "Gift Code",
+                null, true, false,
+                () -> openSubPage(ProfileSubPageActivity.MODE_GIFT, null));
+        menuContainer.addView(bxLearnix);
 
-        addMenuRow(inflater, bn ? "হিস্ট্রি" : "Exam History", "#22C55E", R.drawable.ic_exams,
-                null, this::showHistoryDialog);
-
-        addMenuRow(inflater, bn ? "গিফট" : "Gift & Promo Code", "#F97316", R.drawable.ic_courses,
-                null, this::showGiftDialog);
-
-        addMenuRow(inflater, bn ? "অ্যাপ সেটিংস" : "App Settings", "#14B8A6", R.drawable.ic_settings,
-                null, () -> openSubPage(ProfileSubPageActivity.MODE_APP_SETTINGS, null));
-
-        addMenuRow(inflater, bn ? "অ্যাকাউন্ট ইনফো" : "Account Info", "#2563EB", R.drawable.ic_profile,
-                null, () -> openSubPage(ProfileSubPageActivity.MODE_ACCOUNT_INFO, null));
-
-        addMenuRow(inflater, bn ? "সাপোর্ট" : "Support", "#059669", R.drawable.ic_bell_custom,
-                null, () -> showInfoDialog("সাপোর্ট", "Learnix হেল্প ডেস্ক\nইমেইল: support@learnix.app\nসময়: প্রতিদিন সকাল ৯টা - রাত ১০টা"));
-
-        addMenuRow(inflater, bn ? "আমাদের সম্পর্কে" : "About Learnix", "#A855F7", R.drawable.ic_learnix_logo,
-                null, () -> showInfoDialog("আমাদের সম্পর্কে", "Learnix EdTech (v" + BuildConfig.VERSION_NAME + ") — আধুনিক শিক্ষার্থীদের জন্য প্রিমিয়াম ভিডিও লেসন, স্মার্ট প্রশ্নব্যাংক ও মডেল টেস্ট প্ল্যাটফর্ম।"));
-
-        addMenuRow(inflater, bn ? "অ্যাকাউন্ট ডিলিট" : "Delete Account", "#EF4444", R.drawable.ic_lock,
-                null, this::confirmDeleteAccount);
-
-        addMenuRow(inflater, bn ? "লগ আউট" : "Sign Out", "#64748B", R.drawable.ic_back,
-                null, this::logout);
+        // Group 3: <h3>আরও</h3>
+        menuContainer.addView(createSectionH3(bn ? "আরও" : "More"));
+        LinearLayout bxMore = createBxCard();
+        addLiRow(bxMore, R.drawable.ic_settings,
+                bn ? "অ্যাপ সেটিংস" : "App Settings",
+                null, false, false,
+                () -> openSubPage(ProfileSubPageActivity.MODE_APP_SETTINGS, null));
+        addLiRow(bxMore, R.drawable.ic_profile,
+                bn ? "অ্যাকাউন্ট ইনফো" : "Account Info",
+                null, true, false,
+                () -> openSubPage(ProfileSubPageActivity.MODE_ACCOUNT_INFO, null));
+        addLiRow(bxMore, R.drawable.ic_comment_outline,
+                bn ? "সাপোর্ট" : "Support",
+                null, true, false,
+                () -> openSubPage(ProfileSubPageActivity.MODE_SUPPORT, null));
+        addLiRow(bxMore, R.drawable.ic_book_open,
+                bn ? "আমাদের সম্পর্কে" : "About Us",
+                null, true, false,
+                () -> openSubPage(ProfileSubPageActivity.MODE_ABOUT, null));
+        addLiRow(bxMore, R.drawable.ic_back,
+                bn ? "লগ আউট" : "Log Out",
+                null, true, false,
+                () -> openSubPage(ProfileSubPageActivity.MODE_LOGOUT, null));
+        addLiRow(bxMore, R.drawable.ic_delete,
+                bn ? "অ্যাকাউন্ট ডিলিট" : "Delete Account",
+                null, true, true,
+                () -> openSubPage(ProfileSubPageActivity.MODE_DELETE_ACCOUNT, null));
+        menuContainer.addView(bxMore);
     }
 
-    private void addMenuRow(
-            LayoutInflater inflater,
-            String title,
-            String bgHex,
+    private TextView createSectionH3(String title) {
+        TextView h3 = new TextView(requireContext());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(12);
+        lp.bottomMargin = dp(8);
+        lp.setMarginStart(dp(4));
+        h3.setLayoutParams(lp);
+        h3.setText(title);
+        h3.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_muted));
+        h3.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        h3.setTypeface(fontBnBold != null ? fontBnBold : Typeface.DEFAULT_BOLD);
+        return h3;
+    }
+
+    private LinearLayout createBxCard() {
+        LinearLayout bx = new LinearLayout(requireContext());
+        bx.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(12);
+        bx.setLayoutParams(lp);
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(22));
+        bg.setColor(Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF"));
+        bg.setStroke(dp(1), Color.parseColor(isDarkTheme ? "#2E2452" : "#ECE7F8"));
+        bx.setBackground(bg);
+        bx.setElevation(dp(2));
+        return bx;
+    }
+
+    private void addLiRow(
+            LinearLayout parent,
             @DrawableRes int iconRes,
-            @Nullable String badgeText,
+            String title,
+            @Nullable String pillBadge,
+            boolean topDivider,
+            boolean dangerRed,
             Runnable onClick
     ) {
-        View row = inflater.inflate(R.layout.item_profile_menu_row, menuContainer, false);
-        FrameLayout iconBox = row.findViewById(R.id.rowIconBox);
-        ImageView iconImage = row.findViewById(R.id.rowIconImage);
-        TextView tvTitle = row.findViewById(R.id.rowTitle);
-        TextView tvBadge = row.findViewById(R.id.rowBadge);
-        View rowRoot = row.findViewById(R.id.rowRoot);
+        Context ctx = requireContext();
+        if (topDivider) {
+            View div = new View(ctx);
+            div.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+            div.setBackgroundColor(Color.parseColor(isDarkTheme ? "#261E45" : "#F0ECF9"));
+            parent.addView(div);
+        }
 
-        iconBox.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor(bgHex)));
-        iconImage.setImageResource(iconRes);
-        tvTitle.setText(title);
+        LinearLayout li = new LinearLayout(ctx);
+        li.setOrientation(LinearLayout.HORIZONTAL);
+        li.setGravity(Gravity.CENTER_VERTICAL);
+        li.setPadding(dp(14), dp(12), dp(14), dp(12));
 
-        if (badgeText != null && !badgeText.isEmpty()) {
-            tvBadge.setVisibility(View.VISIBLE);
-            tvBadge.setText(badgeText);
+        // .li i { width:40px; height:40px; border-radius:13px; color:#5b16d0; background:linear-gradient(145deg,#f4efff,#e6dcff) }
+        FrameLayout iconBox = new FrameLayout(ctx);
+        LinearLayout.LayoutParams ibLp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        ibLp.setMarginEnd(dp(12));
+        iconBox.setLayoutParams(ibLp);
+
+        GradientDrawable ibBg;
+        if (dangerRed) {
+            ibBg = new GradientDrawable();
+            ibBg.setColor(Color.parseColor(isDarkTheme ? "#3B121E" : "#FDECEC"));
         } else {
-            tvBadge.setVisibility(View.GONE);
+            ibBg = new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    isDarkTheme
+                            ? new int[]{Color.parseColor("#2E2257"), Color.parseColor("#241945")}
+                            : new int[]{Color.parseColor("#F4EFFF"), Color.parseColor("#E6DCFF")}
+            );
+        }
+        ibBg.setCornerRadius(dp(13));
+        iconBox.setBackground(ibBg);
+
+        ImageView iv = new ImageView(ctx);
+        iv.setLayoutParams(new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+        iv.setImageResource(iconRes);
+        iv.setColorFilter(dangerRed
+                ? Color.parseColor("#DC2626")
+                : Color.parseColor(isDarkTheme ? "#C4B5FD" : "#5B16D0"));
+        iconBox.addView(iv);
+        li.addView(iconBox);
+
+        TextView tvTitle = new TextView(ctx);
+        tvTitle.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tvTitle.setText(title);
+        tvTitle.setTextColor(dangerRed
+                ? Color.parseColor("#DC2626")
+                : ContextCompat.getColor(ctx, R.color.text_primary));
+        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        tvTitle.setTypeface(fontBnBold != null ? fontBnBold : Typeface.DEFAULT_BOLD);
+        tvTitle.setMaxLines(1);
+        tvTitle.setEllipsize(TextUtils.TruncateAt.END);
+        li.addView(tvTitle);
+
+        if (pillBadge != null && !pillBadge.trim().isEmpty()) {
+            TextView em = new TextView(ctx);
+            LinearLayout.LayoutParams emLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            emLp.setMarginStart(dp(8));
+            em.setLayoutParams(emLp);
+            em.setText(pillBadge);
+            em.setTextColor(Color.parseColor(isDarkTheme ? "#DDD6FE" : "#5B16D0"));
+            em.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            em.setTypeface(fontBold != null ? fontBold : Typeface.DEFAULT_BOLD);
+            em.setPadding(dp(9), dp(4), dp(9), dp(4));
+            GradientDrawable emBg = new GradientDrawable();
+            emBg.setCornerRadius(dp(20));
+            emBg.setColor(Color.parseColor(isDarkTheme ? "#2E2257" : "#EFE7FF"));
+            em.setBackground(emBg);
+            li.addView(em);
         }
 
-        rowRoot.setOnClickListener(v -> onClick.run());
-        menuContainer.addView(row);
+        TextView chev = new TextView(ctx);
+        chev.setText("›");
+        chev.setTextColor(Color.parseColor("#B0A9C6"));
+        chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
+        chev.setPadding(dp(8), 0, dp(2), 0);
+        li.addView(chev);
+
+        li.setOnClickListener(v -> onClick.run());
+        parent.addView(li);
     }
 
-    private void showHistoryDialog() {
-        if (dashboardData == null || dashboardData.stats == null) {
-            showInfoDialog("হিস্ট্রি", "এখনো কোনো পরীক্ষার হিস্ট্রি পাওয়া যায়নি।");
-            return;
-        }
-        String msg = "মোট সম্পন্ন লেসন: " + dashboardData.stats.completedLessons
-                + "\nমোট পরীক্ষা: " + dashboardData.stats.examsTaken
-                + "\nগড় স্কোর: " + dashboardData.stats.averageExamScore + "%";
-        showInfoDialog("হিস্ট্রি", msg);
-    }
-
-    private void showGiftDialog() {
-        EditText input = new EditText(requireContext());
-        input.setHint("কুপন কোড লিখো (যেমন: LEARNIX2026)");
-        new AlertDialog.Builder(requireContext())
-                .setTitle("গিফট / কুপন কোড")
-                .setView(input)
-                .setNegativeButton("বাতিল", null)
-                .setPositiveButton("যাচাই করো", (d, w) -> {
-                    String code = input.getText().toString().trim();
-                    if (!code.isEmpty()) {
-                        Toast.makeText(requireContext(), "কুপন কোডটি কোর্স এনরোল করার সময় ব্যবহার করো।", Toast.LENGTH_SHORT).show();
-                    }
-                })
-                .show();
-    }
-
-    private void confirmDeleteAccount() {
-        new AlertDialog.Builder(requireContext())
-                .setTitle("অ্যাকাউন্ট ডিলিট")
-                .setMessage("তুমি কি নিশ্চিত যে তোমার Learnix অ্যাকাউন্টটি নিষ্ক্রিয় করতে চাও?")
-                .setNegativeButton("বাতিল", null)
-                .setPositiveButton("ডিলিট করো", (d, w) ->
-                        ApiClient.delete("/auth/me", Void.class, new ApiClient.Callback<Void>() {
-                            @Override
-                            public void onSuccess(Void data) {
-                                ApiClient.clearSession();
-                                if (isAdded()) {
-                                    Toast.makeText(requireContext(), "অ্যাকাউন্ট নিষ্ক্রিয় হয়েছে।", Toast.LENGTH_SHORT).show();
-                                    refreshState();
-                                }
-                            }
-
-                            @Override
-                            public void onError(String message, int statusCode) {
-                                if (isAdded()) {
-                                    Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show();
-                                }
-                            }
-                        })
-                )
-                .show();
-    }
-
-    private void showInfoDialog(String title, String message) {
-        new AlertDialog.Builder(requireContext())
-                .setTitle(title)
-                .setMessage(message)
-                .setPositiveButton("ঠিক আছে", null)
-                .show();
-    }
-
-    private void logout() {
-        ApiClient.post("/auth/logout", null, Void.class, new ApiClient.Callback<Void>() {
-            @Override
-            public void onSuccess(Void data) {
-                ApiClient.clearSession();
-                if (isAdded()) {
-                    Toast.makeText(requireContext(), "লগ আউট সফল হয়েছে।", Toast.LENGTH_SHORT).show();
-                    redirectToLoginGate();
-                }
-            }
-
-            @Override
-            public void onError(String message, int statusCode) {
-                ApiClient.clearSession();
-                if (isAdded()) redirectToLoginGate();
-            }
-        });
-    }
-
-    private void redirectToLoginGate() {
-        Intent intent = new Intent(requireContext(), AuthActivity.class);
-        intent.putExtra(AuthActivity.EXTRA_FORCE_GATE, true);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-        startActivity(intent);
-        if (getActivity() != null) {
-            getActivity().finish();
-        }
+    private int dp(float value) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
     }
 }

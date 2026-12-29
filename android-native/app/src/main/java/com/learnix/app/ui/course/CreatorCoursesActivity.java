@@ -1,5 +1,8 @@
 package com.learnix.app.ui.course;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -21,9 +24,11 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.content.ContextCompat;
+import androidx.cardview.widget.CardView;
+import androidx.core.content.res.ResourcesCompat;
 
 import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.bumptech.glide.load.resource.bitmap.CenterCrop;
 import com.bumptech.glide.load.resource.bitmap.RoundedCorners;
 import com.learnix.app.BuildConfig;
@@ -34,28 +39,36 @@ import com.learnix.app.core.ForceUpdateManager;
 import com.learnix.app.core.ThemeManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
+import com.learnix.app.ui.MainActivity;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Dedicated Creator / Teacher Courses Screen (Matches Reference Image 2):
- * - Large circular brand/teacher badge + Bold Name + "X courses · Y lessons" + Share button
- * - Horizontal Batch filter pills ("All batches" + dynamic batches under this creator)
- * - Course cards (16:9 thumbnail + Updated/Purchased tag + Title + Batch · lessons · duration, zero price)
+ * 1:1 Pixel-Exact `#acs` & `#t0..t2` implementation matching `Learnix home redesign.html`:
+ * - Curved deep-purple `.hd` banner (`135deg #8B46F6 -> #2A0E6E`, bottom corners `34dp`, `padding: 16dp 18dp 84dp`)
+ *   with `42dp` `#FFFFFF2E` rounded-`14dp` Back & Share buttons (`Copied ✓` feedback)
+ * - Overlapping `-64dp` white `.pf` profile card (`28dp` radius) with `-40dp` protruding `96dp` circular avatar (`4dp` white ring),
+ *   `26sp` ExtraBold name, and 2-column `.st` `#F4F0FD` stat boxes (`Courses` & `Lessons`)
+ * - Horizontal `.fl` batch filter pills (`All batches` active `#6A1FE8` solid purple; inactive `#FFFFFF` + `#E4DEF4` stroke)
+ * - `.cc` rounded-`24dp` course cards with full 16:9 image, bottom row (`<em>BATCH</em>` `#EFE7FF`/`#5B16D0` + lesson count),
+ *   and right `44dp x 44dp` rounded-`15dp` purple-gradient (`#9155F7 -> #4C1BB8`) `→` button
+ * - `#t0` teacher empty state (`120dp` rounded-`40dp` avatar + `এই শিক্ষকের কোর্স এখানে দেখা যাবে` + `সব কোর্স দেখো` CTA)
  */
 public class CreatorCoursesActivity extends AppCompatActivity {
+    private boolean isDarkTheme = false;
+    private Typeface fontMedium;
+    private Typeface fontBold;
+    private Typeface fontExtraBold;
+    private Typeface fontBnBold;
+
     private String creatorSlug;
     private String selectedBatch = "ALL";
     private Models.CreatorDetailResponse detailData;
 
     private ProgressBar progressBar;
-    private LinearLayout contentContainer;
-    private LinearLayout batchPillsRow;
-    private LinearLayout coursesListContainer;
-    private FrameLayout avatarHost;
-    private TextView tvCreatorName;
-    private TextView tvCreatorStats;
+    private ScrollView mainScroll;
+    private LinearLayout rootBody;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -81,128 +94,39 @@ public class CreatorCoursesActivity extends AppCompatActivity {
             return;
         }
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(ContextCompat.getColor(this, R.color.bg_navy));
+        isDarkTheme = ThemeManager.isDarkMode(this);
+        fontMedium = ResourcesCompat.getFont(this, R.font.plus_jakarta_sans_medium);
+        fontBold = ResourcesCompat.getFont(this, R.font.plus_jakarta_sans_bold);
+        fontExtraBold = ResourcesCompat.getFont(this, R.font.plus_jakarta_sans_extrabold);
+        fontBnBold = ResourcesCompat.getFont(this, R.font.hind_siliguri_bold);
 
-        // Top Bar
-        LinearLayout topBar = new LinearLayout(this);
-        topBar.setOrientation(LinearLayout.HORIZONTAL);
-        topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(12), dp(10), dp(12), dp(10));
-        UiInsets.applyTopInset(topBar);
+        int pageBg = Color.parseColor(isDarkTheme ? "#0E0A1C" : "#F7F5FC");
 
-        ImageButton btnBack = new ImageButton(this);
-        btnBack.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
-        btnBack.setBackgroundResource(R.drawable.bg_input_field);
-        btnBack.setPadding(dp(8), dp(8), dp(8), dp(8));
-        btnBack.setImageResource(R.drawable.ic_back);
-        btnBack.setOnClickListener(v -> finish());
-        topBar.addView(btnBack);
+        FrameLayout screen = new FrameLayout(this);
+        screen.setBackgroundColor(pageBg);
 
-        TextView topTitle = new TextView(this);
-        LinearLayout.LayoutParams ttLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        ttLp.setMarginStart(dp(12));
-        topTitle.setLayoutParams(ttLp);
-        String initialName = getIntent().getStringExtra("name");
-        topTitle.setText(initialName != null ? initialName : "Creator Courses");
-        topTitle.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
-        topTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
-        topTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        topBar.addView(topTitle);
+        mainScroll = new ScrollView(this);
+        mainScroll.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        mainScroll.setFillViewport(true);
+        mainScroll.setClipToPadding(false);
+        mainScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        UiInsets.applyBottomInset(mainScroll);
 
-        root.addView(topBar);
+        rootBody = new LinearLayout(this);
+        rootBody.setOrientation(LinearLayout.VERTICAL);
+        rootBody.setClipChildren(false);
+        rootBody.setClipToPadding(false);
+        rootBody.setPadding(0, 0, 0, dp(32));
+        mainScroll.addView(rootBody);
+        screen.addView(mainScroll);
 
         progressBar = new ProgressBar(this);
-        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(dp(36), dp(36));
-        pbLp.gravity = Gravity.CENTER_HORIZONTAL;
-        pbLp.topMargin = dp(48);
+        FrameLayout.LayoutParams pbLp = new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER);
         progressBar.setLayoutParams(pbLp);
-        root.addView(progressBar);
+        screen.addView(progressBar);
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        scroll.setClipToPadding(false);
-        scroll.setPadding(0, 0, 0, dp(36));
-        UiInsets.applyBottomInset(scroll);
-
-        contentContainer = new LinearLayout(this);
-        contentContainer.setOrientation(LinearLayout.VERTICAL);
-        contentContainer.setPadding(dp(16), dp(12), dp(16), dp(24));
-        contentContainer.setVisibility(View.GONE);
-
-        // Header Row: Round Avatar + Name + Stats + Share Button
-        LinearLayout headerRow = new LinearLayout(this);
-        headerRow.setOrientation(LinearLayout.HORIZONTAL);
-        headerRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        avatarHost = new FrameLayout(this);
-        headerRow.addView(avatarHost);
-
-        LinearLayout metaCol = new LinearLayout(this);
-        metaCol.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams mcLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        mcLp.setMarginStart(dp(16));
-        metaCol.setLayoutParams(mcLp);
-
-        tvCreatorName = new TextView(this);
-        tvCreatorName.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
-        tvCreatorName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
-        tvCreatorName.setTypeface(Typeface.DEFAULT_BOLD);
-        metaCol.addView(tvCreatorName);
-
-        tvCreatorStats = new TextView(this);
-        tvCreatorStats.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
-        tvCreatorStats.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        stLp.topMargin = dp(4);
-        tvCreatorStats.setLayoutParams(stLp);
-        metaCol.addView(tvCreatorStats);
-
-        TextView btnShare = new TextView(this);
-        LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        shLp.topMargin = dp(8);
-        btnShare.setLayoutParams(shLp);
-        btnShare.setBackgroundResource(R.drawable.bg_input_field);
-        btnShare.setPadding(dp(14), dp(7), dp(14), dp(7));
-        btnShare.setText("Share");
-        btnShare.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
-        btnShare.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        btnShare.setTypeface(Typeface.DEFAULT_BOLD);
-        btnShare.setOnClickListener(v -> shareCreatorLink());
-        metaCol.addView(btnShare);
-
-        headerRow.addView(metaCol);
-        contentContainer.addView(headerRow);
-
-        // Batch Filter Pills
-        HorizontalScrollView batchScroll = new HorizontalScrollView(this);
-        batchScroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout.LayoutParams bsLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bsLp.topMargin = dp(18);
-        bsLp.bottomMargin = dp(12);
-        batchScroll.setLayoutParams(bsLp);
-
-        batchPillsRow = new LinearLayout(this);
-        batchPillsRow.setOrientation(LinearLayout.HORIZONTAL);
-        batchScroll.addView(batchPillsRow);
-        contentContainer.addView(batchScroll);
-
-        // Courses Vertical List
-        coursesListContainer = new LinearLayout(this);
-        coursesListContainer.setOrientation(LinearLayout.VERTICAL);
-        contentContainer.addView(coursesListContainer);
-
-        scroll.addView(contentContainer);
-        root.addView(scroll);
-
-        setContentView(root);
+        setContentView(screen);
         loadCreatorCourses();
     }
 
@@ -213,18 +137,6 @@ public class CreatorCoursesActivity extends AppCompatActivity {
         if (detailData != null) {
             loadCreatorCourses();
         }
-    }
-
-    private void shareCreatorLink() {
-        String name = (detailData != null && detailData.creator != null)
-                ? detailData.creator.name
-                : creatorSlug;
-        String url = "https://learnix.krishnodiaraisaobayedhighschool.site/creators/" + creatorSlug;
-        Intent share = new Intent(Intent.ACTION_SEND);
-        share.setType("text/plain");
-        share.putExtra(Intent.EXTRA_SUBJECT, name + " Courses on Learnix");
-        share.putExtra(Intent.EXTRA_TEXT, "Explore " + name + " courses on Learnix: " + url);
-        startActivity(Intent.createChooser(share, "Share Creator"));
     }
 
     private void loadCreatorCourses() {
@@ -239,10 +151,7 @@ public class CreatorCoursesActivity extends AppCompatActivity {
                             return;
                         }
                         detailData = data;
-                        contentContainer.setVisibility(View.VISIBLE);
-                        bindHeader(data.creator);
-                        renderBatchPills(data.creator.batches);
-                        renderCourses();
+                        renderScreen();
                     }
 
                     @Override
@@ -253,61 +162,326 @@ public class CreatorCoursesActivity extends AppCompatActivity {
                 });
     }
 
-    private void bindHeader(Models.CreatorProfile creator) {
-        avatarHost.removeAllViews();
-        avatarHost.addView(CreatorsSectionHelper.buildCircularCreatorBadge(this, creator, 86));
-        tvCreatorName.setText(creator.name != null ? creator.name : "");
-        String cWord = creator.courseCount == 1 ? "course" : "courses";
-        String lWord = creator.totalLessons == 1 ? "lesson" : "lessons";
-        tvCreatorStats.setText(creator.courseCount + " " + cWord + "  ·  " + creator.totalLessons + " " + lWord);
-    }
+    private void renderScreen() {
+        rootBody.removeAllViews();
+        if (detailData == null || detailData.creator == null) return;
 
-    private void renderBatchPills(List<String> batches) {
-        batchPillsRow.removeAllViews();
-        List<String> all = new ArrayList<>();
-        all.add("ALL");
-        if (batches != null) all.addAll(batches);
+        Models.CreatorProfile creator = detailData.creator;
+        List<Models.CourseCard> allCourses = detailData.courses != null ? detailData.courses : new ArrayList<>();
+        boolean isTeacherEmpty = "TEACHER".equalsIgnoreCase(creator.kind) && allCourses.isEmpty();
 
-        boolean isDark = ThemeManager.isDarkMode(this);
-        for (int i = 0; i < all.size(); i++) {
-            String key = all.get(i);
+        int primaryText = Color.parseColor(isDarkTheme ? "#F5F3FF" : "#17122E");
+        int mutedText = Color.parseColor(isDarkTheme ? "#A59EC2" : "#756F8C");
+        int cardSurface = Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF");
+
+        if (isTeacherEmpty) {
+            // 1:1 #t0..#t2 view: .th (Back + শিক্ষক) + .mt (120dp rounded-40dp avatar + Name + এই শিক্ষকের কোর্স এখানে দেখা যাবে + সব কোর্স দেখো CTA)
+            LinearLayout pagePad = new LinearLayout(this);
+            pagePad.setOrientation(LinearLayout.VERTICAL);
+            pagePad.setPadding(dp(18), dp(14), dp(18), dp(32));
+            UiInsets.applyTopInset(pagePad);
+
+            LinearLayout th = new LinearLayout(this);
+            th.setOrientation(LinearLayout.HORIZONTAL);
+            th.setGravity(Gravity.CENTER_VERTICAL);
+            th.setPadding(0, dp(6), 0, dp(16));
+
+            ImageButton btnBack = new ImageButton(this);
+            btnBack.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
+            GradientDrawable backBg = new GradientDrawable();
+            backBg.setCornerRadius(dp(15));
+            backBg.setColor(cardSurface);
+            backBg.setStroke(dp(1), Color.parseColor(isDarkTheme ? "#2E2452" : "#ECE7F8"));
+            btnBack.setBackground(backBg);
+            btnBack.setElevation(dp(3));
+            btnBack.setPadding(dp(11), dp(11), dp(11), dp(11));
+            btnBack.setImageResource(R.drawable.ic_back);
+            btnBack.setColorFilter(primaryText);
+            btnBack.setOnClickListener(v -> finish());
+            th.addView(btnBack);
+
+            TextView tvHeader = new TextView(this);
+            LinearLayout.LayoutParams thLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            thLp.setMarginStart(dp(14));
+            tvHeader.setLayoutParams(thLp);
+            tvHeader.setText("শিক্ষক");
+            tvHeader.setTextColor(primaryText);
+            tvHeader.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
+            tvHeader.setTypeface(fontBnBold != null ? fontBnBold : Typeface.DEFAULT_BOLD);
+            th.addView(tvHeader);
+            pagePad.addView(th);
+
+            LinearLayout mt = new LinearLayout(this);
+            mt.setOrientation(LinearLayout.VERTICAL);
+            mt.setGravity(Gravity.CENTER_HORIZONTAL);
+            mt.setPadding(dp(16), dp(64), dp(16), dp(40));
+
+            ImageView ivTeacher = new ImageView(this);
+            LinearLayout.LayoutParams ivLp = new LinearLayout.LayoutParams(dp(120), dp(120));
+            ivLp.bottomMargin = dp(16);
+            ivTeacher.setLayoutParams(ivLp);
+            if (creator.avatarUrl != null && !creator.avatarUrl.trim().isEmpty()) {
+                Glide.with(this)
+                        .load(ApiClient.resolveUrl(creator.avatarUrl))
+                        .transform(new CenterCrop(), new RoundedCorners(dp(40)))
+                        .into(ivTeacher);
+                mt.addView(ivTeacher);
+            } else {
+                FrameLayout fallbackAv = CreatorsSectionHelper.buildCircularCreatorBadge(this, creator, 110);
+                mt.addView(fallbackAv);
+            }
+
+            TextView tvName = new TextView(this);
+            tvName.setText(creator.name != null ? creator.name : "");
+            tvName.setTextColor(primaryText);
+            tvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+            tvName.setTypeface(fontExtraBold != null ? fontExtraBold : Typeface.DEFAULT_BOLD);
+            tvName.setGravity(Gravity.CENTER);
+            mt.addView(tvName);
+
+            TextView tvSub = new TextView(this);
+            LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            subLp.topMargin = dp(8);
+            subLp.bottomMargin = dp(18);
+            tvSub.setLayoutParams(subLp);
+            tvSub.setText("এই শিক্ষকের কোর্স এখানে দেখা যাবে");
+            tvSub.setTextColor(mutedText);
+            tvSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+            tvSub.setGravity(Gravity.CENTER);
+            mt.addView(tvSub);
+
+            TextView btnAllCourses = new TextView(this);
+            btnAllCourses.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(50)));
+            btnAllCourses.setGravity(Gravity.CENTER);
+            btnAllCourses.setText("সব কোর্স দেখো");
+            btnAllCourses.setTextColor(Color.WHITE);
+            btnAllCourses.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+            btnAllCourses.setTypeface(fontBnBold != null ? fontBnBold : Typeface.DEFAULT_BOLD);
+            GradientDrawable ctaBg = new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    new int[]{Color.parseColor("#8B46F6"), Color.parseColor("#4C1BB8")}
+            );
+            ctaBg.setCornerRadius(dp(17));
+            btnAllCourses.setBackground(ctaBg);
+            btnAllCourses.setOnClickListener(v -> {
+                Intent mainIntent = new Intent(this, MainActivity.class);
+                mainIntent.putExtra(MainActivity.EXTRA_OPEN_TAB, "courses");
+                mainIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                startActivity(mainIntent);
+                finish();
+            });
+            mt.addView(btnAllCourses);
+
+            pagePad.addView(mt);
+            rootBody.addView(pagePad);
+            return;
+        }
+
+        // 1:1 #acs view:
+        // 1. Curved Purple Banner .hd { padding: 16px 18px 84px; background: linear-gradient(135deg,#8b46f6,#2a0e6e); border-radius: 0 0 34px 34px }
+        LinearLayout hd = new LinearLayout(this);
+        hd.setOrientation(LinearLayout.HORIZONTAL);
+        hd.setGravity(Gravity.CENTER_VERTICAL);
+        hd.setPadding(dp(18), dp(16), dp(18), dp(84));
+        GradientDrawable hdBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.parseColor("#8B46F6"), Color.parseColor("#2A0E6E")}
+        );
+        float r34 = dp(34);
+        hdBg.setCornerRadii(new float[]{0f, 0f, 0f, 0f, r34, r34, r34, r34});
+        hd.setBackground(hdBg);
+        UiInsets.applyTopInset(hd);
+
+        ImageButton btnBack = new ImageButton(this);
+        btnBack.setLayoutParams(new LinearLayout.LayoutParams(dp(42), dp(42)));
+        GradientDrawable glassBtnBg = new GradientDrawable();
+        glassBtnBg.setCornerRadius(dp(14));
+        glassBtnBg.setColor(Color.parseColor("#2EFFFFFF"));
+        btnBack.setBackground(glassBtnBg);
+        btnBack.setPadding(dp(10), dp(10), dp(10), dp(10));
+        btnBack.setImageResource(R.drawable.ic_back);
+        btnBack.setColorFilter(Color.WHITE);
+        btnBack.setOnClickListener(v -> finish());
+        hd.addView(btnBack);
+
+        View spacer = new View(this);
+        spacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
+        hd.addView(spacer);
+
+        TextView btnShare = new TextView(this);
+        btnShare.setMinimumHeight(dp(42));
+        btnShare.setGravity(Gravity.CENTER);
+        btnShare.setPadding(dp(16), 0, dp(16), 0);
+        GradientDrawable shareBg = new GradientDrawable();
+        shareBg.setCornerRadius(dp(14));
+        shareBg.setColor(Color.parseColor("#2EFFFFFF"));
+        btnShare.setBackground(shareBg);
+        btnShare.setText("Share");
+        btnShare.setTextColor(Color.WHITE);
+        btnShare.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        btnShare.setTypeface(fontBold != null ? fontBold : Typeface.DEFAULT_BOLD);
+        btnShare.setOnClickListener(v -> {
+            String name = creator.name != null ? creator.name : creatorSlug;
+            String url = "https://learnix.krishnodiaraisaobayedhighschool.site/creators/" + creatorSlug;
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText(name, url));
+            }
+            btnShare.setText("Copied ✓");
+            btnShare.postDelayed(() -> btnShare.setText("Share"), 1500);
+            Intent share = new Intent(Intent.ACTION_SEND);
+            share.setType("text/plain");
+            share.putExtra(Intent.EXTRA_SUBJECT, name + " on Learnix");
+            share.putExtra(Intent.EXTRA_TEXT, name + " on Learnix: " + url);
+            startActivity(Intent.createChooser(share, "Share " + name));
+        });
+        hd.addView(btnShare, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(42)));
+        rootBody.addView(hd);
+
+        // 2. Overlapping Profile Card .pf { margin-top: -64px; background: #fff; border-radius: 28px; padding: 0 16px 16px }
+        LinearLayout contentPad = new LinearLayout(this);
+        contentPad.setOrientation(LinearLayout.VERTICAL);
+        contentPad.setClipChildren(false);
+        contentPad.setClipToPadding(false);
+        contentPad.setPadding(dp(18), 0, dp(18), 0);
+
+        LinearLayout pfCard = new LinearLayout(this);
+        pfCard.setOrientation(LinearLayout.VERTICAL);
+        pfCard.setGravity(Gravity.CENTER_HORIZONTAL);
+        pfCard.setClipChildren(false);
+        pfCard.setClipToPadding(false);
+        pfCard.setPadding(dp(16), 0, dp(16), dp(16));
+        LinearLayout.LayoutParams pfLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pfLp.topMargin = -dp(64);
+        pfCard.setLayoutParams(pfLp);
+        GradientDrawable pfBg = new GradientDrawable();
+        pfBg.setCornerRadius(dp(28));
+        pfBg.setColor(cardSurface);
+        pfBg.setStroke(dp(1), Color.parseColor(isDarkTheme ? "#2E2452" : "#ECE7F8"));
+        pfCard.setBackground(pfBg);
+        pfCard.setElevation(dp(6));
+
+        // 96dp circular avatar protruding -40dp with 4dp white ring
+        FrameLayout avatarRing = new FrameLayout(this);
+        LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(dp(96), dp(96));
+        avLp.topMargin = -dp(40);
+        avatarRing.setLayoutParams(avLp);
+        avatarRing.setPadding(dp(4), dp(4), dp(4), dp(4));
+        GradientDrawable ringBg = new GradientDrawable();
+        ringBg.setShape(GradientDrawable.OVAL);
+        ringBg.setColor(cardSurface);
+        avatarRing.setBackground(ringBg);
+        avatarRing.setElevation(dp(4));
+
+        FrameLayout innerBadge = CreatorsSectionHelper.buildCircularCreatorBadge(this, creator, 88);
+        innerBadge.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        avatarRing.addView(innerBadge);
+        pfCard.addView(avatarRing);
+
+        TextView tvName = new TextView(this);
+        LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nameLp.topMargin = dp(8);
+        nameLp.bottomMargin = dp(12);
+        tvName.setLayoutParams(nameLp);
+        tvName.setText(creator.name != null ? creator.name : "");
+        tvName.setTextColor(primaryText);
+        tvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 25f);
+        tvName.setTypeface(fontExtraBold != null ? fontExtraBold : Typeface.DEFAULT_BOLD);
+        tvName.setGravity(Gravity.CENTER);
+        pfCard.addView(tvName);
+
+        // .st { display: flex; gap: 10px }
+        int totalLessons = creator.totalLessons;
+        if (totalLessons <= 0) {
+            for (Models.CourseCard c : allCourses) {
+                totalLessons += Math.max(0, c.totalLessons);
+            }
+        }
+        int courseCount = Math.max(creator.courseCount, allCourses.size());
+
+        LinearLayout stRow = new LinearLayout(this);
+        stRow.setOrientation(LinearLayout.HORIZONTAL);
+        stRow.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        stRow.addView(buildStatBox(String.valueOf(courseCount), "Courses", true));
+        stRow.addView(buildStatBox(String.valueOf(totalLessons), "Lessons", false));
+        pfCard.addView(stRow);
+
+        contentPad.addView(pfCard);
+
+        // 3. Batch Filter Pills .fl
+        List<String> batches = new ArrayList<>();
+        batches.add("ALL");
+        if (creator.batches != null && !creator.batches.isEmpty()) {
+            for (String b : creator.batches) {
+                if (b != null && !b.trim().isEmpty() && !containsIgnoreCase(batches, b.trim())) {
+                    batches.add(b.trim());
+                }
+            }
+        } else {
+            for (Models.CourseCard c : allCourses) {
+                String bl = resolveBatchLabel(c);
+                if (!bl.isEmpty() && !containsIgnoreCase(batches, bl)) {
+                    batches.add(bl);
+                }
+            }
+        }
+
+        HorizontalScrollView flScroll = new HorizontalScrollView(this);
+        flScroll.setHorizontalScrollBarEnabled(false);
+        flScroll.setClipToPadding(false);
+        LinearLayout.LayoutParams flScrollLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        flScrollLp.topMargin = dp(18);
+        flScrollLp.bottomMargin = dp(18);
+        flScroll.setLayoutParams(flScrollLp);
+
+        LinearLayout flRow = new LinearLayout(this);
+        flRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < batches.size(); i++) {
+            final String key = batches.get(i);
             boolean active = key.equalsIgnoreCase(selectedBatch);
+
             TextView pill = new TextView(this);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (i > 0) lp.setMarginStart(dp(8));
+            if (i > 0) lp.setMarginStart(dp(10));
             pill.setLayoutParams(lp);
-            pill.setPadding(dp(14), dp(8), dp(14), dp(8));
+            pill.setPadding(dp(18), dp(10), dp(18), dp(10));
             pill.setText("ALL".equals(key) ? "All batches" : key);
-            pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            pill.setTypeface(Typeface.DEFAULT_BOLD);
+            pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            pill.setTypeface(fontBold != null ? fontBold : Typeface.DEFAULT_BOLD);
 
-            GradientDrawable gd = new GradientDrawable();
-            gd.setCornerRadius(dp(9));
+            GradientDrawable pBg = new GradientDrawable();
+            pBg.setCornerRadius(dp(30));
             if (active) {
-                gd.setColor(isDark ? Color.WHITE : Color.parseColor("#0F172A"));
-                pill.setTextColor(isDark ? Color.parseColor("#090D16") : Color.WHITE);
+                pBg.setColor(Color.parseColor("#6A1FE8"));
+                pill.setTextColor(Color.WHITE);
             } else {
-                gd.setColor(ContextCompat.getColor(this, R.color.bg_surface));
-                gd.setStroke(dp(1), ContextCompat.getColor(this, R.color.bg_card_stroke));
-                pill.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+                pBg.setColor(cardSurface);
+                pBg.setStroke(Math.max(1, dp(1.5f)), Color.parseColor(isDarkTheme ? "#342A59" : "#E4DEF4"));
+                pill.setTextColor(Color.parseColor(isDarkTheme ? "#D4CEEB" : "#4B4566"));
             }
-            pill.setBackground(gd);
+            pill.setBackground(pBg);
             pill.setOnClickListener(v -> {
                 selectedBatch = key;
-                renderBatchPills(batches);
-                renderCourses();
+                renderScreen();
             });
-            batchPillsRow.addView(pill);
+            flRow.addView(pill);
         }
-    }
+        flScroll.addView(flRow);
+        contentPad.addView(flScroll);
 
-    private void renderCourses() {
-        coursesListContainer.removeAllViews();
-        if (detailData == null || detailData.courses == null) return;
-
+        // 4. Course Cards .cc
         List<Models.CourseCard> filtered = new ArrayList<>();
-        for (Models.CourseCard c : detailData.courses) {
+        for (Models.CourseCard c : allCourses) {
             if ("ALL".equalsIgnoreCase(selectedBatch)
                     || resolveBatchLabel(c).equalsIgnoreCase(selectedBatch)) {
                 filtered.add(c);
@@ -316,106 +490,173 @@ public class CreatorCoursesActivity extends AppCompatActivity {
 
         if (filtered.isEmpty()) {
             TextView empty = new TextView(this);
-            empty.setText("No published courses under this batch yet.");
-            empty.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
+            empty.setText("No courses published under this batch yet.");
+            empty.setTextColor(mutedText);
             empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
             empty.setGravity(Gravity.CENTER);
-            empty.setPadding(dp(16), dp(36), dp(16), dp(36));
-            coursesListContainer.addView(empty);
-            return;
-        }
+            empty.setPadding(dp(16), dp(28), dp(16), dp(28));
+            contentPad.addView(empty);
+        } else {
+            int cardW = Math.max(dp(260), getResources().getDisplayMetrics().widthPixels - dp(36));
+            int coverH = Math.round(cardW * 9f / 16f);
 
-        for (Models.CourseCard course : filtered) {
-            LinearLayout card = new LinearLayout(this);
-            card.setOrientation(LinearLayout.VERTICAL);
-            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            cardLp.bottomMargin = dp(18);
-            card.setLayoutParams(cardLp);
+            for (Models.CourseCard course : filtered) {
+                CardView cc = new CardView(this);
+                LinearLayout.LayoutParams ccLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ccLp.bottomMargin = dp(18);
+                cc.setLayoutParams(ccLp);
+                cc.setRadius(dp(24));
+                cc.setCardElevation(dp(4));
+                cc.setCardBackgroundColor(cardSurface);
 
-            FrameLayout thumbFrame = new FrameLayout(this);
-            thumbFrame.setLayoutParams(new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(196)));
+                LinearLayout col = new LinearLayout(this);
+                col.setOrientation(LinearLayout.VERTICAL);
 
-            ImageView iv = new ImageView(this);
-            iv.setLayoutParams(new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            String imgUrl = course.thumbnailUrl != null ? course.thumbnailUrl : course.coverUrl;
-            Glide.with(this)
-                    .load(ApiClient.resolveUrl(imgUrl))
-                    .transform(new CenterCrop(), new RoundedCorners(dp(14)))
-                    .placeholder(R.color.bg_surface_elevated)
-                    .into(iv);
-            thumbFrame.addView(iv);
+                ImageView iv = new ImageView(this);
+                iv.setLayoutParams(new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, coverH));
+                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                String rawImg = (course.coverUrl != null && !course.coverUrl.isEmpty())
+                        ? course.coverUrl
+                        : course.thumbnailUrl;
+                Glide.with(this)
+                        .load(ApiClient.resolveUrl(rawImg))
+                        .diskCacheStrategy(DiskCacheStrategy.ALL)
+                        .centerCrop()
+                        .into(iv);
+                col.addView(iv);
 
-            TextView badge = new TextView(this);
-            FrameLayout.LayoutParams bLp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (course.isEnrolled) {
-                bLp.gravity = Gravity.TOP | Gravity.END;
-                bLp.setMargins(dp(10), dp(10), dp(10), dp(10));
-                badge.setText("Purchased");
-                badge.setTextColor(Color.WHITE);
-                GradientDrawable bg = new GradientDrawable();
-                bg.setCornerRadius(dp(6));
-                bg.setColor(Color.parseColor("#059669"));
-                badge.setBackground(bg);
-            } else {
-                bLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-                bLp.bottomMargin = dp(10);
-                badge.setText("Updated");
-                badge.setTextColor(Color.parseColor("#042F2E"));
-                GradientDrawable bg = new GradientDrawable();
-                bg.setCornerRadius(dp(6));
-                bg.setColor(Color.parseColor("#14B8A6"));
-                badge.setBackground(bg);
-            }
-            badge.setLayoutParams(bLp);
-            badge.setPadding(dp(10), dp(3), dp(10), dp(3));
-            badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-            badge.setTypeface(Typeface.DEFAULT_BOLD);
-            thumbFrame.addView(badge);
+                LinearLayout bottomRow = new LinearLayout(this);
+                bottomRow.setOrientation(LinearLayout.HORIZONTAL);
+                bottomRow.setGravity(Gravity.CENTER_VERTICAL);
+                bottomRow.setPadding(dp(16), dp(14), dp(16), dp(14));
 
-            card.addView(thumbFrame);
+                LinearLayout leftCol = new LinearLayout(this);
+                leftCol.setOrientation(LinearLayout.VERTICAL);
+                LinearLayout.LayoutParams lcLp = new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                lcLp.setMarginEnd(dp(12));
+                leftCol.setLayoutParams(lcLp);
 
-            TextView titleTv = new TextView(this);
-            LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            tLp.topMargin = dp(9);
-            titleTv.setLayoutParams(tLp);
-            titleTv.setText(course.title != null ? course.title : "");
-            titleTv.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
-            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-            titleTv.setTypeface(Typeface.DEFAULT_BOLD);
-            titleTv.setMaxLines(1);
-            titleTv.setEllipsize(TextUtils.TruncateAt.END);
-            card.addView(titleTv);
+                TextView tvTitle = new TextView(this);
+                tvTitle.setText(course.title != null ? course.title : "");
+                tvTitle.setTextColor(primaryText);
+                tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+                tvTitle.setTypeface(fontExtraBold != null ? fontExtraBold : Typeface.DEFAULT_BOLD);
+                tvTitle.setMaxLines(2);
+                tvTitle.setEllipsize(TextUtils.TruncateAt.END);
+                leftCol.addView(tvTitle);
 
-            TextView subTv = new TextView(this);
-            LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            sLp.topMargin = dp(3);
-            subTv.setLayoutParams(sLp);
-            String bTag = resolveBatchLabel(course);
-            String dur = course.totalDurationSec > 0 ? (" · " + Models.formatDuration(course.totalDurationSec)) : "";
-            subTv.setText(bTag + "  ·  " + course.totalLessons + " lessons" + dur);
-            subTv.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
-            subTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-            card.addView(subTv);
+                LinearLayout metaLine = new LinearLayout(this);
+                metaLine.setOrientation(LinearLayout.HORIZONTAL);
+                metaLine.setGravity(Gravity.CENTER_VERTICAL);
+                LinearLayout.LayoutParams mlLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                mlLp.topMargin = dp(6);
+                metaLine.setLayoutParams(mlLp);
 
-            card.setOnClickListener(v -> {
-                Intent next = new Intent(
-                        this,
-                        course.isEnrolled ? CourseDetailActivity.class : CourseEnrollActivity.class
+                TextView emBatch = new TextView(this);
+                emBatch.setText(resolveBatchLabel(course));
+                emBatch.setTextColor(Color.parseColor(isDarkTheme ? "#DDD6FE" : "#5B16D0"));
+                emBatch.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                emBatch.setTypeface(fontExtraBold != null ? fontExtraBold : Typeface.DEFAULT_BOLD);
+                emBatch.setPadding(dp(9), dp(3), dp(9), dp(3));
+                GradientDrawable emBg = new GradientDrawable();
+                emBg.setCornerRadius(dp(8));
+                emBg.setColor(Color.parseColor(isDarkTheme ? "#2E2257" : "#EFE7FF"));
+                emBatch.setBackground(emBg);
+                metaLine.addView(emBatch);
+
+                TextView tvLessons = new TextView(this);
+                LinearLayout.LayoutParams lsLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lsLp.setMarginStart(dp(7));
+                tvLessons.setLayoutParams(lsLp);
+                tvLessons.setText(course.totalLessons > 0
+                        ? (course.totalLessons + (course.totalLessons == 1 ? " lesson" : " lessons"))
+                        : "Lessons coming soon");
+                tvLessons.setTextColor(mutedText);
+                tvLessons.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                tvLessons.setTypeface(fontMedium != null ? fontMedium : Typeface.DEFAULT);
+                metaLine.addView(tvLessons);
+
+                leftCol.addView(metaLine);
+                bottomRow.addView(leftCol);
+
+                // .cc button { width: 44px; height: 44px; border-radius: 15px; background: linear-gradient(135deg,#9155f7,#4c1bb8) }
+                TextView btnArrow = new TextView(this);
+                btnArrow.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
+                btnArrow.setGravity(Gravity.CENTER);
+                btnArrow.setText("→");
+                btnArrow.setTextColor(Color.WHITE);
+                btnArrow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
+                btnArrow.setTypeface(fontBold != null ? fontBold : Typeface.DEFAULT_BOLD);
+                GradientDrawable arrowBg = new GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        new int[]{Color.parseColor("#9155F7"), Color.parseColor("#4C1BB8")}
                 );
-                next.putExtra("slug", course.slug);
-                next.putExtra("title", course.title);
-                startActivity(next);
-            });
+                arrowBg.setCornerRadius(dp(15));
+                btnArrow.setBackground(arrowBg);
+                bottomRow.addView(btnArrow);
 
-            coursesListContainer.addView(card);
+                col.addView(bottomRow);
+                cc.addView(col);
+
+                View.OnClickListener openCourse = v -> {
+                    Intent next = new Intent(
+                            this,
+                            course.isEnrolled ? CourseDetailActivity.class : CourseEnrollActivity.class
+                    );
+                    next.putExtra("slug", course.slug);
+                    next.putExtra("title", course.title);
+                    startActivity(next);
+                };
+                cc.setOnClickListener(openCourse);
+                btnArrow.setOnClickListener(openCourse);
+                contentPad.addView(cc);
+            }
         }
+
+        rootBody.addView(contentPad);
+    }
+
+    private View buildStatBox(String number, String label, boolean endGap) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(dp(10), dp(10), dp(10), dp(10));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        if (endGap) lp.setMarginEnd(dp(10));
+        box.setLayoutParams(lp);
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(16));
+        bg.setColor(Color.parseColor(isDarkTheme ? "#241C42" : "#F4F0FD"));
+        box.setBackground(bg);
+
+        TextView tvNum = new TextView(this);
+        tvNum.setText(number);
+        tvNum.setTextColor(Color.parseColor(isDarkTheme ? "#C4B5FD" : "#5B16D0"));
+        tvNum.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+        tvNum.setTypeface(fontExtraBold != null ? fontExtraBold : Typeface.DEFAULT_BOLD);
+        box.addView(tvNum);
+
+        TextView tvLbl = new TextView(this);
+        tvLbl.setText(label);
+        tvLbl.setTextColor(Color.parseColor(isDarkTheme ? "#A59EC2" : "#756F8C"));
+        tvLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        tvLbl.setTypeface(fontMedium != null ? fontMedium : Typeface.DEFAULT);
+        box.addView(tvLbl);
+        return box;
+    }
+
+    private static boolean containsIgnoreCase(List<String> list, String candidate) {
+        for (String s : list) {
+            if (s.equalsIgnoreCase(candidate)) return true;
+        }
+        return false;
     }
 
     private String resolveBatchLabel(Models.CourseCard c) {
@@ -425,7 +666,7 @@ public class CreatorCoursesActivity extends AppCompatActivity {
         if (c.className != null && !c.className.trim().isEmpty()) {
             return c.className.trim().toUpperCase();
         }
-        return c.level != null ? c.level.toUpperCase() : "ACADEMIC";
+        return c.level != null ? c.level.toUpperCase() : "SSC 27";
     }
 
     private int dp(float value) {

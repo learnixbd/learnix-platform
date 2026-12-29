@@ -1,49 +1,49 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Deep Dark Navy & Sleek Elevated Surfaces -->
-    <color name="bg_navy">#0B1120</color>
-    <color name="bg_surface">#111827</color>
-    <color name="bg_surface_elevated">#1E293B</color>
-    <color name="bg_card_stroke">#334155</color>
-    <color name="bg_input">#1E293B</color>
+    <!-- Deep Royal Night & High-Contrast Purple Surfaces -->
+    <color name="bg_navy">#0E0A1C</color>
+    <color name="bg_surface">#1A1430</color>
+    <color name="bg_surface_elevated">#241C42</color>
+    <color name="bg_card_stroke">#2E2452</color>
+    <color name="bg_input">#20183B</color>
 
-    <color name="brand_indigo">#818CF8</color>
-    <color name="brand_purple">#A78BFA</color>
-    <color name="brand_violet">#A5B4FC</color>
-    <color name="brand_blue">#60A5FA</color>
-    <color name="nav_active_blue">#1570EF</color>
-    <color name="nav_pill_surface">#0F172A</color>
-    <color name="nav_pill_stroke">#1E3A5F</color>
-    <color name="hub_card_surface">#111C35</color>
-    <color name="hub_icon_tint_bg">#263B82F6</color>
+    <color name="brand_indigo">#9B5CFF</color>
+    <color name="brand_purple">#A770FF</color>
+    <color name="brand_violet">#C4B5FD</color>
+    <color name="brand_blue">#9B5CFF</color>
+    <color name="nav_active_blue">#8B46F6</color>
+    <color name="nav_pill_surface">#17112F</color>
+    <color name="nav_pill_stroke">#342A59</color>
+    <color name="hub_card_surface">#1A1430</color>
+    <color name="hub_icon_tint_bg">#2A204D</color>
 
-    <color name="text_primary">#F8FAFC</color>
-    <color name="text_secondary">#CBD5E1</color>
-    <color name="text_muted">#94A3B8</color>
+    <color name="text_primary">#F5F3FF</color>
+    <color name="text_secondary">#D4CEEB</color>
+    <color name="text_muted">#A59EC2</color>
 
     <color name="accent_emerald">#34D399</color>
-    <color name="accent_emerald_bg">#2610B981</color>
+    <color name="accent_emerald_bg">#1F10B981</color>
     <color name="accent_amber">#FBBF24</color>
     <color name="accent_amber_bg">#26F59E0B</color>
     <color name="accent_rose">#FB7185</color>
-    <color name="accent_rose_bg">#26E11D48</color>
-    <color name="accent_purple_bg">#2E6366F1</color>
+    <color name="accent_rose_bg">#2AE11D48</color>
+    <color name="accent_purple_bg">#2E2257</color>
 
     <!-- Adaptive component tokens (High-Contrast Dark Mode) -->
-    <color name="icon_circle_bg">#1E293B</color>
-    <color name="pill_track_bg">#151F32</color>
-    <color name="skeleton_shimmer">#1E293B</color>
-    <color name="qb_badge_bg">#172554</color>
-    <color name="qb_badge_stroke">#1D4ED8</color>
-    <color name="qb_badge_text">#93C5FD</color>
-    <color name="qb_answer_bg">#131D31</color>
-    <color name="profile_batch_pill_bg">#38162B</color>
-    <color name="profile_batch_pill_text">#F9A8D4</color>
+    <color name="icon_circle_bg">#2A204D</color>
+    <color name="pill_track_bg">#221A3D</color>
+    <color name="skeleton_shimmer">#241C42</color>
+    <color name="qb_badge_bg">#2A204D</color>
+    <color name="qb_badge_stroke">#6A1FE8</color>
+    <color name="qb_badge_text">#DDD6FE</color>
+    <color name="qb_answer_bg">#161029</color>
+    <color name="profile_batch_pill_bg">#2E2257</color>
+    <color name="profile_batch_pill_text">#DDD6FE</color>
     <color name="profile_phone_pill_bg">#0D281E</color>
     <color name="profile_phone_pill_stroke">#10B981</color>
     <color name="profile_phone_pill_text">#6EE7B7</color>
-    <color name="update_card_bg">#111827</color>
-    <color name="update_pill_start">#1E1B4B</color>
+    <color name="update_card_bg">#1A1430</color>
+    <color name="update_pill_start">#241848</color>
     <color name="update_pill_end">#3B0764</color>
     <color name="update_pill_stroke">#6D28D9</color>
     <color name="update_pill_text">#DDD6FE</color>
@@ -51,5 +51,5 @@
     <color name="transparent">#00000000</color>
     <color name="white">#FFFFFF</color>
     <color name="black">#000000</color>
-    <color name="ic_launcher_background">#0B1120</color>
+    <color name="ic_launcher_background">#0E0A1C</color>
 </resources>

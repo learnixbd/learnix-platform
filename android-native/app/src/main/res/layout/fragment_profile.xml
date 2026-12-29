@@ -1,57 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/profileRootLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg_navy"
     android:orientation="vertical">
 
-    <!-- Top Header: Back Arrow + Dark/Light Theme Toggle -->
-    <LinearLayout
-        android:id="@+id/profileTopBar"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@color/bg_navy"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingHorizontal="12dp"
-        android:paddingVertical="10dp">
-
-        <ImageButton
-            android:id="@+id/btnProfileBack"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Back"
-            android:padding="8dp"
-            android:src="@drawable/ic_back" />
-
-        <View
-            android:layout_width="0dp"
-            android:layout_height="1dp"
-            android:layout_weight="1" />
-
-        <ImageButton
-            android:id="@+id/btnProfileTheme"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Switch Theme"
-            android:padding="8dp"
-            android:src="@drawable/ic_moon" />
-    </LinearLayout>
-
     <ScrollView
         android:id="@+id/profileScrollView"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
+        android:layout_height="match_parent"
         android:clipToPadding="false"
         android:fillViewport="true"
-        android:paddingBottom="104dp">
+        android:overScrollMode="never"
+        android:paddingBottom="122dp">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:clipChildren="false"
+            android:clipToPadding="false"
             android:orientation="vertical">
 
             <!-- Guest State -->
@@ -62,7 +31,7 @@
                 android:gravity="center_horizontal"
                 android:orientation="vertical"
                 android:paddingHorizontal="24dp"
-                android:paddingVertical="48dp"
+                android:paddingVertical="64dp"
                 android:visibility="gone">
 
                 <FrameLayout
@@ -76,13 +45,14 @@
                         android:layout_gravity="center"
                         android:contentDescription="@null"
                         android:src="@drawable/ic_profile"
-                        android:tint="#FFFFFF" />
+                        app:tint="#FFFFFF" />
                 </FrameLayout>
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="18dp"
+                    android:fontFamily="@font/hind_siliguri_bold"
                     android:text="তোমার প্রোফাইলে লগইন করো"
                     android:textColor="@color/text_primary"
                     android:textSize="21sp"
@@ -92,102 +62,139 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
+                    android:fontFamily="@font/hind_siliguri_medium"
                     android:gravity="center"
                     android:text="কোর্স, পরীক্ষা, প্রশ্নব্যাংক এবং প্রোগ্রেস ট্র্যাক করতে অ্যাকাউন্টে সাইন ইন করো।"
-                    android:textColor="@color/text_secondary"
+                    android:textColor="@color/text_muted"
                     android:textSize="13.5sp" />
 
                 <Button
                     android:id="@+id/btnProfileLogin"
                     android:layout_width="match_parent"
-                    android:layout_height="48dp"
+                    android:layout_height="50dp"
                     android:layout_marginTop="22dp"
-                    android:background="@drawable/bg_gradient_primary"
+                    android:backgroundTint="#6A1FE8"
+                    android:fontFamily="@font/hind_siliguri_bold"
                     android:text="সাইন ইন / রেজিস্টার"
                     android:textAllCaps="false"
                     android:textColor="#FFFFFF"
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- Logged-in Exact Profile Design -->
+            <!-- 1:1 #profile Logged-In View matching Learnix home redesign.html -->
             <LinearLayout
                 android:id="@+id/profileContentBox"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:clipChildren="false"
+                android:clipToPadding="false"
                 android:orientation="vertical"
                 android:visibility="gone">
 
-                <!-- Centered Avatar + Name + Batch Pill -->
-                <LinearLayout
+                <!-- 1. Curved Royal Purple Hero (.hero2: linear-gradient(135deg,#8b46f6,#24095e), bottom 36dp radius, padding 30px 18px 52px) -->
+                <FrameLayout
+                    android:id="@+id/profileTopBar"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="center_horizontal"
-                    android:orientation="vertical"
-                    android:paddingHorizontal="20dp"
-                    android:paddingTop="4dp"
-                    android:paddingBottom="20dp">
+                    android:paddingHorizontal="18dp"
+                    android:paddingTop="14dp"
+                    android:paddingBottom="52dp">
 
-                    <FrameLayout
-                        android:id="@+id/profileAvatarWrap"
-                        android:layout_width="96dp"
-                        android:layout_height="96dp">
+                    <!-- Top-right quick Dark/Light circular reveal button -->
+                    <ImageButton
+                        android:id="@+id/btnProfileTheme"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:layout_gravity="top|end"
+                        android:contentDescription="Switch Theme"
+                        android:padding="9dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_moon" />
 
-                        <TextView
-                            android:id="@+id/tvProfileAvatar"
-                            android:layout_width="match_parent"
-                            android:layout_height="match_parent"
-                            android:background="@drawable/bg_profile_avatar_circle"
-                            android:gravity="center"
-                            android:text="L"
-                            android:textColor="#FFFFFF"
-                            android:textSize="36sp"
-                            android:textStyle="normal" />
+                    <!-- Hidden legacy back button kept for safe reference -->
+                    <ImageButton
+                        android:id="@+id/btnProfileBack"
+                        android:layout_width="1dp"
+                        android:layout_height="1dp"
+                        android:visibility="gone" />
 
-                        <ImageView
-                            android:id="@+id/ivProfilePhoto"
-                            android:layout_width="match_parent"
-                            android:layout_height="match_parent"
-                            android:contentDescription="@null"
-                            android:scaleType="centerCrop"
-                            android:visibility="gone" />
-
-                        <com.learnix.app.ui.profile.LearnixAvatarView
-                            android:id="@+id/customProfileAvatar"
-                            android:layout_width="match_parent"
-                            android:layout_height="match_parent"
-                            android:visibility="gone" />
-                    </FrameLayout>
-
-                    <TextView
-                        android:id="@+id/tvProfileName"
-                        android:layout_width="wrap_content"
+                    <LinearLayout
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="14dp"
-                        android:gravity="center"
-                        android:textColor="@color/text_primary"
-                        android:textSize="22sp"
-                        android:textStyle="bold" />
+                        android:gravity="center_horizontal"
+                        android:orientation="vertical">
 
-                    <TextView
-                        android:id="@+id/tvProfileBatch"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:background="@drawable/bg_profile_batch_pill"
-                        android:paddingHorizontal="16dp"
-                        android:paddingVertical="5dp"
-                        android:text="এসএসসি ২০২৭"
-                        android:textColor="@color/profile_batch_pill_text"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
+                        <!-- .av { width:92px; height:92px; border-radius:30px; font-size:42px; font-weight:800; color:#5b16d0; background:#fff } -->
+                        <androidx.cardview.widget.CardView
+                            android:id="@+id/profileAvatarWrap"
+                            android:layout_width="92dp"
+                            android:layout_height="92dp"
+                            app:cardBackgroundColor="#FFFFFF"
+                            app:cardCornerRadius="30dp"
+                            app:cardElevation="8dp">
 
-                <!-- Clean Balance Card & Refer Program Quick Cards (No outer Taka amounts or Add Balance) -->
+                            <TextView
+                                android:id="@+id/tvProfileAvatar"
+                                android:layout_width="match_parent"
+                                android:layout_height="match_parent"
+                                android:fontFamily="@font/plus_jakarta_sans_extrabold"
+                                android:gravity="center"
+                                android:text="L"
+                                android:textColor="#5B16D0"
+                                android:textSize="40sp"
+                                android:textStyle="bold" />
+
+                            <ImageView
+                                android:id="@+id/ivProfilePhoto"
+                                android:layout_width="match_parent"
+                                android:layout_height="match_parent"
+                                android:contentDescription="@null"
+                                android:scaleType="centerCrop"
+                                android:visibility="gone" />
+
+                            <com.learnix.app.ui.profile.LearnixAvatarView
+                                android:id="@+id/customProfileAvatar"
+                                android:layout_width="match_parent"
+                                android:layout_height="match_parent"
+                                android:visibility="gone" />
+                        </androidx.cardview.widget.CardView>
+
+                        <TextView
+                            android:id="@+id/tvProfileName"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:fontFamily="@font/plus_jakarta_sans_extrabold"
+                            android:gravity="center"
+                            android:textColor="#FFFFFF"
+                            android:textSize="23sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvProfileBatch"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:fontFamily="@font/plus_jakarta_sans_bold"
+                            android:paddingHorizontal="14dp"
+                            android:paddingVertical="5dp"
+                            android:text="SSC 2027 · Science"
+                            android:textColor="#FFFFFF"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </FrameLayout>
+
+                <!-- 2. Overlapping -30dp 2-Column Quick Cards (.two -> .t1 REFER STUDIO & .t2 LEARNIX WALLET) -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginHorizontal="16dp"
+                    android:layout_marginHorizontal="18dp"
+                    android:layout_marginTop="-30dp"
                     android:layout_marginBottom="12dp"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
                     android:orientation="horizontal">
 
                     <LinearLayout
@@ -196,8 +203,8 @@
                         android:layout_height="wrap_content"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
-                        android:background="@drawable/bg_profile_banner_card"
                         android:clickable="true"
+                        android:elevation="5dp"
                         android:focusable="true"
                         android:orientation="vertical"
                         android:padding="14dp">
@@ -205,19 +212,11 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
+                            android:fontFamily="@font/plus_jakarta_sans_extrabold"
                             android:letterSpacing="0.04"
                             android:text="REFER STUDIO"
-                            android:textColor="#1570EF"
-                            android:textSize="10.5sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:text="রেফার প্রোগ্রাম"
-                            android:textColor="@color/text_primary"
-                            android:textSize="16.5sp"
+                            android:textColor="#6A1FE8"
+                            android:textSize="10sp"
                             android:textStyle="bold" />
 
                         <TextView
@@ -225,11 +224,10 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
-                            android:ellipsize="end"
-                            android:maxLines="1"
-                            android:text="লিংক শেয়ার ও অ্যাক্টিভ রেফার"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="11sp"
+                            android:fontFamily="@font/hind_siliguri_bold"
+                            android:text="রেফার প্রোগ্রাম →"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14.5sp"
                             android:textStyle="bold" />
                     </LinearLayout>
 
@@ -239,8 +237,8 @@
                         android:layout_height="wrap_content"
                         android:layout_marginStart="6dp"
                         android:layout_weight="1"
-                        android:background="@drawable/bg_profile_banner_card"
                         android:clickable="true"
+                        android:elevation="5dp"
                         android:focusable="true"
                         android:orientation="vertical"
                         android:padding="14dp">
@@ -248,10 +246,11 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
+                            android:fontFamily="@font/plus_jakarta_sans_extrabold"
                             android:letterSpacing="0.04"
                             android:text="LEARNIX WALLET"
-                            android:textColor="#10B981"
-                            android:textSize="10.5sp"
+                            android:textColor="#059669"
+                            android:textSize="10sp"
                             android:textStyle="bold" />
 
                         <TextView
@@ -259,223 +258,60 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
-                            android:text="ব্যালেন্স কার্ড"
+                            android:fontFamily="@font/hind_siliguri_bold"
+                            android:text="ব্যালেন্স কার্ড →"
                             android:textColor="@color/text_primary"
-                            android:textSize="16.5sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:ellipsize="end"
-                            android:maxLines="1"
-                            android:text="ট্যাপ করে ব্যালেন্স দেখো"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="11sp"
+                            android:textSize="14.5sp"
                             android:textStyle="bold" />
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- Banner 1: Streak Widget -->
-                <LinearLayout
+                <!-- Hidden legacy views kept for safe compatibility -->
+                <View
                     android:id="@+id/cardStreakWidget"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginHorizontal="16dp"
-                    android:background="@drawable/bg_profile_banner_card"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:padding="15dp">
-
-                    <FrameLayout
-                        android:id="@+id/iconStreakBox"
-                        android:layout_width="44dp"
-                        android:layout_height="44dp"
-                        android:background="@drawable/bg_profile_icon_square"
-                        android:backgroundTint="#F97316">
-
-                        <ImageView
-                            android:layout_width="22dp"
-                            android:layout_height="22dp"
-                            android:layout_gravity="center"
-                            android:contentDescription="@null"
-                            android:src="@drawable/ic_grid_white" />
-                    </FrameLayout>
-
-                    <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="14dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="হোম স্ক্রিনে স্ট্রিক উইজেট যোগ করো!"
-                            android:textColor="@color/text_primary"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="3dp"
-                            android:text="ফোন খুললেই এক নজরে তোমার স্ট্রিক দেখতে পাবে"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12.5sp" />
-                    </LinearLayout>
-
-                    <ImageView
-                        android:layout_width="20dp"
-                        android:layout_height="20dp"
-                        android:contentDescription="@null"
-                        android:src="@drawable/ic_chevron_right"
-                        android:tint="#F97316" />
-                </LinearLayout>
-
-                <!-- Banner 2: Complete Profile -->
-                <LinearLayout
-                    android:id="@+id/cardProfileComplete"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginHorizontal="16dp"
-                    android:layout_marginTop="12dp"
-                    android:background="@drawable/bg_profile_banner_card"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:padding="15dp">
-
-                    <FrameLayout
-                        android:layout_width="44dp"
-                        android:layout_height="44dp"
-                        android:background="@drawable/bg_profile_icon_square"
-                        android:backgroundTint="#9333EA">
-
-                        <ImageView
-                            android:layout_width="22dp"
-                            android:layout_height="22dp"
-                            android:layout_gravity="center"
-                            android:contentDescription="@null"
-                            android:src="@drawable/ic_user_plus_white" />
-                    </FrameLayout>
-
-                    <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="14dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:id="@+id/tvProfileCompleteTitle"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="প্রোফাইল কমপ্লিট না"
-                            android:textColor="@color/text_primary"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="3dp"
-                            android:text="প্রোফাইল সম্পূর্ণ করো, আর খুঁজে নাও নতুন নতুন বন্ধু"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12.5sp" />
-                    </LinearLayout>
-
-                    <ImageView
-                        android:layout_width="20dp"
-                        android:layout_height="20dp"
-                        android:contentDescription="@null"
-                        android:src="@drawable/ic_chevron_right"
-                        android:tint="#9333EA" />
-                </LinearLayout>
-
-                <!-- Link Account Row -->
-                <LinearLayout
-                    android:id="@+id/rowProfileLinkAccount"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:background="?attr/selectableItemBackground"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="16dp"
-                    android:paddingVertical="14dp">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="লিংক অ্যাকাউন্ট"
-                        android:textColor="@color/text_primary"
-                        android:textSize="17sp"
-                        android:textStyle="bold" />
-
-                    <LinearLayout
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:background="@drawable/bg_profile_google_pill"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal"
-                        android:paddingHorizontal="12dp"
-                        android:paddingVertical="6dp">
-
-                        <ImageView
-                            android:layout_width="18dp"
-                            android:layout_height="18dp"
-                            android:contentDescription="Google"
-                            android:src="@drawable/ic_google_g" />
-
-                        <ImageView
-                            android:layout_width="16dp"
-                            android:layout_height="16dp"
-                            android:layout_marginStart="6dp"
-                            android:contentDescription="Verified"
-                            android:src="@drawable/ic_check_green" />
-                    </LinearLayout>
-                </LinearLayout>
+                    android:layout_width="1dp"
+                    android:layout_height="1dp"
+                    android:visibility="gone" />
 
                 <View
-                    android:layout_width="match_parent"
+                    android:id="@+id/cardProfileComplete"
+                    android:layout_width="1dp"
                     android:layout_height="1dp"
-                    android:background="@color/bg_card_stroke" />
+                    android:visibility="gone" />
 
-                <!-- 19-Row Menu Container -->
+                <TextView
+                    android:id="@+id/tvProfileCompleteTitle"
+                    android:layout_width="1dp"
+                    android:layout_height="1dp"
+                    android:visibility="gone" />
+
+                <View
+                    android:id="@+id/rowProfileLinkAccount"
+                    android:layout_width="1dp"
+                    android:layout_height="1dp"
+                    android:visibility="gone" />
+
+                <!-- 3. Grouped .bx Menu Sections Container -->
                 <LinearLayout
                     android:id="@+id/profileMenuContainer"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical" />
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="18dp" />
 
-                <!-- Footer Copyright Strip -->
-                <LinearLayout
+                <!-- 4. Footer Copyright (.ft) -->
+                <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:background="@color/bg_surface"
+                    android:layout_marginTop="10dp"
+                    android:layout_marginBottom="16dp"
+                    android:fontFamily="@font/plus_jakarta_sans_medium"
                     android:gravity="center"
-                    android:paddingHorizontal="16dp"
-                    android:paddingVertical="26dp">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Learnix EdTech © 2026. All rights reserved."
-                        android:textColor="@color/text_secondary"
-                        android:textSize="14sp" />
-                </LinearLayout>
+                    android:text="Learnix EdTech © 2026"
+                    android:textColor="#9A94AE"
+                    android:textSize="12sp" />
             </LinearLayout>
         </LinearLayout>
     </ScrollView>

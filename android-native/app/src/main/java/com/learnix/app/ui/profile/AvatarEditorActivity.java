@@ -127,15 +127,15 @@ public class AvatarEditorActivity extends AppCompatActivity {
 
     private void updateTabHighlight() {
         boolean dark = ThemeManager.isDarkMode(this);
-        int green = Color.parseColor(dark ? "#34D399" : "#00703C");
+        int purple = Color.parseColor(dark ? "#C4B5FD" : "#6A1FE8");
         int muted = ContextCompat.getColor(this, R.color.text_muted);
         for (String[] tab : TABS) {
             String key = tab[0];
             boolean selected = key.equals(activeTab);
             TextView tv = tabLabels.get(key);
             View ind = tabIndicators.get(key);
-            if (tv != null) tv.setTextColor(selected ? green : muted);
-            if (ind != null) ind.setBackgroundColor(selected ? green : Color.TRANSPARENT);
+            if (tv != null) tv.setTextColor(selected ? purple : muted);
+            if (ind != null) ind.setBackgroundColor(selected ? purple : Color.TRANSPARENT);
         }
     }
 
@@ -284,7 +284,7 @@ public class AvatarEditorActivity extends AppCompatActivity {
             GradientDrawable bg = new GradientDrawable();
             bg.setCornerRadius(dp(12));
             bg.setColor(Color.parseColor(hex));
-            bg.setStroke(active ? dp(3) : dp(1), active ? Color.parseColor("#00703C") : Color.parseColor("#CBD5E1"));
+            bg.setStroke(active ? dp(3) : dp(1), active ? Color.parseColor("#6A1FE8") : Color.parseColor("#E4DEF4"));
             swatch.setBackground(bg);
 
             GridLayout.LayoutParams glp = new GridLayout.LayoutParams();
@@ -325,11 +325,11 @@ public class AvatarEditorActivity extends AppCompatActivity {
             GradientDrawable bg = new GradientDrawable();
             bg.setCornerRadius(dp(14));
             bg.setColor(active
-                    ? Color.parseColor(dark ? "#133A2E" : "#D7EBE0")
+                    ? Color.parseColor(dark ? "#2A204D" : "#EFE7FF")
                     : ContextCompat.getColor(this, R.color.bg_surface));
             bg.setStroke(active ? dp(2) : dp(1),
                     active
-                            ? Color.parseColor(dark ? "#34D399" : "#00703C")
+                            ? Color.parseColor(dark ? "#A770FF" : "#6A1FE8")
                             : ContextCompat.getColor(this, R.color.bg_card_stroke));
             card.setBackground(bg);
 
