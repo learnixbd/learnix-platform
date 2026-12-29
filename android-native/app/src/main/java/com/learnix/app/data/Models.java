@@ -52,6 +52,11 @@ public final class Models {
         public User user;
     }
 
+    public static class MessageResponse {
+        public boolean ok;
+        public String message;
+    }
+
     public static class AcademicProfile {
         public String stream;
         public String level;
@@ -490,6 +495,8 @@ public final class Models {
         public String title;
         public String watermark;
         public long fileSize;
+        public int pageCount;
+        public float defaultAspectRatio;
         public String seedHex;
         public String streamToken;
         public int chunkSize;

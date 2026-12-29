@@ -15,20 +15,26 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import androidx.core.content.ContextCompat;
+import androidx.core.content.res.ResourcesCompat;
 
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.resource.bitmap.CircleCrop;
 import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
+import com.learnix.app.core.ThemeManager;
 import com.learnix.app.data.Models;
+import com.learnix.app.ui.MainActivity;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Shared native Android renderer for the "Creators" and "Teachers" circular horizontal rows
- * shown on both HomeFragment and CoursesFragment. Tapping any avatar opens CreatorCoursesActivity.
+ * 1:1 Native Renderer for the "Creators" and "Teachers" rounded white figure cards
+ * matching `Learnix home redesign.html`:
+ * - Section header `<h2>Creators <small>See all</small></h2>` & `<h2>Teachers <small>See all</small></h2>`
+ * - `112dp` wide white cards (`border-radius: 20dp`, `padding: 12dp 8dp`, soft purple shadow)
+ * - `76dp` circular avatars; Teachers (`figure.t`) feature a `2dp` `#8B46F6` purple ring with `3dp` inner padding
+ * - `12sp` Plus Jakarta Sans Bold centered caption
  */
 public final class CreatorsSectionHelper {
     private static Models.CreatorsDirectoryResponse cachedDirectory = null;
@@ -54,7 +60,7 @@ public final class CreatorsSectionHelper {
 
                     @Override
                     public void onError(String message, int statusCode) {
-                        // Keep clean fallback avatars
+                        // Keep fallback cards active
                     }
                 });
     }
@@ -64,63 +70,147 @@ public final class CreatorsSectionHelper {
         if (dir == null) return;
 
         if (dir.creators != null && !dir.creators.isEmpty()) {
-            addHorizontalAvatarSection(ctx, container, "Creators", dir.creators);
+            addFigureCardRowSection(ctx, container, "Creators", dir.creators, false);
         }
         if (dir.teachers != null && !dir.teachers.isEmpty()) {
-            addHorizontalAvatarSection(ctx, container, "Teachers", dir.teachers);
+            addFigureCardRowSection(ctx, container, "Teachers", dir.teachers, true);
         }
     }
 
-    private static void addHorizontalAvatarSection(
+    private static void addFigureCardRowSection(
             Context ctx,
             LinearLayout parent,
             String sectionTitle,
-            List<Models.CreatorProfile> items
+            List<Models.CreatorProfile> items,
+            boolean isTeacherRow
     ) {
-        TextView header = new TextView(ctx);
-        header.setText(sectionTitle);
-        header.setTextColor(ContextCompat.getColor(ctx, R.color.text_primary));
-        header.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
-        header.setTypeface(Typeface.DEFAULT_BOLD);
-        header.setPadding(dp(ctx, 16), dp(ctx, 18), dp(ctx, 16), dp(ctx, 10));
-        parent.addView(header);
+        boolean isDark = ThemeManager.isDarkMode(ctx);
+        Typeface fontExtraBold = ResourcesCompat.getFont(ctx, R.font.plus_jakarta_sans_extrabold);
+        Typeface fontBold = ResourcesCompat.getFont(ctx, R.font.plus_jakarta_sans_bold);
 
+        // <h2>Section <small>See all</small></h2>
+        LinearLayout headerRow = new LinearLayout(ctx);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+        headerRow.setPadding(dp(ctx, 18), dp(ctx, 24), dp(ctx, 18), dp(ctx, 12));
+
+        TextView titleTv = new TextView(ctx);
+        titleTv.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        titleTv.setText(sectionTitle);
+        titleTv.setTextColor(Color.parseColor(isDark ? "#F5F3FF" : "#17122E"));
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+        if (fontExtraBold != null) {
+            titleTv.setTypeface(fontExtraBold);
+        } else {
+            titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+        }
+        headerRow.addView(titleTv);
+
+        TextView seeAllTv = new TextView(ctx);
+        seeAllTv.setText("See all");
+        seeAllTv.setTextColor(Color.parseColor(isDark ? "#A78BFA" : "#6A1FE8"));
+        seeAllTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        if (fontBold != null) {
+            seeAllTv.setTypeface(fontBold);
+        } else {
+            seeAllTv.setTypeface(Typeface.DEFAULT_BOLD);
+        }
+        seeAllTv.setPadding(dp(ctx, 8), dp(ctx, 4), 0, dp(ctx, 4));
+        seeAllTv.setOnClickListener(v -> {
+            if (!items.isEmpty()) {
+                Models.CreatorProfile first = items.get(0);
+                if (ctx instanceof MainActivity && !isTeacherRow) {
+                    ((MainActivity) ctx).navigateToCourses();
+                } else {
+                    Intent intent = new Intent(ctx, CreatorCoursesActivity.class);
+                    intent.putExtra("slug", first.slug);
+                    intent.putExtra("name", first.name);
+                    intent.putExtra("kind", first.kind);
+                    ctx.startActivity(intent);
+                }
+            }
+        });
+        headerRow.addView(seeAllTv);
+        parent.addView(headerRow);
+
+        // <div class="row">
         HorizontalScrollView hsv = new HorizontalScrollView(ctx);
         hsv.setHorizontalScrollBarEnabled(false);
         hsv.setClipToPadding(false);
-        hsv.setPadding(dp(ctx, 16), 0, dp(ctx, 16), dp(ctx, 4));
+        hsv.setClipChildren(false);
+        hsv.setPadding(dp(ctx, 18), dp(ctx, 2), dp(ctx, 18), dp(ctx, 8));
 
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setClipToPadding(false);
+        row.setClipChildren(false);
 
         for (int i = 0; i < items.size(); i++) {
             Models.CreatorProfile item = items.get(i);
-            LinearLayout cell = new LinearLayout(ctx);
-            cell.setOrientation(LinearLayout.VERTICAL);
-            cell.setGravity(Gravity.CENTER_HORIZONTAL);
-            LinearLayout.LayoutParams cellLp = new LinearLayout.LayoutParams(
-                    dp(ctx, 90), ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (i > 0) cellLp.setMarginStart(dp(ctx, 12));
-            cell.setLayoutParams(cellLp);
 
-            FrameLayout badgeView = buildCircularCreatorBadge(ctx, item, 76);
-            cell.addView(badgeView);
+            // <figure class="c" / "t">: flex: 0 0 112px; background: #fff; border-radius: 20px; padding: 12px 8px;
+            LinearLayout figureCard = new LinearLayout(ctx);
+            figureCard.setOrientation(LinearLayout.VERTICAL);
+            figureCard.setGravity(Gravity.CENTER_HORIZONTAL);
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                    dp(ctx, 112), ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) cardLp.setMarginStart(dp(ctx, 12));
+            figureCard.setLayoutParams(cardLp);
+            figureCard.setPadding(dp(ctx, 8), dp(ctx, 12), dp(ctx, 8), dp(ctx, 12));
 
+            GradientDrawable cardBg = new GradientDrawable();
+            cardBg.setCornerRadius(dp(ctx, 20));
+            cardBg.setColor(Color.parseColor(isDark ? "#1A1430" : "#FFFFFF"));
+            cardBg.setStroke(dp(ctx, 1), Color.parseColor(isDark ? "#2E2452" : "#122D1460"));
+            figureCard.setBackground(cardBg);
+            figureCard.setElevation(dp(ctx, 3));
+
+            if (isTeacherRow) {
+                // .t img { width: 76px; height: 76px; padding: 3px; border: 2px solid #8b46f6; border-radius: 50%; }
+                FrameLayout purpleRing = new FrameLayout(ctx);
+                int outerPx = dp(ctx, 76);
+                purpleRing.setLayoutParams(new LinearLayout.LayoutParams(outerPx, outerPx));
+                int padPx = dp(ctx, 4);
+                purpleRing.setPadding(padPx, padPx, padPx, padPx);
+                GradientDrawable ringDrawable = new GradientDrawable();
+                ringDrawable.setShape(GradientDrawable.OVAL);
+                ringDrawable.setColor(Color.TRANSPARENT);
+                ringDrawable.setStroke(dp(ctx, 2), Color.parseColor("#8B46F6"));
+                purpleRing.setBackground(ringDrawable);
+
+                FrameLayout innerAvatar = buildCircularCreatorBadge(ctx, item, 68);
+                innerAvatar.setLayoutParams(new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                purpleRing.addView(innerAvatar);
+                figureCard.addView(purpleRing);
+            } else {
+                FrameLayout badgeView = buildCircularCreatorBadge(ctx, item, 76);
+                figureCard.addView(badgeView);
+            }
+
+            // <figcaption>
             TextView nameTv = new TextView(ctx);
             LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            nameLp.topMargin = dp(ctx, 7);
+            nameLp.topMargin = dp(ctx, 8);
             nameTv.setLayoutParams(nameLp);
             nameTv.setGravity(Gravity.CENTER);
             nameTv.setMaxLines(2);
+            nameTv.setMinLines(2);
             nameTv.setEllipsize(TextUtils.TruncateAt.END);
+            nameTv.setLineSpacing(0f, 1.12f);
             nameTv.setText(item.name != null ? item.name : "");
-            nameTv.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary));
-            nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-            nameTv.setTypeface(Typeface.DEFAULT_BOLD);
-            cell.addView(nameTv);
+            nameTv.setTextColor(Color.parseColor(isDark ? "#F5F3FF" : "#17122E"));
+            nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            if (fontBold != null) {
+                nameTv.setTypeface(fontBold);
+            } else {
+                nameTv.setTypeface(Typeface.DEFAULT_BOLD);
+            }
+            figureCard.addView(nameTv);
 
-            cell.setOnClickListener(v -> {
+            figureCard.setOnClickListener(v -> {
                 Intent intent = new Intent(ctx, CreatorCoursesActivity.class);
                 intent.putExtra("slug", item.slug);
                 intent.putExtra("name", item.name);
@@ -128,7 +218,7 @@ public final class CreatorsSectionHelper {
                 ctx.startActivity(intent);
             });
 
-            row.addView(cell);
+            row.addView(figureCard);
         }
 
         hsv.addView(row);
@@ -148,16 +238,16 @@ public final class CreatorsSectionHelper {
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.OVAL);
 
-        int fillColor = Color.WHITE;
+        int fillColor = Color.parseColor("#F5F2FF");
         if (!isCreator && item.badgeBg != null && item.badgeBg.startsWith("#")) {
             try {
                 fillColor = Color.parseColor(item.badgeBg);
             } catch (Exception ignored) {
-                fillColor = Color.parseColor("#E2E8F0");
+                fillColor = Color.parseColor("#EDE9FE");
             }
         }
         bg.setColor(fillColor);
-        bg.setStroke(dp(ctx, 1), Color.parseColor("#2694A3B8"));
+        bg.setStroke(dp(ctx, 1), Color.parseColor("#1F6A1FE8"));
         circle.setBackground(bg);
 
         if (item.avatarUrl != null && !item.avatarUrl.trim().isEmpty()) {
@@ -178,12 +268,13 @@ public final class CreatorsSectionHelper {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
         label.setLayoutParams(lp);
         label.setGravity(Gravity.CENTER);
-        label.setTypeface(Typeface.DEFAULT_BOLD);
+        Typeface fontBold = ResourcesCompat.getFont(ctx, R.font.plus_jakarta_sans_extrabold);
+        label.setTypeface(fontBold != null ? fontBold : Typeface.DEFAULT_BOLD);
 
         String slug = item.slug != null ? item.slug.toLowerCase() : "";
         if ("acs".equals(slug)) {
             label.setText("ACS");
-            label.setTextColor(Color.parseColor("#0F172A"));
+            label.setTextColor(Color.parseColor("#17122E"));
             label.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeDp * 0.24f);
         } else if ("udvash".equals(slug) || "udvas".equals(slug)) {
             label.setText("Udvash");
@@ -203,12 +294,12 @@ public final class CreatorsSectionHelper {
             label.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeDp * 0.22f);
         } else if (slug.contains("hulken")) {
             label.setText("H");
-            label.setTextColor(Color.parseColor("#7C3AED"));
+            label.setTextColor(Color.parseColor("#6A1FE8"));
             label.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeDp * 0.28f);
         } else {
             String initials = extractInitials(item.name);
             label.setText(initials);
-            int txtColor = Color.parseColor("#0F172A");
+            int txtColor = Color.parseColor("#4C1BB8");
             if ("#0F2460".equalsIgnoreCase(item.badgeBg) || "#1E3A8A".equalsIgnoreCase(item.badgeBg)) {
                 txtColor = Color.WHITE;
             } else if (item.accentColor != null && item.accentColor.startsWith("#")) {
@@ -242,31 +333,32 @@ public final class CreatorsSectionHelper {
     private static Models.CreatorsDirectoryResponse buildFallbackDirectory() {
         Models.CreatorsDirectoryResponse d = new Models.CreatorsDirectoryResponse();
         d.creators = new ArrayList<>();
-        d.creators.add(makeItem("acs", "ACS", "CREATOR", "#FFFFFF", "#0284C7"));
-        d.creators.add(makeItem("udvash", "Udvash", "CREATOR", "#FFFFFF", "#DC2626"));
-        d.creators.add(makeItem("redwans-method", "Redwan's Method", "CREATOR", "#FFFFFF", "#0284C7"));
+        d.creators.add(makeItem("acs", "Acs", "CREATOR", "#FFFFFF", "#6A1FE8"));
+        d.creators.add(makeItem("acs-future-school", "Acs Future School", "CREATOR", "#FFFFFF", "#0284C7"));
         d.creators.add(makeItem("fahads-tutorial", "Fahad's Tutorial", "CREATOR", "#FFFFFF", "#059669"));
-        d.creators.add(makeItem("10ms", "10MS", "CREATOR", "#FFFFFF", "#E11D48"));
-        d.creators.add(makeItem("hulkenstein", "Hulkenstein", "CREATOR", "#FFFFFF", "#7C3AED"));
+        d.creators.add(makeItem("redwans-method", "Redwan's Method", "CREATOR", "#FFFFFF", "#0284C7"));
+        d.creators.add(makeItem("hulkenstein", "HulkenStein", "CREATOR", "#FFFFFF", "#7C3AED"));
 
         d.teachers = new ArrayList<>();
-        d.teachers.add(makeItem("abhi-datta-tushar", "Abhi Datta Tushar", "TEACHER", "#E2E8F0", "#1E3A8A"));
+        d.teachers.add(makeItem("abhi-datta-tushar", "Abhi Datta Tushar", "TEACHER", "#EDE9FE", "#4C1BB8"));
         d.teachers.add(makeItem("kazi-rakibul-hasan", "Kazi Rakibul Hasan", "TEACHER", "#F1F5F9", "#7F1D1D"));
-        d.teachers.add(makeItem("suhaib-sinan-aohin", "Suhaib Sinan Aohin", "TEACHER", "#E0F2FE", "#0369A1"));
-        d.teachers.add(makeItem("dipit-saha", "Dipit Saha", "TEACHER", "#FEF08A", "#854D0E"));
-        d.teachers.add(makeItem("dr-fahad-ibna-mahfuz", "Dr. Fahad Ibna Mahfuz", "TEACHER", "#FED7AA", "#7C2D12"));
-        d.teachers.add(makeItem("mottasin-pahlovi", "Mottasin Pahlovi", "TEACHER", "#DBEAFE", "#1D4ED8"));
-        d.teachers.add(makeItem("al-fahim", "Al Fahim", "TEACHER", "#1E3A8A", "#FFFFFF"));
+        d.teachers.add(makeItem("fahad-hussain", "Fahad Hussain", "TEACHER", "#E0F2FE", "#0369A1"));
         return d;
     }
 
-    private static Models.CreatorProfile makeItem(String slug, String name, String kind, String bg, String accent) {
+    private static Models.CreatorProfile makeItem(
+            String slug,
+            String name,
+            String kind,
+            String badgeBg,
+            String accentColor
+    ) {
         Models.CreatorProfile p = new Models.CreatorProfile();
         p.slug = slug;
         p.name = name;
         p.kind = kind;
-        p.badgeBg = bg;
-        p.accentColor = accent;
+        p.badgeBg = badgeBg;
+        p.accentColor = accentColor;
         return p;
     }
 

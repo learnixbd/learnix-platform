@@ -27,6 +27,7 @@ import appRoutes, {
   warmActiveApkEdgeCache,
 } from './routes/app';
 import { enforceAndroidNativeIntegrity } from './lib/hardwareTrialGuard';
+import { warmBackgroundCoursePdfStartup } from './lib/secureDocService';
 
 const app = express();
 
@@ -128,6 +129,7 @@ app.use(
       if (
         req.path.startsWith('/api/courses/media') ||
         req.path.startsWith('/api/courses/secure-doc/chunk/') ||
+        req.path.startsWith('/api/courses/secure-doc/page/') ||
         req.path.startsWith('/api/app/download') ||
         req.path.startsWith('/api/video/bsa/c/') ||
         req.path.startsWith('/api/courses/telemetry') ||
@@ -166,6 +168,8 @@ const globalLimiter = rateLimit({
   legacyHeaders: false,
   skip: (req) =>
     req.path.startsWith('/courses/media') ||
+    req.path.startsWith('/courses/secure-doc/page/') ||
+    req.path.startsWith('/courses/secure-doc/chunk/') ||
     req.path.startsWith('/app/download') ||
     req.path.startsWith('/app/version'),
 });
@@ -217,8 +221,8 @@ app.use('/api/auth/google', authLimiter);
 app.use('/api/auth/forgot-password', authLimiter);
 
 app.get('/api/health', async (_req, res) => {
-  let version = '1.0.43';
-  let versionCode = 44;
+  let version = '1.0.44';
+  let versionCode = 45;
   try {
     const rel = await getAndroidReleaseConfig();
     version = rel.latestVersionName;
@@ -378,6 +382,7 @@ async function start() {
     void ensureSsc2027QbankSeededOnStartup();
     void warmPublicMediaEdgeCache();
     void warmActiveApkEdgeCache();
+    warmBackgroundCoursePdfStartup();
   });
   httpServer.requestTimeout = 0;
   httpServer.headersTimeout = 120_000;

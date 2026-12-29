@@ -1,32 +1,32 @@
 package com.learnix.app.ui.home;
 
-import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.Bitmap;
-import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.Paint;
+import android.graphics.LinearGradient;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.text.TextUtils;
 import android.util.TypedValue;
-import android.view.GestureDetector;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.animation.DecelerateInterpolator;
-import android.view.animation.LinearInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -34,109 +34,109 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.content.ContextCompat;
+import androidx.cardview.widget.CardView;
+import androidx.core.content.res.ResourcesCompat;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.PagerSnapHelper;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
-import com.bumptech.glide.load.engine.bitmap_recycle.BitmapPool;
-import com.bumptech.glide.load.resource.bitmap.BitmapTransformation;
 import com.learnix.app.R;
 import com.learnix.app.core.ApiClient;
 import com.learnix.app.core.ThemeManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
+import com.learnix.app.ui.MainActivity;
 import com.learnix.app.ui.course.CourseDetailActivity;
 import com.learnix.app.ui.course.CourseEnrollActivity;
+import com.learnix.app.ui.course.CreatorCoursesActivity;
 import com.learnix.app.ui.course.CreatorsSectionHelper;
 import com.learnix.app.ui.notifications.NotificationsActivity;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
 /**
- * Home Feed with 1:1 CourseFlix Hero Banner:
- * - Double-buffered 44px-equivalent blurred ambient backdrop + crisp top 16:9 cover
- * - 800ms smooth crossfade + 14s subtle Ken Burns drift
- * - 0.7s staggered text flow-in while "Open course" CTA stays 100% pinned at the bottom
- * - 9s linear progress fill inside active 36dp slide indicator dot + swipe gesture support
+ * 1:1 Pixel-Exact Native Implementation of `Learnix home redesign.html`:
+ * - Rounded bottom-26dp white header with 46dp purple-shadow brand logo, Outfit 29sp "Learn" + purple-gradient "ix",
+ *   and 42dp rounded-14dp Search & Notification buttons
+ * - Deep-purple (#1D1538) rounded-24dp snap-scrolling Hero Carousel (.sl) with 16:9 full artwork,
+ *   title, subtitle, white "Open course →" pill, expanding 22dp #6A1FE8 dot indicator, and 3s auto-scroll (5s touch hold)
+ * - Horizontal batch filter chips ("All Courses", "Admission", "HSC 28", "HSC 27", "SSC 27", "SSC 26", ...)
+ * - "Recently Added" + Creator Platform horizontal sections with "See all" action and 84%-width rounded-22dp course cards (.k)
+ * - "Continue Learning" rounded-24dp showcase card with full-width purple gradient "Continue →" button (.go)
+ * - "Creators" & "Teachers" rounded-20dp white figure cards with purple teacher rings
  */
 public class HomeFragment extends Fragment {
-    private static final long HERO_INTERVAL_MS = 9000L;
-    private static final long HERO_CROSSFADE_MS = 800L;
+    private static final long HERO_AUTO_SCROLL_MS = 3000L;
+    private static final long HERO_TOUCH_HOLD_MS = 5000L;
 
-    private static final int[][] BATCH_PALETTES = new int[][]{
-            {Color.parseColor("#FACC15"), Color.parseColor("#0F172A")}, // Warm Gold
-            {Color.parseColor("#38BDF8"), Color.parseColor("#082F49")}, // Sky Cyan
-            {Color.parseColor("#34D399"), Color.parseColor("#064E3B")}, // Mint Emerald
-            {Color.parseColor("#F472B6"), Color.parseColor("#4A044E")}, // Rose Pink
-            {Color.parseColor("#A78BFA"), Color.parseColor("#1E1B4B")}, // Soft Violet
-            {Color.parseColor("#FB923C"), Color.parseColor("#431407")}  // Vivid Amber
+    private static final String[] HOME_BATCH_CHIPS = new String[]{
+            "All Courses", "Admission", "HSC 28", "HSC 27", "SSC 27", "SSC 26",
+            "SSC 28", "Class 9", "Class 8", "Class 7", "Class 6"
     };
 
+    private boolean isDarkTheme = false;
+    private Typeface fontMedium;
+    private Typeface fontBold;
+    private Typeface fontExtraBold;
+
+    private View homeRootLayout;
+    private View homeTopBar;
+    private View homeHeaderDefault;
+    private View homeHeaderSearchRow;
+    private EditText etSearch;
     private SwipeRefreshLayout swipeRefresh;
     private ProgressBar progressBar;
     private LinearLayout errorBox;
     private TextView tvError;
     private LinearLayout feedContainer;
-    private LinearLayout sectionSearch;
-    private TextView tvSearchHeader;
-    private View homeHeaderDefault;
-    private View homeHeaderSearchRow;
-    private EditText etSearch;
+    private TextView tvEmptyFilterCourses;
+    private LinearLayout llDynamicCourseSections;
+    private LinearLayout llBatchChipsRow;
 
-    private FrameLayout heroCard;
-    private ImageView ivHeroBlurA, ivHeroBlurB;
-    private ImageView ivHeroFrontA, ivHeroFrontB;
-    private View vHeroFrontFeather, vHeroReadabilityScrim, vHeroBottomPolish;
-    private TextView tvHeroBadge, tvHeroCreatorSub, tvHeroTitle, tvHeroMeta, btnHeroOpenCourse;
+    private RecyclerView rvHeroCarousel;
+    private LinearLayoutManager heroLayoutManager;
+    private HeroSlideAdapter heroAdapter;
     private LinearLayout heroDotsContainer;
 
-    private boolean heroSlotBActive = false;
-    private ValueAnimator activeDotProgressAnimator = null;
-    private ValueAnimator kenBurnsAnimator = null;
+    private LinearLayout sectionContinueCard;
+    private TextView tvContinueHeading;
+    private CardView cvContinueLearning;
+    private ImageView ivContinueBanner;
+    private TextView tvContinueTitle;
+    private TextView tvContinueSubtitle;
+    private TextView btnContinueGo;
 
-    private LinearLayout sectionRecentlyAdded, platformSectionsContainer, sectionContinue;
-    private CourseCardAdapter recentlyAddedAdapter, continueAdapter, searchAdapter;
-    private CategoryChipAdapter categoryAdapter;
+    private LinearLayout sectionSearch;
+    private TextView tvSearchHeader;
+    private LinearLayout llSearchResultsList;
 
-    private String currentBatch = "";
+    private final List<Models.CourseCard> heroCourses = new ArrayList<>();
+    private int currentHeroPos = 0;
+    private boolean heroInitialized = false;
+    private long lastHeroTouchUptimeMs = 0L;
+
+    private String selectedChip = "All Courses";
     private String currentQuery = "";
 
-    private static class HeroSlide {
-        final Models.CourseCard course;
-
-        HeroSlide(Models.CourseCard course) {
-            this.course = course;
-        }
-    }
-
-    private final List<HeroSlide> heroSlides = new ArrayList<>();
-    private int heroIndex = 0;
-    private boolean heroInitialized = false;
     private final Handler heroHandler = new Handler(Looper.getMainLooper());
-    private final Runnable heroRotateTask = new Runnable() {
+    private final Runnable heroAutoTick = new Runnable() {
         @Override
         public void run() {
-            if (!isAdded() || heroSlides.size() <= 1 || heroCard == null || heroCard.getVisibility() != View.VISIBLE) {
-                return;
+            if (!isAdded() || rvHeroCarousel == null || heroCourses.size() <= 1) return;
+            if (rvHeroCarousel.getVisibility() == View.VISIBLE
+                    && (SystemClock.uptimeMillis() - lastHeroTouchUptimeMs) > HERO_TOUCH_HOLD_MS) {
+                int next = (currentHeroPos + 1) % heroCourses.size();
+                rvHeroCarousel.smoothScrollToPosition(next);
             }
-            heroIndex = (heroIndex + 1) % heroSlides.size();
-            renderActiveHeroSlide(true);
-            heroHandler.postDelayed(this, HERO_INTERVAL_MS);
+            heroHandler.postDelayed(this, HERO_AUTO_SCROLL_MS);
         }
-    };
-
-    private static final String[] HOME_BATCH_PILLS = new String[]{
-            "Admission", "HSC 28", "HSC 27", "SSC 27", "SSC 28",
-            "Class 9", "Class 8", "Class 7", "Class 6"
     };
 
     @Nullable
@@ -150,82 +150,63 @@ public class HomeFragment extends Fragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
 
-        UiInsets.applyTopInset(view.findViewById(R.id.homeTopBar));
+        Context ctx = requireContext();
+        isDarkTheme = ThemeManager.isDarkMode(ctx);
+        fontMedium = ResourcesCompat.getFont(ctx, R.font.plus_jakarta_sans_medium);
+        fontBold = ResourcesCompat.getFont(ctx, R.font.plus_jakarta_sans_bold);
+        fontExtraBold = ResourcesCompat.getFont(ctx, R.font.plus_jakarta_sans_extrabold);
 
+        homeRootLayout = view.findViewById(R.id.homeRootLayout);
+        homeTopBar = view.findViewById(R.id.homeTopBar);
+        UiInsets.applyTopInset(homeTopBar);
+
+        homeHeaderDefault = view.findViewById(R.id.homeHeaderDefault);
+        homeHeaderSearchRow = view.findViewById(R.id.homeHeaderSearchRow);
+        etSearch = view.findViewById(R.id.etSearch);
         swipeRefresh = view.findViewById(R.id.homeSwipeRefresh);
         progressBar = view.findViewById(R.id.homeProgress);
         errorBox = view.findViewById(R.id.homeErrorBox);
         tvError = view.findViewById(R.id.tvHomeError);
         Button btnRetry = view.findViewById(R.id.btnHomeRetry);
-        feedContainer = view.findViewById(R.id.homeFeedContainer);
-        sectionSearch = view.findViewById(R.id.sectionSearch);
-        tvSearchHeader = view.findViewById(R.id.tvSearchHeader);
-        homeHeaderDefault = view.findViewById(R.id.homeHeaderDefault);
-        homeHeaderSearchRow = view.findViewById(R.id.homeHeaderSearchRow);
-        etSearch = view.findViewById(R.id.etSearch);
 
-        heroCard = view.findViewById(R.id.heroCard);
-        ivHeroBlurA = view.findViewById(R.id.ivHeroBlurA);
-        ivHeroBlurB = view.findViewById(R.id.ivHeroBlurB);
-        ivHeroFrontA = view.findViewById(R.id.ivHeroFrontA);
-        ivHeroFrontB = view.findViewById(R.id.ivHeroFrontB);
-        vHeroFrontFeather = view.findViewById(R.id.vHeroFrontFeather);
-        vHeroReadabilityScrim = view.findViewById(R.id.vHeroReadabilityScrim);
-        vHeroBottomPolish = view.findViewById(R.id.vHeroBottomPolish);
-        tvHeroBadge = view.findViewById(R.id.tvHeroBadge);
-        tvHeroCreatorSub = view.findViewById(R.id.tvHeroCreatorSub);
-        tvHeroTitle = view.findViewById(R.id.tvHeroTitle);
-        tvHeroMeta = view.findViewById(R.id.tvHeroMeta);
-        btnHeroOpenCourse = view.findViewById(R.id.btnHeroOpenCourse);
+        feedContainer = view.findViewById(R.id.homeFeedContainer);
+        tvEmptyFilterCourses = view.findViewById(R.id.tvEmptyFilterCourses);
+        llDynamicCourseSections = view.findViewById(R.id.llDynamicCourseSections);
+        llBatchChipsRow = view.findViewById(R.id.llBatchChipsRow);
+
+        rvHeroCarousel = view.findViewById(R.id.rvHeroCarousel);
         heroDotsContainer = view.findViewById(R.id.heroDotsContainer);
 
-        styleStaticHeroLayers();
-        setupHeroTouchGestures();
+        sectionContinueCard = view.findViewById(R.id.sectionContinueCard);
+        tvContinueHeading = view.findViewById(R.id.tvContinueHeading);
+        cvContinueLearning = view.findViewById(R.id.cvContinueLearning);
+        ivContinueBanner = view.findViewById(R.id.ivContinueBanner);
+        tvContinueTitle = view.findViewById(R.id.tvContinueTitle);
+        tvContinueSubtitle = view.findViewById(R.id.tvContinueSubtitle);
+        btnContinueGo = view.findViewById(R.id.btnContinueGo);
 
-        sectionRecentlyAdded = view.findViewById(R.id.sectionRecentlyAdded);
-        platformSectionsContainer = view.findViewById(R.id.platformSectionsContainer);
-        sectionContinue = view.findViewById(R.id.sectionContinue);
+        sectionSearch = view.findViewById(R.id.sectionSearch);
+        tvSearchHeader = view.findViewById(R.id.tvSearchHeader);
+        llSearchResultsList = view.findViewById(R.id.llSearchResultsList);
 
-        RecyclerView rvCategories = view.findViewById(R.id.rvCategories);
-        rvCategories.setLayoutManager(new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false));
-        categoryAdapter = new CategoryChipAdapter(batch -> {
-            currentBatch = batch != null ? batch : "";
-            if (currentQuery.isEmpty()) {
-                sectionSearch.setVisibility(View.GONE);
-                feedContainer.setVisibility(View.VISIBLE);
-                loadHome(true);
-            } else {
-                runSearch();
-            }
-        });
-        rvCategories.setAdapter(categoryAdapter);
-        List<Models.Category> batchChips = new ArrayList<>();
-        for (String b : HOME_BATCH_PILLS) {
-            Models.Category c = new Models.Category();
-            c.id = b;
-            c.name = b;
-            c.slug = b;
-            batchChips.add(c);
-        }
-        categoryAdapter.setCategories(batchChips);
+        styleHeaderAndThemeSurfaces(view);
+        setupHeroCarousel();
+        renderBatchFilterChips();
 
-        recentlyAddedAdapter = setupHorizontalList(view.findViewById(R.id.rvRecentlyAdded), true);
-        continueAdapter = setupHorizontalList(view.findViewById(R.id.rvContinue), false);
+        ImageButton btnSearch = view.findViewById(R.id.btnHeaderSearch);
+        ImageButton btnNotifications = view.findViewById(R.id.btnHeaderNotifications);
+        View btnCloseSearch = view.findViewById(R.id.btnCloseHomeSearch);
 
-        RecyclerView rvSearch = view.findViewById(R.id.rvSearchResults);
-        rvSearch.setLayoutManager(new LinearLayoutManager(requireContext()));
-        rvSearch.setNestedScrollingEnabled(false);
-        searchAdapter = new CourseCardAdapter(true, false, this::openCourse);
-        rvSearch.setAdapter(searchAdapter);
+        btnSearch.setOnClickListener(v -> openSearchBar());
+        btnNotifications.setOnClickListener(v ->
+                startActivity(new Intent(requireContext(), NotificationsActivity.class)));
+        btnCloseSearch.setOnClickListener(v -> closeSearchBar());
 
         etSearch.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
                 currentQuery = etSearch.getText().toString().trim();
                 if (currentQuery.isEmpty()) {
-                    sectionSearch.setVisibility(View.GONE);
-                    feedContainer.setVisibility(View.VISIBLE);
-                    if (!heroSlides.isEmpty()) heroCard.setVisibility(View.VISIBLE);
-                    loadHome(true);
+                    closeSearchBar();
                 } else {
                     runSearch();
                 }
@@ -234,24 +215,9 @@ public class HomeFragment extends Fragment {
             return false;
         });
 
-        View btnNotifications = view.findViewById(R.id.btnHeaderNotifications);
-        if (btnNotifications != null) {
-            btnNotifications.setOnClickListener(v ->
-                    startActivity(new Intent(requireContext(), NotificationsActivity.class)));
-        }
-
-        View btnSearch = view.findViewById(R.id.btnHeaderSearch);
-        if (btnSearch != null) {
-            btnSearch.setOnClickListener(v -> openSearchBar());
-        }
-
-        View btnCloseSearch = view.findViewById(R.id.btnCloseHomeSearch);
-        if (btnCloseSearch != null) {
-            btnCloseSearch.setOnClickListener(v -> closeSearchBar());
-        }
-
-        btnRetry.setOnClickListener(v -> loadHome(false));
+        swipeRefresh.setColorSchemeColors(Color.parseColor("#6A1FE8"));
         swipeRefresh.setOnRefreshListener(() -> loadHome(false));
+        btnRetry.setOnClickListener(v -> loadHome(false));
 
         LinearLayout homeCreators = view.findViewById(R.id.homeCreatorsContainer);
         if (homeCreators != null) {
@@ -261,136 +227,204 @@ public class HomeFragment extends Fragment {
         loadHome(false);
     }
 
-    private void styleStaticHeroLayers() {
-        // 1. Pinned "Open course" button (crisp CourseFlix white pill with dark navy bold label)
-        GradientDrawable openBtnBg = new GradientDrawable();
-        openBtnBg.setCornerRadius(dp(11));
-        openBtnBg.setColor(Color.WHITE);
-        btnHeroOpenCourse.setBackground(openBtnBg);
-        btnHeroOpenCourse.setTextColor(Color.parseColor("#0B1120"));
+    private void styleHeaderAndThemeSurfaces(View root) {
+        int pageBg = Color.parseColor(isDarkTheme ? "#0E0A1C" : "#F7F5FC");
+        int primaryText = Color.parseColor(isDarkTheme ? "#F5F3FF" : "#17122E");
+        int subText = Color.parseColor(isDarkTheme ? "#A59EC2" : "#756F8C");
 
-        // 2. Soft feather at bottom of sharp 16:9 image melting into blurred backdrop
-        GradientDrawable feather = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.TRANSPARENT, Color.parseColor("#88070B19"), Color.parseColor("#E6070B19")}
-        );
-        vHeroFrontFeather.setBackground(feather);
+        homeRootLayout.setBackgroundColor(pageBg);
 
-        // 3. Lower readability scrim over blurred atmosphere so white title is ultra crisp
-        GradientDrawable scrim = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.TRANSPARENT, Color.parseColor("#73060918"), Color.parseColor("#CC060918")}
-        );
-        vHeroReadabilityScrim.setBackground(scrim);
+        // Header: border-radius: 0 0 26px 26px; background: #fffffff2
+        GradientDrawable headerBg = new GradientDrawable();
+        headerBg.setColor(Color.parseColor(isDarkTheme ? "#F218122E" : "#F7FFFFFF"));
+        float r26 = dp(26);
+        headerBg.setCornerRadii(new float[]{0f, 0f, 0f, 0f, r26, r26, r26, r26});
+        homeTopBar.setBackground(headerBg);
 
-        // 4. Static bottom polish melting seamlessly into App page background (Light #FFFFFF or Dark #0B1120)
-        boolean isDark = ThemeManager.isDarkMode(requireContext());
-        int pageBg = ContextCompat.getColor(requireContext(), R.color.bg_navy);
-        int midAlpha = Color.argb(isDark ? 150 : 120, Color.red(pageBg), Color.green(pageBg), Color.blue(pageBg));
-        GradientDrawable bottomPolish = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.TRANSPARENT, midAlpha, pageBg}
+        TextView tvBrandLearn = root.findViewById(R.id.tvBrandLearn);
+        TextView tvBrandIx = root.findViewById(R.id.tvBrandIx);
+        tvBrandLearn.setTextColor(primaryText);
+
+        // Gradient "ix" matching: background: linear-gradient(135deg, #9b5cff, #5b16d0)
+        tvBrandIx.post(() -> {
+            float w = Math.max(1f, tvBrandIx.getWidth());
+            float h = Math.max(1f, tvBrandIx.getHeight());
+            Shader shader = new LinearGradient(
+                    0f, 0f, w, h,
+                    Color.parseColor("#9B5CFF"),
+                    Color.parseColor("#5B16D0"),
+                    Shader.TileMode.CLAMP
+            );
+            tvBrandIx.getPaint().setShader(shader);
+            tvBrandIx.invalidate();
+        });
+
+        // .ib { width: 42px; height: 42px; border-radius: 14px; background: #fff }
+        ImageButton btnSearch = root.findViewById(R.id.btnHeaderSearch);
+        ImageButton btnBell = root.findViewById(R.id.btnHeaderNotifications);
+        styleHeaderIconBox(btnSearch, primaryText);
+        styleHeaderIconBox(btnBell, primaryText);
+
+        View searchWrap = root.findViewById(R.id.llHomeSearchInputWrap);
+        GradientDrawable searchBg = new GradientDrawable();
+        searchBg.setCornerRadius(dp(14));
+        searchBg.setColor(Color.parseColor(isDarkTheme ? "#231B40" : "#F4F1FC"));
+        searchBg.setStroke(dp(1), Color.parseColor(isDarkTheme ? "#382D63" : "#E4DEF4"));
+        searchWrap.setBackground(searchBg);
+        etSearch.setTextColor(primaryText);
+        etSearch.setHintTextColor(subText);
+
+        ImageButton btnCloseSearch = root.findViewById(R.id.btnCloseHomeSearch);
+        btnCloseSearch.setColorFilter(primaryText);
+
+        // Continue Learning Card & .go purple gradient button
+        tvContinueHeading.setTextColor(primaryText);
+        cvContinueLearning.setCardBackgroundColor(Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF"));
+        tvContinueTitle.setTextColor(primaryText);
+        tvContinueSubtitle.setTextColor(subText);
+
+        GradientDrawable goBtnBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.parseColor("#8B46F6"), Color.parseColor("#4C1BB8")}
         );
-        vHeroBottomPolish.setBackground(bottomPolish);
+        goBtnBg.setCornerRadius(dp(14));
+        btnContinueGo.setBackground(goBtnBg);
+
+        tvSearchHeader.setTextColor(primaryText);
+        tvError.setTextColor(primaryText);
+    }
+
+    private void styleHeaderIconBox(ImageButton btn, int iconTint) {
+        GradientDrawable ibBg = new GradientDrawable();
+        ibBg.setCornerRadius(dp(14));
+        ibBg.setColor(Color.parseColor(isDarkTheme ? "#241C42" : "#FFFFFF"));
+        ibBg.setStroke(dp(1), Color.parseColor(isDarkTheme ? "#35295E" : "#142D1460"));
+        btn.setBackground(ibBg);
+        btn.setColorFilter(iconTint);
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private void setupHeroTouchGestures() {
-        GestureDetector detector = new GestureDetector(requireContext(), new GestureDetector.SimpleOnGestureListener() {
-            @Override
-            public boolean onDown(@NonNull MotionEvent e) {
-                return true;
-            }
+    private void setupHeroCarousel() {
+        heroLayoutManager = new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false);
+        rvHeroCarousel.setLayoutManager(heroLayoutManager);
+        PagerSnapHelper snapHelper = new PagerSnapHelper();
+        snapHelper.attachToRecyclerView(rvHeroCarousel);
 
-            @Override
-            public boolean onSingleTapUp(@NonNull MotionEvent e) {
-                if (!heroSlides.isEmpty()) {
-                    Models.CourseCard active = heroSlides.get(heroIndex % heroSlides.size()).course;
-                    openCourse(active);
-                }
-                return true;
-            }
+        heroAdapter = new HeroSlideAdapter();
+        rvHeroCarousel.setAdapter(heroAdapter);
 
-            @Override
-            public boolean onFling(MotionEvent e1, @NonNull MotionEvent e2, float velocityX, float velocityY) {
-                if (e1 == null || heroSlides.size() <= 1) return false;
-                float dx = e2.getX() - e1.getX();
-                float dy = e2.getY() - e1.getY();
-                if (Math.abs(dx) > dp(42) && Math.abs(dx) > Math.abs(dy) * 1.25f) {
-                    if (dx < 0) {
-                        heroIndex = (heroIndex + 1) % heroSlides.size();
-                    } else {
-                        heroIndex = (heroIndex - 1 + heroSlides.size()) % heroSlides.size();
-                    }
-                    renderActiveHeroSlide(true);
-                    scheduleHeroRotation();
-                    return true;
-                }
-                return false;
+        rvHeroCarousel.setOnTouchListener((v, event) -> {
+            int act = event.getActionMasked();
+            if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE) {
+                lastHeroTouchUptimeMs = SystemClock.uptimeMillis();
             }
+            return false;
         });
 
-        heroCard.setOnTouchListener((v, event) -> detector.onTouchEvent(event));
+        rvHeroCarousel.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                    lastHeroTouchUptimeMs = SystemClock.uptimeMillis();
+                }
+                if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                    View snapped = snapHelper.findSnapView(heroLayoutManager);
+                    if (snapped != null) {
+                        int pos = heroLayoutManager.getPosition(snapped);
+                        if (pos >= 0 && pos < heroCourses.size() && pos != currentHeroPos) {
+                            currentHeroPos = pos;
+                            renderHeroDots(currentHeroPos);
+                        }
+                    }
+                }
+            }
+
+            @Override
+            public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
+                int first = heroLayoutManager.findFirstCompletelyVisibleItemPosition();
+                if (first >= 0 && first < heroCourses.size() && first != currentHeroPos) {
+                    currentHeroPos = first;
+                    renderHeroDots(currentHeroPos);
+                }
+            }
+        });
+    }
+
+    private void renderBatchFilterChips() {
+        if (llBatchChipsRow == null || getContext() == null) return;
+        llBatchChipsRow.removeAllViews();
+        Context ctx = requireContext();
+
+        for (int i = 0; i < HOME_BATCH_CHIPS.length; i++) {
+            final String chipLabel = HOME_BATCH_CHIPS[i];
+            boolean active = chipLabel.equalsIgnoreCase(selectedChip);
+
+            TextView pill = new TextView(ctx);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            if (i > 0) lp.setMarginStart(dp(10));
+            pill.setLayoutParams(lp);
+            pill.setPadding(dp(18), dp(10), dp(18), dp(10));
+            pill.setText(chipLabel);
+            pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            pill.setTypeface(fontBold != null ? fontBold : Typeface.DEFAULT_BOLD);
+
+            if (active) {
+                GradientDrawable onBg = new GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        new int[]{Color.parseColor("#8B46F6"), Color.parseColor("#4C1BB8")}
+                );
+                onBg.setCornerRadius(dp(30));
+                pill.setBackground(onBg);
+                pill.setTextColor(Color.WHITE);
+            } else {
+                GradientDrawable offBg = new GradientDrawable();
+                offBg.setCornerRadius(dp(30));
+                offBg.setColor(Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF"));
+                offBg.setStroke(Math.max(1, dp(1.5f)), Color.parseColor(isDarkTheme ? "#342A59" : "#E4DEF4"));
+                pill.setBackground(offBg);
+                pill.setTextColor(Color.parseColor(isDarkTheme ? "#D4CEEB" : "#4B4566"));
+            }
+
+            pill.setOnClickListener(v -> {
+                if (chipLabel.equalsIgnoreCase(selectedChip)) return;
+                selectedChip = chipLabel;
+                renderBatchFilterChips();
+                if (currentQuery.isEmpty()) {
+                    loadHome(true);
+                } else {
+                    runSearch();
+                }
+            });
+
+            llBatchChipsRow.addView(pill);
+        }
     }
 
     @Override
     public void onResume() {
         super.onResume();
-        scheduleHeroRotation();
-        startKenBurnsDrift();
+        scheduleHeroAutoScroll();
     }
 
     @Override
     public void onPause() {
         super.onPause();
-        heroHandler.removeCallbacks(heroRotateTask);
-        stopHeroAnimators();
+        heroHandler.removeCallbacks(heroAutoTick);
     }
 
     @Override
     public void onDestroyView() {
-        heroHandler.removeCallbacks(heroRotateTask);
-        stopHeroAnimators();
+        heroHandler.removeCallbacks(heroAutoTick);
         super.onDestroyView();
     }
 
-    private void stopHeroAnimators() {
-        if (activeDotProgressAnimator != null) {
-            activeDotProgressAnimator.cancel();
-            activeDotProgressAnimator = null;
-        }
-        if (kenBurnsAnimator != null) {
-            kenBurnsAnimator.cancel();
-            kenBurnsAnimator = null;
-        }
-    }
-
-    private void startKenBurnsDrift() {
-        if (kenBurnsAnimator != null && kenBurnsAnimator.isRunning()) return;
-        kenBurnsAnimator = ValueAnimator.ofFloat(0f, 1f);
-        kenBurnsAnimator.setDuration(14000L);
-        kenBurnsAnimator.setRepeatCount(ValueAnimator.INFINITE);
-        kenBurnsAnimator.setRepeatMode(ValueAnimator.REVERSE);
-        kenBurnsAnimator.setInterpolator(new LinearInterpolator());
-        kenBurnsAnimator.addUpdateListener(anim -> {
-            if (!isAdded() || ivHeroBlurA == null || ivHeroBlurB == null) return;
-            float t = (float) anim.getAnimatedValue();
-            float scale = 1.22f + (0.08f * t);
-            float tx = dp(8) * (t - 0.5f);
-            ivHeroBlurA.setScaleX(scale);
-            ivHeroBlurA.setScaleY(scale);
-            ivHeroBlurA.setTranslationX(tx);
-            ivHeroBlurB.setScaleX(scale);
-            ivHeroBlurB.setScaleY(scale);
-            ivHeroBlurB.setTranslationX(tx);
-        });
-        kenBurnsAnimator.start();
-    }
-
-    private void scheduleHeroRotation() {
-        heroHandler.removeCallbacks(heroRotateTask);
-        if (heroSlides.size() > 1 && heroCard != null && heroCard.getVisibility() == View.VISIBLE) {
-            heroHandler.postDelayed(heroRotateTask, HERO_INTERVAL_MS);
+    private void scheduleHeroAutoScroll() {
+        heroHandler.removeCallbacks(heroAutoTick);
+        if (heroCourses.size() > 1 && rvHeroCarousel != null && rvHeroCarousel.getVisibility() == View.VISIBLE) {
+            heroHandler.postDelayed(heroAutoTick, HERO_AUTO_SCROLL_MS);
         }
     }
 
@@ -415,18 +449,12 @@ public class HomeFragment extends Fragment {
         }
         sectionSearch.setVisibility(View.GONE);
         feedContainer.setVisibility(View.VISIBLE);
-        if (!heroSlides.isEmpty()) {
-            heroCard.setVisibility(View.VISIBLE);
-            scheduleHeroRotation();
+        if (!heroCourses.isEmpty()) {
+            rvHeroCarousel.setVisibility(View.VISIBLE);
+            heroDotsContainer.setVisibility(heroCourses.size() > 1 ? View.VISIBLE : View.GONE);
+            scheduleHeroAutoScroll();
         }
         loadHome(true);
-    }
-
-    private CourseCardAdapter setupHorizontalList(RecyclerView rv, boolean compactRecent) {
-        rv.setLayoutManager(new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false));
-        CourseCardAdapter adapter = new CourseCardAdapter(false, compactRecent, this::openCourse);
-        rv.setAdapter(adapter);
-        return adapter;
     }
 
     private void openCourse(Models.CourseCard course) {
@@ -444,15 +472,23 @@ public class HomeFragment extends Fragment {
         }
     }
 
-    private void loadHome(final boolean preserveHeroBanner) {
-        if (!swipeRefresh.isRefreshing() && !preserveHeroBanner) {
+    private String getEffectiveBatchParam() {
+        if (selectedChip == null || "All Courses".equalsIgnoreCase(selectedChip)) {
+            return "";
+        }
+        return selectedChip.trim();
+    }
+
+    private void loadHome(final boolean preserveHero) {
+        if (!swipeRefresh.isRefreshing() && !preserveHero) {
             progressBar.setVisibility(View.VISIBLE);
         }
         errorBox.setVisibility(View.GONE);
 
-        String endpoint = currentBatch.isEmpty()
+        String batchParam = getEffectiveBatchParam();
+        String endpoint = batchParam.isEmpty()
                 ? "/courses/home"
-                : "/courses/home?batch=" + Uri.encode(currentBatch);
+                : "/courses/home?batch=" + Uri.encode(batchParam);
 
         ApiClient.get(endpoint, Models.HomeResponse.class, new ApiClient.Callback<Models.HomeResponse>() {
             @Override
@@ -462,12 +498,11 @@ public class HomeFragment extends Fragment {
                 swipeRefresh.setRefreshing(false);
                 if (data == null) return;
 
-                if (!preserveHeroBanner || !heroInitialized) {
-                    buildAndBindHeroSlides(data);
+                if (!preserveHero || !heroInitialized) {
+                    bindHeroSlides(data);
                 }
-                bindSection(sectionRecentlyAdded, recentlyAddedAdapter, data.recentlyAdded);
-                bindPlatformSections(data);
-                bindSection(sectionContinue, continueAdapter, data.continueLearning);
+                bindCourseSections(data);
+                bindContinueLearningCard(data);
             }
 
             @Override
@@ -475,293 +510,325 @@ public class HomeFragment extends Fragment {
                 if (!isAdded()) return;
                 progressBar.setVisibility(View.GONE);
                 swipeRefresh.setRefreshing(false);
-                tvError.setText(message);
+                tvError.setText(message != null ? message : "Unable to load courses.");
                 errorBox.setVisibility(View.VISIBLE);
             }
         });
     }
 
-    private void appendHeroGroup(List<Models.CourseCard> src, Set<String> seen) {
-        if (src == null) return;
-        for (Models.CourseCard c : src) {
+    private void collectUniqueHeroCourses(List<Models.CourseCard> list, Set<String> seen) {
+        if (list == null) return;
+        for (Models.CourseCard c : list) {
             if (c == null || c.id == null || seen.contains(c.id)) continue;
             seen.add(c.id);
-            heroSlides.add(new HeroSlide(c));
-            if (heroSlides.size() >= 7) break;
+            heroCourses.add(c);
+            if (heroCourses.size() >= 6) break;
         }
     }
 
-    private void buildAndBindHeroSlides(Models.HomeResponse data) {
-        heroSlides.clear();
+    private void bindHeroSlides(Models.HomeResponse data) {
+        heroCourses.clear();
         Set<String> seen = new HashSet<>();
-        appendHeroGroup(data.recentlyAdded, seen);
-        appendHeroGroup(data.popular, seen);
-        appendHeroGroup(data.featured, seen);
-        appendHeroGroup(data.premium, seen);
+        collectUniqueHeroCourses(data.recentlyAdded, seen);
+        collectUniqueHeroCourses(data.featured, seen);
+        collectUniqueHeroCourses(data.popular, seen);
+        collectUniqueHeroCourses(data.premium, seen);
+        if (data.platformSections != null) {
+            for (Models.PlatformSection sec : data.platformSections) {
+                if (sec != null) collectUniqueHeroCourses(sec.courses, seen);
+                if (heroCourses.size() >= 6) break;
+            }
+        }
 
-        if (heroSlides.isEmpty()) {
-            heroCard.setVisibility(View.GONE);
-            heroHandler.removeCallbacks(heroRotateTask);
+        if (heroCourses.isEmpty()) {
+            rvHeroCarousel.setVisibility(View.GONE);
+            heroDotsContainer.setVisibility(View.GONE);
+            heroHandler.removeCallbacks(heroAutoTick);
             return;
         }
 
         heroInitialized = true;
-        heroIndex = 0;
-        heroCard.setVisibility(View.VISIBLE);
-        renderActiveHeroSlide(false);
+        currentHeroPos = 0;
+        rvHeroCarousel.setVisibility(View.VISIBLE);
+        heroAdapter.notifyDataSetChanged();
+        rvHeroCarousel.scrollToPosition(0);
 
-        // Pre-warm remaining hero banner images into Glide disk & memory cache in the background
-        if (isAdded() && heroSlides.size() > 1) {
-            for (int i = 1; i < heroSlides.size(); i++) {
-                Models.CourseCard hc = heroSlides.get(i).course;
-                String raw = (hc.coverUrl != null && !hc.coverUrl.isEmpty()) ? hc.coverUrl : hc.thumbnailUrl;
-                String preloadUrl = ApiClient.resolveUrl(raw);
-                if (!preloadUrl.isEmpty()) {
-                    Glide.with(this)
-                            .load(preloadUrl)
-                            .diskCacheStrategy(DiskCacheStrategy.ALL)
-                            .preload();
-                }
+        heroDotsContainer.setVisibility(heroCourses.size() > 1 ? View.VISIBLE : View.GONE);
+        renderHeroDots(0);
+        scheduleHeroAutoScroll();
+    }
+
+    private void renderHeroDots(int activeIndex) {
+        if (heroDotsContainer == null || getContext() == null) return;
+        heroDotsContainer.removeAllViews();
+        if (heroCourses.size() <= 1) return;
+
+        Context ctx = requireContext();
+        for (int i = 0; i < heroCourses.size(); i++) {
+            final int targetIdx = i;
+            boolean active = (i == activeIndex);
+
+            View dot = new View(ctx);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    dp(active ? 22 : 7),
+                    dp(7)
+            );
+            if (i > 0) lp.setMarginStart(dp(6));
+            dot.setLayoutParams(lp);
+
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(9));
+            bg.setColor(Color.parseColor(active
+                    ? "#6A1FE8"
+                    : (isDarkTheme ? "#3A2F5F" : "#CFC6E8")));
+            dot.setBackground(bg);
+
+            dot.setOnClickListener(v -> {
+                lastHeroTouchUptimeMs = SystemClock.uptimeMillis();
+                currentHeroPos = targetIdx;
+                rvHeroCarousel.smoothScrollToPosition(targetIdx);
+                renderHeroDots(targetIdx);
+            });
+            heroDotsContainer.addView(dot);
+        }
+    }
+
+    private static String formatCourseMetaLine(Models.CourseCard c) {
+        List<String> parts = new ArrayList<>(3);
+        String instructor = (c.instructorName != null && !c.instructorName.trim().isEmpty())
+                ? c.instructorName.trim()
+                : "Learnix Academic Team";
+        parts.add(instructor);
+
+        String batch = (c.batchName != null && !c.batchName.trim().isEmpty())
+                ? c.batchName.trim()
+                : ((c.className != null && !c.className.trim().isEmpty()) ? c.className.trim() : "");
+        if (!batch.isEmpty()) {
+            parts.add(batch);
+        }
+        if (c.totalLessons > 0) {
+            parts.add(c.totalLessons + (c.totalLessons == 1 ? " lesson" : " lessons"));
+        }
+        return TextUtils.join(" · ", parts);
+    }
+
+    private void bindCourseSections(Models.HomeResponse data) {
+        if (llDynamicCourseSections == null || getContext() == null) return;
+        llDynamicCourseSections.removeAllViews();
+
+        int renderedSectionCount = 0;
+
+        // 1. Recently Added
+        if (data.recentlyAdded != null && !data.recentlyAdded.isEmpty()) {
+            addHorizontalCourseSection("Recently Added", null, data.recentlyAdded);
+            renderedSectionCount++;
+        }
+
+        // 2. Creator Platform Sections (Acs, Acs Future School, Fahad's Tutorial, Redwan's Method, HulkenStein, etc.)
+        List<Models.PlatformSection> sections = data.platformSections;
+        if (sections != null) {
+            for (Models.PlatformSection sec : sections) {
+                if (sec == null || sec.courses == null || sec.courses.isEmpty()) continue;
+                String secTitle = (sec.title != null && !sec.title.trim().isEmpty()) ? sec.title.trim() : "Featured";
+                addHorizontalCourseSection(secTitle, sec.slug, sec.courses);
+                renderedSectionCount++;
             }
         }
 
-        scheduleHeroRotation();
-        startKenBurnsDrift();
+        tvEmptyFilterCourses.setVisibility(renderedSectionCount == 0 ? View.VISIBLE : View.GONE);
     }
 
-    private void renderActiveHeroSlide(boolean animateTransition) {
-        if (!isAdded() || heroSlides.isEmpty()) return;
-        int safeIdx = heroIndex % heroSlides.size();
-        final HeroSlide slide = heroSlides.get(safeIdx);
-        final Models.CourseCard hero = slide.course;
+    private void addHorizontalCourseSection(
+            String sectionTitle,
+            @Nullable String creatorSlug,
+            List<Models.CourseCard> courses
+    ) {
+        Context ctx = requireContext();
+        int screenWidth = ctx.getResources().getDisplayMetrics().widthPixels;
+        int contentWidth = Math.max(dp(260), screenWidth - dp(36));
+        int cardWidth = courses.size() == 1 ? Math.round(contentWidth * 0.84f) : Math.round(contentWidth * 0.84f);
+        int coverHeight = Math.round(cardWidth * 9f / 16f);
 
-        // 1. Pinned Open Course button click target updates immediately without moving a single pixel
-        btnHeroOpenCourse.setOnClickListener(v -> openCourse(hero));
+        LinearLayout sectionWrap = new LinearLayout(ctx);
+        sectionWrap.setOrientation(LinearLayout.VERTICAL);
+        sectionWrap.setClipChildren(false);
+        sectionWrap.setClipToPadding(false);
 
-        // 2. Double-buffered 800ms artwork crossfade (both 44px blur layer & crisp 16:9 front layer)
-        String rawCover = hero.coverUrl != null && !hero.coverUrl.isEmpty() ? hero.coverUrl : hero.thumbnailUrl;
-        String resolvedUrl = ApiClient.resolveUrl(rawCover);
+        // <h2>Title <small>See all</small></h2>
+        LinearLayout headerRow = new LinearLayout(ctx);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+        headerRow.setPadding(dp(18), dp(24), dp(18), dp(12));
 
-        boolean nextIsB = animateTransition ? !heroSlotBActive : heroSlotBActive;
-        ImageView targetBlur = nextIsB ? ivHeroBlurB : ivHeroBlurA;
-        ImageView prevBlur = nextIsB ? ivHeroBlurA : ivHeroBlurB;
-        ImageView targetFront = nextIsB ? ivHeroFrontB : ivHeroFrontA;
-        ImageView prevFront = nextIsB ? ivHeroFrontA : ivHeroFrontB;
-        heroSlotBActive = nextIsB;
+        TextView titleTv = new TextView(ctx);
+        titleTv.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        titleTv.setText(sectionTitle);
+        titleTv.setTextColor(Color.parseColor(isDarkTheme ? "#F5F3FF" : "#17122E"));
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+        titleTv.setTypeface(fontExtraBold != null ? fontExtraBold : Typeface.DEFAULT_BOLD);
+        headerRow.addView(titleTv);
 
+        TextView seeAllTv = new TextView(ctx);
+        seeAllTv.setText("See all");
+        seeAllTv.setTextColor(Color.parseColor(isDarkTheme ? "#A78BFA" : "#6A1FE8"));
+        seeAllTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        seeAllTv.setTypeface(fontBold != null ? fontBold : Typeface.DEFAULT_BOLD);
+        seeAllTv.setPadding(dp(8), dp(4), 0, dp(4));
+        seeAllTv.setOnClickListener(v -> {
+            if (creatorSlug != null && !creatorSlug.trim().isEmpty()) {
+                Intent intent = new Intent(ctx, CreatorCoursesActivity.class);
+                intent.putExtra("slug", creatorSlug);
+                intent.putExtra("name", sectionTitle);
+                intent.putExtra("kind", "CREATOR");
+                startActivity(intent);
+            } else if (getActivity() instanceof MainActivity) {
+                ((MainActivity) getActivity()).navigateToCourses();
+            }
+        });
+        headerRow.addView(seeAllTv);
+        sectionWrap.addView(headerRow);
+
+        // <div class="row">
+        HorizontalScrollView hsv = new HorizontalScrollView(ctx);
+        hsv.setHorizontalScrollBarEnabled(false);
+        hsv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        hsv.setClipToPadding(false);
+        hsv.setClipChildren(false);
+        hsv.setPadding(dp(18), dp(2), dp(18), dp(8));
+
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setClipToPadding(false);
+        row.setClipChildren(false);
+
+        for (int i = 0; i < courses.size(); i++) {
+            final Models.CourseCard course = courses.get(i);
+            CardView card = buildRedesignCourseCard(ctx, course, cardWidth, coverHeight);
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                    cardWidth, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) cardLp.setMarginStart(dp(12));
+            card.setLayoutParams(cardLp);
+            row.addView(card);
+        }
+
+        hsv.addView(row);
+        sectionWrap.addView(hsv);
+        llDynamicCourseSections.addView(sectionWrap);
+    }
+
+    private CardView buildRedesignCourseCard(
+            Context ctx,
+            Models.CourseCard course,
+            int cardWidth,
+            int coverHeight
+    ) {
+        // .k { flex: 0 0 84%; background: #fff; border-radius: 22px; overflow: hidden; box-shadow: 0 8px 22px #3b178016 }
+        CardView card = new CardView(ctx);
+        card.setRadius(dp(22));
+        card.setCardElevation(dp(4));
+        card.setCardBackgroundColor(Color.parseColor(isDarkTheme ? "#1A1430" : "#FFFFFF"));
+
+        LinearLayout inner = new LinearLayout(ctx);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        inner.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        ImageView iv = new ImageView(ctx);
+        iv.setLayoutParams(new LinearLayout.LayoutParams(cardWidth, coverHeight));
+        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        String rawImg = (course.coverUrl != null && !course.coverUrl.isEmpty())
+                ? course.coverUrl
+                : course.thumbnailUrl;
         Glide.with(this)
-                .load(resolvedUrl)
-                .diskCacheStrategy(DiskCacheStrategy.ALL)
-                .transform(new SoftHeroBlurTransformation())
-                .into(targetBlur);
-
-        Glide.with(this)
-                .load(resolvedUrl)
+                .load(ApiClient.resolveUrl(rawImg))
                 .diskCacheStrategy(DiskCacheStrategy.ALL)
                 .centerCrop()
-                .into(targetFront);
+                .into(iv);
+        inner.addView(iv);
 
-        if (animateTransition) {
-            targetBlur.animate().cancel();
-            prevBlur.animate().cancel();
-            targetFront.animate().cancel();
-            prevFront.animate().cancel();
+        LinearLayout metaBox = new LinearLayout(ctx);
+        metaBox.setOrientation(LinearLayout.VERTICAL);
+        metaBox.setPadding(dp(14), dp(12), dp(14), dp(13));
 
-            targetBlur.setAlpha(0f);
-            targetFront.setAlpha(0f);
-            targetBlur.animate().alpha(1f).setDuration(HERO_CROSSFADE_MS).start();
-            prevBlur.animate().alpha(0f).setDuration(HERO_CROSSFADE_MS).start();
-            targetFront.animate().alpha(1f).setDuration(HERO_CROSSFADE_MS).start();
-            prevFront.animate().alpha(0f).setDuration(HERO_CROSSFADE_MS).start();
-        } else {
-            targetBlur.setAlpha(1f);
-            prevBlur.setAlpha(0f);
-            targetFront.setAlpha(1f);
-            prevFront.setAlpha(0f);
-        }
+        TextView titleTv = new TextView(ctx);
+        titleTv.setText(course.title != null ? course.title : "");
+        titleTv.setTextColor(Color.parseColor(isDarkTheme ? "#F5F3FF" : "#17122E"));
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        titleTv.setTypeface(fontExtraBold != null ? fontExtraBold : Typeface.DEFAULT_BOLD);
+        titleTv.setMaxLines(2);
+        titleTv.setEllipsize(TextUtils.TruncateAt.END);
+        metaBox.addView(titleTv);
 
-        // 3. Apply colorful batch badge & text content with smooth staggered flow-in
-        String batchText = (hero.batchName != null && !hero.batchName.trim().isEmpty())
-                ? hero.batchName.trim().toUpperCase()
-                : ((hero.className != null && !hero.className.trim().isEmpty())
-                        ? hero.className.trim().toUpperCase()
-                        : "FEATURED");
-        int[] palette = BATCH_PALETTES[safeIdx % BATCH_PALETTES.length];
-        GradientDrawable badgeBg = new GradientDrawable();
-        badgeBg.setCornerRadius(dp(6));
-        badgeBg.setColor(palette[0]);
-        tvHeroBadge.setBackground(badgeBg);
-        tvHeroBadge.setTextColor(palette[1]);
-        tvHeroBadge.setText(batchText);
+        TextView subTv = new TextView(ctx);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(4);
+        subTv.setLayoutParams(subLp);
+        subTv.setText(formatCourseMetaLine(course));
+        subTv.setTextColor(Color.parseColor(isDarkTheme ? "#A59EC2" : "#756F8C"));
+        subTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        subTv.setTypeface(fontMedium != null ? fontMedium : Typeface.DEFAULT);
+        subTv.setMaxLines(1);
+        subTv.setEllipsize(TextUtils.TruncateAt.END);
+        metaBox.addView(subTv);
 
-        String creatorLabel = (hero.category != null && hero.category.name != null && !hero.category.name.isEmpty())
-                ? hero.category.name
-                : (hero.instructorName != null ? hero.instructorName : "Learnix");
-        tvHeroCreatorSub.setText(creatorLabel + " · " + hero.totalLessons + " lessons");
-
-        tvHeroTitle.setText(hero.title);
-
-        String subLine = (hero.className != null && !hero.className.isEmpty() ? hero.className + " · " : "")
-                + (hero.instructorName != null && !hero.instructorName.isEmpty() ? hero.instructorName : "Learnix Faculty");
-        tvHeroMeta.setText(subLine);
-
-        if (animateTransition) {
-            animateStaggeredFlowIn(tvHeroBadge, 0);
-            animateStaggeredFlowIn(tvHeroCreatorSub, 35);
-            animateStaggeredFlowIn(tvHeroTitle, 70);
-            animateStaggeredFlowIn(tvHeroMeta, 135);
-        }
-
-        renderHeroDots(safeIdx);
+        inner.addView(metaBox);
+        card.addView(inner);
+        card.setOnClickListener(v -> openCourse(course));
+        return card;
     }
 
-    private void animateStaggeredFlowIn(View target, long startDelayMs) {
-        if (target == null) return;
-        target.animate().cancel();
-        target.setAlpha(0f);
-        target.setTranslationY(dp(13));
-        target.animate()
-                .alpha(1f)
-                .translationY(0f)
-                .setStartDelay(startDelayMs)
-                .setDuration(560L)
-                .setInterpolator(new DecelerateInterpolator(1.75f))
-                .start();
-    }
-
-    private void renderHeroDots(int activeIdx) {
-        if (heroDotsContainer == null || getContext() == null) return;
-        if (activeDotProgressAnimator != null) {
-            activeDotProgressAnimator.cancel();
-            activeDotProgressAnimator = null;
+    private void bindContinueLearningCard(Models.HomeResponse data) {
+        Models.CourseCard target = null;
+        if (data.continueLearning != null && !data.continueLearning.isEmpty()) {
+            target = data.continueLearning.get(0);
         }
-        heroDotsContainer.removeAllViews();
-        if (heroSlides.size() <= 1) return;
-
-        Context ctx = requireContext();
-        int activeWidthPx = dp(34);
-        int dotHeightPx = dp(6);
-
-        for (int i = 0; i < heroSlides.size(); i++) {
-            final int targetIdx = i;
-            boolean active = (i == activeIdx);
-
-            FrameLayout track = new FrameLayout(ctx);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    active ? activeWidthPx : dotHeightPx,
-                    dotHeightPx
-            );
-            if (i > 0) lp.setMarginStart(dp(5));
-            track.setLayoutParams(lp);
-
-            GradientDrawable trackBg = new GradientDrawable();
-            trackBg.setCornerRadius(dp(4));
-            trackBg.setColor(active ? Color.parseColor("#47FFFFFF") : Color.parseColor("#38FFFFFF"));
-            track.setBackground(trackBg);
-
-            if (active) {
-                final View fillBar = new View(ctx);
-                FrameLayout.LayoutParams fillLp = new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT);
-                fillBar.setLayoutParams(fillLp);
-                GradientDrawable fillBg = new GradientDrawable();
-                fillBg.setCornerRadius(dp(4));
-                fillBg.setColor(Color.WHITE);
-                fillBar.setBackground(fillBg);
-                track.addView(fillBar);
-
-                activeDotProgressAnimator = ValueAnimator.ofInt(dp(4), activeWidthPx);
-                activeDotProgressAnimator.setDuration(HERO_INTERVAL_MS);
-                activeDotProgressAnimator.setInterpolator(new LinearInterpolator());
-                activeDotProgressAnimator.addUpdateListener(anim -> {
-                    ViewGroup.LayoutParams flp = fillBar.getLayoutParams();
-                    flp.width = (int) anim.getAnimatedValue();
-                    fillBar.setLayoutParams(flp);
-                });
-                activeDotProgressAnimator.start();
+        if (target == null && data.recentlyAdded != null) {
+            for (Models.CourseCard c : data.recentlyAdded) {
+                if (c != null && c.isEnrolled) {
+                    target = c;
+                    break;
+                }
             }
-
-            track.setOnClickListener(v -> {
-                heroIndex = targetIdx;
-                renderActiveHeroSlide(true);
-                scheduleHeroRotation();
-            });
-            heroDotsContainer.addView(track);
+            if (target == null && !data.recentlyAdded.isEmpty()) {
+                target = data.recentlyAdded.get(0);
+            }
         }
-    }
+        if (target == null && !heroCourses.isEmpty()) {
+            target = heroCourses.get(0);
+        }
 
-    private void bindSection(LinearLayout section, CourseCardAdapter adapter, List<Models.CourseCard> list) {
-        if (list == null || list.isEmpty()) {
-            section.setVisibility(View.GONE);
+        if (target == null) {
+            sectionContinueCard.setVisibility(View.GONE);
             return;
         }
-        section.setVisibility(View.VISIBLE);
-        adapter.setItems(list);
-    }
 
-    private void bindPlatformSections(Models.HomeResponse data) {
-        if (platformSectionsContainer == null || getContext() == null) return;
-        platformSectionsContainer.removeAllViews();
+        final Models.CourseCard activeCourse = target;
+        sectionContinueCard.setVisibility(View.VISIBLE);
 
-        List<Models.PlatformSection> sections = data.platformSections;
-        if (sections == null || sections.isEmpty()) {
-            sections = buildFallbackPlatformSections(data);
-        }
+        int bannerW = Math.max(dp(260), requireContext().getResources().getDisplayMetrics().widthPixels - dp(36));
+        int bannerH = Math.round(bannerW * 9f / 16f);
+        ViewGroup.LayoutParams imgLp = ivContinueBanner.getLayoutParams();
+        imgLp.height = bannerH;
+        ivContinueBanner.setLayoutParams(imgLp);
 
-        Context ctx = requireContext();
-        int padH = dp(16);
-        int padTop = dp(20);
-        int padListTop = dp(10);
+        String rawImg = (activeCourse.coverUrl != null && !activeCourse.coverUrl.isEmpty())
+                ? activeCourse.coverUrl
+                : activeCourse.thumbnailUrl;
+        Glide.with(this)
+                .load(ApiClient.resolveUrl(rawImg))
+                .diskCacheStrategy(DiskCacheStrategy.ALL)
+                .centerCrop()
+                .into(ivContinueBanner);
 
-        for (Models.PlatformSection sec : sections) {
-            if (sec.courses == null || sec.courses.isEmpty()) {
-                continue;
-            }
-            LinearLayout block = new LinearLayout(ctx);
-            block.setOrientation(LinearLayout.VERTICAL);
-            block.setLayoutParams(new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        tvContinueTitle.setText(activeCourse.title != null ? activeCourse.title : "");
+        tvContinueSubtitle.setText(formatCourseMetaLine(activeCourse));
+        btnContinueGo.setText("Continue →");
 
-            TextView titleView = new TextView(ctx);
-            titleView.setText(sec.title != null ? sec.title : "");
-            titleView.setTextColor(ContextCompat.getColor(ctx, R.color.text_primary));
-            titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
-            titleView.setTypeface(Typeface.DEFAULT_BOLD);
-            titleView.setPadding(padH, padTop, padH, 0);
-            block.addView(titleView);
-
-            RecyclerView rv = new RecyclerView(ctx);
-            rv.setLayoutParams(new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT));
-            rv.setClipToPadding(false);
-            rv.setPadding(padH, padListTop, padH, 0);
-            rv.setNestedScrollingEnabled(false);
-            CourseCardAdapter adapter = setupHorizontalList(rv, false);
-            adapter.setItems(sec.courses);
-            block.addView(rv);
-
-            platformSectionsContainer.addView(block);
-        }
-    }
-
-    private List<Models.PlatformSection> buildFallbackPlatformSections(Models.HomeResponse data) {
-        List<Models.PlatformSection> list = new ArrayList<>();
-        list.add(makeSection("acs", "Acs", data.premium));
-        list.add(makeSection("fahads-tutorial", "Fahad's Tutorial", data.freeDemo));
-        return list;
-    }
-
-    private Models.PlatformSection makeSection(String slug, String title, List<Models.CourseCard> courses) {
-        Models.PlatformSection s = new Models.PlatformSection();
-        s.slug = slug;
-        s.title = title;
-        s.courses = courses;
-        return s;
-    }
-
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+        View.OnClickListener clickAction = v -> openCourse(activeCourse);
+        cvContinueLearning.setOnClickListener(clickAction);
+        btnContinueGo.setOnClickListener(clickAction);
     }
 
     private void runSearch() {
@@ -769,12 +836,15 @@ public class HomeFragment extends Fragment {
         if (!currentQuery.isEmpty()) {
             ep.append("q=").append(Uri.encode(currentQuery)).append("&");
         }
-        if (!currentBatch.isEmpty()) {
-            ep.append("batch=").append(Uri.encode(currentBatch));
+        String batchParam = getEffectiveBatchParam();
+        if (!batchParam.isEmpty()) {
+            ep.append("batch=").append(Uri.encode(batchParam));
         }
 
         progressBar.setVisibility(View.VISIBLE);
-        heroCard.setVisibility(View.GONE);
+        rvHeroCarousel.setVisibility(View.GONE);
+        heroDotsContainer.setVisibility(View.GONE);
+
         ApiClient.get(ep.toString(), Models.CoursesSearchResponse.class, new ApiClient.Callback<Models.CoursesSearchResponse>() {
             @Override
             public void onSuccess(Models.CoursesSearchResponse data) {
@@ -782,99 +852,177 @@ public class HomeFragment extends Fragment {
                 progressBar.setVisibility(View.GONE);
                 feedContainer.setVisibility(View.GONE);
                 sectionSearch.setVisibility(View.VISIBLE);
-                int count = (data != null && data.courses != null) ? data.courses.size() : 0;
-                tvSearchHeader.setText("Courses (" + count + ")");
-                searchAdapter.setItems(data != null ? data.courses : null);
+
+                List<Models.CourseCard> results = (data != null && data.courses != null)
+                        ? data.courses
+                        : new ArrayList<>();
+                tvSearchHeader.setText("Courses (" + results.size() + ")");
+                llSearchResultsList.removeAllViews();
+
+                Context ctx = requireContext();
+                int fullW = Math.max(dp(260), ctx.getResources().getDisplayMetrics().widthPixels - dp(36));
+                int coverH = Math.round(fullW * 9f / 16f);
+
+                for (int i = 0; i < results.size(); i++) {
+                    CardView card = buildRedesignCourseCard(ctx, results.get(i), fullW, coverH);
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    if (i > 0) lp.topMargin = dp(14);
+                    card.setLayoutParams(lp);
+                    llSearchResultsList.addView(card);
+                }
             }
 
             @Override
             public void onError(String message, int statusCode) {
                 if (!isAdded()) return;
                 progressBar.setVisibility(View.GONE);
-                tvError.setText(message);
+                tvError.setText(message != null ? message : "Search failed.");
                 errorBox.setVisibility(View.VISIBLE);
             }
         });
     }
 
     /**
-     * Ultra-fast Glide BitmapTransformation producing a rich 44px-equivalent atmospheric blur
-     * with subtle 1.18x color saturation boost in <1.5ms on downsampled 54px buffers.
+     * 1:1 Hero Slide Adapter matching `.sl` in `Learnix home redesign.html`:
+     * - Rounded 24dp card with `#1D1538` deep purple background
+     * - Top 16:9 full course image
+     * - `padding: 14dp 16dp` content block with 18sp ExtraBold white title, 12sp `#C9C2E4` meta,
+     *   and white 12dp-rounded `#4C1BB8` `"Open course →"` CTA button
      */
-    private static final class SoftHeroBlurTransformation extends BitmapTransformation {
-        private static final String ID = "com.learnix.app.ui.home.SoftHeroBlurTransformation.v1";
-        private static final byte[] ID_BYTES = ID.getBytes(StandardCharsets.UTF_8);
+    private final class HeroSlideAdapter extends RecyclerView.Adapter<HeroSlideViewHolder> {
+        @NonNull
+        @Override
+        public HeroSlideViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            Context ctx = parent.getContext();
+            int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
+            int cardW = Math.max(dp(260), screenW - dp(36));
+            int imgH = Math.round(cardW * 9f / 16f);
+
+            FrameLayout pageWrap = new FrameLayout(ctx);
+            pageWrap.setLayoutParams(new RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            ));
+            pageWrap.setPadding(dp(18), dp(2), dp(18), dp(4));
+            pageWrap.setClipToPadding(false);
+
+            CardView slCard = new CardView(ctx);
+            slCard.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            ));
+            slCard.setRadius(dp(24));
+            slCard.setCardElevation(dp(4));
+            slCard.setCardBackgroundColor(Color.parseColor("#1D1538"));
+
+            LinearLayout col = new LinearLayout(ctx);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setBackgroundColor(Color.parseColor("#1D1538"));
+
+            ImageView ivCover = new ImageView(ctx);
+            ivCover.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, imgH));
+            ivCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            col.addView(ivCover);
+
+            LinearLayout copyBox = new LinearLayout(ctx);
+            copyBox.setOrientation(LinearLayout.VERTICAL);
+            copyBox.setPadding(dp(16), dp(14), dp(16), dp(15));
+
+            TextView tvTitle = new TextView(ctx);
+            tvTitle.setTextColor(Color.WHITE);
+            tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+            tvTitle.setTypeface(fontExtraBold != null ? fontExtraBold : Typeface.DEFAULT_BOLD);
+            tvTitle.setMaxLines(2);
+            tvTitle.setEllipsize(TextUtils.TruncateAt.END);
+            copyBox.addView(tvTitle);
+
+            TextView tvSub = new TextView(ctx);
+            LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            subLp.topMargin = dp(4);
+            tvSub.setLayoutParams(subLp);
+            tvSub.setTextColor(Color.parseColor("#C9C2E4"));
+            tvSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            tvSub.setTypeface(fontMedium != null ? fontMedium : Typeface.DEFAULT);
+            tvSub.setMaxLines(1);
+            tvSub.setEllipsize(TextUtils.TruncateAt.END);
+            copyBox.addView(tvSub);
+
+            TextView btnOpen = new TextView(ctx);
+            LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            btnLp.topMargin = dp(10);
+            btnOpen.setLayoutParams(btnLp);
+            btnOpen.setPadding(dp(18), dp(10), dp(18), dp(10));
+            GradientDrawable btnBg = new GradientDrawable();
+            btnBg.setCornerRadius(dp(12));
+            btnBg.setColor(Color.WHITE);
+            btnOpen.setBackground(btnBg);
+            btnOpen.setText("Open course →");
+            btnOpen.setTextColor(Color.parseColor("#4C1BB8"));
+            btnOpen.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            btnOpen.setTypeface(fontBold != null ? fontBold : Typeface.DEFAULT_BOLD);
+            copyBox.addView(btnOpen);
+
+            col.addView(copyBox);
+            slCard.addView(col);
+            pageWrap.addView(slCard);
+
+            return new HeroSlideViewHolder(pageWrap, slCard, ivCover, tvTitle, tvSub, btnOpen);
+        }
 
         @Override
-        protected Bitmap transform(@NonNull BitmapPool pool, @NonNull Bitmap toTransform, int outWidth, int outHeight) {
-            int srcW = Math.max(1, toTransform.getWidth());
-            int srcH = Math.max(1, toTransform.getHeight());
-            int smallW = 54;
-            int smallH = Math.max(32, Math.round((smallW * (float) srcH) / srcW));
+        public void onBindViewHolder(@NonNull HeroSlideViewHolder holder, int position) {
+            final Models.CourseCard c = heroCourses.get(position);
+            String rawImg = (c.coverUrl != null && !c.coverUrl.isEmpty()) ? c.coverUrl : c.thumbnailUrl;
+            Glide.with(HomeFragment.this)
+                    .load(ApiClient.resolveUrl(rawImg))
+                    .diskCacheStrategy(DiskCacheStrategy.ALL)
+                    .centerCrop()
+                    .into(holder.ivCover);
 
-            Bitmap scaled = Bitmap.createScaledBitmap(toTransform, smallW, smallH, true);
-            Bitmap mutable = scaled.copy(Bitmap.Config.ARGB_8888, true);
-            if (mutable == null) return scaled;
+            holder.tvTitle.setText(c.title != null ? c.title : "");
+            holder.tvSub.setText(formatCourseMetaLine(c));
 
-            Canvas c = new Canvas(mutable);
-            Paint p = new Paint(Paint.FILTER_BITMAP_FLAG);
-            c.drawBitmap(scaled, 0f, 0f, p);
-
-            int[] pix = new int[smallW * smallH];
-            mutable.getPixels(pix, 0, smallW, 0, 0, smallW, smallH);
-            boxBlurPass(pix, smallW, smallH, 5);
-            boxBlurPass(pix, smallW, smallH, 5);
-            mutable.setPixels(pix, 0, smallW, 0, 0, smallW, smallH);
-            return mutable;
-        }
-
-        private static void boxBlurPass(int[] pix, int w, int h, int radius) {
-            int[] tmp = new int[pix.length];
-            int div = radius * 2 + 1;
-
-            for (int y = 0; y < h; y++) {
-                int rowOffset = y * w;
-                for (int x = 0; x < w; x++) {
-                    int r = 0, g = 0, b = 0;
-                    for (int k = -radius; k <= radius; k++) {
-                        int sx = Math.max(0, Math.min(w - 1, x + k));
-                        int col = pix[rowOffset + sx];
-                        r += (col >> 16) & 0xFF;
-                        g += (col >> 8) & 0xFF;
-                        b += col & 0xFF;
-                    }
-                    tmp[rowOffset + x] = 0xFF000000 | ((r / div) << 16) | ((g / div) << 8) | (b / div);
-                }
-            }
-
-            for (int x = 0; x < w; x++) {
-                for (int y = 0; y < h; y++) {
-                    int r = 0, g = 0, b = 0;
-                    for (int k = -radius; k <= radius; k++) {
-                        int sy = Math.max(0, Math.min(h - 1, y + k));
-                        int col = tmp[sy * w + x];
-                        r += (col >> 16) & 0xFF;
-                        g += (col >> 8) & 0xFF;
-                        b += col & 0xFF;
-                    }
-                    pix[y * w + x] = 0xFF000000 | ((r / div) << 16) | ((g / div) << 8) | (b / div);
-                }
-            }
+            View.OnClickListener openAction = v -> openCourse(c);
+            holder.slCard.setOnClickListener(openAction);
+            holder.btnOpen.setOnClickListener(openAction);
         }
 
         @Override
-        public boolean equals(Object o) {
-            return o instanceof SoftHeroBlurTransformation;
+        public int getItemCount() {
+            return heroCourses.size();
         }
+    }
 
-        @Override
-        public int hashCode() {
-            return ID.hashCode();
-        }
+    private static final class HeroSlideViewHolder extends RecyclerView.ViewHolder {
+        final CardView slCard;
+        final ImageView ivCover;
+        final TextView tvTitle;
+        final TextView tvSub;
+        final TextView btnOpen;
 
-        @Override
-        public void updateDiskCacheKey(@NonNull MessageDigest messageDigest) {
-            messageDigest.update(ID_BYTES);
+        HeroSlideViewHolder(
+                @NonNull View itemView,
+                CardView slCard,
+                ImageView ivCover,
+                TextView tvTitle,
+                TextView tvSub,
+                TextView btnOpen
+        ) {
+            super(itemView);
+            this.slCard = slCard;
+            this.ivCover = ivCover;
+            this.tvTitle = tvTitle;
+            this.tvSub = tvSub;
+            this.btnOpen = btnOpen;
         }
+    }
+
+    private int dp(float value) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
     }
 }

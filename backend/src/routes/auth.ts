@@ -320,18 +320,259 @@ router.post('/device-challenge', (_req, res) => {
   return res.json(issueDeviceBindingChallenge());
 });
 
-router.post('/register', (_req, res) => {
-  return res.status(403).json({
-    code: 'EMAIL_AUTH_DISABLED',
-    error: 'Email sign-up has been disabled. Please continue with Google.',
-  });
+router.post('/register', async (req, res, next) => {
+  try {
+    const data = z
+      .object({
+        fullName: z.string().trim().min(2, 'Please enter your name').max(120),
+        email: z.string().trim().email('Please enter a valid email'),
+        password: z.string().min(8, 'Password needs at least 8 characters').max(128),
+        deviceName: z.string().max(120).optional(),
+        deviceProof: deviceProofSchema,
+        hardwareAttestation: hardwareAttestationSchema.optional(),
+      })
+      .parse(req.body);
+
+    const proofCheck = verifyDeviceBindingProof(req, data.deviceProof);
+    if (!proofCheck.ok) {
+      return res.status(403).json({ code: 'DEVICE_PROOF_INVALID', error: proofCheck.reason });
+    }
+
+    if (isNativeAndroidClient(req)) {
+      if (!data.hardwareAttestation) {
+        return res.status(403).json({
+          code: 'HARDWARE_ATTESTATION_REQUIRED',
+          error: 'Modified or outdated client blocked. Hardware security chip attestation is required.',
+        });
+      }
+      const boundPubObj = parseEcP256PublicKey(proofCheck.identity.publicKeySpkiB64).keyObj;
+      const hwCheck = verifyCoreHardwareAttestationPayload({
+        req,
+        expectedChallengeId: proofCheck.identity.challengeId,
+        expectedChallenge: proofCheck.identity.challenge,
+        expectedDeviceKeyHash: proofCheck.identity.deviceKeyHash,
+        boundPublicKeyObj: boundPubObj,
+        signatureDomainPrefix: 'lx-hw-attest-v1:AUTH_LOGIN',
+        requireWidevineId: false,
+        allowVpnOnLogin: true,
+        payload: data.hardwareAttestation,
+      });
+      if (!hwCheck.ok) {
+        return res.status(hwCheck.status).json({
+          code: hwCheck.code,
+          error: hwCheck.reason,
+        });
+      }
+    }
+
+    const email = data.email.toLowerCase().trim();
+    const fullName = data.fullName.trim();
+    const passwordHash = await bcrypt.hash(data.password, 12);
+    const isConfiguredAdminEmail = Boolean(
+      env.adminEmail && email === env.adminEmail.toLowerCase().trim()
+    );
+
+    let user = await prisma.user.findUnique({
+      where: { email },
+      include: { role: true },
+    });
+
+    if (user) {
+      if (!user.isActive) {
+        return res.status(403).json({ error: 'Account has been deactivated' });
+      }
+      if (user.passwordHash) {
+        return res.status(409).json({
+          code: 'EMAIL_ALREADY_REGISTERED',
+          error: 'An account with this email already exists. Please Log In instead.',
+        });
+      }
+      user = await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          passwordHash,
+          ...(fullName ? { fullName } : {}),
+          emailVerified: true,
+        },
+        include: { role: true },
+      });
+    } else {
+      const targetRoleName = isConfiguredAdminEmail ? 'ADMIN' : 'STUDENT';
+      const assignedRole = await prisma.role.upsert({
+        where: { name: targetRoleName },
+        update: {},
+        create: {
+          name: targetRoleName,
+          description: isConfiguredAdminEmail
+            ? 'Learnix platform administrator'
+            : 'Learnix student account',
+        },
+      });
+
+      user = await prisma.user.create({
+        data: {
+          email,
+          passwordHash,
+          authProvider: 'LOCAL',
+          fullName,
+          roleId: assignedRole.id,
+          emailVerified: true,
+          isActive: true,
+        },
+        include: { role: true },
+      });
+
+      await prisma.notification.create({
+        data: {
+          userId: user.id,
+          title: 'Welcome to Learnix',
+          message: 'Your Learnix account is ready and cryptographically bound to this device.',
+          type: 'SYSTEM',
+          linkUrl: '/dashboard',
+        },
+      });
+    }
+
+    const deviceName =
+      data.deviceName || (proofCheck.identity.platform === 'APK' ? 'Android Device' : 'Web Browser');
+    const bound = await bindSingleDeviceSession(
+      user,
+      proofCheck.identity,
+      deviceName,
+      req.headers['user-agent'],
+      req.ip
+    );
+
+    if (!bound.ok) {
+      return res.status(bound.status).json({
+        code: bound.code,
+        error: bound.error,
+        boundPlatform: bound.boundPlatform,
+        boundDeviceName: bound.boundDeviceName,
+        boundExpiresAt: bound.boundExpiresAt,
+      });
+    }
+
+    attachHiddenAuthCookies(req, res, bound.accessToken, bound.refreshToken);
+    const native = isNativeAndroidClient(req);
+
+    return res.status(201).json({
+      user: serializeUser({
+        ...user,
+        boundPlatform: proofCheck.identity.platform,
+        boundExpiresAt: bound.boundExpiresAt,
+      }),
+      deviceKeyHash: proofCheck.identity.deviceKeyHash,
+      ...(native ? { accessToken: bound.accessToken, refreshToken: bound.refreshToken } : {}),
+    });
+  } catch (err) {
+    next(err);
+  }
 });
 
-router.post('/login', (_req, res) => {
-  return res.status(403).json({
-    code: 'EMAIL_AUTH_DISABLED',
-    error: 'Email sign-in has been disabled. Please continue with Google.',
-  });
+router.post('/login', async (req, res, next) => {
+  try {
+    const data = z
+      .object({
+        email: z.string().trim().email('Please enter a valid email'),
+        password: z.string().min(1, 'Please enter your password').max(128),
+        deviceName: z.string().max(120).optional(),
+        deviceProof: deviceProofSchema,
+        hardwareAttestation: hardwareAttestationSchema.optional(),
+      })
+      .parse(req.body);
+
+    const proofCheck = verifyDeviceBindingProof(req, data.deviceProof);
+    if (!proofCheck.ok) {
+      return res.status(403).json({ code: 'DEVICE_PROOF_INVALID', error: proofCheck.reason });
+    }
+
+    if (isNativeAndroidClient(req)) {
+      if (!data.hardwareAttestation) {
+        return res.status(403).json({
+          code: 'HARDWARE_ATTESTATION_REQUIRED',
+          error: 'Modified or outdated client blocked. Hardware security chip attestation is required to sign in.',
+        });
+      }
+      const boundPubObj = parseEcP256PublicKey(proofCheck.identity.publicKeySpkiB64).keyObj;
+      const hwCheck = verifyCoreHardwareAttestationPayload({
+        req,
+        expectedChallengeId: proofCheck.identity.challengeId,
+        expectedChallenge: proofCheck.identity.challenge,
+        expectedDeviceKeyHash: proofCheck.identity.deviceKeyHash,
+        boundPublicKeyObj: boundPubObj,
+        signatureDomainPrefix: 'lx-hw-attest-v1:AUTH_LOGIN',
+        requireWidevineId: false,
+        allowVpnOnLogin: true,
+        payload: data.hardwareAttestation,
+      });
+      if (!hwCheck.ok) {
+        return res.status(hwCheck.status).json({
+          code: hwCheck.code,
+          error: hwCheck.reason,
+        });
+      }
+    }
+
+    const email = data.email.toLowerCase().trim();
+    const user = await prisma.user.findUnique({
+      where: { email },
+      include: { role: true },
+    });
+
+    if (!user) {
+      return res.status(401).json({ error: 'Invalid email address or password.' });
+    }
+    if (!user.isActive) {
+      return res.status(403).json({ error: 'Account has been deactivated.' });
+    }
+    if (!user.passwordHash) {
+      return res.status(400).json({
+        code: 'GOOGLE_ACCOUNT_NO_PASSWORD',
+        error: 'This email is registered with Google. Tap Continue with Google, or use Sign Up to set a password.',
+      });
+    }
+
+    const passwordValid = await bcrypt.compare(data.password, user.passwordHash);
+    if (!passwordValid) {
+      return res.status(401).json({ error: 'Invalid email address or password.' });
+    }
+
+    const deviceName =
+      data.deviceName || (proofCheck.identity.platform === 'APK' ? 'Android Device' : 'Web Browser');
+    const bound = await bindSingleDeviceSession(
+      user,
+      proofCheck.identity,
+      deviceName,
+      req.headers['user-agent'],
+      req.ip
+    );
+
+    if (!bound.ok) {
+      return res.status(bound.status).json({
+        code: bound.code,
+        error: bound.error,
+        boundPlatform: bound.boundPlatform,
+        boundDeviceName: bound.boundDeviceName,
+        boundExpiresAt: bound.boundExpiresAt,
+      });
+    }
+
+    attachHiddenAuthCookies(req, res, bound.accessToken, bound.refreshToken);
+    const native = isNativeAndroidClient(req);
+
+    return res.json({
+      user: serializeUser({
+        ...user,
+        boundPlatform: proofCheck.identity.platform,
+        boundExpiresAt: bound.boundExpiresAt,
+      }),
+      deviceKeyHash: proofCheck.identity.deviceKeyHash,
+      ...(native ? { accessToken: bound.accessToken, refreshToken: bound.refreshToken } : {}),
+    });
+  } catch (err) {
+    next(err);
+  }
 });
 
 router.get('/config', (_req, res) => {
@@ -731,11 +972,74 @@ router.post('/verify-email', async (req, res, next) => {
   }
 });
 
-router.post('/forgot-password', (_req, res) => {
-  return res.status(403).json({
-    code: 'EMAIL_AUTH_DISABLED',
-    error: 'Password reset is disabled because Learnix uses Google Sign-In exclusively.',
-  });
+router.post('/forgot-password', async (req, res, next) => {
+  try {
+    const data = z
+      .object({
+        email: z.string().trim().email('Please enter a valid email'),
+        newPassword: z.string().min(8, 'New password needs at least 8 characters').max(128),
+        deviceProof: deviceProofSchema,
+        hardwareAttestation: hardwareAttestationSchema.optional(),
+      })
+      .parse(req.body);
+
+    const proofCheck = verifyDeviceBindingProof(req, data.deviceProof);
+    if (!proofCheck.ok) {
+      return res.status(403).json({ code: 'DEVICE_PROOF_INVALID', error: proofCheck.reason });
+    }
+
+    if (isNativeAndroidClient(req)) {
+      if (!data.hardwareAttestation) {
+        return res.status(403).json({
+          code: 'HARDWARE_ATTESTATION_REQUIRED',
+          error: 'Hardware security chip attestation is required.',
+        });
+      }
+      const boundPubObj = parseEcP256PublicKey(proofCheck.identity.publicKeySpkiB64).keyObj;
+      const hwCheck = verifyCoreHardwareAttestationPayload({
+        req,
+        expectedChallengeId: proofCheck.identity.challengeId,
+        expectedChallenge: proofCheck.identity.challenge,
+        expectedDeviceKeyHash: proofCheck.identity.deviceKeyHash,
+        boundPublicKeyObj: boundPubObj,
+        signatureDomainPrefix: 'lx-hw-attest-v1:AUTH_LOGIN',
+        requireWidevineId: false,
+        allowVpnOnLogin: true,
+        payload: data.hardwareAttestation,
+      });
+      if (!hwCheck.ok) {
+        return res.status(hwCheck.status).json({ code: hwCheck.code, error: hwCheck.reason });
+      }
+    }
+
+    const email = data.email.toLowerCase().trim();
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (
+      !user ||
+      !user.isActive ||
+      !user.boundDeviceKeyHash ||
+      user.boundDeviceKeyHash !== proofCheck.identity.deviceKeyHash
+    ) {
+      return res.status(403).json({
+        code: 'DEVICE_VERIFICATION_REQUIRED',
+        error:
+          'Password reset is only permitted from your previously bound device. Otherwise tap Continue with Google to access your account.',
+      });
+    }
+
+    const passwordHash = await bcrypt.hash(data.newPassword, 12);
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { passwordHash },
+    });
+
+    return res.json({
+      ok: true,
+      message: 'Password reset successfully on your bound device. You can now Log In.',
+    });
+  } catch (err) {
+    next(err);
+  }
 });
 
 router.post('/reset-password', (_req, res) => {

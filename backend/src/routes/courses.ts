@@ -17,6 +17,7 @@ import {
   initSecureDocumentSession,
   resolveAndSealDocument,
   streamMaskedDocumentRange,
+  streamMaskedPdfPage,
 } from '../lib/secureDocService';
 import { isNativeAndroidClient } from '../lib/bsaSecurity';
 import {
@@ -1156,6 +1157,27 @@ router.get(
     }
   }
 );
+
+// Zero-Download encrypted single-page streamer backed by background MuPDF page cache
+router.get('/secure-doc/page/:token/:pageNumber', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const token = String(req.params.token || '').trim();
+    const pageNumber = Number(req.params.pageNumber ?? 1);
+    const requestedWidth = Number(req.query.w ?? 1360);
+    if (!token || !Number.isFinite(pageNumber) || pageNumber < 1) {
+      return res.status(400).json({ error: 'Invalid slide page request' });
+    }
+    await streamMaskedPdfPage({
+      token,
+      userId: req.user!.sub,
+      pageNumber,
+      requestedWidth: Number.isFinite(requestedWidth) ? requestedWidth : 1360,
+      res,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
 
 // Encrypted on-demand byte-range chunk streamer for instant large PDF opening (zero raw URL / zero %PDF header)
 router.get('/secure-doc/chunk/:token', requireAuth, async (req: AuthRequest, res, next) => {

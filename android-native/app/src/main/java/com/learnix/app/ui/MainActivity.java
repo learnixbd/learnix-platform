@@ -2,15 +2,17 @@ package com.learnix.app.ui;
 
 import android.content.Intent;
 import android.graphics.Color;
-import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.transition.AutoTransition;
+import android.transition.TransitionManager;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 
 import com.learnix.app.BuildConfig;
@@ -41,9 +43,10 @@ public class MainActivity extends AppCompatActivity {
     private static final String STATE_SELECTED_TAB = "selected_tab";
     private int currentTab = -1;
 
+    private LinearLayout floatingNavBar;
     private LinearLayout tabHome, tabCourses, tabExams, tabDownloads, tabProfile;
     private ImageView ivTabHome, ivTabCourses, ivTabExams, ivTabDownloads, ivTabProfile;
-    private TextView tvTabHome, tvTabCourses, tvTabExams, tvTabDownloads, tvTabProfile, tvProfileAvatarBadge;
+    private TextView tvTabHome, tvTabCourses, tvTabExams, tvTabDownloads, tvTabProfile;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -69,7 +72,16 @@ public class MainActivity extends AppCompatActivity {
 
         setContentView(R.layout.activity_main);
 
-        View floatingNavBar = findViewById(R.id.floatingNavBar);
+        boolean isDark = ThemeManager.isDarkMode(this);
+        findViewById(R.id.mainRoot).setBackgroundColor(
+                Color.parseColor(isDark ? "#0E0A1C" : "#F7F5FC")
+        );
+
+        floatingNavBar = findViewById(R.id.floatingNavBar);
+        GradientDrawable navShell = new GradientDrawable();
+        navShell.setCornerRadius(dp(28));
+        navShell.setColor(Color.parseColor("#F217112F"));
+        floatingNavBar.setBackground(navShell);
         UiInsets.applyBottomMarginInset(floatingNavBar);
 
         tabHome = findViewById(R.id.tabHome);
@@ -89,7 +101,6 @@ public class MainActivity extends AppCompatActivity {
         tvTabExams = findViewById(R.id.tvTabExams);
         tvTabDownloads = findViewById(R.id.tvTabDownloads);
         tvTabProfile = findViewById(R.id.tvTabProfile);
-        tvProfileAvatarBadge = findViewById(R.id.tvProfileAvatarBadge);
 
         tabHome.setOnClickListener(v -> selectTab(TAB_HOME));
         tabCourses.setOnClickListener(v -> selectTab(TAB_COURSES));
@@ -97,19 +108,19 @@ public class MainActivity extends AppCompatActivity {
         tabDownloads.setOnClickListener(v -> selectTab(TAB_DOWNLOADS));
         tabProfile.setOnClickListener(v -> selectTab(TAB_PROFILE));
 
-        refreshProfileInitialBadge();
-
         if (savedInstanceState == null) {
             String requestedTab = getIntent() != null ? getIntent().getStringExtra(EXTRA_OPEN_TAB) : null;
             if ("downloads".equalsIgnoreCase(requestedTab)) {
                 selectTab(TAB_DOWNLOADS);
+            } else if ("courses".equalsIgnoreCase(requestedTab)) {
+                selectTab(TAB_COURSES);
             } else {
                 selectTab(TAB_HOME);
             }
         } else {
             int restoredTab = savedInstanceState.getInt(STATE_SELECTED_TAB, TAB_HOME);
             currentTab = restoredTab;
-            updateNavPillVisuals(restoredTab);
+            updateNavPillVisuals(restoredTab, false);
         }
 
         ThemeManager.attachPendingRevealIfAny(this);
@@ -119,8 +130,13 @@ public class MainActivity extends AppCompatActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (intent != null && "downloads".equalsIgnoreCase(intent.getStringExtra(EXTRA_OPEN_TAB))) {
-            selectTab(TAB_DOWNLOADS);
+        if (intent != null) {
+            String tab = intent.getStringExtra(EXTRA_OPEN_TAB);
+            if ("downloads".equalsIgnoreCase(tab)) {
+                selectTab(TAB_DOWNLOADS);
+            } else if ("courses".equalsIgnoreCase(tab)) {
+                selectTab(TAB_COURSES);
+            }
         }
     }
 
@@ -148,7 +164,6 @@ public class MainActivity extends AppCompatActivity {
             finish();
             return;
         }
-        refreshProfileInitialBadge();
         checkMandatoryUpdate();
         CommunityJoinGateHelper.maybeShow(this);
     }
@@ -159,29 +174,12 @@ public class MainActivity extends AppCompatActivity {
         super.onDestroy();
     }
 
-    private void refreshProfileInitialBadge() {
-        if (tvProfileAvatarBadge == null || ivTabProfile == null) return;
-        Models.User user = ApiClient.getCachedUser();
-        if (user == null) {
-            // Logged out: show clean Profile icon (matching website navbar)
-            tvProfileAvatarBadge.setVisibility(View.GONE);
-            ivTabProfile.setVisibility(View.VISIBLE);
-            return;
-        }
-        String letter = "U";
-        String src = (user.fullName != null && !user.fullName.trim().isEmpty())
-                ? user.fullName.trim()
-                : (user.email != null ? user.email.trim() : "");
-        if (!src.isEmpty()) {
-            letter = String.valueOf(Character.toUpperCase(src.charAt(0)));
-        }
-        tvProfileAvatarBadge.setText(letter);
-        tvProfileAvatarBadge.setVisibility(View.VISIBLE);
-        ivTabProfile.setVisibility(View.GONE);
-    }
-
     public void navigateToHome() {
         selectTab(TAB_HOME);
+    }
+
+    public void navigateToCourses() {
+        selectTab(TAB_COURSES);
     }
 
     public void navigateToDownloads() {
@@ -192,8 +190,9 @@ public class MainActivity extends AppCompatActivity {
         if (tab == currentTab && getSupportFragmentManager().findFragmentById(R.id.fragmentContainer) != null) {
             return;
         }
+        boolean shouldAnimateNav = currentTab >= 0;
         currentTab = tab;
-        updateNavPillVisuals(tab);
+        updateNavPillVisuals(tab, shouldAnimateNav);
 
         Fragment fragment;
         if (tab == TAB_COURSES) {
@@ -215,55 +214,45 @@ public class MainActivity extends AppCompatActivity {
                 .commit();
     }
 
-    private void updateNavPillVisuals(int activeTab) {
+    private void updateNavPillVisuals(int activeTab, boolean animate) {
+        if (animate && floatingNavBar != null) {
+            AutoTransition transition = new AutoTransition();
+            transition.setDuration(190L);
+            TransitionManager.beginDelayedTransition((ViewGroup) floatingNavBar, transition);
+        }
+
         int activeColor = Color.WHITE;
-        int inactiveColor = ContextCompat.getColor(this, R.color.text_muted);
+        int inactiveColor = Color.parseColor("#AAA3C4");
 
         LinearLayout[] containers = {tabHome, tabCourses, tabExams, tabDownloads, tabProfile};
+        ImageView[] icons = {ivTabHome, ivTabCourses, ivTabExams, ivTabDownloads, ivTabProfile};
         TextView[] labels = {tvTabHome, tvTabCourses, tvTabExams, tvTabDownloads, tvTabProfile};
+
+        GradientDrawable activePillBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.parseColor("#9155F7"), Color.parseColor("#5B21D6")}
+        );
+        activePillBg.setCornerRadius(dp(20));
 
         for (int i = 0; i < containers.length; i++) {
             boolean isActive = (i == activeTab);
-            containers[i].setBackgroundResource(isActive ? R.drawable.bg_nav_active_pill : 0);
-            labels[i].setTextColor(isActive ? activeColor : inactiveColor);
-            labels[i].setTypeface(null, isActive ? Typeface.BOLD : Typeface.NORMAL);
+            LinearLayout tab = containers[i];
+            ImageView icon = icons[i];
+            TextView label = labels[i];
+            if (tab == null || icon == null || label == null) continue;
+
             if (isActive) {
-                containers[i].setScaleX(0.95f);
-                containers[i].setScaleY(0.95f);
-                containers[i].animate().scaleX(1f).scaleY(1f).setDuration(150).start();
-            }
-        }
-
-        // Home icon toggles between filled and outline
-        if (activeTab == TAB_HOME) {
-            ivTabHome.setImageResource(R.drawable.ic_nav_home_filled);
-            ivTabHome.setColorFilter(activeColor);
-        } else {
-            ivTabHome.setImageResource(R.drawable.ic_nav_home_outline);
-            ivTabHome.setColorFilter(inactiveColor);
-        }
-
-        // Courses, Exams, Downloads, and Logged-out Profile icon tints
-        ivTabCourses.setColorFilter(activeTab == TAB_COURSES ? activeColor : inactiveColor);
-        ivTabExams.setColorFilter(activeTab == TAB_EXAMS ? activeColor : inactiveColor);
-        ivTabDownloads.setColorFilter(activeTab == TAB_DOWNLOADS ? activeColor : inactiveColor);
-        if (ivTabProfile != null) {
-            ivTabProfile.setColorFilter(activeTab == TAB_PROFILE ? activeColor : inactiveColor);
-        }
-
-        // Profile avatar circle contrasts crisply against the #1570EF blue active pill
-        if (tvProfileAvatarBadge != null) {
-            android.graphics.drawable.GradientDrawable avCircle = new android.graphics.drawable.GradientDrawable();
-            avCircle.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-            if (activeTab == TAB_PROFILE) {
-                avCircle.setColor(Color.WHITE);
-                tvProfileAvatarBadge.setTextColor(Color.parseColor("#1570EF"));
+                tab.setBackground(activePillBg);
+                tab.setPadding(dp(18), 0, dp(18), 0);
+                icon.setColorFilter(activeColor);
+                label.setTextColor(activeColor);
+                label.setVisibility(View.VISIBLE);
             } else {
-                avCircle.setColor(Color.parseColor("#1570EF"));
-                tvProfileAvatarBadge.setTextColor(Color.WHITE);
+                tab.setBackground(null);
+                tab.setPadding(dp(13), 0, dp(13), 0);
+                icon.setColorFilter(inactiveColor);
+                label.setVisibility(View.GONE);
             }
-            tvProfileAvatarBadge.setBackground(avCircle);
-            tvProfileAvatarBadge.setAlpha(1.0f);
         }
     }
 
@@ -288,5 +277,9 @@ public class MainActivity extends AppCompatActivity {
             public void onError(String message, int statusCode) {
             }
         });
+    }
+
+    private int dp(float value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 }

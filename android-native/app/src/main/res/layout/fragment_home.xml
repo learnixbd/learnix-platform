@@ -1,53 +1,78 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/homeRootLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_navy"
+    android:background="#F7F5FC"
     android:orientation="vertical">
 
-    <!-- Top Header: Rounded Learnix Logo Card + Official learnix Wordmark on left, Search + Bell on right -->
+    <!-- 1:1 Sticky Rounded Bottom-26dp White Header matching Learnix home redesign.html -->
     <LinearLayout
         android:id="@+id/homeTopBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/bg_navy"
+        android:elevation="8dp"
         android:orientation="vertical"
-        android:paddingHorizontal="14dp"
-        android:paddingTop="8dp"
-        android:paddingBottom="8dp">
+        android:paddingHorizontal="18dp"
+        android:paddingTop="12dp"
+        android:paddingBottom="12dp">
 
-        <!-- Default Top Bar -->
+        <!-- Default Header: 46dp Rounded Logo + Outfit 29sp "Learnix" + 42dp Search & Bell Buttons -->
         <LinearLayout
             android:id="@+id/homeHeaderDefault"
             android:layout_width="match_parent"
-            android:layout_height="44dp"
+            android:layout_height="46dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
             <androidx.cardview.widget.CardView
-                android:layout_width="34dp"
-                android:layout_height="34dp"
-                app:cardCornerRadius="11dp"
-                app:cardElevation="0dp">
+                android:id="@+id/cvHomeBrandLogo"
+                android:layout_width="46dp"
+                android:layout_height="46dp"
+                app:cardBackgroundColor="@android:color/transparent"
+                app:cardCornerRadius="14dp"
+                app:cardElevation="4dp">
 
                 <ImageView
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
                     android:contentDescription="@string/app_name"
                     android:scaleType="centerCrop"
-                    android:src="@drawable/ic_learnix_logo" />
+                    android:src="@drawable/ic_learnix_home_logo" />
             </androidx.cardview.widget.CardView>
 
-            <ImageView
-                android:layout_width="90dp"
-                android:layout_height="22dp"
-                android:layout_marginStart="9dp"
-                android:adjustViewBounds="true"
-                android:contentDescription="@string/app_name"
-                android:scaleType="fitStart"
-                android:src="@drawable/ic_learnix_wordmark"
-                app:tint="@color/text_primary" />
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tvBrandLearn"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="@font/outfit_extrabold"
+                    android:includeFontPadding="false"
+                    android:letterSpacing="-0.025"
+                    android:text="Learn"
+                    android:textColor="#17122E"
+                    android:textSize="29sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvBrandIx"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="@font/outfit_extrabold"
+                    android:includeFontPadding="false"
+                    android:letterSpacing="-0.025"
+                    android:text="ix"
+                    android:textColor="#6A1FE8"
+                    android:textSize="29sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
 
             <View
                 android:layout_width="0dp"
@@ -56,54 +81,54 @@
 
             <ImageButton
                 android:id="@+id/btnHeaderSearch"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:layout_marginEnd="2dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:layout_marginEnd="10dp"
                 android:contentDescription="Search"
-                android:padding="8dp"
+                android:elevation="2dp"
+                android:padding="10dp"
                 android:scaleType="fitCenter"
-                android:src="@drawable/ic_search" />
+                android:src="@drawable/ic_home_redesign_search" />
 
             <ImageButton
                 android:id="@+id/btnHeaderNotifications"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
                 android:contentDescription="Notifications"
-                android:padding="8dp"
+                android:elevation="2dp"
+                android:padding="10dp"
                 android:scaleType="fitCenter"
-                android:src="@drawable/ic_bell_custom" />
+                android:src="@drawable/ic_home_redesign_bell" />
         </LinearLayout>
 
         <!-- Expandable Inline Search Bar -->
         <LinearLayout
             android:id="@+id/homeHeaderSearchRow"
             android:layout_width="match_parent"
-            android:layout_height="44dp"
+            android:layout_height="46dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:visibility="gone">
 
             <ImageButton
                 android:id="@+id/btnCloseHomeSearch"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="Close search"
-                android:padding="7dp"
+                android:padding="8dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_back" />
 
             <LinearLayout
+                android:id="@+id/llHomeSearchInputWrap"
                 android:layout_width="0dp"
-                android:layout_height="38dp"
-                android:layout_marginStart="6dp"
+                android:layout_height="42dp"
+                android:layout_marginStart="8dp"
                 android:layout_weight="1"
-                android:background="@drawable/bg_input_field"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingHorizontal="12dp">
+                android:paddingHorizontal="14dp">
 
                 <EditText
                     android:id="@+id/etSearch"
@@ -111,21 +136,17 @@
                     android:layout_height="match_parent"
                     android:layout_weight="1"
                     android:background="@null"
-                    android:hint="@string/search_hint"
+                    android:fontFamily="@font/plus_jakarta_sans_medium"
+                    android:hint="Search courses, batches..."
                     android:imeOptions="actionSearch"
                     android:inputType="text"
                     android:singleLine="true"
-                    android:textColor="@color/text_primary"
-                    android:textColorHint="@color/text_muted"
-                    android:textSize="14sp" />
+                    android:textColor="#17122E"
+                    android:textColorHint="#756F8C"
+                    android:textSize="14.5sp" />
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>
-
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="@color/bg_card_stroke" />
 
     <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
         android:id="@+id/homeSwipeRefresh"
@@ -133,224 +154,74 @@
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <ScrollView
+        <androidx.core.widget.NestedScrollView
             android:id="@+id/homeScrollView"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:clipToPadding="false"
-            android:paddingBottom="116dp">
+            android:fillViewport="true"
+            android:overScrollMode="never"
+            android:paddingTop="14dp"
+            android:paddingBottom="122dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:clipChildren="false"
+                android:clipToPadding="false"
                 android:orientation="vertical">
 
-                <!-- 1:1 CourseFlix Dual-Layer Hero Banner (44px Ambient Blur + Crisp Top 16:9 Artwork + Pinned Open Course Button) -->
-                <FrameLayout
-                    android:id="@+id/heroCard"
-                    android:layout_width="match_parent"
-                    android:layout_height="386dp"
-                    android:background="#070B19"
-                    android:clipChildren="true"
-                    android:clipToPadding="true"
-                    android:visibility="gone">
-
-                    <!-- Double-buffered Ambient Blurred Background Fill -->
-                    <ImageView
-                        android:id="@+id/ivHeroBlurA"
-                        android:layout_width="match_parent"
-                        android:layout_height="match_parent"
-                        android:scaleType="centerCrop"
-                        android:scaleX="1.24"
-                        android:scaleY="1.24" />
-
-                    <ImageView
-                        android:id="@+id/ivHeroBlurB"
-                        android:layout_width="match_parent"
-                        android:layout_height="match_parent"
-                        android:alpha="0"
-                        android:scaleType="centerCrop"
-                        android:scaleX="1.24"
-                        android:scaleY="1.24" />
-
-                    <!-- Ambient Darkening Tint over Blur Layer so foreground & text pop cleanly -->
-                    <View
-                        android:id="@+id/vHeroBlurTint"
-                        android:layout_width="match_parent"
-                        android:layout_height="match_parent"
-                        android:background="#4D050814" />
-
-                    <!-- Double-buffered Sharp 16:9 Top Foreground Cover -->
-                    <FrameLayout
-                        android:id="@+id/flHeroFrontStage"
-                        android:layout_width="match_parent"
-                        android:layout_height="214dp"
-                        android:layout_gravity="top">
-
-                        <ImageView
-                            android:id="@+id/ivHeroFrontA"
-                            android:layout_width="match_parent"
-                            android:layout_height="match_parent"
-                            android:scaleType="centerCrop" />
-
-                        <ImageView
-                            android:id="@+id/ivHeroFrontB"
-                            android:layout_width="match_parent"
-                            android:layout_height="match_parent"
-                            android:alpha="0"
-                            android:scaleType="centerCrop" />
-
-                        <!-- Soft bottom edge feather on sharp cover so it melts into the blurred backdrop -->
-                        <View
-                            android:id="@+id/vHeroFrontFeather"
-                            android:layout_width="match_parent"
-                            android:layout_height="76dp"
-                            android:layout_gravity="bottom" />
-                    </FrameLayout>
-
-                    <!-- Lower Readability Gradient over the blurred lower half -->
-                    <View
-                        android:id="@+id/vHeroReadabilityScrim"
-                        android:layout_width="match_parent"
-                        android:layout_height="210dp"
-                        android:layout_gravity="bottom" />
-
-                    <!-- Static Bottom Edge Polish (Melts cleanly into Light #FFFFFF or Dark #0B1120 without blinking on slide change) -->
-                    <View
-                        android:id="@+id/vHeroBottomPolish"
-                        android:layout_width="match_parent"
-                        android:layout_height="52dp"
-                        android:layout_gravity="bottom" />
-
-                    <!-- Bottom-Locked Hero Content Column: Variable copy grows upward, Open course button stays 100% pinned -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="182dp"
-                        android:layout_gravity="bottom"
-                        android:gravity="bottom"
-                        android:orientation="vertical"
-                        android:paddingHorizontal="16dp"
-                        android:paddingBottom="18dp">
-
-                        <!-- Animated Staggered Copy Container -->
-                        <LinearLayout
-                            android:id="@+id/llHeroCopy"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:orientation="vertical">
-
-                            <LinearLayout
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:gravity="center_vertical"
-                                android:orientation="horizontal">
-
-                                <TextView
-                                    android:id="@+id/tvHeroBadge"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:paddingHorizontal="10dp"
-                                    android:paddingVertical="3.5dp"
-                                    android:text="SSC 26"
-                                    android:textColor="#0F172A"
-                                    android:textSize="10.5sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/tvHeroCreatorSub"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_marginStart="8dp"
-                                    android:ellipsize="end"
-                                    android:maxLines="1"
-                                    android:textColor="#E2E8F0"
-                                    android:textSize="12sp"
-                                    android:textStyle="bold" />
-                            </LinearLayout>
-
-                            <TextView
-                                android:id="@+id/tvHeroTitle"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="6dp"
-                                android:ellipsize="end"
-                                android:lineSpacingExtra="1dp"
-                                android:maxLines="2"
-                                android:textColor="@color/white"
-                                android:textSize="21sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/tvHeroMeta"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="3dp"
-                                android:ellipsize="end"
-                                android:maxLines="1"
-                                android:textColor="#CBD5E1"
-                                android:textSize="12sp" />
-                        </LinearLayout>
-
-                        <!-- Pinned Actions Row (Outside animated copy block — never shifts or blinks!) -->
-                        <LinearLayout
-                            android:id="@+id/llHeroActions"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:id="@+id/btnHeroOpenCourse"
-                                android:layout_width="wrap_content"
-                                android:layout_height="38dp"
-                                android:gravity="center"
-                                android:paddingHorizontal="18dp"
-                                android:text="Open course"
-                                android:textColor="#0F172A"
-                                android:textSize="13.5sp"
-                                android:textStyle="bold" />
-
-                            <View
-                                android:layout_width="0dp"
-                                android:layout_height="1dp"
-                                android:layout_weight="1" />
-
-                            <LinearLayout
-                                android:id="@+id/heroDotsContainer"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:gravity="center_vertical"
-                                android:orientation="horizontal" />
-                        </LinearLayout>
-                    </LinearLayout>
-                </FrameLayout>
-
-                <!-- Batch Filter Horizontal Strip -->
+                <!-- 1:1 Snap-Scrolling Hero Carousel (.row.hero -> .sl) -->
                 <androidx.recyclerview.widget.RecyclerView
-                    android:id="@+id/rvCategories"
+                    android:id="@+id/rvHeroCarousel"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:clipToPadding="false"
-                    android:paddingHorizontal="16dp"
-                    android:paddingTop="12dp"
-                    android:paddingBottom="6dp" />
+                    android:overScrollMode="never"
+                    android:visibility="gone" />
+
+                <!-- Centered Expanding Pill Dots (#dots) -->
+                <LinearLayout
+                    android:id="@+id/heroDotsContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="center"
+                    android:orientation="horizontal"
+                    android:visibility="gone" />
+
+                <!-- Horizontal Batch Filter Pills (.row.chips: All Courses, Admission, HSC 28, ...) -->
+                <HorizontalScrollView
+                    android:id="@+id/hsvBatchChips"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:clipToPadding="false"
+                    android:paddingHorizontal="18dp"
+                    android:scrollbars="none">
+
+                    <LinearLayout
+                        android:id="@+id/llBatchChipsRow"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal" />
+                </HorizontalScrollView>
 
                 <!-- Loading & Error States -->
                 <ProgressBar
                     android:id="@+id/homeProgress"
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
                     android:layout_gravity="center_horizontal"
-                    android:layout_marginTop="32dp"
+                    android:layout_marginTop="28dp"
+                    android:indeterminateTint="#6A1FE8"
                     android:visibility="gone" />
 
                 <LinearLayout
                     android:id="@+id/homeErrorBox"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_margin="16dp"
-                    android:background="@drawable/bg_card_surface"
+                    android:layout_margin="18dp"
                     android:gravity="center"
                     android:orientation="vertical"
                     android:padding="20dp"
@@ -360,49 +231,21 @@
                         android:id="@+id/tvHomeError"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:fontFamily="@font/plus_jakarta_sans_medium"
                         android:gravity="center"
-                        android:text="Unable to load courses."
-                        android:textColor="@color/text_secondary"
-                        android:textSize="13sp" />
+                        android:textColor="#17122E"
+                        android:textSize="14sp" />
 
                     <Button
                         android:id="@+id/btnHomeRetry"
                         android:layout_width="wrap_content"
-                        android:layout_height="40dp"
+                        android:layout_height="42dp"
                         android:layout_marginTop="12dp"
-                        android:background="@drawable/bg_gradient_primary"
-                        android:paddingHorizontal="20dp"
+                        android:backgroundTint="#6A1FE8"
+                        android:fontFamily="@font/plus_jakarta_sans_bold"
                         android:text="Retry"
                         android:textAllCaps="false"
-                        android:textColor="@color/white" />
-                </LinearLayout>
-
-                <!-- Search Results Section -->
-                <LinearLayout
-                    android:id="@+id/sectionSearch"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:visibility="gone">
-
-                    <TextView
-                        android:id="@+id/tvSearchHeader"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:paddingHorizontal="16dp"
-                        android:paddingTop="12dp"
-                        android:text="Search Results"
-                        android:textColor="@color/text_primary"
-                        android:textSize="17sp"
-                        android:textStyle="bold" />
-
-                    <androidx.recyclerview.widget.RecyclerView
-                        android:id="@+id/rvSearchResults"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:clipToPadding="false"
-                        android:paddingHorizontal="16dp"
-                        android:paddingTop="10dp" />
+                        android:textColor="#FFFFFF" />
                 </LinearLayout>
 
                 <!-- Main Feed Content -->
@@ -410,79 +253,158 @@
                     android:id="@+id/homeFeedContainer"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
                     android:orientation="vertical">
 
-                    <!-- Recently Added (Compact smaller cards & smaller titles) -->
-                    <LinearLayout
-                        android:id="@+id/sectionRecentlyAdded"
+                    <!-- Empty Filter Message (<p id="none">No courses here yet.</p>) -->
+                    <TextView
+                        android:id="@+id/tvEmptyFilterCourses"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:visibility="gone">
+                        android:layout_marginHorizontal="18dp"
+                        android:layout_marginTop="22dp"
+                        android:fontFamily="@font/plus_jakarta_sans_bold"
+                        android:gravity="center"
+                        android:text="No courses here yet."
+                        android:textColor="#756F8C"
+                        android:textSize="14.5sp"
+                        android:visibility="gone" />
 
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:paddingHorizontal="16dp"
-                            android:paddingTop="14dp"
-                            android:text="Recently Added"
-                            android:textColor="@color/text_primary"
-                            android:textSize="16.5sp"
-                            android:textStyle="bold" />
-
-                        <androidx.recyclerview.widget.RecyclerView
-                            android:id="@+id/rvRecentlyAdded"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:clipToPadding="false"
-                            android:paddingHorizontal="16dp"
-                            android:paddingTop="10dp" />
-                    </LinearLayout>
-
-                    <!-- Platform Tracks (Wide Large Cards: Acs, Acs Future School, Fahad's Tutorial, Redwan's Method, Hulkenstein, 10MS, Udvash) -->
+                    <!-- Dynamic Course Sections: Recently Added + Creator Platform Sections -->
                     <LinearLayout
-                        android:id="@+id/platformSectionsContainer"
+                        android:id="@+id/llDynamicCourseSections"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:clipChildren="false"
+                        android:clipToPadding="false"
                         android:orientation="vertical" />
 
-                    <!-- Continue Learning -->
+                    <!-- Continue Learning Featured Card (<h2>Continue Learning</h2> + .card + .go) -->
                     <LinearLayout
-                        android:id="@+id/sectionContinue"
+                        android:id="@+id/sectionContinueCard"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:clipChildren="false"
+                        android:clipToPadding="false"
                         android:orientation="vertical"
+                        android:paddingHorizontal="18dp"
                         android:visibility="gone">
 
                         <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:paddingHorizontal="16dp"
-                            android:paddingTop="20dp"
-                            android:text="Continue Learning"
-                            android:textColor="@color/text_primary"
-                            android:textSize="17.5sp"
-                            android:textStyle="bold" />
-
-                        <androidx.recyclerview.widget.RecyclerView
-                            android:id="@+id/rvContinue"
+                            android:id="@+id/tvContinueHeading"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:clipToPadding="false"
-                            android:paddingHorizontal="16dp"
-                            android:paddingTop="10dp" />
+                            android:layout_marginTop="24dp"
+                            android:layout_marginBottom="12dp"
+                            android:fontFamily="@font/plus_jakarta_sans_extrabold"
+                            android:text="Continue Learning"
+                            android:textColor="#17122E"
+                            android:textSize="18sp"
+                            android:textStyle="bold" />
+
+                        <androidx.cardview.widget.CardView
+                            android:id="@+id/cvContinueLearning"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            app:cardBackgroundColor="#FFFFFF"
+                            app:cardCornerRadius="24dp"
+                            app:cardElevation="5dp">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical">
+
+                                <ImageView
+                                    android:id="@+id/ivContinueBanner"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="196dp"
+                                    android:contentDescription="@null"
+                                    android:scaleType="centerCrop" />
+
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:orientation="vertical"
+                                    android:padding="16dp">
+
+                                    <TextView
+                                        android:id="@+id/tvContinueTitle"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:ellipsize="end"
+                                        android:fontFamily="@font/plus_jakarta_sans_extrabold"
+                                        android:maxLines="2"
+                                        android:textColor="#17122E"
+                                        android:textSize="18sp"
+                                        android:textStyle="bold" />
+
+                                    <TextView
+                                        android:id="@+id/tvContinueSubtitle"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="3dp"
+                                        android:layout_marginBottom="12dp"
+                                        android:ellipsize="end"
+                                        android:fontFamily="@font/plus_jakarta_sans_medium"
+                                        android:maxLines="1"
+                                        android:textColor="#756F8C"
+                                        android:textSize="13sp" />
+
+                                    <TextView
+                                        android:id="@+id/btnContinueGo"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="48dp"
+                                        android:fontFamily="@font/plus_jakarta_sans_bold"
+                                        android:gravity="center"
+                                        android:text="Continue →"
+                                        android:textColor="#FFFFFF"
+                                        android:textSize="15sp"
+                                        android:textStyle="bold" />
+                                </LinearLayout>
+                            </LinearLayout>
+                        </androidx.cardview.widget.CardView>
                     </LinearLayout>
 
-                    <!-- Creators & Teachers Circular Showcase -->
+                    <!-- Creators & Teachers White Figure Card Rows -->
                     <LinearLayout
                         android:id="@+id/homeCreatorsContainer"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:paddingTop="8dp"
-                        android:paddingBottom="14dp" />
+                        android:clipChildren="false"
+                        android:clipToPadding="false"
+                        android:orientation="vertical" />
+                </LinearLayout>
+
+                <!-- Search Results View -->
+                <LinearLayout
+                    android:id="@+id/sectionSearch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="18dp"
+                    android:paddingTop="18dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/tvSearchHeader"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="12dp"
+                        android:fontFamily="@font/plus_jakarta_sans_extrabold"
+                        android:text="Search Results"
+                        android:textColor="#17122E"
+                        android:textSize="18sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:id="@+id/llSearchResultsList"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
                 </LinearLayout>
             </LinearLayout>
-        </ScrollView>
+        </androidx.core.widget.NestedScrollView>
     </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 </LinearLayout>

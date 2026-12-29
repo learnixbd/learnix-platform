@@ -14,6 +14,15 @@ import {
   resolveR2Target,
   uploadSmallDataFirstFit,
 } from './r2';
+import {
+  hashPdfSourceKey,
+  inspectAndPreparePdfDocument,
+  normalizeRenderWidthBucket,
+  PdfSourceDescriptor,
+  renderPdfPageBuffer,
+  startBackgroundCoursePdfPrewarmer,
+  warmPagesInBackground,
+} from './pdfPageServer';
 
 export type SecureDocKind = 'PDF' | 'DOCX' | 'IMAGE';
 
@@ -133,7 +142,10 @@ interface ResolvedStorageDocLocation {
 interface SecureDocRangeSession {
   token: string;
   userId: string;
-  location: ResolvedStorageDocLocation;
+  location?: ResolvedStorageDocLocation;
+  pdfSource?: PdfSourceDescriptor;
+  pageCount?: number;
+  defaultAspectRatio?: number;
   fileSize: number;
   seedHex: string;
   maskTable: Uint8Array;
@@ -142,11 +154,13 @@ interface SecureDocRangeSession {
 }
 
 export interface SecureDocInitResult {
-  mode: 'PDF_RANGE_STREAM' | 'LXDOC1_BINARY';
+  mode: 'PDF_PAGE_STREAM' | 'PDF_RANGE_STREAM' | 'LXDOC1_BINARY';
   kind: SecureDocKind;
   title: string;
   watermark: string;
   fileSize: number;
+  pageCount?: number;
+  defaultAspectRatio?: number;
   seedHex?: string;
   streamToken?: string;
   chunkSize?: number;
@@ -237,6 +251,79 @@ async function resolveInternalStorageDocument(
   return null;
 }
 
+export async function resolvePdfSourceForBackgroundServer(
+  fileUrl: string
+): Promise<{
+  pdfSource: PdfSourceDescriptor;
+  loc?: ResolvedStorageDocLocation;
+} | null> {
+  const trimmed = (fileUrl || '').trim();
+  if (!trimmed) return null;
+  const hintKind = detectDocumentFormatLabel(trimmed) || 'PDF';
+  if (hintKind === 'DOCX' || hintKind === 'IMAGE') {
+    return null;
+  }
+
+  const storageKey = extractInternalStorageKey(trimmed);
+  if (storageKey) {
+    const loc = await resolveInternalStorageDocument(storageKey);
+    if (!loc) return null;
+    const lowerName = loc.hintName.toLowerCase();
+    const lowerCt = loc.contentType.toLowerCase();
+    if (lowerName.endsWith('.docx') || lowerCt.includes('wordprocessingml')) {
+      return null;
+    }
+    if (/\.(png|jpe?g|webp)$/i.test(lowerName) || lowerCt.startsWith('image/')) {
+      return null;
+    }
+    const cacheKey = hashPdfSourceKey(`${loc.kind}:${loc.poolId || 'local'}:${loc.rawKey}:${loc.fileSize}`);
+    if (loc.kind === 'R2' && loc.client && loc.bucketName) {
+      return {
+        loc,
+        pdfSource: {
+          cacheKey,
+          kind: 'R2',
+          client: loc.client,
+          bucketName: loc.bucketName,
+          rawKey: loc.rawKey,
+          fileSize: loc.fileSize,
+        },
+      };
+    }
+    if (loc.kind === 'LOCAL' && loc.localPath) {
+      return {
+        loc,
+        pdfSource: {
+          cacheKey,
+          kind: 'LOCAL',
+          localPath: loc.localPath,
+          fileSize: loc.fileSize,
+        },
+      };
+    }
+  }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    const fetchUrl = normalizeExternalDocFetchUrl(trimmed);
+    return {
+      pdfSource: {
+        cacheKey: hashPdfSourceKey(`remote:${fetchUrl}`),
+        kind: 'REMOTE_URL',
+        fetchUrl,
+      },
+    };
+  }
+
+  return null;
+}
+
+export function warmBackgroundCoursePdfStartup(): void {
+  startBackgroundCoursePdfPrewarmer(async (fileUrl) => {
+    const resolved = await resolvePdfSourceForBackgroundServer(fileUrl);
+    return resolved ? resolved.pdfSource : null;
+  });
+}
+
 export async function initSecureDocumentSession(params: {
   fileUrl: string;
   title: string;
@@ -252,6 +339,48 @@ export async function initSecureDocumentSession(params: {
 
   const hintKind = detectDocumentFormatLabel(params.fileUrl) || 'PDF';
   const storageKey = extractInternalStorageKey(params.fileUrl);
+
+  // 1. Zero-Download Server-Side Background PDF Page Stream (renders crisp pages on server; client downloads 0 MB PDF!)
+  const resolvedPdf = await resolvePdfSourceForBackgroundServer(params.fileUrl);
+  if (resolvedPdf) {
+    try {
+      const pdfMeta = await inspectAndPreparePdfDocument(resolvedPdf.pdfSource);
+      const seed = crypto.randomBytes(16);
+      const seedHex = seed.toString('hex');
+      const token = crypto.randomBytes(24).toString('base64url');
+      docRangeSessions.set(token, {
+        token,
+        userId: params.userId,
+        location: resolvedPdf.loc,
+        pdfSource: resolvedPdf.pdfSource,
+        pageCount: pdfMeta.pageCount,
+        defaultAspectRatio: pdfMeta.defaultAspectRatio,
+        fileSize: pdfMeta.fileSize,
+        seedHex,
+        maskTable: buildDocMaskTable(seed),
+        createdAt: now,
+        expiresAt: now + DOC_RANGE_SESSION_TTL_MS,
+      });
+
+      return {
+        mode: 'PDF_PAGE_STREAM',
+        kind: 'PDF',
+        title: params.title,
+        watermark: params.watermark,
+        fileSize: pdfMeta.fileSize,
+        pageCount: pdfMeta.pageCount,
+        defaultAspectRatio: pdfMeta.defaultAspectRatio,
+        seedHex,
+        streamToken: token,
+        chunkSize: 512 * 1024,
+      };
+    } catch (err: any) {
+      // If file turned out to be DOCX/Image without extension, fall through cleanly to LXDOC1_BINARY
+      if (err?.code !== 'NOT_A_PDF_BINARY') {
+        console.warn('[Learnix PDF Server] Falling back from page stream:', err?.message || err);
+      }
+    }
+  }
 
   if (storageKey) {
     const loc = await resolveInternalStorageDocument(storageKey);
@@ -310,6 +439,52 @@ export async function initSecureDocumentSession(params: {
   };
 }
 
+export async function streamMaskedPdfPage(params: {
+  token: string;
+  userId: string;
+  pageNumber: number;
+  requestedWidth?: number;
+  res: Response;
+}): Promise<void> {
+  const session = docRangeSessions.get(params.token);
+  const now = Date.now();
+  if (!session || session.expiresAt <= now || session.userId !== params.userId || !session.pdfSource) {
+    params.res.status(403).json({ error: 'Protected slide page session expired.' });
+    return;
+  }
+  session.expiresAt = now + DOC_RANGE_SESSION_TTL_MS;
+
+  const maxPages = Math.max(1, session.pageCount || 1);
+  const safePage = Math.max(1, Math.min(maxPages, Math.floor(params.pageNumber || 1)));
+  const widthBucket = normalizeRenderWidthBucket(params.requestedWidth);
+
+  const rawJpg = await renderPdfPageBuffer(session.pdfSource, safePage, widthBucket);
+
+  // Asynchronously pre-render next 4 pages in background worker so scrolling never waits
+  if (safePage < maxPages) {
+    void warmPagesInBackground(
+      session.pdfSource,
+      safePage + 1,
+      Math.min(maxPages, safePage + 4),
+      widthBucket
+    );
+  }
+
+  const maskTable = session.maskTable;
+  const pageSalt = (safePage * 29) & 255;
+  const masked = Buffer.allocUnsafe(rawJpg.length);
+  for (let i = 0; i < rawJpg.length; i++) {
+    masked[i] = rawJpg[i] ^ maskTable[(i + pageSalt) & 255];
+  }
+
+  params.res.status(200);
+  params.res.setHeader('Content-Type', 'application/octet-stream');
+  params.res.setHeader('Content-Length', String(masked.length));
+  params.res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate, max-age=0');
+  params.res.setHeader('X-Content-Type-Options', 'nosniff');
+  params.res.end(masked);
+}
+
 export async function streamMaskedDocumentRange(params: {
   token: string;
   userId: string;
@@ -359,7 +534,7 @@ export async function streamMaskedDocumentRange(params: {
     params.res.setHeader('X-Content-Type-Options', 'nosniff');
   };
 
-  if (session.location.kind === 'R2' && session.location.client && session.location.bucketName) {
+  if (session.location && session.location.kind === 'R2' && session.location.client && session.location.bucketName) {
     const obj = await session.location.client.send(
       new GetObjectCommand({
         Bucket: session.location.bucketName,
@@ -387,7 +562,7 @@ export async function streamMaskedDocumentRange(params: {
     return;
   }
 
-  if (session.location.kind === 'LOCAL' && session.location.localPath) {
+  if (session.location && session.location.kind === 'LOCAL' && session.location.localPath) {
     setChunkHeaders();
     fs.createReadStream(session.location.localPath, { start: safeStart, end: safeEnd })
       .pipe(xorStream)

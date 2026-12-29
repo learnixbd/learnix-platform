@@ -40,9 +40,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 44;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.43';
-const LATEST_DEFAULT_SIZE_MB = 6.66;
+const LATEST_DEFAULT_VERSION_CODE = 45;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.44';
+const LATEST_DEFAULT_SIZE_MB = 7.05;
+
+const DEFAULT_V1_0_44_NOTES = [
+  '- Instant zero-download cloud PDF slide streaming server (opens large 150+ page PDFs without downloading)',
+  '- New purple-wave Email, Password & Google Log In / Sign Up experience in the Android app',
+  '- Redesigned Home experience with rounded header, snap hero carousel, Continue Learning card, Creators/Teachers cards & purple floating navigation bar',
+].join('\n');
 
 const DEFAULT_V1_0_43_NOTES = [
   '- Fixed Google Sign-In hardware chip attestation across Android 14, 15 & 16 KeyMint / StrongBox devices',
@@ -438,7 +444,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_43_NOTES,
+        releaseNotes: DEFAULT_V1_0_44_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -474,7 +480,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_43_NOTES,
+                releaseNotes: DEFAULT_V1_0_44_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),

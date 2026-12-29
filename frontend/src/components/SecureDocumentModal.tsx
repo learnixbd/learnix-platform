@@ -19,11 +19,13 @@ import { apiFetch, apiFetchBinary } from '../lib/api';
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 interface SecureDocInitResponse {
-  mode: 'PDF_RANGE_STREAM' | 'LXDOC1_BINARY';
+  mode: 'PDF_PAGE_STREAM' | 'PDF_RANGE_STREAM' | 'LXDOC1_BINARY';
   kind: 'PDF' | 'DOCX' | 'IMAGE';
   title: string;
   watermark: string;
   fileSize: number;
+  pageCount?: number;
+  defaultAspectRatio?: number;
   seedHex?: string;
   streamToken?: string;
   chunkSize?: number;
@@ -68,6 +70,205 @@ function unmaskRangeInPlace(buf: Uint8Array, globalStart: number, maskTable: Uin
   }
   return buf;
 }
+
+function unmaskPageBytesInPlace(
+  buf: Uint8Array,
+  pageNumber: number,
+  maskTable: Uint8Array
+): Uint8Array {
+  const pageSalt = (pageNumber * 29) & 255;
+  for (let i = 0; i < buf.byteLength; i++) {
+    buf[i] = buf[i] ^ maskTable[(i + pageSalt) & 255];
+  }
+  return buf;
+}
+
+interface ServerStreamedPageCanvasProps {
+  streamToken: string;
+  maskTable: Uint8Array;
+  pageNumber: number;
+  totalPages: number;
+  defaultAspectRatio: number;
+  zoom: number;
+  watermark: string;
+  paperDark: boolean;
+  scrollRoot: HTMLDivElement | null;
+  pageCache: Map<string, Promise<Uint8Array>>;
+}
+
+/**
+ * Zero-Download Server-Streamed PDF Slide Canvas:
+ * Fetches only the visible ~70 KB encrypted slide page from the background MuPDF page server
+ * (never downloads the 50 MB raw PDF file) and draws directly onto a protected `<canvas>`.
+ */
+const ServerStreamedPageCanvas: React.FC<ServerStreamedPageCanvasProps> = ({
+  streamToken,
+  maskTable,
+  pageNumber,
+  totalPages,
+  defaultAspectRatio,
+  zoom,
+  watermark,
+  paperDark,
+  scrollRoot,
+  pageCache,
+}) => {
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [nearViewport, setNearViewport] = useState(pageNumber <= 3);
+  const [rendered, setRendered] = useState(false);
+  const [aspectRatio, setAspectRatio] = useState<number>(
+    defaultAspectRatio > 0.25 ? defaultAspectRatio : 16 / 9
+  );
+
+  useEffect(() => {
+    const el = wrapperRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setNearViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          setNearViewport(entry.isIntersecting);
+        }
+      },
+      {
+        root: scrollRoot,
+        rootMargin: '1800px 0px 1800px 0px',
+        threshold: 0.01,
+      }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [scrollRoot]);
+
+  const widthBucket = zoom > 1.35 ? 1920 : 1360;
+
+  useEffect(() => {
+    if (!nearViewport) {
+      setRendered(false);
+      return;
+    }
+
+    let cancelled = false;
+
+    const loadPageBytes = (targetPage: number, wBucket: number): Promise<Uint8Array> => {
+      const key = `${targetPage}:${wBucket}`;
+      const hit = pageCache.get(key);
+      if (hit) return hit;
+
+      const p = (async () => {
+        const masked = await apiFetchBinary(
+          `/courses/secure-doc/page/${encodeURIComponent(streamToken)}/${targetPage}?w=${wBucket}`
+        );
+        const copy = new Uint8Array(masked.byteLength);
+        copy.set(masked);
+        return unmaskPageBytesInPlace(copy, targetPage, maskTable);
+      })().catch((err) => {
+        pageCache.delete(key);
+        throw err;
+      });
+
+      if (pageCache.size > 48) {
+        const oldest = pageCache.keys().next().value;
+        if (oldest) pageCache.delete(oldest);
+      }
+      pageCache.set(key, p);
+      return p;
+    };
+
+    loadPageBytes(pageNumber, widthBucket)
+      .then(async (jpgBytes) => {
+        if (cancelled || !canvasRef.current) return;
+        const safeArr = new Uint8Array(jpgBytes.byteLength);
+        safeArr.set(jpgBytes);
+        const blob = new Blob([safeArr], { type: 'image/jpeg' });
+        const bmp = await createImageBitmap(blob);
+        if (cancelled || !canvasRef.current) {
+          bmp.close();
+          return;
+        }
+        if (bmp.width > 0 && bmp.height > 0) {
+          setAspectRatio(bmp.width / bmp.height);
+        }
+        const canvas = canvasRef.current;
+        canvas.width = bmp.width;
+        canvas.height = bmp.height;
+        const ctx = canvas.getContext('2d');
+        ctx?.drawImage(bmp, 0, 0);
+        bmp.close();
+        setRendered(true);
+
+        // Prefetch next 2 pages silently into client RAM cache
+        for (let nextP = pageNumber + 1; nextP <= Math.min(totalPages, pageNumber + 2); nextP++) {
+          void loadPageBytes(nextP, widthBucket).catch(() => {});
+        }
+      })
+      .catch(() => {
+        // retry automatically on re-enter viewport
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [nearViewport, pageNumber, totalPages, widthBucket, streamToken, maskTable, pageCache]);
+
+  const targetBoxWidth = Math.floor(Math.min(880, Math.max(320, window.innerWidth - 40)) * zoom);
+  const placeholderHeight = Math.max(200, Math.floor(targetBoxWidth / Math.max(0.35, aspectRatio)));
+
+  return (
+    <div
+      ref={wrapperRef}
+      style={{ width: `${targetBoxWidth}px`, minHeight: `${placeholderHeight}px` }}
+      className={`relative mx-auto overflow-hidden rounded-xl shadow-[0_14px_38px_rgba(0,0,0,0.38)] transition-colors select-none ${
+        paperDark ? 'ring-1 ring-white/15 bg-[#0F172A]' : 'ring-1 ring-slate-300/80 bg-white'
+      }`}
+    >
+      {nearViewport ? (
+        <canvas
+          ref={canvasRef}
+          onContextMenu={(e) => e.preventDefault()}
+          onDragStart={(e) => e.preventDefault()}
+          style={{ width: '100%', height: 'auto' }}
+          className={`block select-none pointer-events-none transition-opacity duration-150 ${
+            paperDark ? 'invert hue-rotate-180 contrast-95' : ''
+          } ${rendered ? 'opacity-100' : 'opacity-20'}`}
+        />
+      ) : (
+        <div
+          style={{ height: `${placeholderHeight}px` }}
+          className="flex items-center justify-center text-xs font-semibold text-slate-400"
+        >
+          Slide {pageNumber}
+        </div>
+      )}
+
+      {nearViewport && !rendered && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <div className="h-7 w-7 animate-spin rounded-full border-2 border-[#38BDF8] border-t-transparent" />
+        </div>
+      )}
+
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 flex flex-col items-center justify-around overflow-hidden opacity-[0.07] select-none"
+      >
+        {[0, 1, 2].map((k) => (
+          <span
+            key={k}
+            className="-rotate-24 whitespace-nowrap font-mono text-xs sm:text-sm font-bold tracking-widest text-slate-900 dark:text-slate-400"
+          >
+            {watermark} · LEARNIX PROTECTED
+          </span>
+        ))}
+      </div>
+      <span className="pointer-events-none absolute bottom-2.5 right-3 rounded-md bg-slate-900/65 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur-xs">
+        Page {pageNumber}
+      </span>
+    </div>
+  );
+};
 
 function unsealLxDoc1Envelope(raw: Uint8Array): UnsealedDoc {
   if (raw.byteLength < 26) {
@@ -304,6 +505,12 @@ export const SecureDocumentModal: React.FC<SecureDocumentModalProps> = ({
     watermark: string;
   } | null>(null);
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
+  const [serverPageStream, setServerPageStream] = useState<{
+    token: string;
+    maskTable: Uint8Array;
+    defaultAspectRatio: number;
+  } | null>(null);
+  const serverPageCacheRef = useRef<Map<string, Promise<Uint8Array>>>(new Map());
   const [numPages, setNumPages] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
   const [docxHtml, setDocxHtml] = useState('');
@@ -321,6 +528,8 @@ export const SecureDocumentModal: React.FC<SecureDocumentModalProps> = ({
     setLoadingStatus('Connecting to Learnix Secure Reader...');
     setError('');
     setPdfDoc(null);
+    setServerPageStream(null);
+    serverPageCacheRef.current.clear();
     setDocxHtml('');
     setNumPages(0);
     setCurrentPage(1);
@@ -380,6 +589,26 @@ export const SecureDocumentModal: React.FC<SecureDocumentModalProps> = ({
         const sep = endpoint.includes('?') ? '&' : '?';
         const initInfo = await apiFetch<SecureDocInitResponse>(`${endpoint}${sep}mode=init`);
         if (!active) return;
+
+        if (
+          initInfo.mode === 'PDF_PAGE_STREAM' &&
+          initInfo.streamToken &&
+          initInfo.seedHex &&
+          (initInfo.pageCount || 0) > 0
+        ) {
+          setDocMeta({
+            kind: 'PDF',
+            title: initInfo.title || title,
+            watermark: initInfo.watermark,
+          });
+          setServerPageStream({
+            token: initInfo.streamToken,
+            maskTable: buildMaskTableFromHex(initInfo.seedHex),
+            defaultAspectRatio: initInfo.defaultAspectRatio || 16 / 9,
+          });
+          setNumPages(initInfo.pageCount || 1);
+          return;
+        }
 
         if (
           initInfo.mode === 'PDF_RANGE_STREAM' &&
@@ -731,6 +960,25 @@ export const SecureDocumentModal: React.FC<SecureDocumentModalProps> = ({
             >
               Close
             </button>
+          </div>
+        ) : docMeta?.kind === 'PDF' && serverPageStream ? (
+          <div className="space-y-5 pb-12">
+            {Array.from({ length: numPages }, (_, idx) => idx + 1).map((pageNum) => (
+              <div key={pageNum} data-pdf-page={pageNum}>
+                <ServerStreamedPageCanvas
+                  streamToken={serverPageStream.token}
+                  maskTable={serverPageStream.maskTable}
+                  pageNumber={pageNum}
+                  totalPages={numPages}
+                  defaultAspectRatio={serverPageStream.defaultAspectRatio}
+                  zoom={zoom}
+                  watermark={docMeta.watermark}
+                  paperDark={paperDark}
+                  scrollRoot={scrollAreaRef.current}
+                  pageCache={serverPageCacheRef.current}
+                />
+              </div>
+            ))}
           </div>
         ) : docMeta?.kind === 'PDF' && pdfDoc ? (
           <div className="space-y-5 pb-12">
