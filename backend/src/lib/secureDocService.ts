@@ -1,10 +1,19 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { GetObjectCommand } from '@aws-sdk/client-s3';
+import { Readable, Transform } from 'stream';
+import { Response } from 'express';
+import { GetObjectCommand, HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import mammoth from 'mammoth';
 import { env } from '../config/env';
-import { resolveR2Target, uploadSmallDataFirstFit } from './r2';
+import {
+  getAllActivePoolIds,
+  getBucketNameForPool,
+  getR2Client,
+  R2PoolId,
+  resolveR2Target,
+  uploadSmallDataFirstFit,
+} from './r2';
 
 export type SecureDocKind = 'PDF' | 'DOCX' | 'IMAGE';
 
@@ -109,26 +118,299 @@ export function detectDocumentFormatLabel(fileUrl?: string | null): 'PDF' | 'DOC
   return 'PDF';
 }
 
+interface ResolvedStorageDocLocation {
+  kind: 'R2' | 'LOCAL';
+  poolId?: R2PoolId;
+  client?: S3Client;
+  bucketName?: string;
+  rawKey: string;
+  localPath?: string;
+  fileSize: number;
+  contentType: string;
+  hintName: string;
+}
+
+interface SecureDocRangeSession {
+  token: string;
+  userId: string;
+  location: ResolvedStorageDocLocation;
+  fileSize: number;
+  seedHex: string;
+  maskTable: Uint8Array;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface SecureDocInitResult {
+  mode: 'PDF_RANGE_STREAM' | 'LXDOC1_BINARY';
+  kind: SecureDocKind;
+  title: string;
+  watermark: string;
+  fileSize: number;
+  seedHex?: string;
+  streamToken?: string;
+  chunkSize?: number;
+}
+
+const DOC_RANGE_SESSION_TTL_MS = 45 * 60 * 1000;
+const MAX_DOC_RANGE_CHUNK_BYTES = 4 * 1024 * 1024;
+const docRangeSessions = new Map<string, SecureDocRangeSession>();
+
+function buildDocMaskTable(seed: Uint8Array): Uint8Array {
+  const maskTable = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) {
+    maskTable[i] = (seed[i & 15] * 131 + i * 17 + 0x5a) & 0xff;
+  }
+  return maskTable;
+}
+
+function extractInternalStorageKey(fileUrl: string): string {
+  const trimmed = fileUrl.trim();
+  if (trimmed.includes('/courses/media') && trimmed.includes('key=')) {
+    const qIdx = trimmed.indexOf('?');
+    if (qIdx >= 0) {
+      const k = new URLSearchParams(trimmed.slice(qIdx + 1)).get('key');
+      if (k) return k.trim();
+    }
+  }
+  if (/^(r2p\d+::|courses\/)/i.test(trimmed)) {
+    return trimmed;
+  }
+  return '';
+}
+
+async function resolveInternalStorageDocument(
+  storageKey: string
+): Promise<ResolvedStorageDocLocation | null> {
+  if (!storageKey || storageKey.includes('..') || storageKey.includes('\\')) {
+    return null;
+  }
+  const target = resolveR2Target(storageKey);
+  const candidatePools: R2PoolId[] = [
+    target.poolId,
+    ...getAllActivePoolIds().filter((pid) => pid !== target.poolId),
+  ];
+
+  for (const poolId of candidatePools) {
+    const client = poolId === target.poolId ? target.client : getR2Client(poolId);
+    const bucketName =
+      poolId === target.poolId ? target.bucketName : getBucketNameForPool(poolId);
+    if (!client || !bucketName) continue;
+
+    try {
+      const head = await client.send(
+        new HeadObjectCommand({ Bucket: bucketName, Key: target.rawKey })
+      );
+      const size = Number(head.ContentLength || 0);
+      if (size > 0) {
+        return {
+          kind: 'R2',
+          poolId,
+          client,
+          bucketName,
+          rawKey: target.rawKey,
+          fileSize: size,
+          contentType: head.ContentType || 'application/octet-stream',
+          hintName: path.posix.basename(target.rawKey),
+        };
+      }
+    } catch {
+      // Try next configured R2 storage pool
+    }
+  }
+
+  const localPath = path.join(env.localStorageDir, target.rawKey);
+  if (fs.existsSync(localPath)) {
+    const stat = fs.statSync(localPath);
+    if (stat.size > 0) {
+      return {
+        kind: 'LOCAL',
+        rawKey: target.rawKey,
+        localPath,
+        fileSize: stat.size,
+        contentType: 'application/octet-stream',
+        hintName: path.basename(localPath),
+      };
+    }
+  }
+
+  return null;
+}
+
+export async function initSecureDocumentSession(params: {
+  fileUrl: string;
+  title: string;
+  watermark: string;
+  userId: string;
+}): Promise<SecureDocInitResult> {
+  const now = Date.now();
+  if (docRangeSessions.size > 400) {
+    for (const [k, sess] of docRangeSessions.entries()) {
+      if (sess.expiresAt <= now) docRangeSessions.delete(k);
+    }
+  }
+
+  const hintKind = detectDocumentFormatLabel(params.fileUrl) || 'PDF';
+  const storageKey = extractInternalStorageKey(params.fileUrl);
+
+  if (storageKey) {
+    const loc = await resolveInternalStorageDocument(storageKey);
+    if (!loc) {
+      throw Object.assign(new Error('Document not found in cloud storage'), { status: 404 });
+    }
+    const lowerName = loc.hintName.toLowerCase();
+    const lowerCt = loc.contentType.toLowerCase();
+    const isPdf =
+      lowerName.endsWith('.pdf') ||
+      lowerCt.includes('application/pdf') ||
+      (hintKind === 'PDF' && !lowerName.endsWith('.docx'));
+
+    if (isPdf) {
+      const seed = crypto.randomBytes(16);
+      const seedHex = seed.toString('hex');
+      const token = crypto.randomBytes(24).toString('base64url');
+      docRangeSessions.set(token, {
+        token,
+        userId: params.userId,
+        location: loc,
+        fileSize: loc.fileSize,
+        seedHex,
+        maskTable: buildDocMaskTable(seed),
+        createdAt: now,
+        expiresAt: now + DOC_RANGE_SESSION_TTL_MS,
+      });
+
+      return {
+        mode: 'PDF_RANGE_STREAM',
+        kind: 'PDF',
+        title: params.title,
+        watermark: params.watermark,
+        fileSize: loc.fileSize,
+        seedHex,
+        streamToken: token,
+        chunkSize: 512 * 1024,
+      };
+    }
+
+    return {
+      mode: 'LXDOC1_BINARY',
+      kind: lowerName.endsWith('.docx') ? 'DOCX' : hintKind,
+      title: params.title,
+      watermark: params.watermark,
+      fileSize: loc.fileSize,
+    };
+  }
+
+  return {
+    mode: 'LXDOC1_BINARY',
+    kind: hintKind,
+    title: params.title,
+    watermark: params.watermark,
+    fileSize: 0,
+  };
+}
+
+export async function streamMaskedDocumentRange(params: {
+  token: string;
+  userId: string;
+  start: number;
+  end: number;
+  res: Response;
+}): Promise<void> {
+  const session = docRangeSessions.get(params.token);
+  const now = Date.now();
+  if (!session || session.expiresAt <= now || session.userId !== params.userId) {
+    params.res.status(403).json({ error: 'Protected document stream session expired.' });
+    return;
+  }
+  session.expiresAt = now + DOC_RANGE_SESSION_TTL_MS;
+
+  const total = session.fileSize;
+  const safeStart = Math.max(0, Math.min(total - 1, Math.floor(params.start || 0)));
+  const requestedEnd =
+    Number.isFinite(params.end) && params.end >= safeStart
+      ? Math.floor(params.end)
+      : safeStart + 512 * 1024 - 1;
+  const safeEnd = Math.min(
+    total - 1,
+    requestedEnd,
+    safeStart + MAX_DOC_RANGE_CHUNK_BYTES - 1
+  );
+  const expectedLen = safeEnd - safeStart + 1;
+
+  let globalOffset = safeStart;
+  const maskTable = session.maskTable;
+  const xorStream = new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      const out = Buffer.allocUnsafe(chunk.length);
+      for (let i = 0; i < chunk.length; i++) {
+        out[i] = chunk[i] ^ maskTable[(globalOffset + i) & 255];
+      }
+      globalOffset += chunk.length;
+      callback(null, out);
+    },
+  });
+
+  const setChunkHeaders = () => {
+    params.res.status(200);
+    params.res.setHeader('Content-Type', 'application/octet-stream');
+    params.res.setHeader('Content-Length', String(expectedLen));
+    params.res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate, max-age=0');
+    params.res.setHeader('X-Content-Type-Options', 'nosniff');
+  };
+
+  if (session.location.kind === 'R2' && session.location.client && session.location.bucketName) {
+    const obj = await session.location.client.send(
+      new GetObjectCommand({
+        Bucket: session.location.bucketName,
+        Key: session.location.rawKey,
+        Range: `bytes=${safeStart}-${safeEnd}`,
+      })
+    );
+    if (!obj.Body) {
+      params.res.status(404).json({ error: 'Document chunk unavailable.' });
+      return;
+    }
+    setChunkHeaders();
+    const bodyAny = obj.Body as any;
+    if (typeof bodyAny.pipe === 'function') {
+      (bodyAny as NodeJS.ReadableStream).pipe(xorStream).pipe(params.res);
+      return;
+    }
+    if (typeof Readable.fromWeb === 'function' && typeof bodyAny.getReader === 'function') {
+      Readable.fromWeb(bodyAny).pipe(xorStream).pipe(params.res);
+      return;
+    }
+    const rawBytes = Buffer.from(await bodyAny.transformToByteArray());
+    xorStream.end(rawBytes);
+    xorStream.pipe(params.res);
+    return;
+  }
+
+  if (session.location.kind === 'LOCAL' && session.location.localPath) {
+    setChunkHeaders();
+    fs.createReadStream(session.location.localPath, { start: safeStart, end: safeEnd })
+      .pipe(xorStream)
+      .pipe(params.res);
+    return;
+  }
+
+  params.res.status(404).json({ error: 'Document source unavailable.' });
+}
+
 async function loadRawDocumentBytes(fileUrl: string): Promise<{ bytes: Buffer; hintName: string; contentType: string }> {
   const trimmed = fileUrl.trim();
 
-  // 1. Internal R2 / Local storage key (`/api/courses/media?key=...` or direct `courses/...` / `r2p2::...`)
-  let storageKey = '';
-  if (trimmed.includes('/api/courses/media?key=')) {
-    const q = trimmed.split('/api/courses/media?key=')[1]?.split('&')[0] || '';
-    storageKey = decodeURIComponent(q);
-  } else if (/^(r2p\d+::|courses\/)/i.test(trimmed)) {
-    storageKey = trimmed;
-  }
+  const storageKey = extractInternalStorageKey(trimmed);
 
   if (storageKey) {
     if (storageKey.includes('..') || storageKey.includes('\\')) {
       throw Object.assign(new Error('Invalid storage document key'), { status: 400 });
     }
-    const target = resolveR2Target(storageKey);
-    if (target.client) {
-      const obj = await target.client.send(
-        new GetObjectCommand({ Bucket: target.bucketName, Key: target.rawKey })
+    const loc = await resolveInternalStorageDocument(storageKey);
+    if (loc && loc.kind === 'R2' && loc.client && loc.bucketName) {
+      const obj = await loc.client.send(
+        new GetObjectCommand({ Bucket: loc.bucketName, Key: loc.rawKey })
       );
       if (!obj.Body || typeof (obj.Body as any).transformToByteArray !== 'function') {
         throw Object.assign(new Error('Document not found in cloud storage'), { status: 404 });
@@ -136,20 +418,20 @@ async function loadRawDocumentBytes(fileUrl: string): Promise<{ bytes: Buffer; h
       const arr = await (obj.Body as any).transformToByteArray();
       return {
         bytes: Buffer.from(arr),
-        hintName: path.posix.basename(target.rawKey),
-        contentType: obj.ContentType || 'application/octet-stream',
+        hintName: loc.hintName,
+        contentType: obj.ContentType || loc.contentType || 'application/octet-stream',
       };
     }
 
-    const localPath = path.join(env.localStorageDir, target.rawKey);
-    if (!fs.existsSync(localPath)) {
-      throw Object.assign(new Error('Document not found'), { status: 404 });
+    if (loc && loc.kind === 'LOCAL' && loc.localPath) {
+      return {
+        bytes: fs.readFileSync(loc.localPath),
+        hintName: loc.hintName,
+        contentType: 'application/octet-stream',
+      };
     }
-    return {
-      bytes: fs.readFileSync(localPath),
-      hintName: path.basename(localPath),
-      contentType: 'application/octet-stream',
-    };
+
+    throw Object.assign(new Error('Document not found'), { status: 404 });
   }
 
   // 2. External HTTP(S) document URL fetched server-side so raw URL never leaks to client

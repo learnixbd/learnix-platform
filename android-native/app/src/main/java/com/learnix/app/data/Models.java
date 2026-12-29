@@ -484,6 +484,17 @@ public final class Models {
         public int totalCount;
     }
 
+    public static class SecureDocInitResponse {
+        public String mode;
+        public String kind;
+        public String title;
+        public String watermark;
+        public long fileSize;
+        public String seedHex;
+        public String streamToken;
+        public int chunkSize;
+    }
+
     public static class PostCommentResponse {
         public LessonCommentItem comment;
         public int commentsCount;

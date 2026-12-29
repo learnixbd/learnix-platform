@@ -14,9 +14,20 @@ import {
 } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { apiFetchBinary } from '../lib/api';
+import { apiFetch, apiFetchBinary } from '../lib/api';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+interface SecureDocInitResponse {
+  mode: 'PDF_RANGE_STREAM' | 'LXDOC1_BINARY';
+  kind: 'PDF' | 'DOCX' | 'IMAGE';
+  title: string;
+  watermark: string;
+  fileSize: number;
+  seedHex?: string;
+  streamToken?: string;
+  chunkSize?: number;
+}
 
 interface UnsealedDoc {
   kind: 'PDF' | 'DOCX' | 'IMAGE';
@@ -24,6 +35,38 @@ interface UnsealedDoc {
   watermark: string;
   mimeType: string;
   payload: Uint8Array;
+}
+
+const RANGE_CHUNK_SIZE = 512 * 1024; // 512 KB encrypted on-demand range blocks
+
+function destroyPdfQuietly(doc: pdfjsLib.PDFDocumentProxy | null | undefined): void {
+  if (!doc) return;
+  const anyDoc = doc as unknown as { destroy?: () => Promise<void>; cleanup?: () => Promise<void> };
+  if (typeof anyDoc.destroy === 'function') {
+    void anyDoc.destroy().catch(() => {});
+  } else if (typeof anyDoc.cleanup === 'function') {
+    void anyDoc.cleanup().catch(() => {});
+  }
+}
+
+function buildMaskTableFromHex(seedHex: string): Uint8Array {
+  const clean = seedHex.trim();
+  const seed = new Uint8Array(16);
+  for (let i = 0; i < 16; i++) {
+    seed[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16) || 0;
+  }
+  const maskTable = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) {
+    maskTable[i] = (seed[i & 15] * 131 + i * 17 + 0x5a) & 0xff;
+  }
+  return maskTable;
+}
+
+function unmaskRangeInPlace(buf: Uint8Array, globalStart: number, maskTable: Uint8Array): Uint8Array {
+  for (let i = 0; i < buf.byteLength; i++) {
+    buf[i] = buf[i] ^ maskTable[(globalStart + i) & 255];
+  }
+  return buf;
 }
 
 function unsealLxDoc1Envelope(raw: Uint8Array): UnsealedDoc {
@@ -76,19 +119,56 @@ interface PdfPageCanvasProps {
   zoom: number;
   watermark: string;
   paperDark: boolean;
+  scrollRoot: HTMLDivElement | null;
 }
 
+/**
+ * Viewport-virtualized PDF page canvas:
+ * Only renders high-DPI `<canvas>` bitmaps for pages near the visible scroll viewport,
+ * preventing 150+ page lecture PDFs from allocating >1 GB of GPU canvas memory at once.
+ */
 const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
   pdfDoc,
   pageNumber,
   zoom,
   watermark,
   paperDark,
+  scrollRoot,
 }) => {
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [nearViewport, setNearViewport] = useState(pageNumber <= 3);
   const [rendered, setRendered] = useState(false);
+  const [aspectRatio, setAspectRatio] = useState<number>(16 / 9);
 
   useEffect(() => {
+    const el = wrapperRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setNearViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          setNearViewport(entry.isIntersecting);
+        }
+      },
+      {
+        root: scrollRoot,
+        rootMargin: '1600px 0px 1600px 0px',
+        threshold: 0.01,
+      }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [scrollRoot]);
+
+  useEffect(() => {
+    if (!nearViewport) {
+      setRendered(false);
+      return;
+    }
+
     let cancelled = false;
     let renderTask: pdfjsLib.RenderTask | null = null;
 
@@ -97,9 +177,12 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
       .then((page) => {
         if (cancelled || !canvasRef.current) return;
         const baseViewport = page.getViewport({ scale: 1 });
+        if (baseViewport.width > 0 && baseViewport.height > 0) {
+          setAspectRatio(baseViewport.width / baseViewport.height);
+        }
         const targetWidth = Math.min(880, Math.max(320, window.innerWidth - 40)) * zoom;
-        const cssScale = targetWidth / baseViewport.width;
-        const dpr = Math.min(2.25, window.devicePixelRatio || 1);
+        const cssScale = targetWidth / Math.max(1, baseViewport.width);
+        const dpr = Math.min(2.0, window.devicePixelRatio || 1);
         const renderViewport = page.getViewport({ scale: cssScale * dpr });
 
         const canvas = canvasRef.current;
@@ -135,22 +218,43 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
         }
       }
     };
-  }, [pdfDoc, pageNumber, zoom]);
+  }, [pdfDoc, pageNumber, zoom, nearViewport]);
+
+  const targetBoxWidth = Math.floor(Math.min(880, Math.max(320, window.innerWidth - 40)) * zoom);
+  const placeholderHeight = Math.max(200, Math.floor(targetBoxWidth / Math.max(0.4, aspectRatio)));
 
   return (
     <div
-      className={`relative mx-auto overflow-hidden rounded-xl shadow-[0_14px_38px_rgba(0,0,0,0.38)] transition-all select-none ${
-        paperDark ? 'ring-1 ring-white/15' : 'ring-1 ring-slate-300/80 bg-white'
+      ref={wrapperRef}
+      style={{ width: `${targetBoxWidth}px`, minHeight: `${placeholderHeight}px` }}
+      className={`relative mx-auto overflow-hidden rounded-xl shadow-[0_14px_38px_rgba(0,0,0,0.38)] transition-colors select-none ${
+        paperDark ? 'ring-1 ring-white/15 bg-[#0F172A]' : 'ring-1 ring-slate-300/80 bg-white'
       }`}
     >
-      <canvas
-        ref={canvasRef}
-        onContextMenu={(e) => e.preventDefault()}
-        onDragStart={(e) => e.preventDefault()}
-        className={`block select-none pointer-events-none ${
-          paperDark ? 'invert hue-rotate-180 contrast-95' : ''
-        } ${rendered ? 'opacity-100' : 'opacity-40'}`}
-      />
+      {nearViewport ? (
+        <canvas
+          ref={canvasRef}
+          onContextMenu={(e) => e.preventDefault()}
+          onDragStart={(e) => e.preventDefault()}
+          className={`block select-none pointer-events-none transition-opacity duration-200 ${
+            paperDark ? 'invert hue-rotate-180 contrast-95' : ''
+          } ${rendered ? 'opacity-100' : 'opacity-30'}`}
+        />
+      ) : (
+        <div
+          style={{ height: `${placeholderHeight}px` }}
+          className="flex items-center justify-center text-xs font-semibold text-slate-400"
+        >
+          Slide {pageNumber}
+        </div>
+      )}
+
+      {nearViewport && !rendered && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <div className="h-7 w-7 animate-spin rounded-full border-2 border-[#38BDF8] border-t-transparent" />
+        </div>
+      )}
+
       {/* Protected Watermark Layer */}
       <div
         aria-hidden="true"
@@ -159,7 +263,7 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
         {[0, 1, 2].map((k) => (
           <span
             key={k}
-            className=" -rotate-24 whitespace-nowrap font-mono text-xs sm:text-sm font-bold tracking-widest text-slate-900 dark:text-slate-400"
+            className="-rotate-24 whitespace-nowrap font-mono text-xs sm:text-sm font-bold tracking-widest text-slate-900 dark:text-slate-400"
           >
             {watermark} · LEARNIX PROTECTED
           </span>
@@ -192,6 +296,7 @@ export const SecureDocumentModal: React.FC<SecureDocumentModalProps> = ({
   const imgCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [loading, setLoading] = useState(true);
+  const [loadingStatus, setLoadingStatus] = useState('Opening Protected Document...');
   const [error, setError] = useState('');
   const [docMeta, setDocMeta] = useState<{
     kind: 'PDF' | 'DOCX' | 'IMAGE';
@@ -210,8 +315,10 @@ export const SecureDocumentModal: React.FC<SecureDocumentModalProps> = ({
     if (!endpoint) return;
     let active = true;
     let loadedPdf: pdfjsLib.PDFDocumentProxy | null = null;
+    let rangeTransport: pdfjsLib.PDFDataRangeTransport | null = null;
 
     setLoading(true);
+    setLoadingStatus('Connecting to Learnix Secure Reader...');
     setError('');
     setPdfDoc(null);
     setDocxHtml('');
@@ -219,68 +326,209 @@ export const SecureDocumentModal: React.FC<SecureDocumentModalProps> = ({
     setCurrentPage(1);
     setZoom(1);
 
-    apiFetchBinary(endpoint)
-      .then(async (rawBytes) => {
-        if (!active) return;
-        const unsealed = unsealLxDoc1Envelope(rawBytes);
-        setDocMeta({
-          kind: unsealed.kind,
-          title: unsealed.title || title,
-          watermark: unsealed.watermark,
-        });
+    const openViaLxDoc1Binary = async () => {
+      setLoadingStatus('Decrypting document stream...');
+      const rawBytes = await apiFetchBinary(endpoint);
+      if (!active) return;
+      const unsealed = unsealLxDoc1Envelope(rawBytes);
+      setDocMeta({
+        kind: unsealed.kind,
+        title: unsealed.title || title,
+        watermark: unsealed.watermark,
+      });
 
-        if (unsealed.kind === 'PDF') {
-          const pdfCopy = new Uint8Array(unsealed.payload.byteLength);
-          pdfCopy.set(unsealed.payload);
-          const task = pdfjsLib.getDocument({
-            data: pdfCopy,
+      if (unsealed.kind === 'PDF') {
+        const pdfCopy = new Uint8Array(unsealed.payload.byteLength);
+        pdfCopy.set(unsealed.payload);
+        const task = pdfjsLib.getDocument({ data: pdfCopy });
+        loadedPdf = await task.promise;
+        if (!active) {
+          destroyPdfQuietly(loadedPdf);
+          return;
+        }
+        setPdfDoc(loadedPdf);
+        setNumPages(loadedPdf.numPages);
+      } else if (unsealed.kind === 'DOCX') {
+        const html = new TextDecoder('utf-8').decode(unsealed.payload);
+        setDocxHtml(html);
+        setNumPages(1);
+      } else if (unsealed.kind === 'IMAGE') {
+        const copyBuf = new Uint8Array(unsealed.payload.byteLength);
+        copyBuf.set(unsealed.payload);
+        const blob = new Blob([copyBuf], { type: unsealed.mimeType || 'image/jpeg' });
+        const bmp = await createImageBitmap(blob);
+        if (!active) {
+          bmp.close();
+          return;
+        }
+        requestAnimationFrame(() => {
+          const c = imgCanvasRef.current;
+          if (c) {
+            c.width = bmp.width;
+            c.height = bmp.height;
+            const ctx = c.getContext('2d');
+            ctx?.drawImage(bmp, 0, 0);
+          }
+          bmp.close();
+        });
+        setNumPages(1);
+      }
+    };
+
+    (async () => {
+      try {
+        const sep = endpoint.includes('?') ? '&' : '?';
+        const initInfo = await apiFetch<SecureDocInitResponse>(`${endpoint}${sep}mode=init`);
+        if (!active) return;
+
+        if (
+          initInfo.mode === 'PDF_RANGE_STREAM' &&
+          initInfo.streamToken &&
+          initInfo.seedHex &&
+          initInfo.fileSize > 0
+        ) {
+          const totalSize = initInfo.fileSize;
+          const token = initInfo.streamToken;
+          const maskTable = buildMaskTableFromHex(initInfo.seedHex);
+          const blockSize = initInfo.chunkSize || RANGE_CHUNK_SIZE;
+
+          setDocMeta({
+            kind: 'PDF',
+            title: initInfo.title || title,
+            watermark: initInfo.watermark,
           });
-          loadedPdf = await task.promise;
+
+          const rangeCache = new Map<string, Promise<Uint8Array>>();
+          let bytesTransferred = 0;
+
+          const fetchEncryptedRange = (begin: number, endExclusive: number): Promise<Uint8Array> => {
+            const safeBegin = Math.max(0, Math.min(totalSize - 1, Math.floor(begin)));
+            const safeEndIncl = Math.max(
+              safeBegin,
+              Math.min(totalSize - 1, Math.floor(endExclusive) - 1)
+            );
+            const cacheKey = `${safeBegin}-${safeEndIncl}`;
+            const existing = rangeCache.get(cacheKey);
+            if (existing) return existing;
+
+            const p = (async () => {
+              let lastErr: unknown = null;
+              for (let attempt = 1; attempt <= 3; attempt++) {
+                try {
+                  const masked = await apiFetchBinary(
+                    `/courses/secure-doc/chunk/${encodeURIComponent(token)}?start=${safeBegin}&end=${safeEndIncl}`
+                  );
+                  const copy = new Uint8Array(masked.byteLength);
+                  copy.set(masked);
+                  unmaskRangeInPlace(copy, safeBegin, maskTable);
+                  bytesTransferred += copy.byteLength;
+                  if (active) {
+                    const mbLoaded = (Math.min(totalSize, bytesTransferred) / (1024 * 1024)).toFixed(1);
+                    const mbTotal = (totalSize / (1024 * 1024)).toFixed(1);
+                    setLoadingStatus(`Loading Slide Index... (${mbLoaded} MB / ${mbTotal} MB)`);
+                  }
+                  return copy;
+                } catch (err) {
+                  lastErr = err;
+                  if (attempt < 3) {
+                    await new Promise((r) => setTimeout(r, 350 * attempt));
+                  }
+                }
+              }
+              rangeCache.delete(cacheKey);
+              throw lastErr instanceof Error ? lastErr : new Error('Document chunk interrupted');
+            })();
+
+            if (rangeCache.size > 96) {
+              const oldest = rangeCache.keys().next().value;
+              if (oldest) rangeCache.delete(oldest);
+            }
+            rangeCache.set(cacheKey, p);
+            return p;
+          };
+
+          setLoadingStatus(
+            `Opening Slide Deck (${(totalSize / (1024 * 1024)).toFixed(1)} MB)...`
+          );
+          const firstEnd = Math.min(totalSize, blockSize);
+          const firstChunk = await fetchEncryptedRange(0, firstEnd);
+          if (!active) return;
+
+          if (totalSize <= firstEnd) {
+            const task = pdfjsLib.getDocument({ data: firstChunk });
+            loadedPdf = await task.promise;
+          } else {
+            class EncryptedPdfRangeTransport extends pdfjsLib.PDFDataRangeTransport {
+              private queue: Array<{ begin: number; end: number }> = [];
+              private inflight = 0;
+              private readonly maxConcurrency = 4;
+
+              private pump() {
+                if (!active) return;
+                while (this.inflight < this.maxConcurrency && this.queue.length > 0) {
+                  const job = this.queue.shift()!;
+                  this.inflight += 1;
+                  fetchEncryptedRange(job.begin, job.end)
+                    .then((chunk) => {
+                      if (active) {
+                        this.onDataRange(job.begin, chunk);
+                      }
+                    })
+                    .catch(() => {
+                      // pdf.js handles missing range retries or aborts cleanly on destroy
+                    })
+                    .finally(() => {
+                      this.inflight -= 1;
+                      this.pump();
+                    });
+                }
+              }
+
+              override requestDataRange(begin: number, end: number): void {
+                if (!active) return;
+                this.queue.push({ begin, end });
+                this.pump();
+              }
+            }
+
+            rangeTransport = new EncryptedPdfRangeTransport(totalSize, firstChunk);
+            const task = pdfjsLib.getDocument({
+              range: rangeTransport,
+              rangeChunkSize: blockSize,
+              disableAutoFetch: true,
+              disableStream: true,
+            });
+            loadedPdf = await task.promise;
+          }
+
           if (!active) {
-            void (loadedPdf as unknown as { destroy?: () => Promise<void> }).destroy?.();
+            destroyPdfQuietly(loadedPdf);
             return;
           }
           setPdfDoc(loadedPdf);
           setNumPages(loadedPdf.numPages);
-        } else if (unsealed.kind === 'DOCX') {
-          const html = new TextDecoder('utf-8').decode(unsealed.payload);
-          setDocxHtml(html);
-          setNumPages(1);
-        } else if (unsealed.kind === 'IMAGE') {
-          const copyBuf = new Uint8Array(unsealed.payload.byteLength);
-          copyBuf.set(unsealed.payload);
-          const blob = new Blob([copyBuf], { type: unsealed.mimeType || 'image/jpeg' });
-          const bmp = await createImageBitmap(blob);
-          if (!active) {
-            bmp.close();
-            return;
-          }
-          requestAnimationFrame(() => {
-            const c = imgCanvasRef.current;
-            if (c) {
-              c.width = bmp.width;
-              c.height = bmp.height;
-              const ctx = c.getContext('2d');
-              ctx?.drawImage(bmp, 0, 0);
-            }
-            bmp.close();
-          });
-          setNumPages(1);
+          return;
         }
-      })
-      .catch((err) => {
+
+        await openViaLxDoc1Binary();
+      } catch (err) {
         if (active) {
           setError(err instanceof Error ? err.message : 'Unable to load document');
         }
-      })
-      .finally(() => {
+      } finally {
         if (active) setLoading(false);
-      });
+      }
+    })();
 
     return () => {
       active = false;
+      try {
+        rangeTransport?.abort();
+      } catch {
+        // ignore
+      }
       if (loadedPdf) {
-        void (loadedPdf as unknown as { destroy?: () => Promise<void> }).destroy?.();
+        destroyPdfQuietly(loadedPdf);
       }
     };
   }, [endpoint, title]);
@@ -470,9 +718,7 @@ export const SecureDocumentModal: React.FC<SecureDocumentModalProps> = ({
         {loading ? (
           <div className="mx-auto max-w-2xl py-24 text-center space-y-4">
             <div className="mx-auto h-10 w-10 animate-spin rounded-full border-2 border-[#38BDF8] border-t-transparent" />
-            <p className="text-sm font-bold text-slate-200">
-              Opening Protected Document in Learnix Reader...
-            </p>
+            <p className="text-sm font-bold text-slate-200">{loadingStatus}</p>
           </div>
         ) : error ? (
           <div className="mx-auto max-w-md rounded-2xl border border-rose-500/30 bg-[#0F172A] p-7 text-center space-y-3 mt-12">
@@ -496,6 +742,7 @@ export const SecureDocumentModal: React.FC<SecureDocumentModalProps> = ({
                   zoom={zoom}
                   watermark={docMeta.watermark}
                   paperDark={paperDark}
+                  scrollRoot={scrollAreaRef.current}
                 />
               </div>
             ))}

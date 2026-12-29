@@ -568,12 +568,9 @@ export const DownloadAppPage: React.FC = () => {
       .finally(() => setLoading(false));
   }, []);
 
-  const rawApkUrl = release?.apkDownloadUrl || '/api/app/download';
-  const downloadHref = release
-    ? rawApkUrl.includes('/downloads/')
-      ? resolveApiUrl('/api/app/download')
-      : resolveApiUrl(rawApkUrl)
-    : '#';
+  const cleanVerName = (release?.latestVersionName || '1.0.42').replace(/^v/i, '').trim() || 'latest';
+  const apkFileName = `Learnix-v${cleanVerName}-signed.apk`;
+  const downloadHref = release ? resolveApiUrl(`/api/app/download/${apkFileName}`) : '#';
 
   const cardSurface = isDark
     ? 'border-white/10 bg-[#0b1126]/90 shadow-[0_20px_50px_-24px_rgba(79,70,229,0.38)]'
@@ -639,7 +636,7 @@ export const DownloadAppPage: React.FC = () => {
                 <div className="flex flex-wrap items-center gap-3.5">
                   <a
                     href={downloadHref}
-                    download
+                    download={apkFileName}
                     className="learnix-gradient-btn inline-flex items-center gap-3 rounded-2xl px-7 py-4 text-sm sm:text-base font-extrabold text-white shadow-xl shadow-indigo-600/30 transition-all hover:scale-[1.02] active:scale-[0.99]"
                   >
                     <Download className="h-5 w-5" />

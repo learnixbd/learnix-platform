@@ -1,11 +1,15 @@
 import { Router, Request, Response, NextFunction } from 'express';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { prisma } from '../lib/prisma';
 import { env } from '../config/env';
 import {
-  createPresignedDownloadUrl,
   findLatestApkObjectKey,
+  getAllActivePoolIds,
+  getBucketNameForPool,
+  getR2Client,
   resolveR2Target,
 } from '../lib/r2';
 
@@ -20,6 +24,7 @@ export interface AppReleaseInfo {
   releaseNotes: string;
   websiteDownloadUrl: string;
   apkDownloadUrl: string;
+  apkSha256?: string;
   fileSizeMb: number | null;
   updatedAt: string;
 }
@@ -35,9 +40,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 42;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.41';
+const LATEST_DEFAULT_VERSION_CODE = 43;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.42';
 const LATEST_DEFAULT_SIZE_MB = 6.66;
+
+const DEFAULT_V1_0_42_NOTES = [
+  '- Instant streaming PDF & DOCX lecture slide reader (opens large 150+ page handouts in seconds)',
+  '- Verified corruption-proof in-app APK updater with resume support & package integrity verification',
+  '- Multi-layer thumbnail/banner edge caching & circular Dark-to-Light theme reveal animation',
+].join('\n');
 
 const DEFAULT_V1_0_41_NOTES = [
   '- Direct in-app APK updater with live progress bar and one-tap installation inside Learnix',
@@ -269,14 +280,137 @@ const DEFAULT_V1_0_0_NOTES = [
 const SENSITIVE_NOTE_PATTERN =
   /cloudflare|http 206|r2|9\.5 gb|120 mb|sha-?256|free-tier|read-ahead|overage|krishnodiaraisaobayedhighschool|one-tap|login gate|popup/i;
 
+interface CachedApkBinary {
+  versionName: string;
+  filename: string;
+  buffer: Buffer;
+  sha256: string;
+  etag: string;
+  loadedAt: number;
+}
+
 let cachedRelease: AppReleaseInfo | null = null;
 let cachedHistory: AppReleaseHistoryItem[] | null = null;
 let cacheExpiresAt = 0;
+let cachedApkBinary: CachedApkBinary | null = null;
+let inflightApkLoad: Promise<CachedApkBinary | null> | null = null;
 
 export function invalidateAppReleaseCache(): void {
   cachedRelease = null;
   cachedHistory = null;
   cacheExpiresAt = 0;
+  cachedApkBinary = null;
+  inflightApkLoad = null;
+}
+
+function isValidZipApkBuffer(buf: Buffer): boolean {
+  if (!buf || buf.length < 512 * 1024) return false;
+  // Local File Header magic PK\x03\x04 + AndroidManifest.xml entry marker inside package
+  if (buf[0] !== 0x50 || buf[1] !== 0x4b || buf[2] !== 0x03 || buf[3] !== 0x04) {
+    return false;
+  }
+  return buf.includes(Buffer.from('AndroidManifest.xml', 'ascii'));
+}
+
+export async function loadAndCacheActiveApkBinary(
+  cleanVersionInput?: string
+): Promise<CachedApkBinary | null> {
+  let cleanVersion = (cleanVersionInput || '').replace(/^v/i, '').trim();
+  if (!cleanVersion) {
+    const rel = await getAndroidReleaseConfig();
+    cleanVersion = rel.latestVersionName.replace(/^v/i, '').trim() || 'latest';
+  }
+  if (cachedApkBinary && cachedApkBinary.versionName === cleanVersion) {
+    return cachedApkBinary;
+  }
+  if (inflightApkLoad) {
+    return inflightApkLoad;
+  }
+
+  inflightApkLoad = (async () => {
+    const downloadFilename = `Learnix-v${cleanVersion}-signed.apk`;
+    const preferredKey = `releases/${downloadFilename}`;
+    const objectKey = await findLatestApkObjectKey(preferredKey);
+    if (!objectKey) return null;
+
+    const target = resolveR2Target(objectKey);
+    const candidatePools = [
+      target.poolId,
+      ...getAllActivePoolIds().filter((pid) => pid !== target.poolId),
+    ];
+
+    for (const poolId of candidatePools) {
+      const client = poolId === target.poolId ? target.client : getR2Client(poolId);
+      const bucketName =
+        poolId === target.poolId ? target.bucketName : getBucketNameForPool(poolId);
+      if (!client || !bucketName) continue;
+
+      try {
+        const obj = await client.send(
+          new GetObjectCommand({ Bucket: bucketName, Key: target.rawKey })
+        );
+        if (!obj.Body || typeof (obj.Body as any).transformToByteArray !== 'function') {
+          continue;
+        }
+        const bytes = Buffer.from(await (obj.Body as any).transformToByteArray());
+        if (!isValidZipApkBuffer(bytes)) continue;
+
+        const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+        const entry: CachedApkBinary = {
+          versionName: cleanVersion,
+          filename: downloadFilename,
+          buffer: bytes,
+          sha256,
+          etag: `"apk-${cleanVersion}-${sha256.slice(0, 24)}"`,
+          loadedAt: Date.now(),
+        };
+        cachedApkBinary = entry;
+        return entry;
+      } catch {
+        // try next pool
+      }
+    }
+
+    const localPath = path.join(env.localStorageDir, target.rawKey);
+    if (fs.existsSync(localPath)) {
+      const bytes = fs.readFileSync(localPath);
+      if (isValidZipApkBuffer(bytes)) {
+        const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+        const entry: CachedApkBinary = {
+          versionName: cleanVersion,
+          filename: downloadFilename,
+          buffer: bytes,
+          sha256,
+          etag: `"apk-${cleanVersion}-${sha256.slice(0, 24)}"`,
+          loadedAt: Date.now(),
+        };
+        cachedApkBinary = entry;
+        return entry;
+      }
+    }
+
+    return null;
+  })().finally(() => {
+    inflightApkLoad = null;
+  });
+
+  return inflightApkLoad;
+}
+
+export async function warmActiveApkEdgeCache(): Promise<void> {
+  try {
+    const loaded = await loadAndCacheActiveApkBinary();
+    if (loaded) {
+      console.log(
+        `[Learnix Edge Cache] Pre-warmed ${loaded.filename} (${(
+          loaded.buffer.length /
+          (1024 * 1024)
+        ).toFixed(2)} MB, sha256=${loaded.sha256.slice(0, 12)}...) in RAM`
+      );
+    }
+  } catch (err) {
+    console.warn('[Learnix Edge Cache] APK warmup skipped:', err);
+  }
 }
 
 export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
@@ -298,7 +432,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_41_NOTES,
+        releaseNotes: DEFAULT_V1_0_42_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -334,7 +468,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_41_NOTES,
+                releaseNotes: DEFAULT_V1_0_42_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
@@ -356,6 +490,12 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
     }
   }
 
+  const cleanVer = row.latestVersionName.replace(/^v/i, '').trim() || LATEST_DEFAULT_VERSION_NAME;
+  const canonicalApkUrl = `${baseUrl}/api/app/download/Learnix-v${cleanVer}-signed.apk`;
+  if (!cachedApkBinary || cachedApkBinary.versionName !== cleanVer) {
+    void loadAndCacheActiveApkBinary(cleanVer);
+  }
+
   cachedRelease = {
     platform: row.platform,
     latestVersionCode: row.latestVersionCode,
@@ -364,8 +504,14 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
     forceUpdate: row.forceUpdate,
     releaseNotes: row.releaseNotes,
     websiteDownloadUrl: row.websiteDownloadUrl,
-    apkDownloadUrl: row.apkDownloadUrl,
-    fileSizeMb: row.fileSizeMb,
+    apkDownloadUrl: canonicalApkUrl,
+    ...(cachedApkBinary && cachedApkBinary.versionName === cleanVer
+      ? { apkSha256: cachedApkBinary.sha256 }
+      : {}),
+    fileSizeMb:
+      cachedApkBinary && cachedApkBinary.versionName === cleanVer
+        ? Number((cachedApkBinary.buffer.length / (1024 * 1024)).toFixed(2))
+        : row.fileSizeMb,
     updatedAt: row.updatedAt.toISOString(),
   };
   cacheExpiresAt = now + 15_000;
@@ -579,47 +725,65 @@ router.get('/version', async (_req: Request, res: Response, next: NextFunction) 
 });
 
 /**
- * Direct binary APK download endpoint backed by Cloudflare R2 (with local fallback).
- * Redirects to a short-lived signed R2 download URL with forced attachment headers
- * so browsers always download the real signed .apk file and never an HTML page.
+ * Direct RAM-cached RFC 7233 Byte-Range APK delivery endpoint (`/api/app/download` & `/api/app/download/:apkName`).
+ * - Eliminates cross-origin 302 presigned R2 redirects that caused multi-threaded mobile downloaders to write 0x00 holes.
+ * - Supports instant `200 OK` and `206 Partial Content` (`Accept-Ranges: bytes`) against a verified RAM buffer with strong ETag & SHA-256 header.
  */
-router.get('/download', async (_req: Request, res: Response, next: NextFunction) => {
+router.get(['/download', '/download/:apkName'], async (req: Request, res: Response, next: NextFunction) => {
   try {
     const release = await getAndroidReleaseConfig();
     const cleanVersion = release.latestVersionName.replace(/^v/i, '').trim() || 'latest';
-    const downloadFilename = `Learnix-v${cleanVersion}-signed.apk`;
-    const preferredKey = `releases/${downloadFilename}`;
-
-    const objectKey = await findLatestApkObjectKey(preferredKey);
-    if (!objectKey) {
+    const apk = await loadAndCacheActiveApkBinary(cleanVersion);
+    if (!apk) {
       return res.status(404).json({
         error: `Learnix v${cleanVersion} APK binary is not uploaded to storage yet.`,
       });
     }
 
-    const signedUrl = await createPresignedDownloadUrl(
-      objectKey,
-      downloadFilename,
-      'application/vnd.android.package-archive',
-      300
-    );
-
-    if (signedUrl) {
-      res.setHeader('Cache-Control', 'no-store');
-      return res.redirect(302, signedUrl);
-    }
-
-    // Local fallback download
-    const target = resolveR2Target(objectKey);
-    const localPath = path.join(env.localStorageDir, target.rawKey);
-    if (!fs.existsSync(localPath)) {
-      return res.status(404).json({ error: 'APK binary not found in local storage.' });
-    }
-
+    const total = apk.buffer.length;
     res.setHeader('Content-Type', 'application/vnd.android.package-archive');
-    res.setHeader('Content-Disposition', `attachment; filename="${downloadFilename}"`);
-    res.setHeader('Cache-Control', 'no-store');
-    return res.sendFile(path.resolve(localPath));
+    res.setHeader('Content-Disposition', `attachment; filename="${apk.filename}"`);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('ETag', apk.etag);
+    res.setHeader('X-Learnix-Apk-Sha256', apk.sha256);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Cache-Control', 'private, no-cache, must-revalidate');
+
+    if (req.headers['if-none-match'] === apk.etag && !req.headers.range) {
+      return res.status(304).end();
+    }
+
+    const rangeHeader = req.headers.range;
+    if (typeof rangeHeader === 'string' && rangeHeader.startsWith('bytes=')) {
+      const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+      const ifRange = req.headers['if-range'];
+      const rangeAllowed = !ifRange || ifRange === apk.etag;
+
+      if (match && rangeAllowed) {
+        let start = match[1] ? parseInt(match[1], 10) : 0;
+        let end = match[2] ? parseInt(match[2], 10) : total - 1;
+        if (!match[1] && match[2]) {
+          const suffixLen = parseInt(match[2], 10);
+          start = Math.max(0, total - suffixLen);
+          end = total - 1;
+        }
+        if (start >= total || start < 0 || end < start) {
+          res.setHeader('Content-Range', `bytes */${total}`);
+          return res.status(416).end();
+        }
+        end = Math.min(total - 1, end);
+        const slice = apk.buffer.subarray(start, end + 1);
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+        res.setHeader('Content-Length', String(slice.length));
+        return res.end(slice);
+      }
+    }
+
+    res.status(200);
+    res.setHeader('Content-Length', String(total));
+    return res.end(apk.buffer);
   } catch (err) {
     next(err);
   }

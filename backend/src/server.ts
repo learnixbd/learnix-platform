@@ -21,7 +21,11 @@ import studentRoutes from './routes/student';
 import walletRoutes from './routes/wallet';
 import adminRoutes from './routes/admin';
 import autoUploadRoutes from './routes/autoUpload';
-import appRoutes, { enforceAndroidMinVersion, getAndroidReleaseConfig } from './routes/app';
+import appRoutes, {
+  enforceAndroidMinVersion,
+  getAndroidReleaseConfig,
+  warmActiveApkEdgeCache,
+} from './routes/app';
 import { enforceAndroidNativeIntegrity } from './lib/hardwareTrialGuard';
 
 const app = express();
@@ -101,6 +105,8 @@ app.use(
       'X-Learnix-Upload-Secret',
     ],
     exposedHeaders: [
+      'Accept-Ranges',
+      'Content-Length',
       'Content-Range',
       'X-Server-Time',
       'Date',
@@ -108,6 +114,7 @@ app.use(
       'X-Learnix-Edge-Rev',
       'X-Learnix-Origin-Cache',
       'X-Learnix-Edge-Cache',
+      'X-Learnix-Apk-Sha256',
     ],
   })
 );
@@ -120,6 +127,8 @@ app.use(
     filter: (req, res) => {
       if (
         req.path.startsWith('/api/courses/media') ||
+        req.path.startsWith('/api/courses/secure-doc/chunk/') ||
+        req.path.startsWith('/api/app/download') ||
         req.path.startsWith('/api/video/bsa/c/') ||
         req.path.startsWith('/api/courses/telemetry') ||
         req.path.endsWith('/secure-doc')
@@ -208,8 +217,8 @@ app.use('/api/auth/google', authLimiter);
 app.use('/api/auth/forgot-password', authLimiter);
 
 app.get('/api/health', async (_req, res) => {
-  let version = '1.0.41';
-  let versionCode = 42;
+  let version = '1.0.42';
+  let versionCode = 43;
   try {
     const rel = await getAndroidReleaseConfig();
     version = rel.latestVersionName;
@@ -368,6 +377,7 @@ async function start() {
     console.log(`[Learnix API] Storage Mode: ${isR2Configured ? 'Cloudflare R2 (Private)' : 'Local Fallback'}`);
     void ensureSsc2027QbankSeededOnStartup();
     void warmPublicMediaEdgeCache();
+    void warmActiveApkEdgeCache();
   });
   httpServer.requestTimeout = 0;
   httpServer.headersTimeout = 120_000;

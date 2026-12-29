@@ -14,7 +14,9 @@ import {
 } from '../lib/r2';
 import {
   detectDocumentFormatLabel,
+  initSecureDocumentSession,
   resolveAndSealDocument,
+  streamMaskedDocumentRange,
 } from '../lib/secureDocService';
 import { isNativeAndroidClient } from '../lib/bsaSecurity';
 import {
@@ -1048,6 +1050,17 @@ router.get('/notes/:noteId/secure-doc', requireAuth, async (req: AuthRequest, re
     });
     const watermark = `${userRow?.fullName || 'Student'} · ${userRow?.email || user.sub}`;
 
+    if (String(req.query.mode || '').toLowerCase() === 'init') {
+      const sessionInfo = await initSecureDocumentSession({
+        fileUrl: note.fileUrl,
+        title: note.title,
+        watermark,
+        userId: user.sub,
+      });
+      res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate, max-age=0');
+      return res.status(200).json(sessionInfo);
+    }
+
     const sealed = await resolveAndSealDocument({
       fileUrl: note.fileUrl,
       title: note.title,
@@ -1113,10 +1126,22 @@ router.get(
         select: { email: true, fullName: true },
       });
       const watermark = `${userRow?.fullName || 'Student'} · ${userRow?.email || user.sub}`;
+      const docTitle = String(targetRes?.title || targetRes?.name || lesson.title);
+
+      if (String(req.query.mode || '').toLowerCase() === 'init') {
+        const sessionInfo = await initSecureDocumentSession({
+          fileUrl: rawUrl,
+          title: docTitle,
+          watermark,
+          userId: user.sub,
+        });
+        res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate, max-age=0');
+        return res.status(200).json(sessionInfo);
+      }
 
       const sealed = await resolveAndSealDocument({
         fileUrl: rawUrl,
-        title: String(targetRes?.title || targetRes?.name || lesson.title),
+        title: docTitle,
         watermark,
       });
 
@@ -1131,6 +1156,27 @@ router.get(
     }
   }
 );
+
+// Encrypted on-demand byte-range chunk streamer for instant large PDF opening (zero raw URL / zero %PDF header)
+router.get('/secure-doc/chunk/:token', requireAuth, async (req: AuthRequest, res, next) => {
+  try {
+    const token = String(req.params.token || '').trim();
+    const start = Number(req.query.start ?? 0);
+    const end = Number(req.query.end ?? start + 512 * 1024 - 1);
+    if (!token || !Number.isFinite(start) || start < 0) {
+      return res.status(400).json({ error: 'Invalid document range request' });
+    }
+    await streamMaskedDocumentRange({
+      token,
+      userId: req.user!.sub,
+      start,
+      end,
+      res,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
 
 router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
   try {

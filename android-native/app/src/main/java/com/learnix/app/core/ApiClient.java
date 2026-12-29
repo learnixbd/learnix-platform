@@ -302,16 +302,7 @@ public final class ApiClient {
     public static void getBytes(String endpoint, Callback<byte[]> callback) {
         IO_EXECUTOR.execute(() -> {
             try {
-                String fullUrl;
-                if (endpoint.startsWith("http://") || endpoint.startsWith("https://")) {
-                    fullUrl = endpoint;
-                } else if (endpoint.startsWith("/api/")) {
-                    fullUrl = getOriginUrl() + endpoint;
-                } else if (endpoint.startsWith("/")) {
-                    fullUrl = apiBaseUrl + endpoint;
-                } else {
-                    fullUrl = apiBaseUrl + "/" + endpoint;
-                }
+                String fullUrl = buildFullApiUrl(endpoint);
                 Request req = new Request.Builder()
                         .url(fullUrl)
                         .get()
@@ -321,6 +312,48 @@ public final class ApiClient {
                 postError(callback, e.getMessage() != null ? e.getMessage() : "Network error", 0);
             }
         });
+    }
+
+    public static String buildFullApiUrl(String endpoint) {
+        if (endpoint.startsWith("http://") || endpoint.startsWith("https://")) {
+            return endpoint;
+        }
+        if (endpoint.startsWith("/api/")) {
+            return getOriginUrl() + endpoint;
+        }
+        if (endpoint.startsWith("/")) {
+            return apiBaseUrl + endpoint;
+        }
+        return apiBaseUrl + "/" + endpoint;
+    }
+
+    /**
+     * Synchronous authenticated binary chunk fetcher with custom read timeout & automatic 401 refresh.
+     * Used by SecureDocumentViewerActivity's parallel encrypted PDF range workers.
+     */
+    public static byte[] fetchBytesSync(String endpoint, int readTimeoutSec) throws IOException {
+        OkHttpClient timedClient = client.newBuilder()
+                .readTimeout(Math.max(30, readTimeoutSec), TimeUnit.SECONDS)
+                .build();
+        Request req = new Request.Builder()
+                .url(buildFullApiUrl(endpoint))
+                .get()
+                .build();
+        String tokenBefore = getAccessToken();
+        try (Response res = timedClient.newCall(req).execute()) {
+            if (res.code() == 401 && tryRefreshSessionSync(tokenBefore)) {
+                try (Response retryRes = timedClient.newCall(req).execute()) {
+                    if (!retryRes.isSuccessful() || retryRes.body() == null) {
+                        throw new IOException("Document stream error (" + retryRes.code() + ")");
+                    }
+                    return retryRes.body().bytes();
+                }
+            }
+            if (!res.isSuccessful() || res.body() == null) {
+                throw new IOException("Document stream error (" + res.code() + ")");
+            }
+            return res.body().bytes();
+        }
     }
 
     public static <T> void post(String endpoint, Object bodyObj, Class<T> clazz, Callback<T> callback) {

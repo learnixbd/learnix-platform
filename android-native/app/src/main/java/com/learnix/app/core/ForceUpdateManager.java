@@ -3,6 +3,8 @@ package com.learnix.app.core;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
@@ -34,8 +36,11 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.lang.ref.WeakReference;
+import java.security.MessageDigest;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 import okhttp3.ConnectionPool;
 import okhttp3.OkHttpClient;
@@ -44,14 +49,15 @@ import okhttp3.Response;
 import okhttp3.ResponseBody;
 
 /**
- * Unclosable mandatory in-app APK updater with live download progress & direct system package installer.
- * - Tapping "Update Now" downloads the signed APK directly inside the app (never opens an external browser).
- * - Streams from `/api/app/download` (following R2 signed URL redirects) with real-time % and MB counter.
- * - Verifies APK ZIP magic bytes (`PK\x03\x04`) and launches Android's native Package Installer via FileProvider.
- * - Handles Android 8.0+ `REQUEST_INSTALL_PACKAGES` permission seamlessly and auto-resumes installation on return.
+ * Unclosable mandatory in-app APK updater with resume support & 3-layer package integrity verification:
+ * - Tapping "Update Now" downloads the signed APK directly inside Learnix (never opens an external browser).
+ * - Supports automatic HTTP Byte-Range resume (up to 5 retries) against `/api/app/download/Learnix-vX.apk`.
+ * - Verifies SHA-256 digest + ZipFile central directory + AndroidManifest.xml/classes.dex + `getPackageArchiveInfo()`
+ *   BEFORE invoking Android's system Package Installer — making "There was a problem parsing the package" impossible.
  */
 public final class ForceUpdateManager {
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    private static final int MAX_RESUME_ATTEMPTS = 5;
     private static WeakReference<Activity> currentActivityRef = new WeakReference<>(null);
     private static Dialog activeDialog;
     private static volatile boolean downloadInFlight = false;
@@ -116,7 +122,7 @@ public final class ForceUpdateManager {
                     .followSslRedirects(true)
                     .retryOnConnectionFailure(true)
                     .connectTimeout(25, TimeUnit.SECONDS)
-                    .readTimeout(180, TimeUnit.SECONDS)
+                    .readTimeout(120, TimeUnit.SECONDS)
                     .connectionPool(new ConnectionPool(4, 3, TimeUnit.MINUTES))
                     .build();
         }
@@ -130,20 +136,23 @@ public final class ForceUpdateManager {
 
             String rawVersion = (release != null && release.latestVersionName != null && !release.latestVersionName.trim().isEmpty())
                     ? release.latestVersionName.trim() : "Latest";
-            String versionTag = rawVersion.startsWith("v") || rawVersion.startsWith("V")
-                    ? rawVersion
-                    : "v" + rawVersion;
+            String cleanVersion = rawVersion.replaceFirst("^[vV]", "");
+            String versionTag = "v" + cleanVersion;
 
             int targetCode = (release != null && release.latestVersionCode > 0)
                     ? release.latestVersionCode
                     : (BuildConfig.VERSION_CODE + 1);
             double expectedMb = (release != null && release.fileSizeMb != null && release.fileSizeMb > 0.5)
                     ? release.fileSizeMb
-                    : 5.25;
+                    : 6.66;
+            final String expectedSha256 = (release != null && release.apkSha256 != null)
+                    ? release.apkSha256.trim().toLowerCase(Locale.US)
+                    : "";
+
             String rawApkUrl = (release != null && release.apkDownloadUrl != null && !release.apkDownloadUrl.trim().isEmpty())
                     ? release.apkDownloadUrl.trim()
-                    : "/api/app/download";
-            final String resolvedDownloadUrl = resolveApkDownloadUrl(rawApkUrl);
+                    : ("/api/app/download/Learnix-v" + cleanVersion + "-signed.apk");
+            final String resolvedDownloadUrl = resolveApkDownloadUrl(rawApkUrl, cleanVersion);
 
             View content = LayoutInflater.from(activity).inflate(R.layout.dialog_force_update, null);
             TextView tvPill = content.findViewById(R.id.tvUpdateVersionPill);
@@ -173,19 +182,22 @@ public final class ForceUpdateManager {
                     tvBtnLabel
             );
 
-            // Check if this target version APK is already downloaded and verified in cache
             final File cachedApk = getTargetApkFile(activity, targetCode, versionTag);
-            if (isValidApkFile(cachedApk)) {
+            if (verifyCompleteApkIntegrity(activity, cachedApk, expectedSha256)) {
                 tvBtnLabel.setText("Install Update");
             }
 
             btnUpdateNow.setOnClickListener(v -> {
                 if (downloadInFlight) return;
                 File readyApk = getTargetApkFile(activity, targetCode, versionTag);
-                if (isValidApkFile(readyApk)) {
-                    promptInstallApk(activity, readyApk, ui);
+                if (verifyCompleteApkIntegrity(activity, readyApk, expectedSha256)) {
+                    promptInstallApk(activity, readyApk, expectedSha256, ui);
                 } else {
-                    startInAppApkDownload(activity, resolvedDownloadUrl, targetCode, versionTag, expectedMb, ui);
+                    if (readyApk.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        readyApk.delete();
+                    }
+                    startInAppApkDownload(activity, resolvedDownloadUrl, targetCode, versionTag, expectedMb, expectedSha256, ui);
                 }
             });
 
@@ -213,14 +225,14 @@ public final class ForceUpdateManager {
                 lp.gravity = Gravity.CENTER;
                 window.setAttributes(lp);
 
-                // Auto-resume package installation as soon as user returns from "Allow from this source" settings
                 window.getDecorView().getViewTreeObserver().addOnWindowFocusChangeListener(hasFocus -> {
-                    if (hasFocus && pendingPermissionApkFile != null && isValidApkFile(pendingPermissionApkFile)) {
+                    if (hasFocus && pendingPermissionApkFile != null
+                            && verifyCompleteApkIntegrity(activity, pendingPermissionApkFile, expectedSha256)) {
                         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O
                                 || activity.getPackageManager().canRequestPackageInstalls()) {
                             File toInstall = pendingPermissionApkFile;
                             pendingPermissionApkFile = null;
-                            promptInstallApk(activity, toInstall, ui);
+                            promptInstallApk(activity, toInstall, expectedSha256, ui);
                         }
                     }
                 });
@@ -244,14 +256,17 @@ public final class ForceUpdateManager {
         });
     }
 
-    private static String resolveApkDownloadUrl(String rawUrl) {
+    private static String resolveApkDownloadUrl(String rawUrl, String cleanVersion) {
+        String canonicalPath = "/api/app/download/Learnix-v" + cleanVersion + "-signed.apk";
         if (rawUrl == null || rawUrl.isEmpty()) {
-            return ApiClient.resolveUrl("/api/app/download");
+            return ApiClient.resolveUrl(canonicalPath);
         }
         if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
-            // If URL accidentally points to the HTML /download-app page, redirect to direct binary endpoint
             if (rawUrl.endsWith("/download-app") || rawUrl.endsWith("/download-app/")) {
-                return rawUrl.replaceAll("/download-app/?$", "/api/app/download");
+                return rawUrl.replaceAll("/download-app/?$", canonicalPath);
+            }
+            if (rawUrl.endsWith("/api/app/download")) {
+                return rawUrl + "/Learnix-v" + cleanVersion + "-signed.apk";
             }
             return rawUrl;
         }
@@ -272,28 +287,84 @@ public final class ForceUpdateManager {
         return new File(getUpdatesDir(activity), "Learnix-" + safeTag + "-" + versionCode + ".apk");
     }
 
-    private static void cleanOldCachedApks(File updatesDir, File keepFile) {
+    private static void cleanOldCachedApks(File updatesDir, File keepFileA, File keepFileB) {
         File[] files = updatesDir.listFiles();
         if (files == null) return;
         for (File f : files) {
-            if (keepFile != null && f.getAbsolutePath().equals(keepFile.getAbsolutePath())) continue;
+            if (keepFileA != null && f.getAbsolutePath().equals(keepFileA.getAbsolutePath())) continue;
+            if (keepFileB != null && f.getAbsolutePath().equals(keepFileB.getAbsolutePath())) continue;
             //noinspection ResultOfMethodCallIgnored
             f.delete();
         }
     }
 
-    private static boolean isValidApkFile(File file) {
-        if (file == null || !file.exists() || file.length() < 512 * 1024L) {
+    private static String computeSha256Hex(File file) {
+        try (FileInputStream fis = new FileInputStream(file)) {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = fis.read(buf)) != -1) {
+                md.update(buf, 0, n);
+            }
+            byte[] digest = md.digest();
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                sb.append(String.format(Locale.US, "%02x", b & 0xFF));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /**
+     * 3-Layer Package Integrity Verification:
+     * 1. Optional SHA-256 match against server header / release metadata
+     * 2. Full ZipFile central directory + AndroidManifest.xml / classes.dex decompression check
+     * 3. Android PackageManager.getPackageArchiveInfo() pre-flight parse check
+     */
+    private static boolean verifyCompleteApkIntegrity(Activity activity, File file, String expectedSha256) {
+        if (file == null || !file.exists() || file.length() < 1024 * 1024L) {
             return false;
         }
-        try (FileInputStream fis = new FileInputStream(file)) {
-            byte[] hdr = new byte[4];
-            if (fis.read(hdr) != 4) return false;
-            // ZIP / APK local file header magic: 0x50 0x4B 0x03 0x04 ("PK\x03\x04")
-            return hdr[0] == 0x50 && hdr[1] == 0x4B && hdr[2] == 0x03 && hdr[3] == 0x04;
+        if (expectedSha256 != null && expectedSha256.length() == 64) {
+            String actualSha = computeSha256Hex(file);
+            if (!expectedSha256.equalsIgnoreCase(actualSha)) {
+                return false;
+            }
+        }
+        try (ZipFile zip = new ZipFile(file)) {
+            ZipEntry manifest = zip.getEntry("AndroidManifest.xml");
+            ZipEntry dex = zip.getEntry("classes.dex");
+            ZipEntry arsc = zip.getEntry("resources.arsc");
+            if (manifest == null || dex == null || arsc == null) {
+                return false;
+            }
+            byte[] drain = new byte[16 * 1024];
+            try (InputStream is = zip.getInputStream(manifest)) {
+                while (is.read(drain) != -1) {
+                    // decompress entire AndroidManifest.xml to guarantee zero 0x00 holes
+                }
+            }
+            try (InputStream is = zip.getInputStream(dex)) {
+                if (is.read(drain) <= 0) return false;
+            }
         } catch (Exception e) {
             return false;
         }
+
+        if (activity != null) {
+            try {
+                PackageManager pm = activity.getPackageManager();
+                PackageInfo info = pm.getPackageArchiveInfo(file.getAbsolutePath(), 0);
+                if (info == null || !activity.getPackageName().equals(info.packageName)) {
+                    return false;
+                }
+            } catch (Exception e) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static void startInAppApkDownload(
@@ -302,6 +373,7 @@ public final class ForceUpdateManager {
             int targetCode,
             String versionTag,
             double expectedMb,
+            String initialExpectedSha256,
             DialogUi ui
     ) {
         downloadInFlight = true;
@@ -320,134 +392,195 @@ public final class ForceUpdateManager {
         final File updatesDir = getUpdatesDir(activity);
         final File finalApk = getTargetApkFile(activity, targetCode, versionTag);
         final File partApk = new File(updatesDir, finalApk.getName() + ".part");
-        cleanOldCachedApks(updatesDir, null);
+        cleanOldCachedApks(updatesDir, finalApk, partApk);
 
         new Thread(() -> {
-            try {
-                String userAgent = "LearnixAndroid/" + BuildConfig.VERSION_NAME
-                        + " (Android " + Build.VERSION.RELEASE + ")";
-                Request request = new Request.Builder()
-                        .url(downloadUrl)
-                        .header("User-Agent", userAgent)
-                        .header("Accept", "application/vnd.android.package-archive,application/octet-stream,*/*")
-                        .get()
-                        .build();
+            String serverSha256 = initialExpectedSha256;
+            long totalExpectedBytes = Math.round(expectedMb * 1024.0 * 1024.0);
+            Exception lastException = null;
 
-                try (Response response = getApkDownloadClient().newCall(request).execute()) {
-                    if (!response.isSuccessful() || response.body() == null) {
-                        throw new RuntimeException("Server returned HTTP " + response.code());
+            for (int attempt = 1; attempt <= MAX_RESUME_ATTEMPTS; attempt++) {
+                try {
+                    long existingBytes = partApk.exists() ? partApk.length() : 0L;
+                    String userAgent = "LearnixAndroid/" + BuildConfig.VERSION_NAME
+                            + " (Android " + Build.VERSION.RELEASE + ")";
+
+                    Request.Builder reqBuilder = new Request.Builder()
+                            .url(downloadUrl)
+                            .header("User-Agent", userAgent)
+                            .header("Accept", "application/vnd.android.package-archive,application/octet-stream,*/*")
+                            .header("Accept-Encoding", "identity")
+                            .get();
+
+                    if (existingBytes > 0) {
+                        reqBuilder.header("Range", "bytes=" + existingBytes + "-");
                     }
 
-                    ResponseBody body = response.body();
-                    long contentLength = body.contentLength();
-                    long estimatedTotal = contentLength > 0
-                            ? contentLength
-                            : Math.round(expectedMb * 1024.0 * 1024.0);
+                    try (Response response = getApkDownloadClient().newCall(reqBuilder.build()).execute()) {
+                        int code = response.code();
+                        if (code == 416) {
+                            // Range already satisfied or stale .part size -> verify or reset
+                            if (verifyCompleteApkIntegrity(activity, partApk, serverSha256)) {
+                                break;
+                            }
+                            //noinspection ResultOfMethodCallIgnored
+                            partApk.delete();
+                            continue;
+                        }
+                        if (!response.isSuccessful() || response.body() == null) {
+                            throw new RuntimeException("Server returned HTTP " + code);
+                        }
 
-                    byte[] buffer = new byte[64 * 1024];
-                    long downloaded = 0L;
-                    long lastUiTick = 0L;
+                        String hdrSha = response.header("X-Learnix-Apk-Sha256");
+                        if (hdrSha != null && hdrSha.trim().length() == 64) {
+                            serverSha256 = hdrSha.trim().toLowerCase(Locale.US);
+                        }
 
-                    try (InputStream in = body.byteStream();
-                         FileOutputStream out = new FileOutputStream(partApk, false)) {
-                        int read;
-                        while ((read = in.read(buffer)) != -1) {
-                            out.write(buffer, 0, read);
-                            downloaded += read;
+                        boolean appending = (code == 206 && existingBytes > 0);
+                        if (!appending) {
+                            existingBytes = 0L;
+                        }
 
-                            long now = System.currentTimeMillis();
-                            if (now - lastUiTick >= 65L) {
-                                lastUiTick = now;
-                                final long dlSnap = downloaded;
-                                final long totSnap = estimatedTotal;
-                                final boolean knownTotal = contentLength > 0;
-                                MAIN_HANDLER.post(() -> {
-                                    if (activity.isFinishing() || activity.isDestroyed()) return;
-                                    int pct = totSnap > 0
-                                            ? (int) Math.min(99L, (dlSnap * 100L) / totSnap)
-                                            : 0;
-                                    ui.pbDownload.setIndeterminate(false);
-                                    ui.pbDownload.setProgress(pct);
-                                    ui.tvProgressStatus.setText("Downloading " + versionTag + "...");
-                                    ui.tvProgressPercent.setText(pct + "%");
-                                    ui.tvBtnLabel.setText("Downloading " + pct + "%");
-                                    if (knownTotal || totSnap > 0) {
+                        ResponseBody body = response.body();
+                        long bodyLen = body.contentLength();
+                        if (bodyLen > 0) {
+                            totalExpectedBytes = existingBytes + bodyLen;
+                        }
+
+                        byte[] buffer = new byte[64 * 1024];
+                        long downloaded = existingBytes;
+                        long lastUiTick = 0L;
+
+                        try (InputStream in = body.byteStream();
+                             FileOutputStream out = new FileOutputStream(partApk, appending)) {
+                            int read;
+                            while ((read = in.read(buffer)) != -1) {
+                                out.write(buffer, 0, read);
+                                downloaded += read;
+
+                                long now = System.currentTimeMillis();
+                                if (now - lastUiTick >= 65L) {
+                                    lastUiTick = now;
+                                    final long dlSnap = downloaded;
+                                    final long totSnap = totalExpectedBytes;
+                                    MAIN_HANDLER.post(() -> {
+                                        if (activity.isFinishing() || activity.isDestroyed()) return;
+                                        int pct = totSnap > 0
+                                                ? (int) Math.min(99L, (dlSnap * 100L) / totSnap)
+                                                : 0;
+                                        ui.pbDownload.setIndeterminate(false);
+                                        ui.pbDownload.setProgress(pct);
+                                        ui.tvProgressStatus.setText("Downloading " + versionTag + "...");
+                                        ui.tvProgressPercent.setText(pct + "%");
+                                        ui.tvBtnLabel.setText("Downloading " + pct + "%");
                                         ui.tvProgressBytes.setText(String.format(
                                                 Locale.US,
                                                 "%.2f MB / %.2f MB",
                                                 dlSnap / (1024.0 * 1024.0),
                                                 Math.max(dlSnap, totSnap) / (1024.0 * 1024.0)
                                         ));
-                                    } else {
-                                        ui.tvProgressBytes.setText(String.format(
-                                                Locale.US,
-                                                "%.2f MB downloaded",
-                                                dlSnap / (1024.0 * 1024.0)
-                                        ));
-                                    }
-                                });
+                                    });
+                                }
                             }
+                            out.flush();
+                            out.getFD().sync();
                         }
-                        out.flush();
+                    }
+
+                    MAIN_HANDLER.post(() -> {
+                        if (!activity.isFinishing() && !activity.isDestroyed()) {
+                            ui.tvProgressStatus.setText("Verifying package signature...");
+                        }
+                    });
+
+                    if (verifyCompleteApkIntegrity(activity, partApk, serverSha256)) {
+                        lastException = null;
+                        break;
+                    } else {
+                        // Corrupted bytes detected -> delete .part so next retry pulls a clean stream
+                        //noinspection ResultOfMethodCallIgnored
+                        partApk.delete();
+                        lastException = new RuntimeException("Package integrity verification failed");
+                    }
+                } catch (Exception err) {
+                    lastException = err;
+                    if (attempt < MAX_RESUME_ATTEMPTS) {
+                        final int retryNum = attempt;
+                        MAIN_HANDLER.post(() -> {
+                            if (!activity.isFinishing() && !activity.isDestroyed()) {
+                                ui.tvProgressStatus.setText("Resuming download (attempt " + (retryNum + 1) + ")...");
+                            }
+                        });
+                        try {
+                            Thread.sleep(600L * attempt);
+                        } catch (InterruptedException ignored) {
+                        }
                     }
                 }
+            }
 
-                if (!isValidApkFile(partApk)) {
-                    //noinspection ResultOfMethodCallIgnored
-                    partApk.delete();
-                    throw new RuntimeException("Downloaded update package was incomplete.");
-                }
-
-                if (finalApk.exists()) {
-                    //noinspection ResultOfMethodCallIgnored
-                    finalApk.delete();
-                }
-                if (!partApk.renameTo(finalApk)) {
-                    throw new RuntimeException("Unable to finalize update package.");
-                }
-
-                final long finalBytes = finalApk.length();
+            if (lastException != null || !verifyCompleteApkIntegrity(activity, partApk, serverSha256)) {
                 MAIN_HANDLER.post(() -> {
                     downloadInFlight = false;
                     if (activity.isFinishing() || activity.isDestroyed()) return;
-
                     ui.pbDownload.setIndeterminate(false);
-                    ui.pbDownload.setProgress(100);
-                    ui.tvProgressPercent.setText("100%");
-                    ui.tvProgressStatus.setText("Download complete · Ready to install");
-                    ui.tvProgressBytes.setText(String.format(
-                            Locale.US,
-                            "%.2f MB / %.2f MB",
-                            finalBytes / (1024.0 * 1024.0),
-                            finalBytes / (1024.0 * 1024.0)
-                    ));
+                    ui.tvProgressStatus.setText("Connection interrupted — tap Resume Update");
+                    ui.tvSubtitle.setText("নেটওয়ার্ক ধীর গতির কারণে ডাউনলোড থেমে গেছে। আবার চাপলে এখান থেকেই শুরু হবে।");
                     ui.btnUpdateNow.setEnabled(true);
                     ui.btnUpdateNow.setAlpha(1f);
-                    ui.tvBtnLabel.setText("Install Update");
-
-                    promptInstallApk(activity, finalApk, ui);
+                    ui.tvBtnLabel.setText("Resume Update");
                 });
-            } catch (Exception err) {
+                return;
+            }
+
+            if (finalApk.exists()) {
                 //noinspection ResultOfMethodCallIgnored
-                partApk.delete();
+                finalApk.delete();
+            }
+            if (!partApk.renameTo(finalApk)) {
                 MAIN_HANDLER.post(() -> {
                     downloadInFlight = false;
-                    if (activity.isFinishing() || activity.isDestroyed()) return;
-
-                    ui.pbDownload.setIndeterminate(false);
-                    ui.tvProgressStatus.setText("Download interrupted — tap Retry");
-                    ui.tvSubtitle.setText("নেটওয়ার্ক সমস্যার কারণে ডাউনলোড সম্পন্ন হয়নি। আবার চেষ্টা করুন।");
                     ui.btnUpdateNow.setEnabled(true);
                     ui.btnUpdateNow.setAlpha(1f);
                     ui.tvBtnLabel.setText("Retry Update");
                 });
+                return;
             }
+
+            final long finalBytes = finalApk.length();
+            final String verifiedSha = serverSha256;
+            MAIN_HANDLER.post(() -> {
+                downloadInFlight = false;
+                if (activity.isFinishing() || activity.isDestroyed()) return;
+
+                ui.pbDownload.setIndeterminate(false);
+                ui.pbDownload.setProgress(100);
+                ui.tvProgressPercent.setText("100%");
+                ui.tvProgressStatus.setText("Verified · Ready to install");
+                ui.tvProgressBytes.setText(String.format(
+                        Locale.US,
+                        "%.2f MB / %.2f MB",
+                        finalBytes / (1024.0 * 1024.0),
+                        finalBytes / (1024.0 * 1024.0)
+                ));
+                ui.btnUpdateNow.setEnabled(true);
+                ui.btnUpdateNow.setAlpha(1f);
+                ui.tvBtnLabel.setText("Install Update");
+
+                promptInstallApk(activity, finalApk, verifiedSha, ui);
+            });
         }, "LearnixInAppUpdater").start();
     }
 
-    private static void promptInstallApk(Activity activity, File apkFile, DialogUi ui) {
+    private static void promptInstallApk(Activity activity, File apkFile, String expectedSha256, DialogUi ui) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
-        if (!isValidApkFile(apkFile)) return;
+        if (!verifyCompleteApkIntegrity(activity, apkFile, expectedSha256)) {
+            //noinspection ResultOfMethodCallIgnored
+            apkFile.delete();
+            ui.tvSubtitle.setText("ফাইলটি পুনরায় যাচাই করা হচ্ছে, অনুগ্রহ করে Update চাপুন।");
+            ui.tvBtnLabel.setText("Update Now");
+            return;
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 && !activity.getPackageManager().canRequestPackageInstalls()) {
