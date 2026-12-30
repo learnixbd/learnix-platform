@@ -196,7 +196,7 @@ export const CommunityJoinModal: React.FC = () => {
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 40 }}
           transition={{ type: 'spring', stiffness: 280, damping: 26 }}
-          className="w-full max-w-[430px] overflow-hidden rounded-t-[34px] sm:rounded-[34px] border-t sm:border border-white/20 text-white shadow-[0_-20px_60px_rgba(124,58,237,0.38)]"
+          className="w-full max-w-[430px] lg:max-w-[580px] overflow-hidden rounded-t-[34px] sm:rounded-[34px] border-t sm:border border-white/20 text-white shadow-[0_-20px_60px_rgba(124,58,237,0.38)]"
           style={{
             background: 'radial-gradient(circle at 50% 0%, #4a1d9e, #160a33 55%, #0c061d)',
           }}

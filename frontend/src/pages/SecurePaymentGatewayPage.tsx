@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Check, CheckCircle2, Copy, Play } from 'lucide-react';
-import { apiFetch } from '../lib/api';
+import { apiFetch, resolveApiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { usePlatformConfig } from '../lib/platformConfig';
 
@@ -9,6 +9,8 @@ interface GatewayCourseDetail {
   id: string;
   slug: string;
   title: string;
+  coverUrl?: string;
+  thumbnailUrl?: string;
   priceCents: number;
   paidPriceCents?: number;
   isEnrolled: boolean;
@@ -274,7 +276,7 @@ export const SecurePaymentGatewayPage: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#FFFFFF] text-[#1E293B] py-6 px-4 sm:py-10">
-      <div className="mx-auto max-w-[540px] space-y-5">
+      <div className="mx-auto max-w-[540px] lg:max-w-none lg:px-[clamp(1.5rem,3.6vw,5.5rem)] space-y-5 lg:space-y-7">
         {/* Top Back Row + Centered Official Brand Logo */}
         <div className="relative flex items-center justify-center pt-1 pb-2">
           <button
@@ -315,39 +317,69 @@ export const SecurePaymentGatewayPage: React.FC = () => {
             </div>
           </div>
         ) : (
-          <form onSubmit={handleVerifySubmit} className="space-y-4">
-            {/* White Merchant & Invoice Header Card */}
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/90 bg-white px-4 sm:px-5 py-4 shadow-[0_2px_10px_rgba(15,23,42,0.04)]">
-              <div className="flex items-center gap-3.5 min-w-0">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-50 border border-indigo-100 p-1.5">
-                  <img
-                    src="/learnix-logo-v27.png"
-                    alt="Learnix"
-                    className="h-full w-full object-contain rounded-lg"
-                  />
+          <form
+            onSubmit={handleVerifySubmit}
+            className="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-10 2xl:gap-14 lg:items-start"
+          >
+            {/* Left Widescreen Merchant & Course Summary Column (Mobile renders exact merchant header) */}
+            <div className="lg:col-span-5 space-y-4">
+              {/* White Merchant & Invoice Header Card */}
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/90 bg-white px-4 sm:px-5 py-4 lg:p-6 shadow-[0_2px_10px_rgba(15,23,42,0.04)]">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-50 border border-indigo-100 p-1.5">
+                    <img
+                      src="/learnix-logo-v27.png"
+                      alt="Learnix"
+                      className="h-full w-full object-contain rounded-lg"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="font-display text-xs sm:text-[13.5px] font-extrabold uppercase tracking-wide text-[#1E293B] truncate">
+                      LEARNIX
+                    </p>
+                    <p className="text-xs sm:text-[13px] font-medium text-slate-600 truncate mt-0.5">
+                      ইনভয়েস আইডিঃ <span className="font-semibold text-slate-700">{invoiceId}</span>
+                    </p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <p className="font-display text-xs sm:text-[13.5px] font-extrabold uppercase tracking-wide text-[#1E293B] truncate">
-                    LEARNIX
-                  </p>
-                  <p className="text-xs sm:text-[13px] font-medium text-slate-600 truncate mt-0.5">
-                    ইনভয়েস আইডিঃ <span className="font-semibold text-slate-700">{invoiceId}</span>
-                  </p>
+
+                <div className="shrink-0 text-right">
+                  <span className="font-display text-2xl sm:text-[28px] lg:text-3xl font-extrabold text-[#1E293B] tabular-nums">
+                    ৳ {payableTk}
+                  </span>
                 </div>
               </div>
 
-              <div className="shrink-0 text-right">
-                <span className="font-display text-2xl sm:text-[28px] font-extrabold text-[#1E293B] tabular-nums">
-                  ৳ {payableTk}
-                </span>
+              {/* Desktop / Large Monitor Order Preview Card (Hidden on small screens so mobile stays 1:1) */}
+              <div className="hidden lg:block rounded-2xl border border-slate-200/90 bg-slate-50/70 p-5 space-y-4 shadow-xs">
+                {(course.coverUrl || course.thumbnailUrl) && (
+                  <img
+                    src={resolveApiUrl(course.coverUrl || course.thumbnailUrl || '')}
+                    alt={course.title}
+                    className="aspect-video w-full rounded-xl object-cover border border-slate-200"
+                  />
+                )}
+                <div className="space-y-1.5">
+                  <span className="inline-flex items-center rounded-full bg-emerald-50 border border-emerald-200 px-3 py-0.5 text-xs font-bold text-emerald-700">
+                    অফিসিয়াল সিকিউর পেমেন্ট গেটওয়ে
+                  </span>
+                  <h3 className="font-display text-lg 2xl:text-xl font-extrabold text-slate-900 leading-snug">
+                    {course.title}
+                  </h3>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    সঠিক Transaction ID সাবমিট করার সাথে সাথেই তোমার অ্যাকাউন্টে কোর্সটি স্বয়ংক্রিয়ভাবে আনলক হয়ে যাবে।
+                  </p>
+                </div>
               </div>
             </div>
 
-            {/* Branded Instruction & Transaction ID Card */}
-            <div
-              className="rounded-xl px-5 sm:px-7 pt-6 pb-5 text-white shadow-md space-y-5"
-              style={{ backgroundColor: brandColor }}
-            >
+            {/* Right Column: Branded Instruction & Transaction ID Card + Verify CTA */}
+            <div className="lg:col-span-7 space-y-4">
+              {/* Branded Instruction & Transaction ID Card */}
+              <div
+                className="rounded-xl px-5 sm:px-7 lg:p-8 pt-6 pb-5 text-white shadow-md space-y-5"
+                style={{ backgroundColor: brandColor }}
+              >
               <h2 className="text-center text-lg sm:text-[19px] font-bold tracking-tight text-white">
                 ট্রানজেকশন আইডি দিন
               </h2>
@@ -464,10 +496,11 @@ export const SecurePaymentGatewayPage: React.FC = () => {
               type="submit"
               disabled={verifying}
               style={{ backgroundColor: brandColor }}
-              className="h-[50px] w-full rounded-xl font-display text-[15px] font-extrabold uppercase tracking-wider text-white shadow-md hover:brightness-105 active:scale-[0.99] disabled:opacity-65 transition cursor-pointer"
+              className="h-[50px] lg:h-[56px] w-full rounded-xl font-display text-[15px] lg:text-base font-extrabold uppercase tracking-wider text-white shadow-md hover:brightness-105 active:scale-[0.99] disabled:opacity-65 transition cursor-pointer"
             >
               {verifying ? 'VERIFYING...' : 'VERIFY'}
             </button>
+            </div>
           </form>
         )}
       </div>

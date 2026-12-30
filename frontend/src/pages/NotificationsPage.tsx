@@ -201,7 +201,7 @@ export const NotificationsPage: React.FC = () => {
     >
       {/* Top Header: Back | Centered নোটিফিকেশনস | Settings Gear */}
       <header className="sticky top-0 z-30 bg-white border-b border-[#EFEFEF]">
-        <div className="mx-auto flex h-14 max-w-2xl items-center justify-between px-3">
+        <div className="mx-auto flex h-14 max-w-2xl lg:max-w-none lg:px-[clamp(2rem,3.6vw,6rem)] items-center justify-between px-3">
           <button
             type="button"
             onClick={() => navigate(-1)}
@@ -242,7 +242,7 @@ export const NotificationsPage: React.FC = () => {
       </header>
 
       {/* Body */}
-      <div className="mx-auto w-full max-w-2xl flex-1 flex flex-col">
+      <div className="mx-auto w-full max-w-2xl lg:max-w-none lg:px-[clamp(2rem,3.6vw,6rem)] lg:py-6 flex-1 flex flex-col">
         {isLoadingState ? (
           /* Exact Skeleton Loading Rows */
           <div className="bg-white divide-y divide-[#EFEFEF]">
@@ -267,12 +267,12 @@ export const NotificationsPage: React.FC = () => {
           </div>
         ) : (
           /* Real Notifications List */
-          <div className="bg-white divide-y divide-[#EFEFEF]">
+          <div className="bg-white divide-y divide-[#EFEFEF] lg:divide-y-0 lg:bg-transparent lg:grid lg:grid-cols-2 2xl:grid-cols-3 lg:gap-4">
             {items.map((item) => (
               <div
                 key={item.id}
                 onClick={() => handleOpenNotification(item)}
-                className="flex cursor-pointer items-start gap-3.5 px-4 py-4 hover:bg-slate-50 transition-colors"
+                className="flex cursor-pointer items-start gap-3.5 px-4 py-4 lg:rounded-2xl lg:border lg:border-slate-200/90 lg:bg-white lg:p-5 lg:shadow-xs hover:bg-slate-50 transition-colors"
               >
                 <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-slate-100">
                   {renderTypeIcon(item.type)}

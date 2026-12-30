@@ -595,7 +595,7 @@ export const DownloadAppPage: React.FC = () => {
       />
 
       {/* HERO SECTION */}
-      <section className="relative mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 pt-8 sm:pt-14 pb-20">
+      <section className="relative lx-wide-shell pt-8 sm:pt-14 pb-20">
         <div className="grid items-center gap-12 lg:grid-cols-12">
           {/* Left Hero Copy */}
           <div className="lg:col-span-7 space-y-6">
@@ -704,7 +704,7 @@ export const DownloadAppPage: React.FC = () => {
 
       {/* NATIVE PLAYER & OFFLINE SHOWCASE */}
       <section className={`border-t py-16 ${sectionBorder}`}>
-        <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8 space-y-6">
+        <div className="lx-wide-shell space-y-6">
           <div className="space-y-1.5">
             <span className="text-xs font-extrabold uppercase tracking-wider text-indigo-500">
               {t.tutEyebrow}
@@ -751,7 +751,7 @@ export const DownloadAppPage: React.FC = () => {
 
       {/* FEATURES GRID (6 CARDS) */}
       <section className={`border-t py-16 ${sectionBorder}`}>
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 space-y-8">
+        <div className="lx-wide-shell space-y-8">
           <div className="space-y-1.5">
             <span className="text-xs font-extrabold uppercase tracking-wider text-indigo-500">
               {t.featEyebrow}
@@ -762,7 +762,7 @@ export const DownloadAppPage: React.FC = () => {
             <p className={`text-sm ${mutedText}`}>{t.featSub}</p>
           </div>
 
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
             {t.features.map((feat) => {
               const Icon = feat.icon;
               return (
@@ -794,7 +794,7 @@ export const DownloadAppPage: React.FC = () => {
 
       {/* HOW IT WORKS (3 STEPS) */}
       <section className={`border-t py-16 ${sectionBorder}`}>
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 space-y-8">
+        <div className="lx-wide-shell space-y-8">
           <div className="space-y-1.5">
             <span className="text-xs font-extrabold uppercase tracking-wider text-indigo-500">
               {t.stepsEyebrow}
@@ -835,7 +835,7 @@ export const DownloadAppPage: React.FC = () => {
 
       {/* FIRST TIME INSTALL GUIDE */}
       <section className={`border-t py-16 ${sectionBorder}`}>
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+        <div className="lx-wide-shell">
           <div className="grid gap-8 lg:grid-cols-12 items-start">
             <div className="lg:col-span-5 space-y-4">
               <span className="text-xs font-extrabold uppercase tracking-wider text-indigo-500">
@@ -883,7 +883,7 @@ export const DownloadAppPage: React.FC = () => {
 
       {/* FAQ ACCORDION */}
       <section className={`border-t py-16 ${sectionBorder}`}>
-        <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8 space-y-6">
+        <div className="lx-wide-shell space-y-6">
           <div className="space-y-1.5">
             <span className="text-xs font-extrabold uppercase tracking-wider text-indigo-500">
               {t.faqEyebrow}

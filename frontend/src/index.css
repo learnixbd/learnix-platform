@@ -1129,3 +1129,129 @@ html[data-theme="dark"] .lx-cf-hero {
     border-radius: 12px;
   }
 }
+
+
+/* ==========================================================================
+   Full-Screen Fluid Widescreen Shell (.lx-wide-shell) for Large Monitors & 4K TVs
+   - Mobile & Tablet (< 1024px): Identical 16px / 24px padding (small screen 100% preserved)
+   - Desktop, Ultrawide, 2K & 4K Smart TVs (>= 1024px): Edge-to-edge fluid full-screen layout
+   ========================================================================== */
+.lx-wide-shell {
+  width: 100%;
+  max-width: 100%;
+  margin-inline: auto;
+  padding-inline: 1rem;
+}
+
+@media (min-width: 640px) {
+  .lx-wide-shell {
+    padding-inline: 1.5rem;
+  }
+}
+
+@media (min-width: 1024px) {
+  .lx-wide-shell {
+    max-width: none;
+    padding-inline: clamp(2rem, 3.6vw, 6rem);
+  }
+}
+
+/* Align Home Hero Banner & Auth Cinema Screen with Fluid Widescreen Gutter on Large Monitors & TVs */
+@media (min-width: 1280px) {
+  .lx-cf-hero {
+    --lx-hero-gutter: clamp(2rem, 3.6vw, 6rem);
+  }
+
+  .lx-login-screen {
+    --gutter: clamp(2rem, 3.6vw, 6rem);
+  }
+}
+
+@media (min-width: 1800px) {
+  .lx-cf-hero {
+    min-height: clamp(560px, 68vh, 880px);
+  }
+
+  .lx-cf-hero__content {
+    width: min(100%, 760px);
+  }
+
+  .lx-cf-hero__copy > h1 {
+    font-size: clamp(3rem, 1.5rem + 2.1vw, 4.75rem);
+  }
+
+  .lx-cf-hero__description {
+    font-size: clamp(1.05rem, 0.75rem + 0.45vw, 1.375rem);
+  }
+
+  .lx-cf-facts {
+    font-size: clamp(0.95rem, 0.7rem + 0.35vw, 1.2rem);
+  }
+
+  .lx-cf-hero__btn {
+    min-height: 52px;
+    padding: 0 28px 0 24px;
+    font-size: 1.05rem;
+    border-radius: 10px;
+  }
+
+  .lx-login-screen__panel {
+    width: min(100%, 560px);
+  }
+
+  .lx-showcase {
+    inset: 0 0 0 calc(var(--gutter) + 540px + 3vw);
+  }
+
+  .lx-showcase-card {
+    width: clamp(260px, 18.5vw, 420px);
+  }
+}
+
+@media (min-width: 2400px) {
+  .lx-cf-hero {
+    height: min(clamp(680px, 72vh, 1180px), 52vw);
+    padding-bottom: 110px;
+  }
+
+  .lx-cf-hero__content {
+    width: min(100%, 1060px);
+  }
+
+  .lx-cf-hero__copy > h1 {
+    font-size: clamp(3.75rem, 2rem + 2vw, 5.75rem);
+    margin-bottom: 24px;
+  }
+
+  .lx-cf-hero__btn {
+    min-height: 64px;
+    padding: 0 36px 0 30px;
+    font-size: 1.3rem;
+    border-radius: 14px;
+  }
+
+  .lx-login-screen__panel {
+    width: min(100%, 720px);
+  }
+
+  .lx-login-screen__lead {
+    font-size: 1.35rem;
+    max-width: 44ch;
+  }
+
+  .lx-login-google-button {
+    min-height: 64px;
+    padding: 0 32px 0 26px;
+    font-size: 1.25rem;
+    border-radius: 12px;
+  }
+
+  .lx-showcase {
+    inset: 0 0 0 calc(var(--gutter) + 700px + 3vw);
+  }
+
+  .lx-showcase-card {
+    width: clamp(340px, 17vw, 540px);
+    border-radius: 18px;
+  }
+}

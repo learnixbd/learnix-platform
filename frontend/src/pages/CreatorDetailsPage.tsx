@@ -123,7 +123,7 @@ export const CreatorDetailsPage: React.FC = () => {
 
   if (loading || !data) {
     return (
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-10 space-y-8">
+      <div className="lx-wide-shell py-10 space-y-8">
         <div className="flex items-center gap-6">
           <div className="h-28 w-28 sm:h-32 sm:w-32 rounded-full skeleton-shimmer shrink-0" />
           <div className="space-y-3">
@@ -132,7 +132,7 @@ export const CreatorDetailsPage: React.FC = () => {
             <div className="h-9 w-24 rounded-lg skeleton-shimmer" />
           </div>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 min-[2100px]:grid-cols-6 min-[2800px]:grid-cols-7 gap-5 2xl:gap-6">
           {[1, 2, 3, 4].map((n) => (
             <div key={n} className="aspect-video rounded-xl skeleton-shimmer" />
           ))}
@@ -144,7 +144,7 @@ export const CreatorDetailsPage: React.FC = () => {
   const { creator } = data;
 
   return (
-    <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 pb-24 space-y-8">
+    <div className="lx-wide-shell py-8 pb-24 space-y-8">
       {/* Creator Header (Matches Reference Image 2: Large Round Avatar + Name + Course/Lesson Count + Share Button) */}
       <div className="flex flex-wrap items-center gap-5 sm:gap-7">
         <div className="group shrink-0">
@@ -246,7 +246,7 @@ export const CreatorDetailsPage: React.FC = () => {
 
       {/* Courses Grid under this Creator / Teacher */}
       {filteredCourses.length > 0 ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 min-[2100px]:grid-cols-6 min-[2800px]:grid-cols-7 gap-5 2xl:gap-6">
           {filteredCourses.map((course) => {
             const thumbSrc = resolveApiUrl(course.thumbnailUrl || course.coverUrl || '');
             const targetHref = !user

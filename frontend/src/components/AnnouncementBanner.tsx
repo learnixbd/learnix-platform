@@ -30,7 +30,7 @@ export const AnnouncementBanner: React.FC = () => {
   };
 
   const inner = (
-    <div className="mx-auto flex max-w-7xl items-center justify-center px-10 py-2 text-center">
+    <div className="lx-wide-shell flex items-center justify-center px-10 py-2 text-center">
       <div className="leading-tight">
         <p className="text-[13px] sm:text-sm font-extrabold tracking-tight text-white">
           {config.announcementTitle}

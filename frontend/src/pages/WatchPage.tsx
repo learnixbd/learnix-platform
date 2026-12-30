@@ -447,16 +447,18 @@ export const WatchPage: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-5xl px-0 sm:px-6 py-0 sm:py-5 space-y-4">
-        <div className="aspect-video w-full sm:rounded-2xl skeleton-shimmer" />
-        <div className="px-4 sm:px-0 space-y-3">
-          <div className="h-6 w-3/4 rounded-lg skeleton-shimmer" />
-          <div className="h-4 w-48 rounded-lg skeleton-shimmer" />
-          <div className="flex gap-3.5 overflow-hidden pt-2">
-            <div className="h-36 w-48 rounded-2xl skeleton-shimmer shrink-0" />
-            <div className="h-36 w-48 rounded-2xl skeleton-shimmer shrink-0" />
-            <div className="h-36 w-48 rounded-2xl skeleton-shimmer shrink-0" />
+      <div className="lx-wide-shell px-0 sm:px-6 py-0 sm:py-5 lg:grid lg:grid-cols-12 lg:gap-8 space-y-4 lg:space-y-0">
+        <div className="lg:col-span-8 2xl:col-span-9 space-y-4">
+          <div className="aspect-video w-full sm:rounded-2xl skeleton-shimmer" />
+          <div className="px-4 sm:px-0 space-y-3">
+            <div className="h-6 w-3/4 rounded-lg skeleton-shimmer" />
+            <div className="h-4 w-48 rounded-lg skeleton-shimmer" />
           </div>
+        </div>
+        <div className="hidden lg:block lg:col-span-4 2xl:col-span-3 space-y-3">
+          <div className="h-28 w-full rounded-2xl skeleton-shimmer" />
+          <div className="h-28 w-full rounded-2xl skeleton-shimmer" />
+          <div className="h-28 w-full rounded-2xl skeleton-shimmer" />
         </div>
       </div>
     );
@@ -495,9 +497,12 @@ export const WatchPage: React.FC = () => {
     : 'bg-white border-slate-200/85 shadow-[0_4px_18px_rgba(15,23,42,0.04)]';
 
   return (
-    <div className="mx-auto max-w-5xl px-0 sm:px-6 pt-0 sm:pt-4 pb-24">
-      {/* 1. Video Player */}
-      <div className="sm:rounded-2xl overflow-hidden shadow-lg">
+    <div className="w-full lg:px-[clamp(2rem,3.6vw,6rem)] sm:px-6 pt-0 sm:pt-4 lg:pt-6 pb-24">
+      <div className="lg:grid lg:grid-cols-12 lg:gap-7 2xl:gap-10 lg:items-start">
+        {/* Left Widescreen Theater Column (Video Player + Lesson Title/Actions + Desktop Comments) */}
+        <div className="lg:col-span-8 2xl:col-span-9">
+          {/* 1. Video Player */}
+          <div className="sm:rounded-2xl 2xl:rounded-3xl overflow-hidden shadow-lg">
         <PremiumVideoPlayer
           bsaHash={data.playback.bsaHash}
           proofSeed={data.playback.proofSeed}
@@ -605,8 +610,59 @@ export const WatchPage: React.FC = () => {
             </div>
           </div>
         </div>
+      </div>
 
-        {/* 2. HORIZONTAL SIDE-BY-SIDE ("PATAILA") CLASS PLAYLIST (Screenshot 4) */}
+        {/* Desktop Comments Preview inside Left Theater Column */}
+        <div className="hidden lg:block px-4 sm:px-1 pt-5">
+          <button
+            type="button"
+            onClick={handleOpenComments}
+            className={`w-full text-left rounded-[22px] border px-5 py-4 transition space-y-2 ${surfaceCard}`}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span
+                  className={`text-[15px] font-bold ${
+                    isDark ? 'text-white' : 'text-slate-900'
+                  }`}
+                >
+                  Comments
+                </span>
+                <span className="text-xs font-medium text-slate-400">
+                  {formatCompactCount(commentsCount)}
+                </span>
+              </div>
+              <MessageSquare className="h-4 w-4 text-slate-400" />
+            </div>
+
+            {latestComment ? (
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#1570EF] text-[11px] font-bold text-white">
+                  {getInitial(latestComment.authorName)}
+                </span>
+                <p
+                  className={`text-xs line-clamp-2 leading-snug ${
+                    isDark ? 'text-slate-300' : 'text-slate-600'
+                  }`}
+                >
+                  {latestComment.content}
+                </p>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#1570EF] text-[11px] font-bold text-white">
+                  {getInitial(user?.fullName)}
+                </span>
+                <span className="text-xs text-slate-400">Add a comment...</span>
+              </div>
+            )}
+          </button>
+        </div>
+        </div>
+
+        {/* Right Widescreen Sidebar on Large Monitors/TVs (Mobile stays below video 1:1) */}
+        <div className="lg:col-span-4 2xl:col-span-3 px-4 sm:px-1 lg:px-0 pt-5 lg:pt-0 space-y-6">
+        {/* 2. CLASS PLAYLIST (Horizontal scroll on mobile, vertical theater list on large desktop/TV) */}
         {displayedLessons.length > 0 && (
           <section className="space-y-3 pt-1">
             <div className="space-y-1">
@@ -657,8 +713,8 @@ export const WatchPage: React.FC = () => {
               </p>
             </div>
 
-            {/* Horizontal Side-by-Side Cards */}
-            <div className="no-scrollbar flex items-start gap-3.5 overflow-x-auto pb-2 pt-0.5">
+            {/* Horizontal Side-by-Side Cards on Mobile, Vertical Theater Rail on Large Monitors & TVs */}
+            <div className="no-scrollbar flex items-start gap-3.5 overflow-x-auto pb-2 pt-0.5 lg:flex-col lg:max-h-[56vh] lg:overflow-y-auto lg:overflow-x-hidden lg:pr-1 lg:space-y-1">
               {displayedLessons.map((item, idx) => {
                 const isActive = item.id === data.lesson.id;
                 const indexLabel = String(idx + 1).padStart(2, '0');
@@ -680,10 +736,10 @@ export const WatchPage: React.FC = () => {
                       }
                       navigate(`/watch/${item.id}`);
                     }}
-                    className="w-[178px] sm:w-[214px] shrink-0 text-left group space-y-2"
+                    className="w-[178px] sm:w-[214px] lg:w-full shrink-0 text-left group space-y-2 lg:space-y-0 lg:flex lg:items-center lg:gap-3 lg:rounded-2xl lg:p-1.5 lg:hover:bg-white/[0.04] cursor-pointer"
                   >
                     <div
-                      className={`dark-hero relative aspect-video w-full rounded-2xl overflow-hidden bg-[#07152e] transition-all ${
+                      className={`dark-hero relative aspect-video w-full lg:w-[144px] 2xl:w-[168px] lg:shrink-0 rounded-2xl lg:rounded-xl overflow-hidden bg-[#07152e] transition-all ${
                         isActive
                           ? 'ring-[2.5px] ring-[#1570EF] shadow-[0_6px_18px_rgba(21,112,239,0.25)]'
                           : 'border border-slate-900/10 group-hover:opacity-95'
@@ -719,7 +775,7 @@ export const WatchPage: React.FC = () => {
                       )}
                     </div>
 
-                    <div className="space-y-0.5 px-0.5">
+                    <div className="space-y-0.5 px-0.5 lg:min-w-0 lg:flex-1">
                       <h3
                         className={`font-display text-[13.5px] sm:text-[14px] font-bold leading-snug line-clamp-2 ${
                           isActive
@@ -817,11 +873,11 @@ export const WatchPage: React.FC = () => {
           </div>
         </section>
 
-        {/* 4. Comments Preview Card */}
+        {/* 4. Mobile Comments Preview Card (Desktop renders in left theater column) */}
         <button
           type="button"
           onClick={handleOpenComments}
-          className={`w-full text-left rounded-[22px] border px-4 py-3.5 transition space-y-2 ${surfaceCard}`}
+          className={`lg:hidden w-full text-left rounded-[22px] border px-4 py-3.5 transition space-y-2 ${surfaceCard}`}
         >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -861,6 +917,7 @@ export const WatchPage: React.FC = () => {
             </div>
           )}
         </button>
+        </div>
       </div>
 
       {/* Text Material Modal */}

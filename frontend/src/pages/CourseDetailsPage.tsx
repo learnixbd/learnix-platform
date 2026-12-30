@@ -283,7 +283,7 @@ export const CourseDetailsPage: React.FC = () => {
 
   if (loading || !course) {
     return (
-      <div className="mx-auto max-w-4xl px-4 py-8 space-y-5">
+      <div className="lx-wide-shell py-8 space-y-5">
         <div className="h-36 rounded-[26px] skeleton-shimmer" />
         <div className="h-12 w-80 rounded-2xl skeleton-shimmer" />
         <div className="space-y-3.5">
@@ -356,7 +356,7 @@ export const CourseDetailsPage: React.FC = () => {
         SUBJECT_BANNER_PALETTES[subjectIdx % SUBJECT_BANNER_PALETTES.length];
 
       return (
-        <div className="mx-auto max-w-4xl px-4 sm:px-6 py-5 pb-24 space-y-5">
+        <div className="lx-wide-shell py-5 pb-24 space-y-5">
           {/* Top Header Card */}
           <section className={`rounded-[26px] border p-5 sm:p-7 space-y-4 ${surfaceCard}`}>
             <button
@@ -426,7 +426,7 @@ export const CourseDetailsPage: React.FC = () => {
               </p>
             </div>
           ) : (
-            <div className="space-y-3.5">
+            <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-3.5 lg:gap-4">
               {selectedSubject.chapters.map((chapter, idx) => {
                 const badgeNum = String(idx + 1).padStart(2, '0');
                 const firstLesson =
@@ -523,7 +523,7 @@ export const CourseDetailsPage: React.FC = () => {
     ];
 
     return (
-      <div className="mx-auto max-w-4xl px-4 sm:px-6 py-5 pb-24 space-y-5">
+      <div className="lx-wide-shell py-5 pb-24 space-y-5">
         {/* Top Course Title Card */}
         <section className={`rounded-[26px] border p-5 sm:p-7 space-y-4 ${surfaceCard}`}>
           <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -594,9 +594,9 @@ export const CourseDetailsPage: React.FC = () => {
 
         {/* TAB 1: SUBJECTS */}
         {hubTab === 'subjects' && (
-          <div className="space-y-3.5">
+          <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-3.5 lg:gap-4">
             {normalizedSubjects.length === 0 ? (
-              <div className={`rounded-[22px] border p-10 text-center space-y-2 ${surfaceCard}`}>
+              <div className={`col-span-full rounded-[22px] border p-10 text-center space-y-2 ${surfaceCard}`}>
                 <p
                   className={`text-sm font-bold ${
                     isDark ? 'text-white' : 'text-slate-800'
@@ -683,9 +683,9 @@ export const CourseDetailsPage: React.FC = () => {
 
         {/* TAB 2: NOTICES */}
         {hubTab === 'notices' && (
-          <div className="space-y-3">
+          <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-3.5">
             {noticeItems.length === 0 ? (
-              <div className={`rounded-[22px] border p-10 text-center space-y-2 ${surfaceCard}`}>
+              <div className={`col-span-full rounded-[22px] border p-10 text-center space-y-2 ${surfaceCard}`}>
                 <Bell className="mx-auto h-7 w-7 text-[#1570EF]" />
                 <p
                   className={`text-sm font-bold ${
@@ -752,9 +752,9 @@ export const CourseDetailsPage: React.FC = () => {
 
         {/* TAB 3: EXAMS */}
         {hubTab === 'exams' && (
-          <div className="space-y-3">
+          <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-3.5">
             {allCourseExams.length === 0 ? (
-              <div className={`rounded-[22px] border p-10 text-center space-y-2 ${surfaceCard}`}>
+              <div className={`col-span-full rounded-[22px] border p-10 text-center space-y-2 ${surfaceCard}`}>
                 <FileCheck2 className="mx-auto h-7 w-7 text-[#1570EF]" />
                 <p
                   className={`text-sm font-bold ${
@@ -810,9 +810,9 @@ export const CourseDetailsPage: React.FC = () => {
 
         {/* TAB 4: NOTES */}
         {hubTab === 'notes' && (
-          <div className="space-y-3">
+          <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-3.5">
             {studyNoteItems.length === 0 ? (
-              <div className={`rounded-[22px] border p-10 text-center space-y-2 ${surfaceCard}`}>
+              <div className={`col-span-full rounded-[22px] border p-10 text-center space-y-2 ${surfaceCard}`}>
                 <FileText className="mx-auto h-7 w-7 text-[#1570EF]" />
                 <p
                   className={`text-sm font-bold ${
@@ -935,7 +935,7 @@ export const CourseDetailsPage: React.FC = () => {
     .find((l) => l.canWatch);
 
   return (
-    <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-6 pb-20 space-y-10">
+    <div className="lx-wide-shell py-6 pb-20 space-y-10">
       <section className="dark-hero relative overflow-hidden rounded-3xl border border-indigo-500/20 bg-[#0b1129]">
         <img
           src={resolveApiUrl(course.coverUrl || course.thumbnailUrl)}
@@ -1095,9 +1095,9 @@ export const CourseDetailsPage: React.FC = () => {
       </section>
 
       {/* Curriculum Preview */}
-      <div className="space-y-4 max-w-4xl">
+      <div className="space-y-4">
         <h2 className="font-display text-2xl font-bold text-white">Course Curriculum</h2>
-        <div className="space-y-3">
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
           {course.chapters.map((chapter) => {
             const open = expandedChapters[chapter.id];
             return (

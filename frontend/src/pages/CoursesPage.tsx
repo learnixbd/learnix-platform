@@ -213,7 +213,7 @@ export const CoursesPage: React.FC = () => {
   };
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-5 sm:px-6 lg:px-8 space-y-6 pb-20">
+    <div className="lx-wide-shell py-5 space-y-6 pb-20">
       {/* Compact Top Bar: Profile Batch Pill (Logged-in) OR All Batch Filter Pills (Guest Visitor) + Search */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         {user ? (
@@ -272,7 +272,7 @@ export const CoursesPage: React.FC = () => {
               <div key={n} className="h-44 w-80 shrink-0 rounded-2xl skeleton-shimmer" />
             ))}
           </div>
-          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 2xl:grid-cols-6 min-[2100px]:grid-cols-7 min-[2800px]:grid-cols-8">
             {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
               <div key={n} className="aspect-video rounded-xl skeleton-shimmer" />
             ))}
@@ -330,7 +330,7 @@ export const CoursesPage: React.FC = () => {
                 </h3>
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 sm:gap-4">
+              <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 2xl:grid-cols-6 min-[2100px]:grid-cols-7 min-[2800px]:grid-cols-8 sm:gap-4 2xl:gap-5">
                 {batchCourses.map((course) => (
                   <CourseCard key={course.id} course={course} minimalTile />
                 ))}

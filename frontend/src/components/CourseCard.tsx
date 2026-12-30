@@ -108,7 +108,7 @@ export const CourseCard: React.FC<{
     return (
       <Link
         to={`/courses/${course.slug}`}
-        className="group relative shrink-0 w-[285px] sm:w-[350px] lg:w-[395px] flex flex-col transition-transform duration-200 hover:-translate-y-0.5"
+        className="group relative shrink-0 w-[285px] sm:w-[350px] lg:w-[395px] 2xl:w-[445px] min-[2200px]:w-[530px] flex flex-col transition-transform duration-200 hover:-translate-y-0.5"
       >
         <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-white/10 bg-slate-900 shadow-md">
           <img
@@ -189,7 +189,9 @@ export const CourseCard: React.FC<{
     return (
       <div
         className={`group relative shrink-0 flex flex-col transition-transform duration-200 hover:-translate-y-0.5 ${
-          smallTitle ? 'w-[235px] sm:w-[265px] lg:w-[285px]' : 'w-[300px] sm:w-[390px] lg:w-[440px]'
+          smallTitle
+            ? 'w-[235px] sm:w-[265px] lg:w-[285px] 2xl:w-[325px] min-[2200px]:w-[395px]'
+            : 'w-[300px] sm:w-[390px] lg:w-[440px] 2xl:w-[495px] min-[2200px]:w-[590px]'
         }`}
       >
         <Link to={targetHref} state={linkState} onClick={handleCardClick} className="flex flex-col flex-1">

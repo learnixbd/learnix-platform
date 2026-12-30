@@ -274,8 +274,8 @@ export const HomePage: React.FC = () => {
             className="pointer-events-none absolute inset-x-0 top-14 aspect-video md:hidden"
           />
         </div>
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 space-y-10">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+        <div className="lx-wide-shell py-8 space-y-10">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-5 min-[2200px]:grid-cols-6 gap-5">
             {[1, 2, 3, 4].map((n) => (
               <div key={n} className="h-72 rounded-2xl skeleton-shimmer" />
             ))}
@@ -508,8 +508,9 @@ export const HomePage: React.FC = () => {
 
       {/* Clean Production Empty State Hero when no courses have been published yet */}
       {!hasAnyCourses && !isFiltering && (
-        <div className="dark-hero -mt-14 md:-mt-16 bg-[#070a14] pt-20 pb-10 px-4 sm:px-6 lg:px-8">
-          <section className="mx-auto max-w-7xl relative overflow-hidden rounded-3xl border border-indigo-500/25 bg-gradient-to-br from-[#0e1538] via-[#0a1026] to-[#130d2e] p-8 sm:p-14 text-center space-y-5 shadow-2xl">
+        <div className="dark-hero -mt-14 md:-mt-16 bg-[#070a14] pt-20 pb-10">
+          <section className="lx-wide-shell">
+            <div className="relative overflow-hidden rounded-3xl border border-indigo-500/25 bg-gradient-to-br from-[#0e1538] via-[#0a1026] to-[#130d2e] p-8 sm:p-14 text-center space-y-5 shadow-2xl">
             <div className="inline-flex items-center gap-2 rounded-full border border-violet-400/30 bg-violet-500/15 px-4 py-1.5 text-xs font-semibold text-violet-200">
               <Sparkles className="h-3.5 w-3.5 text-violet-300" />
               Learnix Production Environment Ready
@@ -552,12 +553,13 @@ export const HomePage: React.FC = () => {
                 Examination Center
               </Link>
             </div>
+            </div>
           </section>
         </div>
       )}
 
       <div
-        className={`relative z-20 mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 space-y-10 ${
+        className={`relative z-20 lx-wide-shell space-y-10 min-[2200px]:space-y-14 ${
           !isDark && heroCourse && !isFiltering ? 'pt-3 sm:pt-4' : 'pt-6'
         }`}
       >
@@ -626,7 +628,7 @@ export const HomePage: React.FC = () => {
             </button>
           </div>
           {filteredCourses && filteredCourses.length > 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 min-[2200px]:grid-cols-6 gap-6">
               {filteredCourses.map((c) => (
                 <CourseCard key={c.id} course={c} />
               ))}

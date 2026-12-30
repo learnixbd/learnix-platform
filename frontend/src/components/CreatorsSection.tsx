@@ -116,7 +116,7 @@ export const CreatorAvatarGraphic: React.FC<{
   avatarUrl,
   badgeBg,
   accentColor,
-  sizeClass = 'h-24 w-24 sm:h-28 sm:w-28',
+  sizeClass = 'h-24 w-24 sm:h-28 sm:w-28 2xl:h-32 2xl:w-32 min-[2200px]:h-40 min-[2200px]:w-40',
 }) => {
   const [isDark] = useLearnixTheme();
   const ringClass =
@@ -472,7 +472,7 @@ export const CreatorsSection: React.FC = () => {
                     userScope
                   )
                 }
-                className="group flex shrink-0 flex-col items-center w-24 sm:w-28"
+                className="group flex shrink-0 flex-col items-center w-24 sm:w-28 2xl:w-32 min-[2200px]:w-40"
               >
                 <CreatorAvatarGraphic
                   slug={creator.slug}
@@ -529,7 +529,7 @@ export const CreatorsSection: React.FC = () => {
                     userScope
                   )
                 }
-                className="group flex shrink-0 flex-col items-center w-24 sm:w-28"
+                className="group flex shrink-0 flex-col items-center w-24 sm:w-28 2xl:w-32 min-[2200px]:w-40"
               >
                 <CreatorAvatarGraphic
                   slug={teacher.slug}

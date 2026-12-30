@@ -123,7 +123,7 @@ export const Navbar: React.FC = () => {
             : 'border-slate-200/85 bg-white shadow-[0_2px_12px_rgba(15,23,42,0.06)]'
       }`}
     >
-      <div className="mx-auto flex h-14 md:h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+      <div className="lx-wide-shell flex h-14 md:h-16 min-[2200px]:h-20 items-center justify-between gap-3">
         {searchOpen ? (
           <form onSubmit={handleSearch} className="flex flex-1 items-center gap-2">
             <div className="relative flex-1">

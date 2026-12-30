@@ -132,7 +132,7 @@ export const QuestionBankStudyPage: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] py-6 pb-24">
-      <div className="mx-auto max-w-4xl px-4 sm:px-6 space-y-5">
+      <div className="lx-wide-shell space-y-5">
         {/* Top Navigation & Header Card */}
         <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 shadow-sm space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">

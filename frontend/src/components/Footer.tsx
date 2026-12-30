@@ -23,7 +23,7 @@ export const Footer: React.FC = () => {
         isDark ? 'border-white/10 bg-[#060918]' : 'border-slate-200 bg-white'
       }`}
     >
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8">
+      <div className="lx-wide-shell py-8 min-[2200px]:py-12">
         <nav aria-label="Footer navigation" className="flex flex-wrap items-center gap-x-6 gap-y-2">
           {FOOTER_LINKS.map((item) => (
             <Link

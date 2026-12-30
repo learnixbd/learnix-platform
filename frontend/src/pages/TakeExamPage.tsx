@@ -184,8 +184,8 @@ export const TakeExamPage: React.FC = () => {
 
   if (!session || questions.length === 0) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] py-8 px-4">
-        <div className="mx-auto max-w-4xl space-y-4">
+      <div className="min-h-screen bg-[#F8FAFC] py-8">
+        <div className="lx-wide-shell space-y-4">
           <div className="h-16 rounded-2xl bg-slate-200/80 animate-pulse" />
           {[1, 2, 3].map((n) => (
             <div key={n} className="h-52 rounded-2xl bg-white border border-slate-200 p-6 space-y-4">
@@ -216,7 +216,7 @@ export const TakeExamPage: React.FC = () => {
     <div className="min-h-screen bg-[#F8FAFC] pb-28 text-slate-900">
       {/* Sticky Exam Top Bar (Chorcha-style single-page exam header) */}
       <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur-xl shadow-xs">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3">
+        <div className="lx-wide-shell flex items-center justify-between gap-3 py-3">
           <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={() => navigate('/exams')}
@@ -310,7 +310,7 @@ export const TakeExamPage: React.FC = () => {
       </header>
 
       {/* Main Single-Page All-Questions Layout */}
-      <div className="mx-auto max-w-6xl px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="lx-wide-shell py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 2xl:gap-9 items-start">
         {/* All Questions Paper Column */}
         <main className="lg:col-span-8 xl:col-span-9 space-y-5">
           {questions.map((q, qIdx) => {

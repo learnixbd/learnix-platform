@@ -925,7 +925,7 @@ export const ExamsPage: React.FC = () => {
         }
       `}</style>
 
-      <div className="mx-auto max-w-[920px] px-4 sm:px-6 pt-5">
+      <div className="lx-wide-shell pt-5">
         {/* Top Header + Trophy Leaderboard Button */}
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1.5">
@@ -1082,7 +1082,7 @@ export const ExamsPage: React.FC = () => {
               </em>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 min-[2200px]:grid-cols-7 gap-3.5 2xl:gap-5">
               {filteredSubjectCards.map((card) => (
                 <button
                   key={card.key}
@@ -1203,13 +1203,13 @@ export const ExamsPage: React.FC = () => {
           style={{ backgroundColor: fxBgHex, color: txHex }}
         >
           <div
-            className={`mx-auto max-w-[680px] px-[18px] ${
+            className={`mx-auto max-w-[680px] px-[18px] lg:max-w-none lg:px-[clamp(2rem,3.6vw,6rem)] ${
               currentView === 'FULL_EXAM' ? 'pb-36' : 'pb-14'
             }`}
           >
             {/* Sticky Royal-Purple Rounded Header */}
             <header
-              className={`sticky top-0 z-10 -mx-[18px] flex items-center gap-3 px-[18px] py-3.5 text-white ${
+              className={`sticky top-0 z-10 -mx-[18px] lg:-mx-[clamp(2rem,3.6vw,6rem)] flex items-center gap-3 px-[18px] lg:px-[clamp(2rem,3.6vw,6rem)] py-3.5 text-white ${
                 currentView === 'LEADERBOARD' ? 'rounded-none shadow-none' : 'mb-4 rounded-b-[26px]'
               }`}
               style={{
@@ -1242,7 +1242,7 @@ export const ExamsPage: React.FC = () => {
               <>
                 {/* 1. 2x2 Question Format Grid (MCQ / CQ / ক ভাণ্ডার / খ ভাণ্ডার) */}
                 {currentView === 'TYPES' && selectedCard && (
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 2xl:gap-6">
                     {FORMAT_TYPES.map((ft, idx) => {
                       const total = selectedCard.count || 400;
                       const ratio = idx === 0 ? 0.55 : idx === 1 ? 0.2 : idx === 2 ? 0.13 : 0.12;
@@ -1257,7 +1257,7 @@ export const ExamsPage: React.FC = () => {
                             setChapterWarn(false);
                             pushView('CHAPTERS');
                           }}
-                          className="relative flex aspect-square flex-col justify-between overflow-hidden rounded-[28px] p-5 text-left text-[24px] font-extrabold text-white shadow-lg transition-transform hover:-translate-y-0.5 active:scale-95 cursor-pointer"
+                          className="relative flex aspect-square lg:aspect-[16/11] flex-col justify-between overflow-hidden rounded-[28px] p-5 lg:p-6 text-left text-[24px] 2xl:text-[28px] font-extrabold text-white shadow-lg transition-transform hover:-translate-y-0.5 active:scale-95 cursor-pointer"
                           style={{
                             backgroundColor: ft.bg,
                             textShadow: '2px 2px 3px rgba(0,0,0,0.32)',
@@ -1281,7 +1281,7 @@ export const ExamsPage: React.FC = () => {
 
                 {/* 2. Subject Picker for Mock Test / Quick Practice */}
                 {currentView === 'SELECT_SUBJECT_FOR_EXAM' && (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3.5 2xl:gap-5">
                     {subjectCards.map((card) => (
                       <button
                         key={card.key}
@@ -1313,7 +1313,7 @@ export const ExamsPage: React.FC = () => {
                 {/* 3. Multi-Chapter Picker */}
                 {currentView === 'CHAPTERS' && selectedCard && (
                   <div>
-                    <div className="space-y-2.5">
+                    <div className="space-y-2.5 lg:space-y-0 lg:grid lg:grid-cols-2 2xl:grid-cols-3 lg:gap-3.5">
                       {selectedCard.chapters.map((chName, idx) => {
                         const on = selectedChapterIndices.includes(idx);
                         return (
@@ -1382,7 +1382,7 @@ export const ExamsPage: React.FC = () => {
 
                 {/* 4. Question Bank Study Reader with Explanation */}
                 {currentView === 'READ_BANK' && (
-                  <div className="space-y-3.5">
+                  <div className="space-y-3.5 lg:space-y-0 lg:grid lg:grid-cols-2 2xl:grid-cols-3 lg:gap-4 lg:items-start">
                     {questions.map((q, idx) => (
                       <div
                         key={q.id || idx}
@@ -1582,7 +1582,7 @@ export const ExamsPage: React.FC = () => {
                 {/* 6. Full Exam with Floating Bottom Bar + OMR শিট Bottom Sheet */}
                 {currentView === 'FULL_EXAM' && (
                   <>
-                    <div className="space-y-3.5">
+                    <div className="space-y-3.5 lg:space-y-0 lg:grid lg:grid-cols-2 2xl:grid-cols-3 lg:gap-4 lg:items-start">
                       {questions.map((q, i) => {
                         const picked = answers[i];
                         const isMcq = formatIdx === 0;
@@ -1728,7 +1728,7 @@ export const ExamsPage: React.FC = () => {
                       type="button"
                       onClick={() => setOmrOpen(true)}
                       aria-label="প্রশ্ন লিস্ট"
-                      className="fixed bottom-24 right-4 sm:right-[max(18px,calc(50%-320px))] z-20 flex h-[52px] min-w-[52px] items-center justify-center rounded-full px-4 text-[18px] text-white shadow-xl cursor-pointer transition-all"
+                      className="fixed bottom-24 right-4 sm:right-[max(18px,calc(50%-320px))] lg:right-10 z-20 flex h-[52px] min-w-[52px] items-center justify-center rounded-full px-4 text-[18px] text-white shadow-xl cursor-pointer transition-all"
                       style={{
                         background: 'linear-gradient(135deg, #9155f7, #4c1bb8)',
                       }}
@@ -1743,7 +1743,7 @@ export const ExamsPage: React.FC = () => {
 
                     {/* Floating Bottom Timer & Submit Bar */}
                     <div
-                      className="fixed bottom-3 left-3 right-3 z-20 mx-auto flex max-w-[644px] items-center justify-between rounded-[22px] px-4 py-2.5 font-extrabold text-white shadow-2xl"
+                      className="fixed bottom-3 left-3 right-3 z-20 mx-auto flex max-w-[644px] lg:max-w-[920px] items-center justify-between rounded-[22px] px-4 lg:px-6 py-2.5 font-extrabold text-white shadow-2xl"
                       style={{ backgroundColor: '#1f0b52' }}
                     >
                       <span className="tabular-nums text-[15px]">{clockText}</span>
@@ -1776,7 +1776,7 @@ export const ExamsPage: React.FC = () => {
                       >
                         <div
                           onClick={(e) => e.stopPropagation()}
-                          className="max-h-[75vh] w-full max-w-[540px] overflow-y-auto rounded-t-[28px] p-4 pb-7 text-center"
+                          className="max-h-[75vh] w-full max-w-[540px] lg:max-w-[860px] overflow-y-auto rounded-t-[28px] p-4 pb-7 text-center"
                           style={{ backgroundColor: cardHex, color: txHex }}
                         >
                           <button
@@ -2023,7 +2023,7 @@ export const ExamsPage: React.FC = () => {
 
                 {/* 9. Solution Review */}
                 {currentView === 'REVIEW' && (
-                  <div className="space-y-3.5">
+                  <div className="space-y-3.5 lg:space-y-0 lg:grid lg:grid-cols-2 2xl:grid-cols-3 lg:gap-4 lg:items-start">
                     {questions.map((q, idx) => {
                       const picked = answers[idx];
                       const corr = q.ansIdx >= 0 ? q.ansIdx : 0;
@@ -2165,7 +2165,7 @@ export const ExamsPage: React.FC = () => {
                     </div>
 
                     {/* Remaining Rank Rows */}
-                    <div className="space-y-2.5">
+                    <div className="space-y-2.5 lg:space-y-0 lg:grid lg:grid-cols-2 2xl:grid-cols-3 lg:gap-3">
                       {leaderboard.entries.slice(3).map((p) => (
                         <div
                           key={`${p.rank}-${p.name}`}

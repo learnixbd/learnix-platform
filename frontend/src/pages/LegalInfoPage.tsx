@@ -285,7 +285,7 @@ export const LegalInfoPage: React.FC<{ page: LegalPageSlug }> = ({ page }) => {
   }, [location.pathname, page]);
 
   return (
-    <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8 py-8 sm:py-12 pb-24 space-y-8">
+    <div className="lx-wide-shell py-8 sm:py-12 pb-24 space-y-8">
       {/* Top Back + Page Switcher Pills */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <Link
@@ -367,7 +367,7 @@ export const LegalInfoPage: React.FC<{ page: LegalPageSlug }> = ({ page }) => {
       </div>
 
       {/* Content Sections */}
-      <div className="space-y-5">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 items-start">
         {doc.sections.map((sec) => (
           <section
             key={sec.heading}

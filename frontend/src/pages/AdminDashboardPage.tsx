@@ -2702,7 +2702,7 @@ export const AdminDashboardPage: React.FC = () => {
         style={{ colorScheme: isDark ? 'dark' : 'light' }}
         className={`min-h-[calc(100vh-4rem)] transition-colors ${pageBg}`}
       >
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+        <div className="lx-wide-shell py-8 space-y-6">
           <div
             className={`h-24 rounded-2xl border animate-pulse ${
               isDark ? 'bg-[#0C1221] border-white/[0.07]' : 'bg-white border-slate-200/80'
@@ -2784,7 +2784,7 @@ export const AdminDashboardPage: React.FC = () => {
       style={{ colorScheme: isDark ? 'dark' : 'light' }}
       className={`min-h-[calc(100vh-4rem)] transition-colors ${pageBg}`}
     >
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-6 sm:py-8 pb-24 space-y-6">
+      <div className="lx-wide-shell py-6 sm:py-8 pb-24 space-y-6">
         {/* Top Admin Header with Accent Top Strip & Edge Cache Controls */}
         <div className={`relative overflow-hidden rounded-2xl border ${cardSurface}`}>
           <div className="h-1 w-full bg-gradient-to-r from-[#1570EF] via-indigo-500 to-emerald-500" />

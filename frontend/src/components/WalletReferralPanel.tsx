@@ -327,7 +327,7 @@ export const WalletReferralSubView: React.FC<{
 
   if (loading && !summary) {
     return (
-      <div className="max-w-2xl mx-auto px-4 pt-3 space-y-4">
+      <div className="max-w-2xl lg:max-w-none lg:px-[clamp(2rem,3.6vw,6rem)] mx-auto px-4 pt-3 space-y-4">
         <div className="h-44 rounded-3xl skeleton-shimmer" />
         <div className="h-60 rounded-2xl skeleton-shimmer" />
       </div>
@@ -339,10 +339,10 @@ export const WalletReferralSubView: React.FC<{
   // =========================================================================
   if (viewMode === 'balance') {
     return (
-      <div className="max-w-2xl mx-auto px-4 pt-2 pb-14 space-y-5">
+      <div className="max-w-2xl lg:max-w-none lg:px-[clamp(2rem,3.6vw,6rem)] mx-auto px-4 pt-2 pb-14 space-y-5 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-8 lg:items-start">
         {/* Luxury Virtual Balance Card */}
         <div
-          className="relative overflow-hidden rounded-3xl p-6 sm:p-7 text-white shadow-[0_22px_50px_-15px_rgba(6,78,59,0.65)]"
+          className="lg:col-span-5 relative overflow-hidden rounded-3xl p-6 sm:p-7 text-white shadow-[0_22px_50px_-15px_rgba(6,78,59,0.65)]"
           style={{
             background:
               'linear-gradient(135deg, #042F2E 0%, #065F46 48%, #0F766E 100%)',
@@ -397,7 +397,7 @@ export const WalletReferralSubView: React.FC<{
         </div>
 
         {/* Clean Balance Activity & History Card */}
-        <div className={`rounded-2xl border p-5 sm:p-6 space-y-4 ${cardBg}`}>
+        <div className={`lg:col-span-7 rounded-2xl border p-5 sm:p-6 space-y-4 ${cardBg}`}>
           <div className="flex items-center justify-between">
             <h3 className="text-base font-extrabold">
               {isBn ? 'ব্যালেন্স হিস্ট্রি' : 'Balance Activity'}
@@ -470,7 +470,8 @@ export const WalletReferralSubView: React.FC<{
   // VIEW B: DEDICATED PREMIUM REFERRAL STUDIO (FB, WhatsApp, Link Copy, Active Referrals)
   // =========================================================================
   return (
-    <div className="max-w-2xl mx-auto px-4 pt-2 pb-14 space-y-5">
+    <div className="max-w-2xl lg:max-w-none lg:px-[clamp(2rem,3.6vw,6rem)] mx-auto px-4 pt-2 pb-14 space-y-5 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-8 lg:items-start">
+      <div className="lg:col-span-6 space-y-5">
       {/* Referral Hero Card */}
       <div
         className="relative overflow-hidden rounded-3xl p-6 sm:p-7 text-white shadow-[0_22px_50px_-15px_rgba(21,112,239,0.55)]"
@@ -630,6 +631,9 @@ export const WalletReferralSubView: React.FC<{
         </div>
       </div>
 
+      </div>
+
+      <div className="lg:col-span-6 space-y-5">
       {/* Active Referrals Member List */}
       <div className={`rounded-2xl border p-5 sm:p-6 space-y-3.5 ${cardBg}`}>
         <div className="flex items-center justify-between">
@@ -729,6 +733,7 @@ export const WalletReferralSubView: React.FC<{
           </button>
         </form>
       )}
+      </div>
     </div>
   );
 };

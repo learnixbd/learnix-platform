@@ -824,7 +824,7 @@ export const SecureDocumentModal: React.FC<SecureDocumentModalProps> = ({
           </span>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h2 className="font-display text-xs sm:text-sm font-extrabold truncate text-white max-w-[200px] sm:max-w-md">
+              <h2 className="font-display text-xs sm:text-sm font-extrabold truncate text-white max-w-[200px] sm:max-w-md lg:max-w-2xl 2xl:max-w-4xl">
                 {docMeta?.title || title}
               </h2>
               <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-extrabold text-emerald-300">
@@ -833,7 +833,7 @@ export const SecureDocumentModal: React.FC<SecureDocumentModalProps> = ({
               </span>
             </div>
             {subtitle && (
-              <p className="text-[11px] text-slate-400 truncate max-w-[220px] sm:max-w-md">
+              <p className="text-[11px] text-slate-400 truncate max-w-[220px] sm:max-w-md lg:max-w-2xl 2xl:max-w-4xl">
                 {subtitle}
               </p>
             )}

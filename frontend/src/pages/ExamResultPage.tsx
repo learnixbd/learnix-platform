@@ -60,7 +60,7 @@ export const ExamResultPage: React.FC = () => {
 
   if (loading || !data) {
     return (
-      <div className="mx-auto max-w-5xl px-4 py-12 space-y-6">
+      <div className="lx-wide-shell py-12 space-y-6">
         <div className="h-56 rounded-3xl skeleton-shimmer" />
         <div className="h-80 rounded-3xl skeleton-shimmer" />
       </div>
@@ -71,7 +71,7 @@ export const ExamResultPage: React.FC = () => {
   const pct = attempt.maxScore > 0 ? Math.round((attempt.score / attempt.maxScore) * 100) : 0;
 
   return (
-    <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8 py-8 pb-20 space-y-8">
+    <div className="lx-wide-shell py-8 pb-20 space-y-8">
       <Link to="/exams" className="inline-flex items-center gap-2 text-sm text-slate-300 hover:text-white">
         <ArrowLeft className="h-4 w-4" /> Back to Examination Center
       </Link>

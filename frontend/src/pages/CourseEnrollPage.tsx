@@ -216,11 +216,15 @@ export const CourseEnrollPage: React.FC = () => {
         className="min-h-screen px-4 py-8"
         style={{ background: isDark ? '#0d0919' : '#f6f3fe' }}
       >
-        <div className="mx-auto max-w-[460px] space-y-4">
-          <div className="h-11 w-44 rounded-2xl skeleton-shimmer" />
-          <div className="aspect-video w-full rounded-[24px] skeleton-shimmer" />
-          <div className="h-52 w-full rounded-[28px] skeleton-shimmer" />
-          <div className="h-28 w-full rounded-[24px] skeleton-shimmer" />
+        <div className="mx-auto max-w-[460px] lg:max-w-none lg:px-[clamp(2rem,3.6vw,6rem)] lg:grid lg:grid-cols-12 lg:gap-10 space-y-4 lg:space-y-0">
+          <div className="lg:col-span-7 space-y-4">
+            <div className="h-11 w-44 rounded-2xl skeleton-shimmer" />
+            <div className="aspect-video w-full rounded-[24px] skeleton-shimmer" />
+          </div>
+          <div className="lg:col-span-5 space-y-4">
+            <div className="h-52 w-full rounded-[28px] skeleton-shimmer" />
+            <div className="h-28 w-full rounded-[24px] skeleton-shimmer" />
+          </div>
         </div>
       </div>
     );
@@ -391,10 +395,10 @@ export const CourseEnrollPage: React.FC = () => {
         }
       `}</style>
 
-      <div className="mx-auto max-w-[460px] px-[18px] pt-2">
+      <div className="mx-auto max-w-[460px] px-[18px] pt-2 lg:max-w-none lg:px-[clamp(2rem,3.6vw,6rem)] lg:pt-4">
         {/* Sticky Header */}
         <header
-          className="sticky top-0 z-20 -mx-[18px] flex items-center gap-3.5 px-[18px] py-3"
+          className="sticky top-0 z-20 -mx-[18px] lg:mx-0 flex items-center gap-3.5 px-[18px] lg:px-0 py-3"
           style={{ backgroundColor: bgHex }}
         >
           <button
@@ -447,17 +451,19 @@ export const CourseEnrollPage: React.FC = () => {
             </div>
           </div>
         ) : (
-          <>
+          <div className="lg:grid lg:grid-cols-12 lg:gap-10 2xl:gap-14 lg:items-start lg:mt-3">
+            {/* Left Widescreen Showcase Column (Mobile stays seamless vertical stack) */}
+            <div className="lg:col-span-7">
             {/* Hero Cover + Title + Rounded Fee Card */}
-            <section className="mt-1.5">
+            <section className="mt-1.5 lg:mt-0">
               <img
                 src={coverSrc}
                 alt={course.title}
-                className="block aspect-video w-full rounded-[24px] object-cover"
+                className="block aspect-video w-full rounded-[24px] lg:rounded-[30px] object-cover"
                 style={{ boxShadow: '0 18px 36px rgba(59, 23, 128, 0.22)' }}
               />
-              <div className="pt-[18px]">
-                <h1 className="text-[24px] font-extrabold leading-snug">{course.title}</h1>
+              <div className="pt-[18px] lg:pt-6">
+                <h1 className="text-[24px] lg:text-3xl 2xl:text-4xl font-extrabold leading-snug">{course.title}</h1>
 
                 <div
                   className="mt-3.5 rounded-[28px] p-[22px]"
@@ -575,9 +581,12 @@ export const CourseEnrollPage: React.FC = () => {
               </div>
             )}
 
+            {/* Right Widescreen Checkout & Payment Column */}
+            </div>
+            <div className="lg:col-span-5 lg:sticky lg:top-20">
             {/* Collapsible Coupon Box */}
             <div
-              className="mt-3.5 rounded-[24px] p-4"
+              className="mt-3.5 lg:mt-0 rounded-[24px] p-4 lg:p-5"
               style={{
                 backgroundColor: cardHex,
                 border: `1px solid ${lnHex}`,
@@ -816,7 +825,8 @@ export const CourseEnrollPage: React.FC = () => {
                 </p>
               )}
             </div>
-          </>
+            </div>
+          </div>
         )}
       </div>
 

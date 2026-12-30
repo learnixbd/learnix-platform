@@ -593,7 +593,7 @@ export const StudentDashboardPage: React.FC = () => {
         }`}
       >
         <header
-          className={`sticky top-0 z-20 flex h-14 items-center justify-between px-4 max-w-2xl mx-auto w-full ${
+          className={`sticky top-0 z-20 flex h-14 items-center justify-between px-4 max-w-2xl lg:max-w-none lg:px-[clamp(2rem,3.6vw,6rem)] mx-auto w-full ${
             isDark ? 'bg-[#0B1120]' : 'bg-[#F8FAFC]'
           }`}
         >
@@ -894,7 +894,7 @@ export const StudentDashboardPage: React.FC = () => {
 
       {/* Top Navigation Header */}
       <header
-        className={`sticky top-0 z-20 flex h-14 items-center justify-between px-4 max-w-3xl mx-auto transition-colors ${
+        className={`sticky top-0 z-20 flex h-14 items-center justify-between px-4 max-w-3xl lg:max-w-none lg:px-[clamp(2rem,3.6vw,6rem)] mx-auto transition-colors ${
           isDark ? 'bg-[#0B1120]/95 backdrop-blur-md' : 'bg-[#F8FAFC]/95 backdrop-blur-md'
         }`}
       >
@@ -931,7 +931,7 @@ export const StudentDashboardPage: React.FC = () => {
 
       {/* SUB-VIEW 1: 4-TAB PROFILE EDITOR (Personal, Academic, Account Linking, Change Password) */}
       {activeView === 'editProfile' && (
-        <div className="max-w-3xl mx-auto px-4 pt-2 pb-10">
+        <div className="max-w-3xl lg:max-w-none lg:px-[clamp(2rem,3.6vw,6rem)] mx-auto px-4 pt-2 pb-10">
           <div
             className={`rounded-2xl border shadow-[0_12px_40px_-16px_rgba(15,23,42,0.12)] overflow-hidden ${cardBg}`}
           >
@@ -1421,7 +1421,7 @@ export const StudentDashboardPage: React.FC = () => {
 
       {/* SUB-VIEW 2: SUBSCRIPTION & HISTORY (Image 5 Premium+ Neon Royal Card) */}
       {activeView === 'subscription' && (
-        <div className="max-w-3xl mx-auto px-4 pt-2 pb-10">
+        <div className="max-w-3xl lg:max-w-none lg:px-[clamp(2rem,3.6vw,6rem)] mx-auto px-4 pt-2 pb-10">
           <div
             className={`rounded-2xl border p-5 sm:p-8 shadow-[0_12px_40px_-16px_rgba(15,23,42,0.12)] space-y-7 ${cardBg}`}
           >
@@ -1622,7 +1622,7 @@ export const StudentDashboardPage: React.FC = () => {
 
       {/* SUB-VIEW 3: APP SETTINGS (Image 6: Language, Sound Switch, Correct/Wrong Answer Sound) */}
       {activeView === 'settings' && (
-        <div className="max-w-3xl mx-auto px-4 pt-2 pb-10">
+        <div className="max-w-3xl lg:max-w-none lg:px-[clamp(2rem,3.6vw,6rem)] mx-auto px-4 pt-2 pb-10">
           <div
             className={`rounded-2xl border shadow-[0_12px_40px_-16px_rgba(15,23,42,0.12)] overflow-hidden ${cardBg}`}
           >
@@ -1810,7 +1810,7 @@ export const StudentDashboardPage: React.FC = () => {
 
       {/* SUB-VIEW 4: ACCOUNT INFO (Image 7: Per-row Copy + Copy All Info) */}
       {activeView === 'accountInfo' && (
-        <div className="max-w-2xl mx-auto px-4 pt-3 pb-10">
+        <div className="max-w-2xl lg:max-w-none lg:px-[clamp(2rem,3.6vw,6rem)] mx-auto px-4 pt-3 pb-10">
           <div className="text-center mb-6">
             <h2
               className={`text-[22px] font-extrabold tracking-tight ${
@@ -1932,9 +1932,17 @@ export const StudentDashboardPage: React.FC = () => {
         activeView === 'about' ||
         activeView === 'deleteAccount' ||
         activeView === 'widget') && (
-        <div className="max-w-2xl mx-auto">
-          {/* Centered Avatar + Name + Batch Pill */}
-          <section className="flex flex-col items-center px-5 pt-2 pb-6">
+        <div className="max-w-2xl mx-auto lg:max-w-none lg:px-[clamp(2rem,3.6vw,6rem)] lg:grid lg:grid-cols-12 lg:gap-8 2xl:gap-12 lg:items-start lg:pt-3">
+          {/* Left Widescreen Profile Identity Column (Mobile stays seamless 1-column stack) */}
+          <div className="lg:col-span-5">
+            {/* Centered Avatar + Name + Batch Pill */}
+            <section
+              className={`flex flex-col items-center px-5 pt-2 pb-6 lg:rounded-3xl lg:border lg:p-7 ${
+                isDark
+                  ? 'lg:border-slate-800 lg:bg-[#111827]'
+                  : 'lg:border-slate-200/90 lg:bg-white lg:shadow-xs'
+              }`}
+            >
             <button
               type="button"
               onClick={() => openEditProfile('personal')}
@@ -1982,7 +1990,7 @@ export const StudentDashboardPage: React.FC = () => {
           </section>
 
           {/* Wallet Balance (bKash / Nagad) & Refer +50 TK Quick Strip */}
-          <section className="px-4 pb-3">
+          <section className="px-4 lg:px-0 lg:mt-4 pb-3">
             <WalletProfileQuickCard
               isDark={isDark}
               lang={lang}
@@ -1996,8 +2004,12 @@ export const StudentDashboardPage: React.FC = () => {
             />
           </section>
 
-          {/* Highlight Banner Cards */}
-          <section className="space-y-3 px-4 pb-5">
+          </div>
+
+          {/* Right Widescreen Actions & Menu Column */}
+          <div className="lg:col-span-7">
+            {/* Highlight Banner Cards */}
+            <section className="space-y-3 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-3.5 px-4 lg:px-0 pb-5">
             <button
               type="button"
               onClick={() => setActiveView('widget')}
@@ -2064,7 +2076,7 @@ export const StudentDashboardPage: React.FC = () => {
           </section>
 
           {/* Link Account Quick Strip */}
-          <div className="px-4 pb-4">
+          <div className="px-4 lg:px-0 pb-4">
             <button
               type="button"
               onClick={() => openEditProfile('linking')}
@@ -2107,7 +2119,7 @@ export const StudentDashboardPage: React.FC = () => {
           </div>
 
           {/* Streamlined Premium Menu Card */}
-          <div className="px-4">
+          <div className="px-4 lg:px-0">
             <section
               className={`rounded-2xl border overflow-hidden divide-y shadow-sm ${
                 isDark
@@ -2162,11 +2174,12 @@ export const StudentDashboardPage: React.FC = () => {
           </div>
 
           {/* Footer Copyright Strip */}
-          <footer className="mt-6 px-4 py-5 text-center">
+          <footer className="mt-6 px-4 lg:px-0 py-5 text-center lg:text-left">
             <p className={`text-[13px] font-medium ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-              Learnix EdTech · v1.0.38 · © 2026 All rights reserved.
+              Learnix EdTech · v1.0.53 · © 2026 All rights reserved.
             </p>
           </footer>
+          </div>
         </div>
       )}
 
