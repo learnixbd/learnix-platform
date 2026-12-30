@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
+import { isPaidActiveEnrollment, resolvePaidPriceCents } from '../lib/courseAds';
 import { requireAuth, AuthRequest } from '../middleware/auth';
 import { stripBatchSuffix } from '../services/qbankImporter';
 
@@ -1076,6 +1077,25 @@ router.post('/:examId/start', requireAuth, async (req: AuthRequest, res, next) =
     }
     if (exam.questions.length === 0) {
       return res.status(400).json({ error: 'This exam has no questions configured yet' });
+    }
+
+    // Enforce backend course enrollment check whenever an exam belongs to a paid course
+    if (exam.courseId && req.user!.role !== 'ADMIN') {
+      const parentCourse = await prisma.course.findUnique({
+        where: { id: exam.courseId },
+        select: { id: true, priceCents: true, originalCents: true, isPremium: true },
+      });
+      if (parentCourse && resolvePaidPriceCents(parentCourse) > 0) {
+        const enrollment = await prisma.enrollment.findUnique({
+          where: { userId_courseId: { userId: req.user!.sub, courseId: parentCourse.id } },
+        });
+        if (!isPaidActiveEnrollment(enrollment)) {
+          return res.status(403).json({
+            code: 'COURSE_ENROLLMENT_REQUIRED',
+            error: 'Please enroll in this course to start course-exclusive exams.',
+          });
+        }
+      }
     }
 
     // Resume existing active attempt if not expired

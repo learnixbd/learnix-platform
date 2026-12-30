@@ -6,8 +6,10 @@
 #include <unistd.h>
 #include <signal.h>
 #include <pthread.h>
+#include <dlfcn.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/system_properties.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
@@ -17,19 +19,31 @@
 #include <atomic>
 
 // ============================================================================
-// Learnix Native Security & Chip-Level Hardware Crypto Core (liblearnix_core.so)
-// - Compile-time XOR obfuscated strings (zero plaintext secrets in binary)
-// - Self-contained SHA-256, HMAC-SHA256 & AES-256-CTR (no OpenSSL dependency)
-// - Direct APK Signing Block v2/v3 ("APK Sig Block 42") X.509 SHA-256 Verification
-//   on kernel-verified fd (/proc/self/fd readlink anti-SignatureKiller IO redirect)
-// - Application class integrity check (blocks KillerApplication / PmsHook)
-// - Anti-Debug (TracerPid) & Anti-Hook (Frida / Xposed / LSPosed / SandHook / Zygisk)
-// - Multi-User / Clone Profile Detection (Linux UID / 100000 != 0)
-// - Kernel-Level VPN / Tunnel Interface Detection (/proc/net/route & /sys/class/net)
-// - Chip-Level Encrypted Hardware Envelope (LXCHIP1 AES-256-CTR + HMAC-SHA256)
+// Learnix Hardened Native Security & Chip-Level Crypto Core (liblearnix_core.so)
+// Release: v1.0.53 (Compiled VersionCode = 54)
+//
+// Defense-in-Depth Architecture:
+// 1. Direct Inline-Assembly Linux Kernel Syscalls (aarch64 / arm / x86_64):
+//    Bypasses libc PLT/GOT and Frida Interceptor hooks on open/fopen/read/pread/
+//    readlink/access/close/kill/_exit.
+// 2. Cryptographic Disk APK Certificate Key Coupling (Anti-NOP-Patch):
+//    Extracts the raw X.509 certificate SHA-256 directly from the kernel-verified
+//    disk `base.apk` ("APK Sig Block 42" v2/v3, cross-checked against `/proc/self/maps`
+//    mapped base.apk path to defeat MT/NP SignatureKiller & IO-redirect) and feeds the
+//    measured 64-char hex digest directly into `deriveSegmentedMasterSecret()`.
+//    Even if every kill/branch in `.so` is NOP-patched, a modified APK derives the
+//    wrong HMAC/AES keys and is rejected 100% by the backend!
+// 3. Multi-Thread TracerPid & Task Status Scan (`/proc/self/task/<tid>/status`),
+//    `/proc/self/fd` Injection Symlink Scan, Deep `/proc/self/maps` + Anonymous `rwxp`
+//    Scan, Function Prologue Inline-Hook Trampoline Detector (ARM64/x86_64), and
+//    `.text` Code Segment SHA-256 Self-Integrity Watchdog.
+// 4. Compiled VersionCode (54) Cryptographic Binding (`v=3;vc=54;u=<slot>;f=<flags>` / `LXREQ3`)
+//    so `X-Learnix-App-Version` can never be spoofed to bypass mandatory updates.
 // ============================================================================
 
 namespace {
+
+static constexpr int LX_COMPILED_VERSION_CODE = 54;
 
 template <size_t N, uint8_t K>
 struct ObfString {
@@ -52,6 +66,210 @@ struct ObfString {
     constexpr ObfString<sizeof(str), key> obf(str); \
     return obf.decode(); \
 }())
+
+// ============================================================================
+// Direct Linux Kernel Syscall Primitives (Defeats libc / PLT / GOT / Frida Hooks)
+// ============================================================================
+#ifndef AT_FDCWD
+#define AT_FDCWD (-100)
+#endif
+
+struct LxLinuxDirent64 {
+    uint64_t d_ino;
+    int64_t d_off;
+    unsigned short d_reclen;
+    unsigned char d_type;
+    char d_name[1];
+};
+
+#if defined(__aarch64__)
+static inline long lx_raw_syscall6(long n, long a0, long a1, long a2, long a3, long a4, long a5) {
+    register long x8 __asm__("x8") = n;
+    register long x0 __asm__("x0") = a0;
+    register long x1 __asm__("x1") = a1;
+    register long x2 __asm__("x2") = a2;
+    register long x3 __asm__("x3") = a3;
+    register long x4 __asm__("x4") = a4;
+    register long x5 __asm__("x5") = a5;
+    __asm__ __volatile__(
+        "svc #0"
+        : "+r"(x0)
+        : "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5)
+        : "memory", "cc"
+    );
+    return x0;
+}
+#elif defined(__arm__)
+static inline long lx_raw_syscall6(long n, long a0, long a1, long a2, long a3, long a4, long a5) {
+    register long r7 __asm__("r7") = n;
+    register long r0 __asm__("r0") = a0;
+    register long r1 __asm__("r1") = a1;
+    register long r2 __asm__("r2") = a2;
+    register long r3 __asm__("r3") = a3;
+    register long r4 __asm__("r4") = a4;
+    register long r5 __asm__("r5") = a5;
+    __asm__ __volatile__(
+        "svc #0"
+        : "+r"(r0)
+        : "r"(r7), "r"(r1), "r"(r2), "r"(r3), "r"(r4), "r"(r5)
+        : "memory", "cc"
+    );
+    return r0;
+}
+#elif defined(__x86_64__)
+static inline long lx_raw_syscall6(long n, long a0, long a1, long a2, long a3, long a4, long a5) {
+    long ret;
+    register long r10 __asm__("r10") = a3;
+    register long r8 __asm__("r8") = a4;
+    register long r9 __asm__("r9") = a5;
+    __asm__ __volatile__(
+        "syscall"
+        : "=a"(ret)
+        : "a"(n), "D"(a0), "S"(a1), "d"(a2), "r"(r10), "r"(r8), "r"(r9)
+        : "rcx", "r11", "memory", "cc"
+    );
+    return ret;
+}
+#else
+static inline long lx_raw_syscall6(long n, long a0, long a1, long a2, long a3, long a4, long a5) {
+    return syscall(n, a0, a1, a2, a3, a4, a5);
+}
+#endif
+
+static inline int lx_sys_openat(const char* path, int flags) {
+    return static_cast<int>(lx_raw_syscall6(
+        __NR_openat,
+        AT_FDCWD,
+        reinterpret_cast<long>(path),
+        flags,
+        0,
+        0,
+        0
+    ));
+}
+
+static inline ssize_t lx_sys_read(int fd, void* buf, size_t len) {
+    return static_cast<ssize_t>(lx_raw_syscall6(
+        __NR_read,
+        fd,
+        reinterpret_cast<long>(buf),
+        static_cast<long>(len),
+        0,
+        0,
+        0
+    ));
+}
+
+static inline int lx_sys_close(int fd) {
+    return static_cast<int>(lx_raw_syscall6(__NR_close, fd, 0, 0, 0, 0, 0));
+}
+
+static inline ssize_t lx_sys_readlinkat(const char* path, char* buf, size_t bufsiz) {
+    return static_cast<ssize_t>(lx_raw_syscall6(
+        __NR_readlinkat,
+        AT_FDCWD,
+        reinterpret_cast<long>(path),
+        reinterpret_cast<long>(buf),
+        static_cast<long>(bufsiz),
+        0,
+        0
+    ));
+}
+
+static inline int lx_sys_faccessat(const char* path, int mode) {
+    return static_cast<int>(lx_raw_syscall6(
+        __NR_faccessat,
+        AT_FDCWD,
+        reinterpret_cast<long>(path),
+        mode,
+        0,
+        0,
+        0
+    ));
+}
+
+static inline long lx_sys_getdents64(int fd, void* dirp, size_t count) {
+    return lx_raw_syscall6(
+        __NR_getdents64,
+        fd,
+        reinterpret_cast<long>(dirp),
+        static_cast<long>(count),
+        0,
+        0,
+        0
+    );
+}
+
+static inline ssize_t lx_sys_pread64(int fd, void* buf, size_t count, off_t offset) {
+#if defined(__aarch64__) || defined(__x86_64__)
+    return static_cast<ssize_t>(lx_raw_syscall6(
+        __NR_pread64,
+        fd,
+        reinterpret_cast<long>(buf),
+        static_cast<long>(count),
+        static_cast<long>(offset),
+        0,
+        0
+    ));
+#else
+    return pread(fd, buf, count, offset);
+#endif
+}
+
+[[noreturn]] static inline void lx_sys_force_die() {
+    long pid = lx_raw_syscall6(__NR_getpid, 0, 0, 0, 0, 0, 0);
+    if (pid > 0) {
+        lx_raw_syscall6(__NR_kill, pid, SIGKILL, 0, 0, 0, 0);
+    }
+    lx_raw_syscall6(__NR_exit_group, 137, 0, 0, 0, 0, 0);
+    __builtin_trap();
+}
+
+// ---- libc-free ASCII Lowercase & Substring Search (Defeats strstr/strcmp hooks) ----
+static inline char lxToLowerChar(char c) {
+    return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+}
+
+static std::string toLowerAscii(std::string s) {
+    for (char& c : s) {
+        c = lxToLowerChar(c);
+    }
+    return s;
+}
+
+static bool lxContainsLower(const char* hay, size_t hayLen, const std::string& needleLower) {
+    const size_t nLen = needleLower.size();
+    if (nLen == 0 || hayLen < nLen) return false;
+    const char first = needleLower[0];
+    const size_t limit = hayLen - nLen;
+    for (size_t i = 0; i <= limit; ++i) {
+        if (lxToLowerChar(hay[i]) == first) {
+            bool match = true;
+            for (size_t j = 1; j < nLen; ++j) {
+                if (lxToLowerChar(hay[i + j]) != needleLower[j]) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) return true;
+        }
+    }
+    return false;
+}
+
+static bool readTextViaRawSyscall(const std::string& path, std::string& out, size_t maxBytes = 524288) {
+    out.clear();
+    int fd = lx_sys_openat(path.c_str(), O_RDONLY);
+    if (fd < 0) return false;
+    char chunk[4096];
+    while (out.size() < maxBytes) {
+        ssize_t n = lx_sys_read(fd, chunk, sizeof(chunk));
+        if (n <= 0) break;
+        out.append(chunk, static_cast<size_t>(n));
+    }
+    lx_sys_close(fd);
+    return !out.empty();
+}
 
 // ---- Minimal Self-Contained SHA-256 & HMAC-SHA256 ----
 struct Sha256Ctx {
@@ -206,7 +424,7 @@ static std::string hmacSha256Hex(const std::string& key, const std::string& msg)
     return toHex(outer, 32);
 }
 
-// ---- Self-Contained AES-256-CTR (for Chip-Level Hardware Envelope) ----
+// ---- Self-Contained AES-256-CTR (for Chip-Level Hardware & Opaque API Envelopes) ----
 static const uint8_t AES_SBOX[256] = {
     0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
     0xca,0x82,0xc9,0x7d,0xfa,0x59,0x47,0xf0,0xad,0xd4,0xa2,0xaf,0x9c,0xa4,0x72,0xc0,
@@ -305,7 +523,6 @@ static std::vector<uint8_t> aes256CtrCrypt(
         for (size_t j = 0; j < chunk; ++j) {
             out[offset + j] = input[offset + j] ^ keystream[j];
         }
-        // Increment 128-bit big-endian counter
         for (int c = 15; c >= 0; --c) {
             if (++counter[c] != 0) break;
         }
@@ -316,25 +533,51 @@ static std::vector<uint8_t> aes256CtrCrypt(
 
 static bool fillRandomBytes(uint8_t* buf, size_t len) {
     std::string urand = LX_OBF("/dev/urandom", 0x5E);
-    int fd = open(urand.c_str(), O_RDONLY);
+    int fd = lx_sys_openat(urand.c_str(), O_RDONLY);
     if (fd < 0) return false;
     size_t got = 0;
     while (got < len) {
-        ssize_t r = read(fd, buf + got, len - got);
+        ssize_t r = lx_sys_read(fd, buf + got, len - got);
         if (r <= 0) break;
         got += static_cast<size_t>(r);
     }
-    close(fd);
+    lx_sys_close(fd);
     return got == len;
 }
 
-// ---- Hardened Kill Switch ----
-static void terminateCompromisedProcess() {
-    kill(getpid(), SIGKILL);
-    _exit(137);
+// ============================================================================
+// Global Anti-Tamper Cryptographic Poison & Measured Disk Cert State
+// ============================================================================
+static std::atomic<bool> g_watchdogStarted{false};
+static std::atomic<bool> g_verifiedOk{false};
+static std::atomic<uint32_t> g_cryptoPoisonMask{0};
+static pthread_mutex_t g_certMutex = PTHREAD_MUTEX_INITIALIZER;
+static std::string g_measuredDiskCertSha256; // Populated ONLY from raw disk APK Sig Block 42
+static std::string g_baselineTextHash;
+static uintptr_t g_selfTextStart = 0;
+static uintptr_t g_selfTextEnd = 0;
+
+static void setMeasuredDiskCertSha(const std::string& sha) {
+    pthread_mutex_lock(&g_certMutex);
+    g_measuredDiskCertSha256 = sha;
+    pthread_mutex_unlock(&g_certMutex);
 }
 
-// ---- Constant-time string compare ----
+static std::string getMeasuredDiskCertSha() {
+    pthread_mutex_lock(&g_certMutex);
+    std::string copy = g_measuredDiskCertSha256;
+    pthread_mutex_unlock(&g_certMutex);
+    return copy;
+}
+
+// Hardened Kill Switch: poisons cryptographic key derivation FIRST (so even NOP-ing the syscall
+// destroys every subsequent backend HMAC/AES key!), then invokes raw kernel SIGKILL + exit_group.
+static void terminateCompromisedProcess() {
+    g_cryptoPoisonMask.fetch_or(0xDEAD1337u);
+    g_verifiedOk.store(false);
+    lx_sys_force_die();
+}
+
 static bool constantTimeEquals(const std::string& a, const std::string& b) {
     if (a.size() != b.size()) return false;
     uint8_t diff = 0;
@@ -352,47 +595,201 @@ static std::string readSysProp(const std::string& name) {
     return std::string(val, static_cast<size_t>(len));
 }
 
-static std::string toLowerAscii(std::string s) {
-    for (char& c : s) {
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-    }
-    return s;
-}
-
 // ---- Multi-User / Work Profile / Clone App Slot (Owner Profile MUST be 0) ----
 static int getAndroidUserSlotNative() {
-    uid_t uid = getuid();
-    return static_cast<int>(uid / 100000u);
+    long uid = lx_raw_syscall6(__NR_getuid, 0, 0, 0, 0, 0, 0);
+    if (uid < 0) uid = static_cast<long>(getuid());
+    return static_cast<int>(static_cast<unsigned long>(uid) / 100000ul);
 }
 
-// ---- Anti-Debug: Inspect /proc/self/status for TracerPid ----
+// ---- Check TracerPid & Tracing Stop State inside a /proc status buffer ----
+static bool isStatusTextTraced(const std::string& statusBuf) {
+    const std::string tracerKey = LX_OBF("tracerpid:", 0x2B);
+    const std::string stateKey = LX_OBF("state:", 0x3D);
+    size_t pos = 0;
+    while (pos < statusBuf.size()) {
+        size_t eol = statusBuf.find('\n', pos);
+        if (eol == std::string::npos) eol = statusBuf.size();
+        const char* linePtr = statusBuf.data() + pos;
+        size_t lineLen = eol - pos;
+
+        if (lineLen > tracerKey.size() && lxContainsLower(linePtr, tracerKey.size(), tracerKey)) {
+            size_t p = tracerKey.size();
+            while (p < lineLen && (linePtr[p] == ' ' || linePtr[p] == '\t')) ++p;
+            int pid = 0;
+            while (p < lineLen && linePtr[p] >= '0' && linePtr[p] <= '9') {
+                pid = pid * 10 + (linePtr[p] - '0');
+                ++p;
+            }
+            if (pid != 0) return true;
+        } else if (lineLen > stateKey.size() && lxContainsLower(linePtr, stateKey.size(), stateKey)) {
+            size_t p = stateKey.size();
+            while (p < lineLen && (linePtr[p] == ' ' || linePtr[p] == '\t')) ++p;
+            if (p < lineLen && (linePtr[p] == 'T' || linePtr[p] == 't')) {
+                if (lxContainsLower(linePtr + p, lineLen - p, LX_OBF("tracing", 0x4F))) {
+                    return true;
+                }
+            }
+        }
+        pos = eol + 1;
+    }
+    return false;
+}
+
+// ---- Multi-Thread Anti-Debug: Inspect /proc/self/status AND /proc/self/task/<tid>/status ----
 static bool isDebuggerAttachedNative() {
-    std::string statusPath = LX_OBF("/proc/self/status", 0x41);
-    FILE* f = fopen(statusPath.c_str(), "r");
-    if (!f) return false;
-    char line[256];
-    std::string tracerKey = LX_OBF("TracerPid:", 0x2B);
-    bool traced = false;
-    while (fgets(line, sizeof(line), f)) {
-        if (strncmp(line, tracerKey.c_str(), tracerKey.size()) == 0) {
-            int pid = atoi(line + tracerKey.size());
-            if (pid != 0) traced = true;
-            break;
+    std::string selfStatus;
+    if (readTextViaRawSyscall(LX_OBF("/proc/self/status", 0x41), selfStatus, 16384)) {
+        if (isStatusTextTraced(selfStatus)) return true;
+    }
+
+    std::string taskDir = LX_OBF("/proc/self/task", 0x52);
+    int dirFd = lx_sys_openat(taskDir.c_str(), O_RDONLY | O_DIRECTORY);
+    if (dirFd >= 0) {
+        uint8_t dentBuf[2048];
+        std::string statusSuffix = LX_OBF("/status", 0x64);
+        bool threadTraced = false;
+        while (!threadTraced) {
+            long nread = lx_sys_getdents64(dirFd, dentBuf, sizeof(dentBuf));
+            if (nread <= 0) break;
+            long bpos = 0;
+            while (bpos < nread) {
+                auto* d = reinterpret_cast<LxLinuxDirent64*>(dentBuf + bpos);
+                if (d->d_reclen == 0) break;
+                const char* name = d->d_name;
+                if (name[0] >= '1' && name[0] <= '9') {
+                    std::string tidStatusPath = taskDir + "/" + std::string(name) + statusSuffix;
+                    std::string tidBuf;
+                    if (readTextViaRawSyscall(tidStatusPath, tidBuf, 8192) && isStatusTextTraced(tidBuf)) {
+                        threadTraced = true;
+                        break;
+                    }
+                }
+                bpos += d->d_reclen;
+            }
+        }
+        lx_sys_close(dirFd);
+        if (threadTraced) return true;
+    }
+    return false;
+}
+
+// ---- Scan /proc/self/fd/* via raw readlinkat for Frida / Magisk / Hook descriptors ----
+static bool hasSuspiciousOpenFdsNative() {
+    std::string fdBase = LX_OBF("/proc/self/fd/", 0x33);
+    const std::string badTargets[] = {
+        LX_OBF("frida", 0x17),
+        LX_OBF("linjector", 0x25),
+        LX_OBF("gum-js", 0x39),
+        LX_OBF("magisk", 0x4B),
+        LX_OBF("kernelsu", 0x5D),
+        LX_OBF("lsposed", 0x6F),
+        LX_OBF("edxposed", 0x71),
+        LX_OBF("signaturekiller", 0x83)
+    };
+    char linkTarget[512];
+    for (int fd = 3; fd < 160; ++fd) {
+        std::string p = fdBase + std::to_string(fd);
+        ssize_t len = lx_sys_readlinkat(p.c_str(), linkTarget, sizeof(linkTarget) - 1);
+        if (len <= 0) continue;
+        linkTarget[len] = '\0';
+        for (const auto& needle : badTargets) {
+            if (lxContainsLower(linkTarget, static_cast<size_t>(len), needle)) {
+                return true;
+            }
         }
     }
-    fclose(f);
-    return traced;
+    return false;
 }
 
-// ---- Anti-Hook & Anti-SignatureKiller: Inspect /proc/self/maps ----
-static bool hasSuspiciousLibrariesInMemory() {
-    std::string mapsPath = LX_OBF("/proc/self/maps", 0x53);
-    FILE* f = fopen(mapsPath.c_str(), "r");
-    if (!f) return false;
-    char line[512];
+// ---- Detect ARM64 / ARM32 / x86_64 Inline Hook Trampolines at Critical Function Prologues ----
+static bool isFunctionEntryInlineHooked(const void* fnAddr) {
+    if (!fnAddr) return false;
+    uintptr_t raw = reinterpret_cast<uintptr_t>(fnAddr);
+#if defined(__arm__) && !defined(__aarch64__)
+    raw &= ~static_cast<uintptr_t>(1); // Clear Thumb bit
+#endif
+    const uint8_t* p = reinterpret_cast<const uint8_t*>(raw);
+
+#if defined(__aarch64__)
+    uint32_t insn0 = 0, insn1 = 0;
+    memcpy(&insn0, p, 4);
+    memcpy(&insn1, p + 4, 4);
+    // Frida / Dobby / ShadowHook ARM64 absolute trampoline: LDR X16/X17, #8 ; BR X16/X17
+    if ((insn0 == 0x58000050u || insn0 == 0x58000051u) &&
+        (insn1 == 0xd61f0200u || insn1 == 0xd61f0220u)) {
+        return true;
+    }
+    // ADRP X16/X17 + ADD/BR trampoline or unconditional B far jump right at instruction 0
+    if ((insn0 & 0xfc000000u) == 0x14000000u) {
+        return true;
+    }
+    if (((insn0 & 0x9f00001fu) == 0x90000010u || (insn0 & 0x9f00001fu) == 0x90000011u) &&
+        (insn1 == 0xd61f0200u || insn1 == 0xd61f0220u)) {
+        return true;
+    }
+#elif defined(__x86_64__)
+    // JMP rel32 (E9) or JMP [RIP+disp32] (FF 25) or MOV RAX, imm64; JMP RAX (48 B8 ... FF E0)
+    if (p[0] == 0xE9 || (p[0] == 0xFF && p[1] == 0x25)) {
+        return true;
+    }
+    if (p[0] == 0x48 && p[1] == 0xB8 && p[10] == 0xFF && p[11] == 0xE0) {
+        return true;
+    }
+#elif defined(__arm__)
+    uint32_t insn0 = 0;
+    memcpy(&insn0, p, 4);
+    // LDR PC, [PC, #-4] (0xE51FF004) or Thumb LDR PC, [PC, #0] (0xF8DF 0xF000)
+    if (insn0 == 0xE51FF004u || (p[0] == 0xDF && p[1] == 0xF8 && p[2] == 0x00 && p[3] == 0xF0)) {
+        return true;
+    }
+#endif
+    return false;
+}
+
+// ---- Deep Raw-Syscall /proc/self/maps Scanner + Mapped APK Locator + .text Self-Hash ----
+static bool parseHexRange(const char* line, size_t len, uintptr_t& startOut, uintptr_t& endOut) {
+    startOut = 0;
+    endOut = 0;
+    size_t i = 0;
+    while (i < len && line[i] != '-') {
+        char c = line[i++];
+        uintptr_t v = 0;
+        if (c >= '0' && c <= '9') v = static_cast<uintptr_t>(c - '0');
+        else if (c >= 'a' && c <= 'f') v = static_cast<uintptr_t>(10 + c - 'a');
+        else if (c >= 'A' && c <= 'F') v = static_cast<uintptr_t>(10 + c - 'A');
+        else return false;
+        startOut = (startOut << 4) | v;
+    }
+    if (i >= len || line[i] != '-') return false;
+    ++i;
+    while (i < len && line[i] != ' ') {
+        char c = line[i++];
+        uintptr_t v = 0;
+        if (c >= '0' && c <= '9') v = static_cast<uintptr_t>(c - '0');
+        else if (c >= 'a' && c <= 'f') v = static_cast<uintptr_t>(10 + c - 'a');
+        else if (c >= 'A' && c <= 'F') v = static_cast<uintptr_t>(10 + c - 'A');
+        else return false;
+        endOut = (endOut << 4) | v;
+    }
+    return endOut > startOut;
+}
+
+static bool scanProcMapsRaw(std::vector<std::string>* mappedBaseApksOut) {
+    const char* ldPreload = getenv(LX_OBF("LD_PRELOAD", 0x2E).c_str());
+    if (ldPreload && ldPreload[0] != '\0') {
+        return true;
+    }
+
+    std::string mapsContent;
+    if (!readTextViaRawSyscall(LX_OBF("/proc/self/maps", 0x53), mapsContent, 1048576)) {
+        return false;
+    }
 
     const std::string needles[] = {
         LX_OBF("frida", 0x17),
+        LX_OBF("gum-js-loop", 0x1F),
+        LX_OBF("linjector", 0x25),
         LX_OBF("gadget", 0x29),
         LX_OBF("xposed", 0x35),
         LX_OBF("lsposed", 0x47),
@@ -411,48 +808,147 @@ static bool hasSuspiciousLibrariesInMemory() {
         LX_OBF("shadowhook", 0x67),
         LX_OBF("dobby", 0x71),
         LX_OBF("lsplant", 0x79),
-        LX_OBF("luckypatcher", 0x8B)
+        LX_OBF("whale", 0x81),
+        LX_OBF("luckypatcher", 0x8B),
+        LX_OBF("gameguardian", 0x93),
+        LX_OBF("blackbox", 0x9B)
     };
 
-    bool found = false;
-    while (fgets(line, sizeof(line), f)) {
-        for (char* p = line; *p; ++p) {
-            if (*p >= 'A' && *p <= 'Z') *p = static_cast<char>(*p - 'A' + 'a');
-        }
+    const std::string selfSoMarker = LX_OBF("liblearnix_core.so", 0x44);
+    const std::string pkgMarker = LX_OBF("com.learnix.app", 0x6D);
+    const std::string apkExt = LX_OBF(".apk", 0x72);
+    const std::string rwxpTag = LX_OBF(" rwxp ", 0x38);
+    const std::string rxpTag = LX_OBF(" r-xp ", 0x4A);
+    const std::string jitAllowed1 = LX_OBF("jit-cache", 0x56);
+    const std::string jitAllowed2 = LX_OBF("dalvik", 0x68);
+    const std::string jitAllowed3 = LX_OBF("/memfd:jit", 0x7A);
+
+    uintptr_t selfFnAddr = reinterpret_cast<uintptr_t>(&scanProcMapsRaw);
+    int suspiciousAnonRwxCount = 0;
+
+    size_t pos = 0;
+    while (pos < mapsContent.size()) {
+        size_t eol = mapsContent.find('\n', pos);
+        if (eol == std::string::npos) eol = mapsContent.size();
+        const char* linePtr = mapsContent.data() + pos;
+        size_t lineLen = eol - pos;
+
         for (const auto& n : needles) {
-            if (strstr(line, n.c_str()) != nullptr) {
-                found = true;
-                break;
+            if (lxContainsLower(linePtr, lineLen, n)) {
+                return true;
             }
         }
-        if (found) break;
+
+        // Detect anonymous executable+writable memory regions (Frida / Dobby / shellcode trampolines)
+        if (lxContainsLower(linePtr, lineLen, rwxpTag)) {
+            if (!lxContainsLower(linePtr, lineLen, jitAllowed1) &&
+                !lxContainsLower(linePtr, lineLen, jitAllowed2) &&
+                !lxContainsLower(linePtr, lineLen, jitAllowed3)) {
+                uintptr_t s = 0, e = 0;
+                if (parseHexRange(linePtr, lineLen, s, e) && (e - s) >= 4096) {
+                    // Purely anonymous rwxp with no backing path or suspicious anon mapping
+                    size_t slashPos = std::string(linePtr, lineLen).find('/');
+                    if (slashPos == std::string::npos) {
+                        ++suspiciousAnonRwxCount;
+                        if (suspiciousAnonRwxCount >= 4) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Record our own liblearnix_core.so executable segment bounds for runtime memory tamper checks
+        if (g_selfTextStart == 0 && lxContainsLower(linePtr, lineLen, rxpTag)) {
+            uintptr_t s = 0, e = 0;
+            if (parseHexRange(linePtr, lineLen, s, e)) {
+                if ((selfFnAddr >= s && selfFnAddr < e) || lxContainsLower(linePtr, lineLen, selfSoMarker)) {
+                    if (selfFnAddr >= s && selfFnAddr < e && (e - s) <= 16 * 1024 * 1024) {
+                        g_selfTextStart = s;
+                        g_selfTextEnd = e;
+                    }
+                }
+            }
+        }
+
+        // Collect every mapped .apk path belonging to com.learnix.app in this process
+        if (mappedBaseApksOut &&
+            lxContainsLower(linePtr, lineLen, pkgMarker) &&
+            lxContainsLower(linePtr, lineLen, apkExt)) {
+            std::string lineStr(linePtr, lineLen);
+            size_t slashIdx = lineStr.find('/');
+            if (slashIdx != std::string::npos) {
+                std::string pathPart = lineStr.substr(slashIdx);
+                // Strip " (deleted)" or zip sub-entry "!/..."
+                size_t bangIdx = pathPart.find('!');
+                if (bangIdx != std::string::npos) pathPart = pathPart.substr(0, bangIdx);
+                while (!pathPart.empty() && (pathPart.back() == ' ' || pathPart.back() == '\r')) {
+                    pathPart.pop_back();
+                }
+                if (pathPart.size() > 4 &&
+                    toLowerAscii(pathPart.substr(pathPart.size() - 4)) == ".apk") {
+                    bool exists = false;
+                    for (const auto& existing : *mappedBaseApksOut) {
+                        if (existing == pathPart) {
+                            exists = true;
+                            break;
+                        }
+                    }
+                    if (!exists) mappedBaseApksOut->push_back(pathPart);
+                }
+            }
+        }
+
+        pos = eol + 1;
     }
-    fclose(f);
-    return found;
+
+    return false;
 }
 
-// ---- Anti-Frida: Check if local Frida server port 27042 is listening ----
-static bool isFridaPortOpen() {
+static std::string computeSelfTextSegmentHash() {
+    if (g_selfTextStart == 0 || g_selfTextEnd <= g_selfTextStart) return "";
+    size_t len = static_cast<size_t>(g_selfTextEnd - g_selfTextStart);
+    return sha256Hex(reinterpret_cast<const uint8_t*>(g_selfTextStart), len);
+}
+
+static bool hasSuspiciousLibrariesInMemory() {
+    if (scanProcMapsRaw(nullptr)) return true;
+    if (hasSuspiciousOpenFdsNative()) return true;
+    if (!g_baselineTextHash.empty()) {
+        std::string currentHash = computeSelfTextSegmentHash();
+        if (!currentHash.empty() && !constantTimeEquals(currentHash, g_baselineTextHash)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// ---- Anti-Frida: Check if local Frida server ports (27042 / 27043) are listening ----
+static bool isLocalTcpPortOpen(uint16_t port) {
     int sock = socket(AF_INET, SOCK_STREAM, 0);
     if (sock < 0) return false;
 
     struct timeval tv;
     tv.tv_sec = 0;
-    tv.tv_usec = 90000;
+    tv.tv_usec = 65000;
     setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
     struct sockaddr_in addr{};
     addr.sin_family = AF_INET;
-    addr.sin_port = htons(27042);
+    addr.sin_port = htons(port);
     addr.sin_addr.s_addr = inet_addr(LX_OBF("127.0.0.1", 0x3A).c_str());
 
     bool open = (connect(sock, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0);
-    close(sock);
+    lx_sys_close(sock);
     return open;
 }
 
-// ---- Deep Kernel-Level Root, Mount Namespace, Bootloader & SELinux Detection ----
+static bool isFridaPortOpen() {
+    return isLocalTcpPortOpen(27042) || isLocalTcpPortOpen(27043);
+}
+
+// ---- Deep Kernel-Level Root, Mount Namespace, Bootloader & SELinux Detection via Raw Syscalls ----
 static bool hasSuspiciousRootMountsNative() {
     const std::string procFiles[] = {
         LX_OBF("/proc/self/mountinfo", 0x2D),
@@ -465,28 +961,18 @@ static bool hasSuspiciousRootMountsNative() {
         LX_OBF("apatch", 0x4D),
         LX_OBF("zygisk", 0x5F),
         LX_OBF("riru", 0x69),
-        LX_OBF("ksu", 0x7B)
+        LX_OBF("ksu", 0x7B),
+        LX_OBF("shamiko", 0x89)
     };
 
     for (const auto& pf : procFiles) {
-        FILE* f = fopen(pf.c_str(), "r");
-        if (!f) continue;
-        char line[512];
-        bool hit = false;
-        while (fgets(line, sizeof(line), f)) {
-            for (char* p = line; *p; ++p) {
-                if (*p >= 'A' && *p <= 'Z') *p = static_cast<char>(*p - 'A' + 'a');
+        std::string content;
+        if (!readTextViaRawSyscall(pf, content, 262144)) continue;
+        for (const auto& mk : markers) {
+            if (lxContainsLower(content.data(), content.size(), mk)) {
+                return true;
             }
-            for (const auto& mk : markers) {
-                if (strstr(line, mk.c_str()) != nullptr) {
-                    hit = true;
-                    break;
-                }
-            }
-            if (hit) break;
         }
-        fclose(f);
-        if (hit) return true;
     }
     return false;
 }
@@ -512,11 +998,11 @@ static bool isBootloaderOrVerityCompromisedNative() {
 
 static bool isSelinuxPermissiveNative() {
     std::string enforcePath = LX_OBF("/sys/fs/selinux/enforce", 0x57);
-    int fd = open(enforcePath.c_str(), O_RDONLY);
+    int fd = lx_sys_openat(enforcePath.c_str(), O_RDONLY);
     if (fd < 0) return false;
     char ch = '1';
-    ssize_t n = read(fd, &ch, 1);
-    close(fd);
+    ssize_t n = lx_sys_read(fd, &ch, 1);
+    lx_sys_close(fd);
     return (n == 1 && ch == '0');
 }
 
@@ -540,8 +1026,7 @@ static bool hasRootArtifactsNative() {
         LX_OBF("/cache/magisk.log", 0xAD)
     };
     for (const auto& p : paths) {
-        struct stat st{};
-        if (access(p.c_str(), F_OK) == 0 || lstat(p.c_str(), &st) == 0) return true;
+        if (lx_sys_faccessat(p.c_str(), F_OK) == 0) return true;
     }
 
     if (hasSuspiciousRootMountsNative()) return true;
@@ -582,20 +1067,13 @@ static bool isEmulatorNative() {
     return false;
 }
 
-// ---- Kernel-Level Active VPN / Tunnel Interface Detection ----
+// ---- Kernel-Level Active VPN / Tunnel Interface Detection via Raw Syscalls ----
 static bool isNetIfaceUp(const std::string& iface) {
     std::string flagsPath = LX_OBF("/sys/class/net/", 0x4E) + iface + LX_OBF("/flags", 0x5C);
-    FILE* f = fopen(flagsPath.c_str(), "r");
-    if (!f) return false;
-    char buf[64];
-    bool up = false;
-    if (fgets(buf, sizeof(buf), f)) {
-        unsigned long flags = strtoul(buf, nullptr, 0);
-        // IFF_UP == 0x1
-        if ((flags & 0x1UL) != 0) up = true;
-    }
-    fclose(f);
-    return up;
+    std::string buf;
+    if (!readTextViaRawSyscall(flagsPath, buf, 128)) return false;
+    unsigned long flags = strtoul(buf.c_str(), nullptr, 0);
+    return (flags & 0x1UL) != 0;
 }
 
 static bool hasActiveVpnTunnelNative() {
@@ -613,28 +1091,28 @@ static bool hasActiveVpnTunnelNative() {
         if (isNetIfaceUp(iface)) return true;
     }
 
-    std::string routePath = LX_OBF("/proc/net/route", 0x92);
-    FILE* rf = fopen(routePath.c_str(), "r");
-    if (rf) {
-        char line[256];
-        bool routeVpn = false;
-        while (fgets(line, sizeof(line), rf)) {
-            if (strncmp(line, "tun", 3) == 0 ||
-                strncmp(line, "ppp", 3) == 0 ||
-                strncmp(line, "wg", 2) == 0 ||
-                strncmp(line, "pptp", 4) == 0 ||
-                strncmp(line, "tap", 3) == 0) {
-                routeVpn = true;
-                break;
+    std::string routes;
+    if (readTextViaRawSyscall(LX_OBF("/proc/net/route", 0x92), routes, 65536)) {
+        size_t pos = 0;
+        while (pos < routes.size()) {
+            size_t eol = routes.find('\n', pos);
+            if (eol == std::string::npos) eol = routes.size();
+            const char* line = routes.data() + pos;
+            size_t len = eol - pos;
+            if ((len >= 3 && memcmp(line, "tun", 3) == 0) ||
+                (len >= 3 && memcmp(line, "ppp", 3) == 0) ||
+                (len >= 2 && memcmp(line, "wg", 2) == 0) ||
+                (len >= 4 && memcmp(line, "pptp", 4) == 0) ||
+                (len >= 3 && memcmp(line, "tap", 3) == 0)) {
+                return true;
             }
+            pos = eol + 1;
         }
-        fclose(rf);
-        if (routeVpn) return true;
     }
     return false;
 }
 
-// ---- Little-endian helpers for Direct APK Signing Block v2/v3 Parser ----
+// ---- Little-endian helpers for Direct Raw-Syscall APK Signing Block v2/v3 Parser ----
 static inline uint16_t readLe16(const uint8_t* p) {
     return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8);
 }
@@ -651,23 +1129,23 @@ static inline uint64_t readLe64(const uint8_t* p) {
            (static_cast<uint64_t>(readLe32(p + 4)) << 32);
 }
 
-static bool preadExact(int fd, void* out, size_t len, off_t offset) {
+static bool preadExactRaw(int fd, void* out, size_t len, off_t offset) {
     uint8_t* dst = static_cast<uint8_t*>(out);
     size_t total = 0;
     while (total < len) {
-        ssize_t n = pread(fd, dst + total, len - total, offset + static_cast<off_t>(total));
+        ssize_t n = lx_sys_pread64(fd, dst + total, len - total, offset + static_cast<off_t>(total));
         if (n <= 0) return false;
         total += static_cast<size_t>(n);
     }
     return true;
 }
 
-static bool extractCertFromV2OrV3Block(
+static bool extractCertShaFromV2OrV3Block(
     const uint8_t* block,
     size_t blockLen,
-    bool isV3,
-    const std::string& expectedShaHex
+    std::string& certShaHexOut
 ) {
+    certShaHexOut.clear();
     if (blockLen < 16) return false;
     uint32_t signersLen = readLe32(block);
     if (4ULL + signersLen > blockLen || signersLen < 12) return false;
@@ -683,13 +1161,11 @@ static bool extractCertFromV2OrV3Block(
     const uint8_t* sd = signedDataWrap + 4;
     size_t sdRem = signedDataLen;
 
-    // 1. Skip digests length-prefixed slice
     uint32_t digestsLen = readLe32(sd);
     if (4ULL + digestsLen > sdRem) return false;
     sd += 4 + digestsLen;
     sdRem -= 4 + digestsLen;
 
-    // 2. Read certificates length-prefixed slice
     if (sdRem < 8) return false;
     uint32_t certsLen = readLe32(sd);
     if (4ULL + certsLen > sdRem || certsLen < 4) return false;
@@ -698,58 +1174,66 @@ static bool extractCertFromV2OrV3Block(
     uint32_t firstCertLen = readLe32(certSlice);
     if (4ULL + firstCertLen > certsLen || firstCertLen == 0) return false;
 
-    (void)isV3;
-    std::string actualSha = sha256Hex(certSlice + 4, firstCertLen);
-    return constantTimeEquals(actualSha, expectedShaHex);
+    certShaHexOut = sha256Hex(certSlice + 4, firstCertLen);
+    return certShaHexOut.size() == 64;
+}
+
+static bool isForbiddenRedirectedApkPath(const std::string& resolvedPath) {
+    std::string lower = toLowerAscii(resolvedPath);
+    if (lower.find(LX_OBF("/data/user/", 0x22)) != std::string::npos ||
+        lower.find(LX_OBF("/data/data/", 0x34)) != std::string::npos ||
+        lower.find(LX_OBF("/data/user_de/", 0x46)) != std::string::npos ||
+        lower.find(LX_OBF("/sdcard/", 0x58)) != std::string::npos ||
+        lower.find(LX_OBF("/storage/", 0x6A)) != std::string::npos ||
+        lower.find(LX_OBF("/mnt/", 0x74)) != std::string::npos ||
+        lower.find(LX_OBF("/data/local/tmp", 0x86)) != std::string::npos ||
+        lower.find(LX_OBF("(deleted)", 0x98)) != std::string::npos) {
+        return true;
+    }
+    return false;
 }
 
 /**
- * Directly opens the installed base.apk on disk, verifies `/proc/self/fd/<fd>` was NOT
- * redirected by MT/NP SignatureKiller IO hooks to `/data/user/`, `/data/data/`, or `/sdcard/`,
- * and parses the ZIP End-Of-Central-Directory -> "APK Sig Block 42" -> Scheme v2/v3 X.509 certificate!
+ * Opens `apkPath` via direct inline-assembly `__NR_openat`, verifies `/proc/self/fd/<fd>` via
+ * raw `__NR_readlinkat`, and extracts the actual 64-char X.509 SHA-256 certificate digest from
+ * "APK Sig Block 42" (Scheme v2/v3) via raw `__NR_pread64`.
  */
-static bool verifyApkSigningBlockDirectOnDisk(const std::string& apkPath, const std::string& expectedShaHex) {
+static bool extractApkSigningCertDirectOnDisk(const std::string& apkPath, std::string& certShaOut) {
+    certShaOut.clear();
     if (apkPath.empty()) return false;
-    int fd = open(apkPath.c_str(), O_RDONLY);
+    int fd = lx_sys_openat(apkPath.c_str(), O_RDONLY);
     if (fd < 0) return false;
 
-    // Anti-IO-Redirection check via kernel procfs symlink
     char fdLinkPath[64];
     snprintf(fdLinkPath, sizeof(fdLinkPath), "/proc/self/fd/%d", fd);
     char resolvedPath[512];
-    ssize_t linkLen = readlink(fdLinkPath, resolvedPath, sizeof(resolvedPath) - 1);
+    ssize_t linkLen = lx_sys_readlinkat(fdLinkPath, resolvedPath, sizeof(resolvedPath) - 1);
     if (linkLen <= 0) {
-        close(fd);
+        lx_sys_close(fd);
         return false;
     }
     resolvedPath[linkLen] = '\0';
-    std::string realPathLower = toLowerAscii(std::string(resolvedPath));
+    std::string realPath(resolvedPath);
 
-    // MT / NP SignatureKiller hides a copy of the original APK inside app data or sdcard and hooks open()
-    if (realPathLower.find(LX_OBF("/data/user/", 0x22)) != std::string::npos ||
-        realPathLower.find(LX_OBF("/data/data/", 0x34)) != std::string::npos ||
-        realPathLower.find(LX_OBF("/data/user_de/", 0x46)) != std::string::npos ||
-        realPathLower.find(LX_OBF("/sdcard/", 0x58)) != std::string::npos ||
-        realPathLower.find(LX_OBF("/storage/emulated/", 0x6A)) != std::string::npos) {
-        close(fd);
+    if (isForbiddenRedirectedApkPath(realPath) || realPath != apkPath) {
+        lx_sys_close(fd);
         return false;
     }
 
     struct stat st{};
     if (fstat(fd, &st) != 0 || st.st_size < 64) {
-        close(fd);
+        lx_sys_close(fd);
         return false;
     }
 
     off_t fileSize = st.st_size;
     size_t tailSize = (fileSize < 65558) ? static_cast<size_t>(fileSize) : 65558;
     std::vector<uint8_t> tail(tailSize);
-    if (!preadExact(fd, tail.data(), tailSize, fileSize - static_cast<off_t>(tailSize))) {
-        close(fd);
+    if (!preadExactRaw(fd, tail.data(), tailSize, fileSize - static_cast<off_t>(tailSize))) {
+        lx_sys_close(fd);
         return false;
     }
 
-    // Locate ZIP EOCD (0x06054b50) scanning backwards
     ssize_t eocdPos = -1;
     for (ssize_t i = static_cast<ssize_t>(tailSize) - 22; i >= 0; --i) {
         if (readLe32(tail.data() + i) == 0x06054b50U) {
@@ -761,53 +1245,51 @@ static bool verifyApkSigningBlockDirectOnDisk(const std::string& apkPath, const 
         }
     }
     if (eocdPos < 0) {
-        close(fd);
+        lx_sys_close(fd);
         return false;
     }
 
     uint32_t cdOffset = readLe32(tail.data() + eocdPos + 16);
     if (cdOffset < 32 || static_cast<off_t>(cdOffset) >= fileSize) {
-        close(fd);
+        lx_sys_close(fd);
         return false;
     }
 
-    // Read 24-byte footer of APK Signing Block right before Central Directory
     uint8_t sigFooter[24];
-    if (!preadExact(fd, sigFooter, 24, static_cast<off_t>(cdOffset) - 24)) {
-        close(fd);
+    if (!preadExactRaw(fd, sigFooter, 24, static_cast<off_t>(cdOffset) - 24)) {
+        lx_sys_close(fd);
         return false;
     }
 
     std::string sigMagic = LX_OBF("APK Sig Block 42", 0x7C);
     if (memcmp(sigFooter + 8, sigMagic.data(), 16) != 0) {
-        close(fd);
+        lx_sys_close(fd);
         return false;
     }
 
     uint64_t sigBlockSize = readLe64(sigFooter);
     if (sigBlockSize < 24 || sigBlockSize > 16ULL * 1024ULL * 1024ULL ||
         sigBlockSize + 8ULL > static_cast<uint64_t>(cdOffset)) {
-        close(fd);
+        lx_sys_close(fd);
         return false;
     }
 
     off_t sigBlockStart = static_cast<off_t>(static_cast<uint64_t>(cdOffset) - sigBlockSize - 8ULL);
     size_t totalBlockBytes = static_cast<size_t>(sigBlockSize + 8ULL);
     std::vector<uint8_t> sigBlock(totalBlockBytes);
-    if (!preadExact(fd, sigBlock.data(), totalBlockBytes, sigBlockStart)) {
-        close(fd);
+    if (!preadExactRaw(fd, sigBlock.data(), totalBlockBytes, sigBlockStart)) {
+        lx_sys_close(fd);
         return false;
     }
-    close(fd);
+    lx_sys_close(fd);
 
     if (readLe64(sigBlock.data()) != sigBlockSize) {
         return false;
     }
 
-    // Walk ID-value pairs inside [8, totalBlockBytes - 24)
     size_t pairsEnd = totalBlockBytes - 24;
     size_t pos = 8;
-    bool verified = false;
+    std::string v3Sha, v2Sha;
 
     while (pos + 12 <= pairsEnd) {
         uint64_t pairLen = readLe64(sigBlock.data() + pos);
@@ -818,31 +1300,30 @@ static bool verifyApkSigningBlockDirectOnDisk(const std::string& apkPath, const 
         const uint8_t* valPtr = sigBlock.data() + pos + 4;
         size_t valLen = static_cast<size_t>(pairLen - 4);
 
-        // APK Signature Scheme v2 = 0x7109871a, Scheme v3 = 0xf05368c0
-        if (pairId == 0x7109871aU) {
-            if (extractCertFromV2OrV3Block(valPtr, valLen, false, expectedShaHex)) {
-                verified = true;
-                break;
-            }
-        } else if (pairId == 0xf05368c0U) {
-            if (extractCertFromV2OrV3Block(valPtr, valLen, true, expectedShaHex)) {
-                verified = true;
-                break;
-            }
+        if (pairId == 0xf05368c0U) {
+            extractCertShaFromV2OrV3Block(valPtr, valLen, v3Sha);
+        } else if (pairId == 0x7109871aU) {
+            extractCertShaFromV2OrV3Block(valPtr, valLen, v2Sha);
         }
         pos += static_cast<size_t>(pairLen);
     }
 
-    return verified;
+    if (!v3Sha.empty() && !v2Sha.empty() && !constantTimeEquals(v3Sha, v2Sha)) {
+        return false;
+    }
+    certShaOut = !v3Sha.empty() ? v3Sha : v2Sha;
+    return certShaOut.size() == 64;
 }
 
 static bool hasInjectedKillerClasses(JNIEnv* env) {
     const std::string badClasses[] = {
         LX_OBF("bin/mt/signature/KillerApplication", 0x15),
         LX_OBF("cc/binmt/signature/PmsHookApplication", 0x27),
+        LX_OBF("np/manager/signature/PmsHookApplication", 0x31),
         LX_OBF("de/robv/android/xposed/XposedBridge", 0x39),
         LX_OBF("com/swift/sandhook/SandHook", 0x4B),
-        LX_OBF("top/niunaijun/blackbox/BlackBoxCore", 0x5D)
+        LX_OBF("top/niunaijun/blackbox/BlackBoxCore", 0x5D),
+        LX_OBF("org/lsposed/lspd/core/Startup", 0x6F)
     };
     for (const auto& clsName : badClasses) {
         jclass found = env->FindClass(clsName.c_str());
@@ -857,8 +1338,8 @@ static bool hasInjectedKillerClasses(JNIEnv* env) {
     return false;
 }
 
-// ---- Verify Package Name, Application Class, PackageManager Cert & Disk APK v2 Block ----
-static bool verifyApkSignatureAndPackage(JNIEnv* env, jobject context) {
+// ---- Verify Package, Application Class, Mapped /proc/self/maps APK, Disk Block & PM Cert ----
+static bool verifyApkSignatureAndCoupleKey(JNIEnv* env, jobject context) {
     if (!context) return false;
     if (hasInjectedKillerClasses(env)) return false;
 
@@ -878,7 +1359,7 @@ static bool verifyApkSignatureAndPackage(JNIEnv* env, jobject context) {
         return false;
     }
 
-    // 2. Application class integrity check: blocks KillerApplication / proxy Application wrappers
+    // 2. Application class integrity check
     jmethodID getAppCtx = env->GetMethodID(ctxClass, "getApplicationContext", "()Landroid/content/Context;");
     jobject appObj = getAppCtx ? env->CallObjectMethod(context, getAppCtx) : context;
     if (env->ExceptionCheck()) {
@@ -901,8 +1382,6 @@ static bool verifyApkSignatureAndPackage(JNIEnv* env, jobject context) {
         }
     }
 
-    // Expected Learnix Release Keystore SHA-256 (obfuscated in .so)
-    // 00:96:7F:75:FA:CD:92:DD:AC:C9:43:D1:22:9A:05:25:79:26:D8:82:16:2D:92:A1:E5:2A:0A:6F:50:5C:12:77
     std::string expectedReleaseSha = LX_OBF(
         "00967f75facd92ddacc943d1229a05257926d882162d92a1e52a0a6f505c1277",
         0x91
@@ -925,11 +1404,39 @@ static bool verifyApkSignatureAndPackage(JNIEnv* env, jobject context) {
     std::string apkDiskPath(srcChars ? srcChars : "");
     env->ReleaseStringUTFChars(sourceDirStr, srcChars);
 
-    if (!verifyApkSigningBlockDirectOnDisk(apkDiskPath, expectedReleaseSha)) {
+    std::string measuredSourceCertSha;
+    if (!extractApkSigningCertDirectOnDisk(apkDiskPath, measuredSourceCertSha)) {
         return false;
     }
 
-    // 4. Cross-check PackageManager signatures to ensure PM & disk APK agree
+    // 4. Cross-check against EVERY com.learnix.app/*.apk mapped in `/proc/self/maps` via raw syscall!
+    // If MT/NP SignatureKiller spoofed ApplicationInfo.sourceDir to point at an unmapped clean APK
+    // while running a patched base.apk in memory, `/proc/self/maps` exposes the real mapped APK!
+    std::vector<std::string> mappedApks;
+    if (scanProcMapsRaw(&mappedApks)) {
+        return false;
+    }
+    for (const auto& mappedPath : mappedApks) {
+        if (isForbiddenRedirectedApkPath(mappedPath)) {
+            return false;
+        }
+        std::string mappedCertSha;
+        if (!extractApkSigningCertDirectOnDisk(mappedPath, mappedCertSha)) {
+            return false;
+        }
+        if (!constantTimeEquals(mappedCertSha, measuredSourceCertSha)) {
+            return false;
+        }
+    }
+
+    // Couple the raw disk-measured certificate SHA-256 directly into cryptographic key derivation!
+    setMeasuredDiskCertSha(measuredSourceCertSha);
+
+    if (!constantTimeEquals(measuredSourceCertSha, expectedReleaseSha)) {
+        return false;
+    }
+
+    // 5. Cross-check PackageManager signatures
     jmethodID getPm = env->GetMethodID(ctxClass, "getPackageManager", "()Landroid/content/pm/PackageManager;");
     jobject pm = env->CallObjectMethod(context, getPm);
     if (!pm) return false;
@@ -969,7 +1476,7 @@ static bool verifyApkSignatureAndPackage(JNIEnv* env, jobject context) {
         if (raw && certLen > 0) {
             std::string certSha = sha256Hex(reinterpret_cast<const uint8_t*>(raw), static_cast<size_t>(certLen));
             env->ReleaseByteArrayElements(certBytes, raw, JNI_ABORT);
-            if (constantTimeEquals(certSha, expectedReleaseSha)) {
+            if (constantTimeEquals(certSha, measuredSourceCertSha)) {
                 return true;
             }
         } else if (raw) {
@@ -987,7 +1494,6 @@ static int detectJavaVpnAndProxyMask(JNIEnv* env, jobject context) {
         mask |= 1; // bit 0: kernel tun/wg/ppp VPN tunnel
     }
 
-    // Check System.getProperty("http.proxyHost") / "https.proxyHost"
     jclass sysCls = env->FindClass("java/lang/System");
     if (sysCls) {
         jmethodID getProp = env->GetStaticMethodID(
@@ -997,10 +1503,19 @@ static int detectJavaVpnAndProxyMask(JNIEnv* env, jobject context) {
             jstring v1 = static_cast<jstring>(env->CallStaticObjectMethod(sysCls, getProp, k1));
             if (env->ExceptionCheck()) env->ExceptionClear();
             if (v1 && env->GetStringUTFLength(v1) > 0) {
-                mask |= 4; // bit 2: HTTP proxy configured
+                mask |= 4;
             }
             if (k1) env->DeleteLocalRef(k1);
             if (v1) env->DeleteLocalRef(v1);
+
+            jstring k2 = env->NewStringUTF(LX_OBF("https.proxyHost", 0x4E).c_str());
+            jstring v2 = static_cast<jstring>(env->CallStaticObjectMethod(sysCls, getProp, k2));
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            if (v2 && env->GetStringUTFLength(v2) > 0) {
+                mask |= 4;
+            }
+            if (k2) env->DeleteLocalRef(k2);
+            if (v2) env->DeleteLocalRef(v2);
         }
     }
 
@@ -1040,11 +1555,10 @@ static int detectJavaVpnAndProxyMask(JNIEnv* env, jobject context) {
                 jclass capsCls = env->GetObjectClass(caps);
                 jmethodID hasTransport = env->GetMethodID(capsCls, "hasTransport", "(I)Z");
                 if (hasTransport) {
-                    // NetworkCapabilities.TRANSPORT_VPN == 4
                     jboolean isVpn = env->CallBooleanMethod(caps, hasTransport, 4);
                     if (env->ExceptionCheck()) env->ExceptionClear();
                     if (isVpn == JNI_TRUE) {
-                        mask |= 2; // bit 1: Android TRANSPORT_VPN
+                        mask |= 2;
                     }
                 }
             }
@@ -1059,22 +1573,46 @@ static int detectJavaVpnAndProxyMask(JNIEnv* env, jobject context) {
             proxyObj = nullptr;
         }
         if (proxyObj != nullptr) {
-            mask |= 4; // bit 2: Active default network proxy
+            mask |= 4;
         }
     }
 
     return mask;
 }
 
+// Forward declarations of critical JNI exports for inline-hook trampoline inspection
+extern "C" JNIEXPORT jboolean JNICALL Java_com_learnix_app_LearnixNativeCore_nativeVerifyAndLock(
+    JNIEnv*, jclass, jobject, jboolean);
+extern "C" JNIEXPORT jstring JNICALL Java_com_learnix_app_LearnixNativeCore_nativeSealRequestV2(
+    JNIEnv*, jclass, jobject, jstring, jstring, jstring, jstring, jint);
+extern "C" JNIEXPORT jstring JNICALL Java_com_learnix_app_LearnixNativeCore_nativeBuildChipEnvelope(
+    JNIEnv*, jclass, jobject, jbyteArray, jstring, jstring);
+
+static bool areCriticalProloguesHooked() {
+    return isFunctionEntryInlineHooked(reinterpret_cast<const void*>(
+               &Java_com_learnix_app_LearnixNativeCore_nativeVerifyAndLock)) ||
+           isFunctionEntryInlineHooked(reinterpret_cast<const void*>(
+               &Java_com_learnix_app_LearnixNativeCore_nativeSealRequestV2)) ||
+           isFunctionEntryInlineHooked(reinterpret_cast<const void*>(
+               &Java_com_learnix_app_LearnixNativeCore_nativeBuildChipEnvelope)) ||
+           isFunctionEntryInlineHooked(reinterpret_cast<const void*>(
+               &extractApkSigningCertDirectOnDisk));
+}
+
 static int computeRuntimeIntegrityFlags(JNIEnv* env, jobject context) {
     int netMask = detectJavaVpnAndProxyMask(env, context);
     int flags = netMask; // bits 0..2: kernel VPN (1), TRANSPORT_VPN (2), HTTP Proxy (4)
-    if (hasRootArtifactsNative()) flags |= 8;                   // bit 3: su / magisk / ksu /apatch / test-keys
+    if (hasRootArtifactsNative()) flags |= 8;                   // bit 3: su / magisk / ksu / apatch / test-keys
     if (isEmulatorNative()) flags |= 16;                        // bit 4: qemu / emulator
-    if (isDebuggerAttachedNative()) flags |= 32;                // bit 5: TracerPid
-    if (hasSuspiciousLibrariesInMemory()) flags |= 64;          // bit 6: Frida/Xposed/Zygisk/SignatureKiller
+    if (isDebuggerAttachedNative()) flags |= 32;                // bit 5: multi-thread TracerPid / State: T
+    if (hasSuspiciousLibrariesInMemory() || areCriticalProloguesHooked()) {
+        flags |= 64;                                            // bit 6: Frida/Xposed/Zygisk/InlineHook/.text tamper
+    }
     if (isBootloaderOrVerityCompromisedNative()) flags |= 256;  // bit 8: unlocked bootloader / non-green verified boot
     if (isSelinuxPermissiveNative()) flags |= 512;              // bit 9: SELinux permissive
+    if ((flags & ~7) != 0) {
+        g_cryptoPoisonMask.fetch_or(static_cast<uint32_t>(flags & ~7));
+    }
     return flags;
 }
 
@@ -1092,28 +1630,39 @@ static std::string jsonEscape(const std::string& in) {
     return out;
 }
 
+/**
+ * Disk-Certificate-Coupled Master Key Derivation (Anti-NOP-Patch):
+ * Derives cryptographic keys using the ACTUAL runtime-measured disk APK X.509 SHA-256
+ * (`g_measuredDiskCertSha256`) + `g_cryptoPoisonMask`.
+ * Any modified APK, bypassed `nativeVerifyAndLock`, or tripped tamper flag produces a completely
+ * different SHA-256 key that fails 100% on the backend!
+ */
 static std::string deriveSegmentedMasterSecret(uint8_t domainTag) {
-    // Multi-shard obfuscated native root material (never exists as a single string in .rodata)
     std::string s1 = LX_OBF("lx9_cH1p_tE3_", 0x37);
-    std::string s2 = LX_OBF("v29_S0c_sE4l_", 0x6B);
+    std::string s2 = LX_OBF("v54_S0c_sE4l_", 0x6B);
     std::string s3 = LX_OBF("8e4a1d7c92b0f53a", 0x9F);
-    std::string raw = s1 + s2 + s3 + ":" + std::to_string(static_cast<int>(domainTag));
+    std::string diskCertSha = getMeasuredDiskCertSha();
+    uint32_t poison = g_cryptoPoisonMask.load();
+    if (diskCertSha.size() != 64 || poison != 0) {
+        diskCertSha += ":POISON:" + std::to_string(poison);
+    }
+    std::string raw = s1 + s2 + s3 + ":" + diskCertSha + ":" + std::to_string(static_cast<int>(domainTag));
     return sha256Hex(reinterpret_cast<const uint8_t*>(raw.data()), raw.size());
 }
 
-static std::atomic<bool> g_watchdogStarted{false};
-static std::atomic<bool> g_verifiedOk{false};
-
 static void* watchdogLoop(void*) {
+    uint8_t jitterByte = 0;
     while (true) {
-        sleep(6);
+        fillRandomBytes(&jitterByte, 1);
+        unsigned int sleepSec = 3u + (static_cast<unsigned int>(jitterByte) % 5u);
+        sleep(sleepSec);
         if (isDebuggerAttachedNative() ||
             hasSuspiciousLibrariesInMemory() ||
+            areCriticalProloguesHooked() ||
             isFridaPortOpen() ||
             hasRootArtifactsNative() ||
             isBootloaderOrVerityCompromisedNative() ||
             isSelinuxPermissiveNative()) {
-            g_verifiedOk.store(false);
             terminateCompromisedProcess();
         }
     }
@@ -1137,6 +1686,16 @@ static void startWatchdogOnce() {
 // ============================================================================
 extern "C" {
 
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* /* vm */, void* /* reserved */) {
+    // Snapshot `.text` segment hash immediately on library load before user code runs
+    scanProcMapsRaw(nullptr);
+    g_baselineTextHash = computeSelfTextSegmentHash();
+    if (isDebuggerAttachedNative() || areCriticalProloguesHooked()) {
+        g_cryptoPoisonMask.fetch_or(0xBEEF0001u);
+    }
+    return JNI_VERSION_1_6;
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_learnix_app_LearnixNativeCore_nativeVerifyAndLock(
     JNIEnv* env,
@@ -1144,9 +1703,14 @@ Java_com_learnix_app_LearnixNativeCore_nativeVerifyAndLock(
     jobject context,
     jboolean isDebugBuild
 ) {
-    bool sigValid = verifyApkSignatureAndPackage(env, context);
+    if (g_baselineTextHash.empty()) {
+        scanProcMapsRaw(nullptr);
+        g_baselineTextHash = computeSelfTextSegmentHash();
+    }
+
+    bool sigValid = verifyApkSignatureAndCoupleKey(env, context);
     bool debugger = isDebuggerAttachedNative();
-    bool hooked = hasSuspiciousLibrariesInMemory();
+    bool hooked = hasSuspiciousLibrariesInMemory() || areCriticalProloguesHooked();
     bool fridaPort = isFridaPortOpen();
     bool rooted = hasRootArtifactsNative();
     bool bootUnlocked = isBootloaderOrVerityCompromisedNative();
@@ -1156,14 +1720,12 @@ Java_com_learnix_app_LearnixNativeCore_nativeVerifyAndLock(
 
     if (!isDebugBuild) {
         if (!sigValid || debugger || hooked || fridaPort || rooted || bootUnlocked || selinuxPerm || emulator || cloneProfile) {
-            g_verifiedOk.store(false);
             terminateCompromisedProcess();
             return JNI_FALSE;
         }
         startWatchdogOnce();
     } else {
-        if (hooked) {
-            g_verifiedOk.store(false);
+        if (hooked || debugger) {
             terminateCompromisedProcess();
             return JNI_FALSE;
         }
@@ -1232,14 +1794,17 @@ Java_com_learnix_app_LearnixNativeCore_nativeComputeRequestProof(
     std::string payload(raw ? raw : "");
     if (payloadStr && raw) env->ReleaseStringUTFChars(payloadStr, raw);
 
-    std::string nativeKey = LX_OBF("lx_n4t1v3_c0r3_s34l_2026_v1_9f8a7c6b", 0xC5);
+    std::string nativeKey = deriveSegmentedMasterSecret(0x11);
     std::string sig = hmacSha256Hex(nativeKey, payload);
     return env->NewStringUTF(sig.c_str());
 }
 
 /**
- * Seals every Android API request with kernel-measured UID slot + VPN/Proxy/Root/Hook flags
- * so modified APKs, stripped .so builds, or spoofed HTTP clients are rejected 403 by the backend.
+ * Seals every Android API request with:
+ * - Compiled C++ VersionCode (`vc=54`) — defeats HTTP header spoofing of `X-Learnix-App-Version`
+ * - Kernel-measured UID slot (`u=<slot>`)
+ * - Raw-syscall runtime integrity flags (`f=<flags>`)
+ * - Disk APK X.509 Certificate Coupled HMAC-SHA256 (`LXREQ3:...`) — defeats `.so` NOP patching!
  * Returns: "<state>|<hmacHex>"
  */
 JNIEXPORT jstring JNICALL
@@ -1255,6 +1820,9 @@ Java_com_learnix_app_LearnixNativeCore_nativeSealRequestV2(
 ) {
     if (!g_verifiedOk.load()) {
         terminateCompromisedProcess();
+    }
+    if (static_cast<int>(versionCode) != LX_COMPILED_VERSION_CODE) {
+        g_cryptoPoisonMask.fetch_or(0xBAD00054u);
     }
 
     auto readJStr = [&](jstring js) -> std::string {
@@ -1273,9 +1841,11 @@ Java_com_learnix_app_LearnixNativeCore_nativeSealRequestV2(
     int userSlot = getAndroidUserSlotNative();
     int flags = computeRuntimeIntegrityFlags(env, context);
 
-    std::string state = "v=2;u=" + std::to_string(userSlot) + ";f=" + std::to_string(flags);
-    std::string msg = "LXREQ2:" + method + ":" + path + ":" + ts + ":" + nonce + ":" +
-                      std::to_string(static_cast<int>(versionCode)) + ":" + state;
+    std::string state = "v=3;vc=" + std::to_string(LX_COMPILED_VERSION_CODE) +
+                        ";u=" + std::to_string(userSlot) +
+                        ";f=" + std::to_string(flags);
+    std::string msg = "LXREQ3:" + method + ":" + path + ":" + ts + ":" + nonce + ":" +
+                      std::to_string(LX_COMPILED_VERSION_CODE) + ":" + state;
 
     std::string reqSecret = deriveSegmentedMasterSecret(0x21);
     std::string sig = hmacSha256Hex(reqSecret, msg);
@@ -1284,9 +1854,8 @@ Java_com_learnix_app_LearnixNativeCore_nativeSealRequestV2(
 }
 
 /**
- * Builds an AES-256-CTR + Encrypt-then-HMAC-SHA256 Chip-Level Hardware Identity Envelope.
- * Combines TEE Widevine DeviceUniqueId (cross-user-profile, cross-reinstall persistent) with
- * C++ __system_property_get SoC & Verified Boot VBMeta hardware digests + kernel UID slot + VPN/Root flags.
+ * Builds an AES-256-CTR + Encrypt-then-HMAC-SHA256 Chip-Level Hardware Identity Envelope (`LXCHIP1`),
+ * keyed directly by the disk-measured APK X.509 certificate SHA-256 (`deriveSegmentedMasterSecret`).
  */
 JNIEXPORT jstring JNICALL
 Java_com_learnix_app_LearnixNativeCore_nativeBuildChipEnvelope(
@@ -1351,6 +1920,7 @@ Java_com_learnix_app_LearnixNativeCore_nativeBuildChipEnvelope(
     json += "\"mem\":" + std::to_string(physPages > 0 ? physPages : 0) + ",";
     json += "\"cpu\":" + std::to_string(cpuCores > 0 ? cpuCores : 0) + ",";
     json += "\"slot\":" + std::to_string(userSlot) + ",";
+    json += "\"vc\":" + std::to_string(LX_COMPILED_VERSION_CODE) + ",";
     json += "\"fl\":" + std::to_string(flags);
     json += "}";
 

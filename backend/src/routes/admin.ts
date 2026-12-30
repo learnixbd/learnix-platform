@@ -33,6 +33,11 @@ import {
 } from './app';
 import { getAutoUploadSecret } from './autoUpload';
 import {
+  getPlayIntegrityConfig,
+  isPlayIntegrityDecoderConfigured,
+  updatePlayIntegrityConfig,
+} from '../lib/playIntegrityVerifier';
+import {
   generateRandomWebhookSecret,
   getPaymentWebhookConfig,
   parseIncomingPaymentPayload,
@@ -3164,6 +3169,57 @@ router.delete('/payment-webhook/:id', async (req, res, next) => {
     }
     await prisma.mobilePaymentWebhook.delete({ where: { id } });
     return res.json({ ok: true, message: `Deleted unclaimed TrxID ${existing.trxId}.` });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/play-integrity', async (_req, res, next) => {
+  try {
+    const cfg = await getPlayIntegrityConfig(true);
+    return res.json({
+      enabled: cfg.enabled,
+      cloudProjectNumber: cfg.cloudProjectNumber,
+      hasDecryptionKey: Boolean(cfg.decryptionKeyBase64),
+      hasVerificationKey: Boolean(cfg.verificationKeyBase64),
+      hasServiceAccountJson: Boolean(cfg.serviceAccountJson),
+      decoderActive: isPlayIntegrityDecoderConfigured(cfg),
+      requirePlayStoreRecognized: cfg.requirePlayStoreRecognized,
+      requireStrongIntegrity: cfg.requireStrongIntegrity,
+      updatedAt: cfg.updatedAt || null,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/play-integrity', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        enabled: z.boolean().optional(),
+        cloudProjectNumber: z.string().max(40).optional(),
+        decryptionKeyBase64: z.string().max(1024).optional(),
+        verificationKeyBase64: z.string().max(2048).optional(),
+        serviceAccountJson: z.string().max(32768).optional(),
+        requirePlayStoreRecognized: z.boolean().optional(),
+        requireStrongIntegrity: z.boolean().optional(),
+      })
+      .parse(req.body);
+
+    const updated = await updatePlayIntegrityConfig(body);
+    return res.json({
+      message: 'Google Play Integrity server verification policy updated.',
+      enabled: updated.enabled,
+      cloudProjectNumber: updated.cloudProjectNumber,
+      hasDecryptionKey: Boolean(updated.decryptionKeyBase64),
+      hasVerificationKey: Boolean(updated.verificationKeyBase64),
+      hasServiceAccountJson: Boolean(updated.serviceAccountJson),
+      decoderActive: isPlayIntegrityDecoderConfigured(updated),
+      requirePlayStoreRecognized: updated.requirePlayStoreRecognized,
+      requireStrongIntegrity: updated.requireStrongIntegrity,
+      updatedAt: updated.updatedAt || null,
+    });
   } catch (err) {
     next(err);
   }

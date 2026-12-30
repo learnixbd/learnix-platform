@@ -277,6 +277,19 @@ router.post('/checkout', requireAuth, async (req: AuthRequest, res, next) => {
               { status: 400, code: 'PAYMENT_AMOUNT_MISMATCH' }
             );
           }
+          if (
+            body.payerPhone &&
+            normalizedPhone &&
+            /^01[3-9]\d{8}$/.test(webhookRecord.senderNumber) &&
+            webhookRecord.senderNumber !== normalizedPhone
+          ) {
+            throw Object.assign(
+              new Error(
+                'প্রেরক মোবাইল নম্বরটি এই Transaction ID-র সাথে মিলছে না। সঠিক নম্বর ও TrxID দিয়ে আবার চেষ্টা করুন।'
+              ),
+              { status: 400, code: 'PAYMENT_SENDER_MISMATCH' }
+            );
+          }
           matchedWebhookId = webhookRecord.id;
           if (!normalizedPhone && /^01[3-9]\d{8}$/.test(webhookRecord.senderNumber)) {
             normalizedPhone = webhookRecord.senderNumber;

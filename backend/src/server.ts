@@ -28,10 +28,15 @@ import appRoutes, {
   warmActiveApkEdgeCache,
 } from './routes/app';
 import { enforceAndroidNativeIntegrity } from './lib/hardwareTrialGuard';
+import {
+  enforceHiddenApiSurface,
+  opaqueApiTunnelUnwrapper,
+} from './lib/opaqueApiGateway';
 import { warmBackgroundCoursePdfStartup } from './lib/secureDocService';
 
 const app = express();
 
+app.disable('x-powered-by');
 app.set('trust proxy', 1);
 
 app.use(
@@ -132,6 +137,7 @@ app.use(
     level: 6,
     filter: (req, res) => {
       if (
+        req.path.startsWith('/api/_lx/') ||
         req.path.startsWith('/api/courses/media') ||
         req.path.startsWith('/api/courses/secure-doc/chunk/') ||
         req.path.startsWith('/api/courses/secure-doc/page/') ||
@@ -164,7 +170,16 @@ app.use('/api', (req, res, next) => {
 
 app.use(morgan(env.nodeEnv === 'production' ? 'combined' : 'dev'));
 app.use(cookieParser());
+app.use(
+  '/api/_lx',
+  express.text({
+    type: ['text/plain', 'application/octet-stream', 'application/*'],
+    limit: '5mb',
+  })
+);
 app.use(express.json({ limit: '5mb' }));
+app.use(opaqueApiTunnelUnwrapper);
+app.use('/api', enforceHiddenApiSurface);
 
 const globalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -235,8 +250,8 @@ app.use('/api/auth/google', authLimiter);
 app.use('/api/auth/forgot-password', authLimiter);
 
 app.get('/api/health', async (_req, res) => {
-  let version = '1.0.52';
-  let versionCode = 53;
+  let version = '1.0.53';
+  let versionCode = 54;
   try {
     const rel = await getAndroidReleaseConfig();
     version = rel.latestVersionName;
@@ -246,12 +261,8 @@ app.get('/api/health', async (_req, res) => {
   }
   res.json({
     status: 'ok',
-    service: 'learnix-api',
     version,
     versionCode,
-    storage: isR2Configured ? 'cloudflare-r2' : 'local-fallback',
-    googleSignInEnabled: env.googleClientIds.length > 0,
-    autoUploadStructureApi: '/api/auto-upload/structure',
     timestamp: new Date().toISOString(),
   });
 });
@@ -381,6 +392,12 @@ if (fs.existsSync(frontendDist)) {
     return sendBootSealedIndexHtml(req, res);
   });
 }
+
+// Uniform silent 404 on unknown /api/* routes (zero Express default HTML route-reflection leakage)
+app.use('/api', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(404).json({ error: 'Not found' });
+});
 
 app.use(errorHandler);
 

@@ -2,6 +2,7 @@ import { isNativeMobile, getNativeAppVersion, getNativeRequestProof } from './na
 import { secureFetch } from './webShield';
 import {
   buildDpopHeaders,
+  getSyncedTimestampMs,
   signDeviceBindingChallenge,
   syncServerClock,
 } from './deviceCrypto';
@@ -27,6 +28,215 @@ function extractCanonicalPath(fullUrl: string): string {
   }
 }
 
+function extractCanonicalPathAndQuery(fullUrl: string): string {
+  try {
+    const base = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:4000';
+    const parsed = new URL(fullUrl, base);
+    return `${parsed.pathname}${parsed.search}`;
+  } catch {
+    const idx = fullUrl.indexOf('/api/');
+    return idx >= 0 ? fullUrl.slice(idx) : fullUrl;
+  }
+}
+
+// ============================================================================
+// Encrypted Opaque API Tunnel (`POST /api/_lx/:slot` — LXGW1 / LXGW1R)
+// Hides all REST URLs, headers, and JSON payloads from DevTools & extensions.
+// ============================================================================
+const GW_ENC_SEED = ['lx_gW1_eNc_', 'v54_sH1eLd_', '7d2f9a4c1e8b3065'].join('');
+const GW_MAC_SEED = ['lx_gW1_mAc_', 'v54_hIdD3n_', 'c49e0b62f18a73d5'].join('');
+let cachedGwHmacKeyPromise: Promise<CryptoKey> | null = null;
+
+function gwToHex(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    out += bytes[i].toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+function gwFromHex(hex: string): Uint8Array {
+  const clean = hex.trim();
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function gwBase64UrlEncode(bytes: Uint8Array): string {
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function gwBase64UrlDecode(b64Url: string): Uint8Array {
+  const norm = b64Url.replace(/-/g, '+').replace(/_/g, '/');
+  const pad = (4 - (norm.length % 4)) % 4;
+  const bin = atob(norm + '='.repeat(pad));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+function getGwHmacKey(): Promise<CryptoKey> {
+  if (!cachedGwHmacKeyPromise) {
+    cachedGwHmacKeyPromise = crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(GW_MAC_SEED),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+  }
+  return cachedGwHmacKeyPromise;
+}
+
+async function gwHmacSha256Hex(message: string): Promise<string> {
+  const key = await getGwHmacKey();
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message));
+  return gwToHex(new Uint8Array(sig));
+}
+
+async function gwStreamXor(ivBytes: Uint8Array, input: Uint8Array): Promise<Uint8Array> {
+  const seedBytes = new TextEncoder().encode(GW_ENC_SEED);
+  const out = new Uint8Array(input.length);
+  const blockCount = Math.ceil(input.length / 32);
+
+  const blockPromises: Array<Promise<ArrayBuffer>> = [];
+  for (let b = 0; b < blockCount; b++) {
+    const buf = new Uint8Array(seedBytes.length + 16 + 4);
+    buf.set(seedBytes, 0);
+    buf.set(ivBytes.subarray(0, 16), seedBytes.length);
+    const cOff = seedBytes.length + 16;
+    buf[cOff] = (b >>> 24) & 0xff;
+    buf[cOff + 1] = (b >>> 16) & 0xff;
+    buf[cOff + 2] = (b >>> 8) & 0xff;
+    buf[cOff + 3] = b & 0xff;
+    blockPromises.push(crypto.subtle.digest('SHA-256', buf));
+  }
+
+  const digests = await Promise.all(blockPromises);
+  for (let b = 0; b < blockCount; b++) {
+    const ks = new Uint8Array(digests[b]);
+    const offset = b * 32;
+    const chunk = Math.min(32, input.length - offset);
+    for (let j = 0; j < chunk; j++) {
+      out[offset + j] = input[offset + j] ^ ks[j];
+    }
+  }
+  return out;
+}
+
+async function dispatchOpaqueJsonRequest(params: {
+  method: string;
+  targetFullUrl: string;
+  headers: Record<string, string>;
+  bodyStr?: string;
+  allowClockRetry?: boolean;
+}): Promise<{ status: number; ok: boolean; text: string }> {
+  const iv = new Uint8Array(16);
+  crypto.getRandomValues(iv);
+  const slotRand = new Uint8Array(10);
+  crypto.getRandomValues(slotRand);
+
+  const ivHex = gwToHex(iv);
+  const slotHex = gwToHex(slotRand);
+  const tsStr = String(getSyncedTimestampMs());
+
+  const innerObj = {
+    m: params.method.toUpperCase(),
+    u: extractCanonicalPathAndQuery(params.targetFullUrl),
+    h: params.headers,
+    ...(params.bodyStr !== undefined ? { b: params.bodyStr } : {}),
+  };
+
+  const plainBytes = new TextEncoder().encode(JSON.stringify(innerObj));
+  const cipherBytes = await gwStreamXor(iv, plainBytes);
+  const cipherB64Url = gwBase64UrlEncode(cipherBytes);
+  const macInput = `LXGW1.${tsStr}.${ivHex}.${cipherB64Url}`;
+  const macHex = await gwHmacSha256Hex(macInput);
+  const envelope = `${macInput}.${macHex}`;
+
+  const outerHeaders: Record<string, string> = {
+    'Content-Type': 'application/octet-stream',
+  };
+  if (params.headers['X-Learnix-Client']) {
+    outerHeaders['X-Learnix-Client'] = params.headers['X-Learnix-Client'];
+  }
+
+  const res = await secureFetch(`${API_BASE}/_lx/${slotHex}`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: outerHeaders,
+    body: envelope,
+  });
+
+  const serverTimeHeader = res.headers.get('X-Server-Time');
+  if (serverTimeHeader) {
+    const parsed = Number(serverTimeHeader);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      syncServerClock(parsed);
+    }
+  } else {
+    const dateHeader = res.headers.get('Date');
+    if (dateHeader) {
+      const parsed = Date.parse(dateHeader);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        syncServerClock(parsed);
+      }
+    }
+  }
+
+  const rawRespText = (await res.text()).trim();
+  if (rawRespText.startsWith('LXGW1R.')) {
+    const parts = rawRespText.split('.');
+    if (parts.length !== 4) {
+      throw new Error('Corrupted encrypted gateway response');
+    }
+    const [, respIvHex, respCipherB64, respMacHex] = parts;
+    const expectedMac = await gwHmacSha256Hex(`LXGW1R.${respIvHex}.${respCipherB64}`);
+    if (expectedMac !== respMacHex.toLowerCase()) {
+      throw new Error('Encrypted gateway response integrity check failed');
+    }
+    const respPlainBytes = await gwStreamXor(
+      gwFromHex(respIvHex),
+      gwBase64UrlDecode(respCipherB64)
+    );
+    const decoded = JSON.parse(new TextDecoder().decode(respPlainBytes)) as {
+      s: number;
+      d: string;
+    };
+    const innerStatus = Number(decoded.s) || 200;
+    const innerText = typeof decoded.d === 'string' ? decoded.d : '{}';
+
+    if (
+      innerStatus === 403 &&
+      params.allowClockRetry !== false &&
+      innerText.includes('NATIVE_CLOCK_SKEW')
+    ) {
+      return dispatchOpaqueJsonRequest({ ...params, allowClockRetry: false });
+    }
+
+    return {
+      status: innerStatus,
+      ok: innerStatus >= 200 && innerStatus < 300,
+      text: innerText,
+    };
+  }
+
+  return {
+    status: res.status,
+    ok: res.ok,
+    text: rawRespText,
+  };
+}
+
 // Ephemeral in-memory device fingerprint (server-side cryptographic public key is authoritative)
 let memoryDeviceId: string | null = null;
 
@@ -47,7 +257,6 @@ export function getDeviceId(): string {
 }
 
 // On Web: encrypted auth tokens live ONLY in hidden HttpOnly cookies (invisible to JS & DevTools).
-// On Native Android App: Capacitor uses Bearer tokens as fallback alongside cookies.
 export function getAccessToken(): string | null {
   if (!isNativeMobile()) return null;
   return localStorage.getItem('learnix_access_token');
@@ -74,8 +283,8 @@ export function clearAuthTokens() {
 }
 
 /**
- * Fetches a 60s single-use cryptographic challenge from the server and signs it
- * using this device's non-extractable WebCrypto ECDSA P-256 private key.
+ * Fetches a 60s single-use cryptographic challenge from the server via the encrypted opaque tunnel
+ * and signs it using this device's non-extractable WebCrypto ECDSA P-256 private key.
  */
 export async function createSignedDeviceProof(): Promise<{
   challengeId: string;
@@ -86,16 +295,16 @@ export async function createSignedDeviceProof(): Promise<{
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (native) headers['X-Learnix-Client'] = 'android-native';
 
-  const res = await secureFetch(`${API_BASE}/auth/device-challenge`, {
+  const res = await dispatchOpaqueJsonRequest({
     method: 'POST',
-    credentials: 'include',
+    targetFullUrl: `${API_BASE}/auth/device-challenge`,
     headers,
-    body: '{}',
+    bodyStr: '{}',
   });
   if (!res.ok) {
     throw new Error('Failed to initialize cryptographic device challenge');
   }
-  const data = (await res.json()) as {
+  const data = JSON.parse(res.text || '{}') as {
     challengeId: string;
     challenge: string;
     serverTimeMs?: number;
@@ -125,11 +334,11 @@ async function attemptTokenRefresh(): Promise<boolean> {
         };
         if (native) headers['X-Learnix-Client'] = 'android-native';
 
-        return secureFetch(refreshUrl, {
+        return dispatchOpaqueJsonRequest({
           method: 'POST',
-          credentials: 'include',
+          targetFullUrl: refreshUrl,
           headers,
-          body: JSON.stringify(native && rt ? { refreshToken: rt } : {}),
+          bodyStr: JSON.stringify(native && rt ? { refreshToken: rt } : {}),
         });
       })
       .then(async (res) => {
@@ -137,7 +346,7 @@ async function attemptTokenRefresh(): Promise<boolean> {
           clearAuthTokens();
           return false;
         }
-        const data = await res.json();
+        const data = JSON.parse(res.text || '{}');
         if (native && data.accessToken && data.refreshToken) {
           setAuthTokens(data.accessToken, data.refreshToken);
         }
@@ -161,8 +370,8 @@ export async function apiFetch<T = unknown>(
   const fullUrl = `${API_BASE}${endpoint}`;
   const method = (options.method || 'GET').toUpperCase();
   const canonicalPath = extractCanonicalPath(fullUrl);
+  const isMultipart = options.body instanceof FormData || options.body instanceof Blob;
 
-  // Attach per-request ECDSA-SHA256 DPoP proof signed by non-extractable device key
   const dpopHeaders = await buildDpopHeaders(method, canonicalPath);
 
   const headers: Record<string, string> = {
@@ -181,37 +390,50 @@ export async function apiFetch<T = unknown>(
       headers['X-Learnix-Native-Sig'] = nativeSig;
     }
   }
-  if (!(options.body instanceof FormData) && !(options.body instanceof Blob) && !headers['Content-Type']) {
+  if (!isMultipart && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json';
   }
   if (native && token) {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await secureFetch(fullUrl, {
-    ...options,
-    credentials: 'include',
-    headers,
-  });
+  let status: number;
+  let ok: boolean;
+  let text: string;
 
-  // Continuously keep client clock synced with backend to prevent BSA/DPoP timestamp expiry
-  const serverTimeHeader = res.headers.get('X-Server-Time');
-  if (serverTimeHeader) {
-    const parsed = Number(serverTimeHeader);
-    if (Number.isFinite(parsed) && parsed > 0) {
-      syncServerClock(parsed);
+  if (isMultipart) {
+    const res = await secureFetch(fullUrl, {
+      ...options,
+      credentials: 'include',
+      headers,
+    });
+    const serverTimeHeader = res.headers.get('X-Server-Time');
+    if (serverTimeHeader) {
+      const parsed = Number(serverTimeHeader);
+      if (Number.isFinite(parsed) && parsed > 0) syncServerClock(parsed);
     }
+    status = res.status;
+    ok = res.ok;
+    text = await res.text();
   } else {
-    const dateHeader = res.headers.get('Date');
-    if (dateHeader) {
-      const parsed = Date.parse(dateHeader);
-      if (Number.isFinite(parsed) && parsed > 0) {
-        syncServerClock(parsed);
-      }
-    }
+    const bodyStr =
+      typeof options.body === 'string'
+        ? options.body
+        : options.body != null
+          ? JSON.stringify(options.body)
+          : undefined;
+    const tunneled = await dispatchOpaqueJsonRequest({
+      method,
+      targetFullUrl: fullUrl,
+      headers,
+      bodyStr,
+    });
+    status = tunneled.status;
+    ok = tunneled.ok;
+    text = tunneled.text;
   }
 
-  if (res.status === 401 && retry && endpoint !== '/auth/refresh') {
+  if (status === 401 && retry && endpoint !== '/auth/refresh') {
     const refreshed = await attemptTokenRefresh();
     if (refreshed) {
       return apiFetch<T>(endpoint, options, false);
@@ -222,14 +444,13 @@ export async function apiFetch<T = unknown>(
     }
   }
 
-  const text = await res.text();
   const data = text ? JSON.parse(text) : {};
-  if (res.status === 426 && data.code === 'APP_UPDATE_REQUIRED' && data.release) {
+  if (status === 426 && data.code === 'APP_UPDATE_REQUIRED' && data.release) {
     window.dispatchEvent(new CustomEvent('learnix:force-update', { detail: data.release }));
     throw new Error(data.error || 'App update required');
   }
-  if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+  if (!ok) {
+    throw new Error(data.error || `Request failed (${status})`);
   }
   if (method !== 'GET' && method !== 'HEAD') {
     window.dispatchEvent(new CustomEvent('learnix:cache-invalidate'));

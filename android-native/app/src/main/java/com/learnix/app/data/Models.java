@@ -39,6 +39,7 @@ public final class Models {
         public String challenge;
         public int expiresInSeconds;
         public long serverTimeMs;
+        public String cloudProjectNumber;
     }
 
     public static class AuthResponse {
@@ -362,6 +363,7 @@ public final class Models {
         public String challenge;
         public int expiresInSeconds;
         public long serverTimeMs;
+        public String cloudProjectNumber;
     }
 
     public static class LessonMaterialItem {

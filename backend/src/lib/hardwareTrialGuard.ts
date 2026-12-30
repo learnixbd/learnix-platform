@@ -3,6 +3,10 @@ import { Request, Response, NextFunction } from 'express';
 import { AccessTokenPayload, sha256 } from './crypto';
 import { isNativeAndroidClient } from './bsaSecurity';
 import { getCachedSession, parseEcP256PublicKey, verifyEcdsaSha256 } from './deviceGuard';
+import {
+  deriveBoundPlayIntegrityNonce,
+  verifyPlayIntegrityServerSide,
+} from './playIntegrityVerifier';
 import { prisma } from './prisma';
 
 /**
@@ -48,6 +52,7 @@ const OFFICIAL_APK_PACKAGE_BYTES = Buffer.from(OFFICIAL_APK_PACKAGE_NAME, 'utf8'
 
 export interface ParsedNativeState {
   version: number;
+  compiledVersionCode: number;
   userSlot: number;
   flags: number;
   vpnKernel: boolean;
@@ -83,6 +88,7 @@ export interface ChipTrialAttestationInput {
   hardwareBackedKey: boolean;
   strongBoxBacked?: boolean;
   deviceLabel?: string;
+  playIntegrityToken?: string;
 }
 
 export interface VerifiedChipHardwareIdentity {
@@ -107,6 +113,7 @@ interface DecryptedChipPayload {
   mem: number;
   cpu: number;
   slot: number;
+  vc?: number;
   fl: number;
 }
 
@@ -1088,20 +1095,23 @@ export function verifyHardwareKeyAttestationChain(
 }
 
 /**
- * Matches `deriveSegmentedMasterSecret(uint8_t domainTag)` in `learnix_core.so` byte-for-byte.
+ * Matches disk-certificate-coupled `deriveSegmentedMasterSecret(uint8_t domainTag)` in `learnix_core.so` byte-for-byte.
+ * Because `OFFICIAL_APK_CERT_SHA256` is derived on the client directly from the raw disk `base.apk`
+ * "APK Sig Block 42" via inline-assembly kernel syscalls, ANY modified/repackaged APK or NOP-patched `.so`
+ * derives a mismatched key and fails 100% on the backend!
  */
 export function deriveSegmentedMasterSecret(domainTag: number): string {
   const s1 = 'lx9_cH1p_tE3_';
-  const s2 = 'v29_S0c_sE4l_';
+  const s2 = 'v54_S0c_sE4l_';
   const s3 = '8e4a1d7c92b0f53a';
-  const raw = `${s1}${s2}${s3}:${domainTag & 0xff}`;
+  const raw = `${s1}${s2}${s3}:${OFFICIAL_APK_CERT_SHA256}:${domainTag & 0xff}`;
   return crypto.createHash('sha256').update(raw, 'utf8').digest('hex');
 }
 
 function parseNativeStateString(raw: string): ParsedNativeState | null {
-  if (!raw || raw.length > 64) return null;
+  if (!raw || raw.length > 80) return null;
   const parts = raw.split(';');
-  if (parts.length !== 3) return null;
+  if (parts.length !== 4) return null;
   const kv = new Map<string, string>();
   for (const p of parts) {
     const eq = p.indexOf('=');
@@ -1109,11 +1119,15 @@ function parseNativeStateString(raw: string): ParsedNativeState | null {
     kv.set(p.slice(0, eq).trim(), p.slice(eq + 1).trim());
   }
   const version = Number(kv.get('v'));
+  const compiledVersionCode = Number(kv.get('vc'));
   const userSlot = Number(kv.get('u'));
   const flags = Number(kv.get('f'));
   if (
     !Number.isInteger(version) ||
-    version !== 2 ||
+    version !== 3 ||
+    !Number.isInteger(compiledVersionCode) ||
+    compiledVersionCode < 54 ||
+    compiledVersionCode > 100_000 ||
     !Number.isInteger(userSlot) ||
     userSlot < 0 ||
     userSlot > 9999 ||
@@ -1129,6 +1143,7 @@ function parseNativeStateString(raw: string): ParsedNativeState | null {
   const httpProxy = (flags & 4) !== 0;
   return {
     version,
+    compiledVersionCode,
     userSlot,
     flags,
     vpnKernel,
@@ -1186,16 +1201,16 @@ export function verifyNativeRequestSealV2(
   }
 
   const parsedState = parseNativeStateString(rawState);
-  if (!parsedState) {
+  if (!parsedState || parsedState.compiledVersionCode !== versionCode) {
     return {
       ok: false,
       code: 'MODIFIED_APK_BLOCKED',
-      reason: 'Corrupted native security state.',
+      reason: 'Modified APK or spoofed application version blocked by server.',
     };
   }
 
   const canonicalPath = req.originalUrl.split('?')[0];
-  const msg = `LXREQ2:${req.method.toUpperCase()}:${canonicalPath}:${tsStr}:${nonce}:${versionCode}:${rawState}`;
+  const msg = `LXREQ3:${req.method.toUpperCase()}:${canonicalPath}:${tsStr}:${nonce}:${versionCode}:${rawState}`;
   const reqSecret = deriveSegmentedMasterSecret(0x21);
   const expectedSig = crypto
     .createHmac('sha256', Buffer.from(reqSecret, 'utf8'))
@@ -1533,19 +1548,21 @@ function decryptAndVerifyChipEnvelope(envelope: string): DecryptedChipPayload {
  * because the RootOfTrust (`deviceLocked`, `verifiedBootState`) and APK `signatureDigests` are signed inside
  * the device's physical TEE/StrongBox security chip under Google's Hardware Attestation Root CA.
  */
-export function verifyCoreHardwareAttestationPayload(params: {
+export async function verifyCoreHardwareAttestationPayload(params: {
   req: Request;
   expectedChallengeId: string;
   expectedChallenge: string;
   expectedDeviceKeyHash: string;
   boundPublicKeyObj: crypto.KeyObject;
   signatureDomainPrefix: string;
+  purposeDomain?: string;
   requireWidevineId: boolean;
   allowVpnOnLogin?: boolean;
   payload: ChipTrialAttestationInput;
-}):
+}): Promise<
   | { ok: true; hardware: VerifiedChipHardwareIdentity; clientIp: string }
-  | { ok: false; status: number; code: string; reason: string } {
+  | { ok: false; status: number; code: string; reason: string }
+> {
   const {
     req,
     expectedChallengeId,
@@ -1553,6 +1570,7 @@ export function verifyCoreHardwareAttestationPayload(params: {
     expectedDeviceKeyHash,
     boundPublicKeyObj,
     signatureDomainPrefix,
+    purposeDomain,
     requireWidevineId,
     allowVpnOnLogin = false,
     payload,
@@ -1714,6 +1732,32 @@ export function verifyCoreHardwareAttestationPayload(params: {
     };
   }
 
+  // 4. 100% Backend Google Play Integrity Token Verification (Zero Client Fallback)
+  const resolvedPurposeDomain =
+    purposeDomain ||
+    (signatureDomainPrefix.startsWith('lx-hw-attest-v1:')
+      ? signatureDomainPrefix.slice('lx-hw-attest-v1:'.length)
+      : 'TRIAL');
+  const expectedPiNonce = deriveBoundPlayIntegrityNonce({
+    challengeId: expectedChallengeId,
+    challenge: expectedChallenge,
+    deviceKeyHash: expectedDeviceKeyHash,
+    purposeDomain: resolvedPurposeDomain,
+  });
+  const piRes = await verifyPlayIntegrityServerSide({
+    playIntegrityToken: payload.playIntegrityToken,
+    expectedNonce: expectedPiNonce,
+    expectedVersionCode: seal.state.compiledVersionCode,
+  });
+  if (!piRes.ok) {
+    return {
+      ok: false,
+      status: piRes.status,
+      code: piRes.code,
+      reason: piRes.reason,
+    };
+  }
+
   const chipSeed = wvClean.length >= 32 ? wvClean : `${chip.vb || ''}:${chip.sm || ''}:${expectedDeviceKeyHash}`;
   const chipUidHash = sha256(`lx-wv-chip-v1:${chipSeed}`);
   const socBoardHash = sha256(
@@ -1821,6 +1865,7 @@ export async function verifyAuthenticatedHardwareAction(
     expectedDeviceKeyHash: user.deviceKeyHash,
     boundPublicKeyObj: boundPubKey,
     signatureDomainPrefix: `lx-hw-attest-v1:${expectedPurpose}`,
+    purposeDomain: expectedPurpose,
     requireWidevineId: false,
     allowVpnOnLogin: false,
     payload,
@@ -1902,6 +1947,7 @@ export async function verifyChipTrialAttestation(
     expectedDeviceKeyHash: user.deviceKeyHash,
     boundPublicKeyObj: boundPubKey,
     signatureDomainPrefix: 'lx-chip-trial-v1',
+    purposeDomain: 'TRIAL',
     requireWidevineId: true,
     allowVpnOnLogin: false,
     payload,

@@ -22,6 +22,7 @@ import {
   VerifiedDeviceIdentity,
 } from '../lib/deviceGuard';
 import { verifyCoreHardwareAttestationPayload } from '../lib/hardwareTrialGuard';
+import { getPlayIntegrityConfig } from '../lib/playIntegrityVerifier';
 import { env } from '../config/env';
 import { requireAuth, AuthRequest } from '../middleware/auth';
 
@@ -65,6 +66,7 @@ const hardwareAttestationSchema = z.object({
   hardwareBackedKey: z.boolean(),
   strongBoxBacked: z.boolean().optional(),
   deviceLabel: z.string().max(120).optional(),
+  playIntegrityToken: z.string().max(32768).optional(),
 });
 
 export interface AcademicProfile {
@@ -316,8 +318,17 @@ async function bindSingleDeviceSession(
  * Returns a 60s single-use challenge + server timestamp (for client clock-skew sync).
  * No secrets are ever sent to or stored in the client.
  */
-router.post('/device-challenge', (_req, res) => {
-  return res.json(issueDeviceBindingChallenge());
+router.post('/device-challenge', async (_req, res, next) => {
+  try {
+    const ch = issueDeviceBindingChallenge();
+    const piCfg = await getPlayIntegrityConfig();
+    return res.json({
+      ...ch,
+      ...(piCfg.cloudProjectNumber ? { cloudProjectNumber: piCfg.cloudProjectNumber } : {}),
+    });
+  } catch (err) {
+    next(err);
+  }
 });
 
 router.post('/register', async (req, res, next) => {
@@ -346,13 +357,14 @@ router.post('/register', async (req, res, next) => {
         });
       }
       const boundPubObj = parseEcP256PublicKey(proofCheck.identity.publicKeySpkiB64).keyObj;
-      const hwCheck = verifyCoreHardwareAttestationPayload({
+      const hwCheck = await verifyCoreHardwareAttestationPayload({
         req,
         expectedChallengeId: proofCheck.identity.challengeId,
         expectedChallenge: proofCheck.identity.challenge,
         expectedDeviceKeyHash: proofCheck.identity.deviceKeyHash,
         boundPublicKeyObj: boundPubObj,
         signatureDomainPrefix: 'lx-hw-attest-v1:AUTH_LOGIN',
+        purposeDomain: 'AUTH_LOGIN',
         requireWidevineId: false,
         allowVpnOnLogin: true,
         payload: data.hardwareAttestation,
@@ -495,13 +507,14 @@ router.post('/login', async (req, res, next) => {
         });
       }
       const boundPubObj = parseEcP256PublicKey(proofCheck.identity.publicKeySpkiB64).keyObj;
-      const hwCheck = verifyCoreHardwareAttestationPayload({
+      const hwCheck = await verifyCoreHardwareAttestationPayload({
         req,
         expectedChallengeId: proofCheck.identity.challengeId,
         expectedChallenge: proofCheck.identity.challenge,
         expectedDeviceKeyHash: proofCheck.identity.deviceKeyHash,
         boundPublicKeyObj: boundPubObj,
         signatureDomainPrefix: 'lx-hw-attest-v1:AUTH_LOGIN',
+        purposeDomain: 'AUTH_LOGIN',
         requireWidevineId: false,
         allowVpnOnLogin: true,
         payload: data.hardwareAttestation,
@@ -614,13 +627,14 @@ router.post('/google', async (req, res, next) => {
         });
       }
       const boundPubObj = parseEcP256PublicKey(proofCheck.identity.publicKeySpkiB64).keyObj;
-      const hwLoginCheck = verifyCoreHardwareAttestationPayload({
+      const hwLoginCheck = await verifyCoreHardwareAttestationPayload({
         req,
         expectedChallengeId: proofCheck.identity.challengeId,
         expectedChallenge: proofCheck.identity.challenge,
         expectedDeviceKeyHash: proofCheck.identity.deviceKeyHash,
         boundPublicKeyObj: boundPubObj,
         signatureDomainPrefix: 'lx-hw-attest-v1:AUTH_LOGIN',
+        purposeDomain: 'AUTH_LOGIN',
         requireWidevineId: false,
         allowVpnOnLogin: true,
         payload: data.hardwareAttestation,
@@ -996,13 +1010,14 @@ router.post('/forgot-password', async (req, res, next) => {
         });
       }
       const boundPubObj = parseEcP256PublicKey(proofCheck.identity.publicKeySpkiB64).keyObj;
-      const hwCheck = verifyCoreHardwareAttestationPayload({
+      const hwCheck = await verifyCoreHardwareAttestationPayload({
         req,
         expectedChallengeId: proofCheck.identity.challengeId,
         expectedChallenge: proofCheck.identity.challenge,
         expectedDeviceKeyHash: proofCheck.identity.deviceKeyHash,
         boundPublicKeyObj: boundPubObj,
         signatureDomainPrefix: 'lx-hw-attest-v1:AUTH_LOGIN',
+        purposeDomain: 'AUTH_LOGIN',
         requireWidevineId: false,
         allowVpnOnLogin: true,
         payload: data.hardwareAttestation,

@@ -314,6 +314,13 @@ public final class DeviceCrypto {
                 challenge,
                 boundKeyHash
         );
+        String piNonce = PlayIntegrityClient.deriveBoundNonce(
+                challengeId,
+                challenge,
+                boundKeyHash,
+                "TRIAL"
+        );
+        String rawPiToken = PlayIntegrityClient.requestRawTokenSync(context, piNonce, null, 7000L);
 
         Map<String, Object> payload = new HashMap<>();
         payload.put("challengeId", challengeId);
@@ -325,6 +332,7 @@ public final class DeviceCrypto {
         payload.put("hardwareBackedKey", hardwareBackedKey);
         payload.put("strongBoxBacked", strongBoxUsed);
         payload.put("deviceLabel", getDeviceLabel());
+        payload.put("playIntegrityToken", rawPiToken);
         return payload;
     }
 
@@ -339,6 +347,24 @@ public final class DeviceCrypto {
             String challenge,
             String purposeDomain,
             boolean requireDirectNetworkNoVpn
+    ) throws Exception {
+        return buildHardwareIntegrityAttestation(
+                context,
+                challengeId,
+                challenge,
+                purposeDomain,
+                requireDirectNetworkNoVpn,
+                null
+        );
+    }
+
+    public static synchronized Map<String, Object> buildHardwareIntegrityAttestation(
+            Context context,
+            String challengeId,
+            String challenge,
+            String purposeDomain,
+            boolean requireDirectNetworkNoVpn,
+            String cloudProjectNumber
     ) throws Exception {
         if (LearnixNativeCore.getAndroidUserSlot() != 0) {
             throw new IllegalStateException(
@@ -477,6 +503,18 @@ public final class DeviceCrypto {
                 challenge,
                 boundKeyHash
         );
+        String piNonce = PlayIntegrityClient.deriveBoundNonce(
+                challengeId,
+                challenge,
+                boundKeyHash,
+                purposeDomain
+        );
+        String rawPiToken = PlayIntegrityClient.requestRawTokenSync(
+                context,
+                piNonce,
+                cloudProjectNumber,
+                7000L
+        );
 
         Map<String, Object> out = new HashMap<>();
         out.put("challengeId", challengeId);
@@ -488,6 +526,7 @@ public final class DeviceCrypto {
         out.put("hardwareBackedKey", hardwareBackedKey);
         out.put("strongBoxBacked", strongBoxUsed);
         out.put("deviceLabel", getDeviceLabel());
+        out.put("playIntegrityToken", rawPiToken);
         return out;
     }
 

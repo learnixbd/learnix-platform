@@ -448,13 +448,14 @@ public class OfflineDownloadService extends Service {
                     ApiClient.syncServerClock(hwChallenge.serverTimeMs);
                 }
 
-                // 2. Generate TEE/StrongBox Hardware Keystore X.509 Attestation Chain + C++ LXCHIP1 envelope
+                // 2. Generate TEE/StrongBox Hardware Keystore X.509 Attestation Chain + C++ LXCHIP1 envelope + raw Play Integrity token
                 Map<String, Object> hwAttest = DeviceCrypto.buildHardwareIntegrityAttestation(
                         getApplicationContext(),
                         hwChallenge.challengeId,
                         hwChallenge.challenge,
                         "VIDEO_DOWNLOAD:" + lessonId,
-                        true
+                        true,
+                        hwChallenge.cloudProjectNumber
                 );
 
                 // 3. Submit hardware proof to unlock opaque BSA offline vault stream

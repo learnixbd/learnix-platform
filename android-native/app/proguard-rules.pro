@@ -44,6 +44,8 @@
 -keep class androidx.media3.** { *; }
 -keep class androidx.credentials.** { *; }
 -keep class com.google.android.libraries.identity.googleid.** { *; }
+-keep class com.google.android.play.core.integrity.** { *; }
+-dontwarn com.google.android.play.core.integrity.**
 
 # Keep WebView JavascriptInterface methods on AuthActivity & OnboardingActivity
 -keepclassmembers class * {

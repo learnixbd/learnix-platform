@@ -268,7 +268,8 @@ public class AuthActivity extends AppCompatActivity {
                                         ch.challengeId,
                                         ch.challenge,
                                         "AUTH_LOGIN",
-                                        false
+                                        false,
+                                        ch.cloudProjectNumber
                                 );
 
                                 Map<String, Object> reqBody = new HashMap<>();
@@ -333,7 +334,8 @@ public class AuthActivity extends AppCompatActivity {
                                         ch.challengeId,
                                         ch.challenge,
                                         "AUTH_LOGIN",
-                                        false
+                                        false,
+                                        ch.cloudProjectNumber
                                 );
 
                                 Map<String, Object> reqBody = new HashMap<>();
@@ -511,7 +513,8 @@ public class AuthActivity extends AppCompatActivity {
                                         ch.challengeId,
                                         ch.challenge,
                                         "AUTH_LOGIN",
-                                        false
+                                        false,
+                                        ch.cloudProjectNumber
                                 );
 
                                 Map<String, Object> reqBody = new HashMap<>();

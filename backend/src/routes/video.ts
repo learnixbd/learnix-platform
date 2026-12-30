@@ -57,6 +57,7 @@ import {
   issueChipTrialChallenge,
   verifyAuthenticatedHardwareAction,
 } from '../lib/hardwareTrialGuard';
+import { getPlayIntegrityConfig } from '../lib/playIntegrityVerifier';
 import { env, isCdnEdgeConfigured, isR2Configured } from '../config/env';
 import {
   optionalAuth,
@@ -1875,12 +1876,20 @@ router.post('/hardware/challenge', requireAuth, async (req: AuthRequest, res, ne
       });
     }
 
-    const challenge = issueChipTrialChallenge(
-      req.user.sub,
-      req.user.deviceKeyHash,
-      `VIDEO_DOWNLOAD:${lessonId}`
-    );
-    return res.json(challenge);
+    const [challenge, piCfg] = await Promise.all([
+      Promise.resolve(
+        issueChipTrialChallenge(
+          req.user.sub,
+          req.user.deviceKeyHash,
+          `VIDEO_DOWNLOAD:${lessonId}`
+        )
+      ),
+      getPlayIntegrityConfig(),
+    ]);
+    return res.json({
+      ...challenge,
+      ...(piCfg.cloudProjectNumber ? { cloudProjectNumber: piCfg.cloudProjectNumber } : {}),
+    });
   } catch (err) {
     next(err);
   }
@@ -1941,6 +1950,7 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
           hardwareBackedKey: z.boolean(),
           strongBoxBacked: z.boolean().optional(),
           deviceLabel: z.string().max(120).optional(),
+          playIntegrityToken: z.string().max(32768).optional(),
         }),
       })
       .parse(req.body || {});

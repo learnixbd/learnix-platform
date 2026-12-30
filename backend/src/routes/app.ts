@@ -5,6 +5,7 @@ import path from 'path';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { prisma } from '../lib/prisma';
 import { env } from '../config/env';
+import { isNativeAndroidClient } from '../lib/bsaSecurity';
 import { getPlatformConfig } from '../lib/platformConfig';
 import { getPaymentGatewayNumbers } from './wallet';
 import {
@@ -44,9 +45,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 53;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.52';
-const LATEST_DEFAULT_SIZE_MB = 8.08;
+const LATEST_DEFAULT_VERSION_CODE = 54;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.53';
+const LATEST_DEFAULT_SIZE_MB = 8.15;
+
+const DEFAULT_V1_0_53_NOTES = [
+  '- Upgraded server-side Google Play Integrity & native hardware chip security verification',
+  '- Hardened encrypted API transport and mandatory version protection across all devices',
+  '- Enhanced real-time payment, video streaming, offline vault & protected slide verification',
+].join('\n');
 
 const DEFAULT_V1_0_52_NOTES = [
   '- Added real-time bKash & Nagad Companion App Webhook TrxID, Sender Number & Amount verification',
@@ -596,7 +603,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_52_NOTES,
+        releaseNotes: DEFAULT_V1_0_53_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -632,7 +639,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_52_NOTES,
+                releaseNotes: DEFAULT_V1_0_53_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),
@@ -990,32 +997,37 @@ export async function enforceAndroidMinVersion(
   next: NextFunction
 ): Promise<void> {
   try {
-    // Allow version check, APK download, auto-upload API, and health check unconditionally
+    // Allow version check, APK download, auto-upload API, payment webhook, and health check unconditionally
     if (
       req.path === '/health' ||
       req.path.startsWith('/app/version') ||
       req.path.startsWith('/app/download') ||
-      req.path.startsWith('/auto-upload')
+      req.path.startsWith('/auto-upload') ||
+      req.path.startsWith('/payment-webhook')
     ) {
       return next();
     }
 
-    const client = String(req.headers['x-learnix-client'] || '').toLowerCase();
-    if (client !== 'android-native') {
-      return next();
-    }
-
-    const rawVer = req.headers['x-learnix-app-version'];
-    if (!rawVer) {
-      return next();
-    }
-
-    const clientVersionCode = parseInt(String(rawVer), 10);
-    if (!Number.isFinite(clientVersionCode)) {
+    if (!isNativeAndroidClient(req)) {
       return next();
     }
 
     const release = await getAndroidReleaseConfig();
+    const rawVer = String(req.headers['x-learnix-app-version'] || '').trim();
+    const clientVersionCode = /^\d+$/.test(rawVer) ? parseInt(rawVer, 10) : NaN;
+
+    // Zero-bypass mandatory update enforcement: stripping or corrupting X-Learnix-App-Version
+    // is rejected 100% server-side with HTTP 426 (and spoofing a higher header is caught by
+    // verifyNativeRequestSealV2 against the C++-compiled vc inside liblearnix_core.so).
+    if (!Number.isFinite(clientVersionCode) || clientVersionCode <= 0) {
+      res.status(426).json({
+        error: `Learnix v${release.latestVersionName} is required. Please update the app to continue.`,
+        code: 'APP_UPDATE_REQUIRED',
+        release,
+      });
+      return;
+    }
+
     const updateRequired =
       clientVersionCode < release.minSupportedVersionCode ||
       (release.forceUpdate && clientVersionCode < release.latestVersionCode);

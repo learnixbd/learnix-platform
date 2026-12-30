@@ -7,6 +7,7 @@ import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Base64;
 
 import androidx.annotation.NonNull;
 
@@ -23,7 +24,13 @@ import com.learnix.app.ui.auth.AuthActivity;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import okio.Buffer;
+import okhttp3.ResponseBody;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -53,6 +60,9 @@ import okhttp3.Response;
  */
 public final class ApiClient {
     public static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
+    public static final MediaType OCTET_STREAM = MediaType.get("application/octet-stream");
+    private static final String GW_ENC_SEED = "lx_gW1_eNc_" + "v54_sH1eLd_" + "7d2f9a4c1e8b3065";
+    private static final String GW_MAC_SEED = "lx_gW1_mAc_" + "v54_hIdD3n_" + "c49e0b62f18a73d5";
     private static final String PREFS_NAME = "learnix_native_session_v2";
     private static final String KEY_COOKIES = "cookies_json";
     private static final String KEY_USER_JSON = "user_json";
@@ -157,29 +167,30 @@ public final class ApiClient {
                 .writeTimeout(35, TimeUnit.SECONDS)
                 .addInterceptor(chain -> {
                     Request original = chain.request();
-                    Request.Builder builder = original.newBuilder()
-                            .header("User-Agent", userAgent)
-                            .header("X-Learnix-Client", "android-native")
-                            .header("X-Learnix-App-Version", String.valueOf(BuildConfig.VERSION_CODE));
-
-                    String token = getAccessToken();
-                    if (token != null && !token.isEmpty() && original.header("Authorization") == null) {
-                        builder.header("Authorization", "Bearer " + token);
-                    }
-
-                    // Attach DPoP & v2 native kernel-attested proof headers for API calls (clock-synced)
                     String path = original.url().encodedPath();
+                    String rawQuery = original.url().encodedQuery();
+                    String pathWithQuery = (rawQuery != null && !rawQuery.isEmpty())
+                            ? (path + "?" + rawQuery)
+                            : path;
                     String ts = String.valueOf(System.currentTimeMillis() + serverClockOffsetMs);
                     String nonce = DeviceCrypto.randomNonceHex(16);
-                    builder.header("X-Learnix-Ts", ts);
-                    builder.header("X-Learnix-Nonce", nonce);
+
+                    String token = getAccessToken();
+                    String authHdr = original.header("Authorization");
+                    if ((authHdr == null || authHdr.isEmpty()) && token != null && !token.isEmpty()) {
+                        authHdr = "Bearer " + token;
+                    }
+
+                    String dpop = null;
                     try {
-                        String dpop = DeviceCrypto.signDpopProof(original.method(), path, ts, nonce);
-                        builder.header("X-Learnix-DPoP", dpop);
+                        dpop = DeviceCrypto.signDpopProof(original.method(), path, ts, nonce);
                     } catch (Exception ignored) {
                     }
+
+                    String nativeState = null;
+                    String nativeSig = null;
                     try {
-                        String sealedV2 = LearnixNativeCore.sealRequestV2(
+                        String sealedV3 = LearnixNativeCore.sealRequestV2(
                                 appContext,
                                 original.method().toUpperCase(),
                                 path,
@@ -187,22 +198,103 @@ public final class ApiClient {
                                 nonce,
                                 BuildConfig.VERSION_CODE
                         );
-                        if (sealedV2 != null && sealedV2.contains("|")) {
-                            int sep = sealedV2.indexOf('|');
-                            String state = sealedV2.substring(0, sep);
-                            String sigV2 = sealedV2.substring(sep + 1);
-                            builder.header("X-Learnix-Native-State", state);
-                            builder.header("X-Learnix-Native-Sig", sigV2);
+                        if (sealedV3 != null && sealedV3.contains("|")) {
+                            int sep = sealedV3.indexOf('|');
+                            nativeState = sealedV3.substring(0, sep);
+                            nativeSig = sealedV3.substring(sep + 1);
                         }
                     } catch (Exception ignored) {
                     }
 
-                    Response response = chain.proceed(builder.build());
+                    boolean useOpaqueTunnel = shouldUseOpaqueGatewayTunnel(original, path, rawQuery);
+                    Request outboundReq;
+
+                    if (useOpaqueTunnel) {
+                        Map<String, String> innerHeaders = new HashMap<>();
+                        for (int i = 0; i < original.headers().size(); i++) {
+                            innerHeaders.put(original.headers().name(i), original.headers().value(i));
+                        }
+                        innerHeaders.put("X-Learnix-Client", "android-native");
+                        innerHeaders.put("X-Learnix-App-Version", String.valueOf(BuildConfig.VERSION_CODE));
+                        innerHeaders.put("X-Learnix-Ts", ts);
+                        innerHeaders.put("X-Learnix-Nonce", nonce);
+                        if (authHdr != null && !authHdr.isEmpty()) {
+                            innerHeaders.put("Authorization", authHdr);
+                        }
+                        if (dpop != null) {
+                            innerHeaders.put("X-Learnix-DPoP", dpop);
+                        }
+                        if (nativeState != null && nativeSig != null) {
+                            innerHeaders.put("X-Learnix-Native-State", nativeState);
+                            innerHeaders.put("X-Learnix-Native-Sig", nativeSig);
+                        }
+
+                        String bodyUtf8 = null;
+                        if (original.body() != null) {
+                            Buffer sink = new Buffer();
+                            original.body().writeTo(sink);
+                            bodyUtf8 = sink.readUtf8();
+                        }
+
+                        String slotHex = DeviceCrypto.randomNonceHex(10);
+                        HttpUrl tunnelUrl = original.url().newBuilder()
+                                .encodedPath("/api/_lx/" + slotHex)
+                                .query(null)
+                                .build();
+                        String sealedEnvelope = buildOpaqueRequestEnvelope(
+                                original.method().toUpperCase(),
+                                pathWithQuery,
+                                innerHeaders,
+                                bodyUtf8,
+                                ts
+                        );
+
+                        outboundReq = new Request.Builder()
+                                .url(tunnelUrl)
+                                .header("User-Agent", userAgent)
+                                .header("X-Learnix-Client", "android-native")
+                                .post(RequestBody.create(sealedEnvelope.getBytes(StandardCharsets.UTF_8), OCTET_STREAM))
+                                .build();
+                    } else {
+                        Request.Builder builder = original.newBuilder()
+                                .header("User-Agent", userAgent)
+                                .header("X-Learnix-Client", "android-native")
+                                .header("X-Learnix-App-Version", String.valueOf(BuildConfig.VERSION_CODE))
+                                .header("X-Learnix-Ts", ts)
+                                .header("X-Learnix-Nonce", nonce);
+                        if (authHdr != null && !authHdr.isEmpty()) {
+                            builder.header("Authorization", authHdr);
+                        }
+                        if (dpop != null) {
+                            builder.header("X-Learnix-DPoP", dpop);
+                        }
+                        if (nativeState != null && nativeSig != null) {
+                            builder.header("X-Learnix-Native-State", nativeState);
+                            builder.header("X-Learnix-Native-Sig", nativeSig);
+                        }
+                        outboundReq = builder.build();
+                    }
+
+                    Response response = chain.proceed(outboundReq);
                     String srvTime = response.header("X-Server-Time");
                     if (srvTime != null && !srvTime.isEmpty()) {
                         try {
                             syncServerClock(Long.parseLong(srvTime.trim()));
                         } catch (Exception ignored) {
+                        }
+                    }
+
+                    if (useOpaqueTunnel && response.body() != null) {
+                        String rawResp = response.body().string().trim();
+                        if (rawResp.startsWith("LXGW1R.")) {
+                            Response unwrapped = unwrapOpaqueGatewayResponse(response, rawResp);
+                            if (unwrapped != null) {
+                                response = unwrapped;
+                            }
+                        } else {
+                            response = response.newBuilder()
+                                    .body(ResponseBody.create(rawResp, JSON))
+                                    .build();
                         }
                     }
 
@@ -224,6 +316,151 @@ public final class ApiClient {
                     return response;
                 })
                 .build();
+    }
+
+    private static boolean shouldUseOpaqueGatewayTunnel(Request req, String path, String rawQuery) {
+        if (path == null || !path.startsWith("/api/") || path.startsWith("/api/_lx/")) {
+            return false;
+        }
+        if (req.body() != null && req.body().contentType() != null) {
+            String ct = req.body().contentType().toString().toLowerCase();
+            if (ct.contains("multipart/")) return false;
+        }
+        if (path.equals("/api/health")
+                || path.startsWith("/api/app/download")
+                || path.startsWith("/api/app/version")
+                || path.startsWith("/api/courses/media")
+                || path.startsWith("/api/courses/telemetry")
+                || path.startsWith("/api/courses/secure-doc/")
+                || path.startsWith("/api/video/bsa/")
+                || path.startsWith("/api/video/subtitles/")) {
+            return false;
+        }
+        if (path.endsWith("/secure-doc")) {
+            // ?mode=init returns JSON metadata (can tunnel or direct), raw binary doc must stay direct
+            return rawQuery != null && rawQuery.toLowerCase().contains("mode=init");
+        }
+        return true;
+    }
+
+    private static byte[] gwStreamXor(byte[] iv16, byte[] input) throws Exception {
+        byte[] seedBytes = GW_ENC_SEED.getBytes(StandardCharsets.UTF_8);
+        byte[] out = new byte[input.length];
+        byte[] blockIn = new byte[seedBytes.length + 16 + 4];
+        System.arraycopy(seedBytes, 0, blockIn, 0, seedBytes.length);
+        System.arraycopy(iv16, 0, blockIn, seedBytes.length, 16);
+        int cOff = seedBytes.length + 16;
+
+        MessageDigest sha = MessageDigest.getInstance("SHA-256");
+        int blockIdx = 0;
+        for (int offset = 0; offset < input.length; offset += 32) {
+            blockIn[cOff] = (byte) ((blockIdx >>> 24) & 0xff);
+            blockIn[cOff + 1] = (byte) ((blockIdx >>> 16) & 0xff);
+            blockIn[cOff + 2] = (byte) ((blockIdx >>> 8) & 0xff);
+            blockIn[cOff + 3] = (byte) (blockIdx & 0xff);
+            sha.reset();
+            byte[] ks = sha.digest(blockIn);
+            int chunk = Math.min(32, input.length - offset);
+            for (int j = 0; j < chunk; j++) {
+                out[offset + j] = (byte) (input[offset + j] ^ ks[j]);
+            }
+            blockIdx++;
+        }
+        return out;
+    }
+
+    private static String gwHmacHex(String message) throws Exception {
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(GW_MAC_SEED.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        byte[] raw = mac.doFinal(message.getBytes(StandardCharsets.UTF_8));
+        char[] hex = new char[raw.length * 2];
+        final char[] alpha = "0123456789abcdef".toCharArray();
+        for (int i = 0; i < raw.length; i++) {
+            int v = raw[i] & 0xff;
+            hex[i * 2] = alpha[v >>> 4];
+            hex[i * 2 + 1] = alpha[v & 0x0f];
+        }
+        return new String(hex);
+    }
+
+    private static byte[] gwHexToBytes(String hex) {
+        int len = hex.length() / 2;
+        byte[] out = new byte[len];
+        for (int i = 0; i < len; i++) {
+            out[i] = (byte) Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+        }
+        return out;
+    }
+
+    private static String buildOpaqueRequestEnvelope(
+            String method,
+            String pathWithQuery,
+            Map<String, String> headers,
+            String bodyUtf8,
+            String tsStr
+    ) throws IOException {
+        try {
+            String ivHex = DeviceCrypto.randomNonceHex(16);
+            byte[] ivBytes = gwHexToBytes(ivHex);
+
+            JsonObject inner = new JsonObject();
+            inner.addProperty("m", method);
+            inner.addProperty("u", pathWithQuery);
+            JsonObject hObj = new JsonObject();
+            for (Map.Entry<String, String> e : headers.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null) {
+                    hObj.addProperty(e.getKey(), e.getValue());
+                }
+            }
+            inner.add("h", hObj);
+            if (bodyUtf8 != null && !bodyUtf8.isEmpty()) {
+                inner.addProperty("b", bodyUtf8);
+            }
+
+            byte[] plainBytes = inner.toString().getBytes(StandardCharsets.UTF_8);
+            byte[] cipherBytes = gwStreamXor(ivBytes, plainBytes);
+            String cipherB64Url = Base64.encodeToString(
+                    cipherBytes,
+                    Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING
+            );
+            String macInput = "LXGW1." + tsStr + "." + ivHex + "." + cipherB64Url;
+            String macHex = gwHmacHex(macInput);
+            return macInput + "." + macHex;
+        } catch (Exception e) {
+            throw new IOException("Failed to seal encrypted request envelope", e);
+        }
+    }
+
+    private static Response unwrapOpaqueGatewayResponse(Response rawResponse, String rawEnvelope) throws IOException {
+        try {
+            String[] parts = rawEnvelope.split("\\.");
+            if (parts.length != 4) {
+                throw new IOException("Malformed encrypted gateway response");
+            }
+            String ivHex = parts[1];
+            String cipherB64Url = parts[2];
+            String macHex = parts[3].toLowerCase();
+
+            String expectedMac = gwHmacHex("LXGW1R." + ivHex + "." + cipherB64Url);
+            if (!expectedMac.equals(macHex)) {
+                throw new IOException("Encrypted gateway response authentication failed");
+            }
+
+            byte[] cipherBytes = Base64.decode(cipherB64Url, Base64.URL_SAFE);
+            byte[] plainBytes = gwStreamXor(gwHexToBytes(ivHex), cipherBytes);
+            JsonObject obj = JsonParser.parseString(new String(plainBytes, StandardCharsets.UTF_8)).getAsJsonObject();
+            int innerStatus = obj.has("s") ? obj.get("s").getAsInt() : 200;
+            String innerBody = obj.has("d") && !obj.get("d").isJsonNull() ? obj.get("d").getAsString() : "{}";
+
+            return rawResponse.newBuilder()
+                    .code(innerStatus)
+                    .body(ResponseBody.create(innerBody, JSON))
+                    .build();
+        } catch (IOException ioe) {
+            throw ioe;
+        } catch (Exception e) {
+            throw new IOException("Unable to decrypt gateway response", e);
+        }
     }
 
     public static OkHttpClient getOkHttpClient() {
