@@ -32,6 +32,13 @@ import {
   invalidateAppReleaseCache,
 } from './app';
 import { getAutoUploadSecret } from './autoUpload';
+import {
+  generateRandomWebhookSecret,
+  getPaymentWebhookConfig,
+  parseIncomingPaymentPayload,
+  savePaymentWebhookConfig,
+  storeIncomingPaymentRecord,
+} from './paymentWebhook';
 import { getQbankSyncState, startSsc2027QbankSync } from '../services/qbankImporter';
 import {
   abortMultipartUpload,
@@ -3056,6 +3063,107 @@ router.put('/platform-config', async (req, res, next) => {
       config,
       paymentGateways,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ------------------------------------------------------------
+// 10. bKash & Nagad Companion App Payment Webhook Management
+// ------------------------------------------------------------
+router.get('/payment-webhook', async (_req, res, next) => {
+  try {
+    const [config, recentTransactions, totalCount, unclaimedCount, claimedCount] =
+      await Promise.all([
+        getPaymentWebhookConfig(),
+        prisma.mobilePaymentWebhook.findMany({
+          orderBy: { receivedAt: 'desc' },
+          take: 40,
+        }),
+        prisma.mobilePaymentWebhook.count(),
+        prisma.mobilePaymentWebhook.count({ where: { status: 'UNCLAIMED' } }),
+        prisma.mobilePaymentWebhook.count({ where: { status: 'CLAIMED' } }),
+      ]);
+
+    return res.json({
+      config,
+      stats: {
+        totalCount,
+        unclaimedCount,
+        claimedCount,
+      },
+      recentTransactions,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/payment-webhook', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        strictTrxVerification: z.boolean().optional(),
+        requireHmacSignature: z.boolean().optional(),
+        secret: z.string().min(24).max(160).optional(),
+      })
+      .parse(req.body);
+
+    const config = await savePaymentWebhookConfig(body);
+    return res.json({
+      message: 'bKash & Nagad Webhook verification settings saved.',
+      config,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/payment-webhook/rotate-secret', async (_req, res, next) => {
+  try {
+    const config = await savePaymentWebhookConfig({
+      secret: generateRandomWebhookSecret(),
+    });
+    return res.json({
+      message: 'Generated new bKash/Nagad Webhook API Secret.',
+      config,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/payment-webhook/manual-add', async (req, res, next) => {
+  try {
+    const parsed = parseIncomingPaymentPayload(
+      req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {}
+    );
+    const { record, duplicate } = await storeIncomingPaymentRecord(parsed, 'admin-panel');
+    return res.status(duplicate ? 200 : 201).json({
+      ok: true,
+      duplicate,
+      message: duplicate
+        ? `Transaction ${record.trxId} already exists.`
+        : `Recorded ${record.gateway} TrxID ${record.trxId} (৳${record.amountTk}).`,
+      transaction: record,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/payment-webhook/:id', async (req, res, next) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    const existing = await prisma.mobilePaymentWebhook.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ error: 'Transaction record not found.' });
+    }
+    if (existing.status === 'CLAIMED') {
+      return res.status(400).json({ error: 'Claimed transactions cannot be deleted.' });
+    }
+    await prisma.mobilePaymentWebhook.delete({ where: { id } });
+    return res.json({ ok: true, message: `Deleted unclaimed TrxID ${existing.trxId}.` });
   } catch (err) {
     next(err);
   }

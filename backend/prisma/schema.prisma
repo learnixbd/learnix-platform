@@ -435,6 +435,30 @@ model WalletTransaction {
   @@index([userId, createdAt])
 }
 
+model MobilePaymentWebhook {
+  id               String    @id @default(cuid())
+  gateway          String    // BKASH | NAGAD
+  trxId            String    // Uppercase trimmed Transaction ID
+  senderNumber     String    // Sender 11-digit BD mobile number (or masked SMS number)
+  receiverNumber   String?   // Receiver merchant/personal wallet number
+  amountCents      Int       // Exact received amount in cents (100 cents = 1 BDT)
+  amountTk         Float     // Exact received amount in BDT
+  rawMessage       String?   // Optional raw SMS / push notification text
+  deviceLabel      String?   // Optional companion phone identifier
+  ipAddress        String?
+  status           String    @default("UNCLAIMED") // UNCLAIMED | CLAIMED
+  claimedByUserId  String?
+  claimedCourseId  String?
+  claimedPaymentId String?
+  claimedAt        DateTime?
+  receivedAt       DateTime  @default(now())
+
+  @@unique([gateway, trxId])
+  @@index([trxId])
+  @@index([status, receivedAt])
+  @@index([senderNumber])
+}
+
 // ------------------------------------------------------------
 // 4. Playback Progress, Offline Downloads & Access Logs
 // ------------------------------------------------------------

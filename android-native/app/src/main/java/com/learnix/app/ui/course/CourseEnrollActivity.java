@@ -448,9 +448,45 @@ public class CourseEnrollActivity extends AppCompatActivity {
                 });
     }
 
+    private boolean isPaymentMethodCurrentlyEnabled(String method) {
+        boolean paymentsEnabled = true;
+        boolean bkashEnabled = true;
+        boolean nagadEnabled = true;
+        boolean walletEnabled = true;
+
+        if (platformBundle != null && platformBundle.config != null) {
+            paymentsEnabled = platformBundle.config.paymentsEnabled;
+            bkashEnabled = platformBundle.config.bkashEnabled;
+            nagadEnabled = platformBundle.config.nagadEnabled;
+            walletEnabled = platformBundle.config.walletEnabled;
+        } else if (wallet != null && wallet.paymentGateways != null) {
+            if (wallet.paymentGateways.paymentsEnabled != null) paymentsEnabled = wallet.paymentGateways.paymentsEnabled;
+            if (wallet.paymentGateways.bkashEnabled != null) bkashEnabled = wallet.paymentGateways.bkashEnabled;
+            if (wallet.paymentGateways.nagadEnabled != null) nagadEnabled = wallet.paymentGateways.nagadEnabled;
+            if (wallet.paymentGateways.walletEnabled != null) walletEnabled = wallet.paymentGateways.walletEnabled;
+        }
+
+        if (!paymentsEnabled) return false;
+        if ("BKASH".equalsIgnoreCase(method)) return bkashEnabled;
+        if ("NAGAD".equalsIgnoreCase(method)) return nagadEnabled;
+        if ("WALLET".equalsIgnoreCase(method)) return walletEnabled;
+        return false;
+    }
+
     private void executeCheckout(String selectedMethod) {
         if (course == null) return;
         int payableTk = Math.max(0, (int) Math.ceil(discountedPaidPriceCents / 100.0));
+
+        if (discountedPaidPriceCents > 0 && !isPaymentMethodCurrentlyEnabled(selectedMethod)) {
+            if (pageReady && wvCheckout != null && !isFinishing()) {
+                String mLit = JSONObject.quote(selectedMethod != null ? selectedMethod : "ALL");
+                wvCheckout.evaluateJavascript(
+                        "window.__lxShowMethodOffModal && window.__lxShowMethodOffModal(" + mLit + ");",
+                        null
+                );
+            }
+            return;
+        }
 
         if ("WALLET".equalsIgnoreCase(selectedMethod) || discountedPaidPriceCents <= 0) {
             int availWalletCents = (wallet != null) ? Math.max(0, wallet.balanceCents) : 0;

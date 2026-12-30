@@ -2,11 +2,19 @@ import React, { useEffect, useState } from 'react';
 import {
   Bell,
   Check,
+  Copy,
   CreditCard,
+  Eye,
+  EyeOff,
   Globe,
   Gift,
+  KeyRound,
   LayoutGrid,
+  Plus,
+  RefreshCw,
   Save,
+  Smartphone,
+  Trash2,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { invalidateClientEdgeCache } from '../lib/edgeCache';
@@ -65,8 +73,68 @@ export const AdminPlatformFeaturesTab: React.FC<Props> = ({ isDark, onFeedback }
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
 
+  // bKash & Nagad Companion App Webhook API State
+  const [webhookSecret, setWebhookSecret] = useState('');
+  const [showWebhookSecret, setShowWebhookSecret] = useState(false);
+  const [strictTrxVerification, setStrictTrxVerification] = useState(true);
+  const [requireHmacSignature, setRequireHmacSignature] = useState(false);
+  const [webhookStats, setWebhookStats] = useState({
+    totalCount: 0,
+    unclaimedCount: 0,
+    claimedCount: 0,
+  });
+  const [webhookFeed, setWebhookFeed] = useState<
+    Array<{
+      id: string;
+      gateway: string;
+      trxId: string;
+      senderNumber: string;
+      amountTk: number;
+      status: string;
+      deviceLabel?: string | null;
+      receivedAt: string;
+      claimedAt?: string | null;
+    }>
+  >([]);
+  const [loadingWebhook, setLoadingWebhook] = useState(false);
+  const [copiedField, setCopiedField] = useState('');
+  const [manualTrxForm, setManualTrxForm] = useState({
+    gateway: 'BKASH' as 'BKASH' | 'NAGAD',
+    trxId: '',
+    senderNumber: '',
+    amount: '',
+  });
+  const [addingManualTrx, setAddingManualTrx] = useState(false);
+
+  const loadWebhookData = async () => {
+    setLoadingWebhook(true);
+    try {
+      const res = await apiFetch<{
+        config: {
+          secret: string;
+          strictTrxVerification: boolean;
+          requireHmacSignature: boolean;
+        };
+        stats: { totalCount: number; unclaimedCount: number; claimedCount: number };
+        recentTransactions: typeof webhookFeed;
+      }>('/admin/payment-webhook');
+      if (res.config) {
+        setWebhookSecret(res.config.secret || '');
+        setStrictTrxVerification(res.config.strictTrxVerification !== false);
+        setRequireHmacSignature(Boolean(res.config.requireHmacSignature));
+      }
+      if (res.stats) setWebhookStats(res.stats);
+      setWebhookFeed(res.recentTransactions || []);
+    } catch {
+      // ignore initial error
+    } finally {
+      setLoadingWebhook(false);
+    }
+  };
+
   useEffect(() => {
     let active = true;
+    void loadWebhookData();
     apiFetch<{
       config: PlatformFeaturesConfig;
       paymentGateways: { bkashNumber: string; nagadNumber: string };
@@ -111,20 +179,29 @@ export const AdminPlatformFeaturesTab: React.FC<Props> = ({ isDark, onFeedback }
             : DEFAULT_FRONTEND_PLATFORM_CONFIG.batchFilterPills,
       };
 
-      const res = await apiFetch<{
-        message: string;
-        config: PlatformFeaturesConfig;
-        paymentGateways: { bkashNumber: string; nagadNumber: string };
-      }>('/admin/platform-config', {
-        method: 'PUT',
-        body: JSON.stringify({
-          config: payloadConfig,
-          paymentGateways: {
-            bkashNumber: bkashNumber.trim(),
-            nagadNumber: nagadNumber.trim(),
-          },
+      const [res] = await Promise.all([
+        apiFetch<{
+          message: string;
+          config: PlatformFeaturesConfig;
+          paymentGateways: { bkashNumber: string; nagadNumber: string };
+        }>('/admin/platform-config', {
+          method: 'PUT',
+          body: JSON.stringify({
+            config: payloadConfig,
+            paymentGateways: {
+              bkashNumber: bkashNumber.trim(),
+              nagadNumber: nagadNumber.trim(),
+            },
+          }),
         }),
-      });
+        apiFetch('/admin/payment-webhook', {
+          method: 'PUT',
+          body: JSON.stringify({
+            strictTrxVerification,
+            requireHmacSignature,
+          }),
+        }).catch(() => null),
+      ]);
 
       invalidateClientEdgeCache();
       notifyPlatformConfigChanged({
@@ -168,6 +245,78 @@ export const AdminPlatformFeaturesTab: React.FC<Props> = ({ isDark, onFeedback }
   const headingText = isDark ? 'text-slate-100' : 'text-slate-900';
   const labelText = isDark ? 'text-slate-300' : 'text-slate-700';
   const mutedText = isDark ? 'text-slate-400' : 'text-slate-500';
+
+  const copyText = (key: string, value: string) => {
+    navigator.clipboard?.writeText(value).catch(() => {});
+    setCopiedField(key);
+    window.setTimeout(() => setCopiedField((prev) => (prev === key ? '' : prev)), 1800);
+  };
+
+  const handleRotateWebhookSecret = async () => {
+    if (
+      !window.confirm(
+        'Generate a new bKash/Nagad Webhook API Secret? You will need to update the secret inside your companion mobile app.'
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await apiFetch<{
+        message: string;
+        config: { secret: string };
+      }>('/admin/payment-webhook/rotate-secret', { method: 'POST' });
+      if (res.config?.secret) {
+        setWebhookSecret(res.config.secret);
+        setShowWebhookSecret(true);
+      }
+      onFeedback?.(res.message || 'Webhook API secret rotated.');
+    } catch (err) {
+      onFeedback?.(err instanceof Error ? err.message : 'Failed to rotate secret');
+    }
+  };
+
+  const handleManualAddTrx = async () => {
+    if (!manualTrxForm.trxId.trim() || !manualTrxForm.senderNumber.trim() || !manualTrxForm.amount) {
+      onFeedback?.('Enter TrxID, Sender Number, and Amount first.');
+      return;
+    }
+    setAddingManualTrx(true);
+    try {
+      const res = await apiFetch<{ message: string }>('/admin/payment-webhook/manual-add', {
+        method: 'POST',
+        body: JSON.stringify({
+          gateway: manualTrxForm.gateway,
+          trxId: manualTrxForm.trxId.trim().toUpperCase(),
+          senderNumber: manualTrxForm.senderNumber.trim(),
+          amount: Number(manualTrxForm.amount),
+        }),
+      });
+      setManualTrxForm((p) => ({ ...p, trxId: '', senderNumber: '', amount: '' }));
+      onFeedback?.(res.message || 'Transaction added.');
+      await loadWebhookData();
+    } catch (err) {
+      onFeedback?.(err instanceof Error ? err.message : 'Failed to add transaction');
+    } finally {
+      setAddingManualTrx(false);
+    }
+  };
+
+  const handleDeleteWebhookItem = async (id: string) => {
+    try {
+      await apiFetch(`/admin/payment-webhook/${id}`, { method: 'DELETE' });
+      await loadWebhookData();
+    } catch (err) {
+      onFeedback?.(err instanceof Error ? err.message : 'Failed to delete transaction');
+    }
+  };
+
+  const apiOrigin =
+    typeof window !== 'undefined' && window.location.origin
+      ? window.location.origin
+      : 'https://learnix.krishnodiaraisaobayedhighschool.site';
+  const unifiedWebhookUrl = `${apiOrigin}/api/payment-webhook/ingest`;
+  const bkashWebhookUrl = `${apiOrigin}/api/payment-webhook/bkash`;
+  const nagadWebhookUrl = `${apiOrigin}/api/payment-webhook/nagad`;
 
   if (loading) {
     return (
@@ -333,6 +482,290 @@ export const AdminPlatformFeaturesTab: React.FC<Props> = ({ isDark, onFeedback }
               </div>
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* 1.5. BKASH & NAGAD COMPANION APP WEBHOOK API (TrxID, Sender Number & Amount Sync) */}
+      <div className={`rounded-2xl border p-5 sm:p-6 space-y-5 ${cardSurface}`}>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3.5">
+            <div
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
+                isDark
+                  ? 'bg-fuchsia-500/10 border-fuchsia-500/25 text-fuchsia-400'
+                  : 'bg-fuchsia-50 border-fuchsia-200/80 text-fuchsia-600'
+              }`}
+            >
+              <Smartphone className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className={`font-display text-base sm:text-lg font-bold ${headingText}`}>
+                bKash &amp; Nagad Companion App Webhook API
+              </h2>
+              <p className={`text-xs mt-0.5 ${mutedText}`}>
+                Connect your bKash/Nagad SMS or Notification Forwarder App to send real-time{' '}
+                <code className="font-mono">trxId</code>, <code className="font-mono">senderNumber</code>, and{' '}
+                <code className="font-mono">amount</code> securely to Learnix.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <ToggleSwitch
+              isDark={isDark}
+              checked={strictTrxVerification}
+              onChange={(v) => setStrictTrxVerification(v)}
+              label={strictTrxVerification ? 'Strict TrxID Match ON' : 'Strict TrxID Match OFF'}
+            />
+            <ToggleSwitch
+              isDark={isDark}
+              accent="blue"
+              checked={requireHmacSignature}
+              onChange={(v) => setRequireHmacSignature(v)}
+              label={requireHmacSignature ? 'HMAC Signature Required' : 'Secret Header Auth'}
+            />
+          </div>
+        </div>
+
+        {/* Endpoints & Secret Key Grid */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className={`rounded-xl border p-4 space-y-3 ${subtleSurface}`}>
+            <div className="flex items-center justify-between">
+              <span className={`text-xs font-bold ${headingText}`}>
+                Webhook POST Endpoints (JSON)
+              </span>
+              <span className={`text-[11px] font-mono ${mutedText}`}>POST · application/json</span>
+            </div>
+
+            {[
+              { key: 'unified', label: 'Unified (bKash + Nagad)', url: unifiedWebhookUrl },
+              { key: 'bkash', label: 'bKash Only Endpoint', url: bkashWebhookUrl },
+              { key: 'nagad', label: 'Nagad Only Endpoint', url: nagadWebhookUrl },
+            ].map((ep) => (
+              <div key={ep.key} className="space-y-1">
+                <span className={`block text-[11px] font-semibold ${labelText}`}>{ep.label}</span>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    readOnly
+                    value={ep.url}
+                    className={`flex-1 min-w-0 rounded-xl border px-3 py-1.5 text-xs font-mono outline-none ${inputClass}`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => copyText(ep.key, ep.url)}
+                    className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold cursor-pointer ${
+                      isDark
+                        ? 'border-white/10 bg-white/[0.04] text-slate-200 hover:bg-white/[0.08]'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {copiedField === ep.key ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+                    <span>{copiedField === ep.key ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className={`rounded-xl border p-4 space-y-3 ${subtleSurface}`}>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <KeyRound className="h-4 w-4 text-amber-500" />
+                <span className={`text-xs font-bold ${headingText}`}>
+                  Header: <code className="font-mono">X-Learnix-Payment-Secret</code>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleRotateWebhookSecret()}
+                className="text-[11px] font-semibold text-amber-500 hover:underline cursor-pointer"
+              >
+                Rotate Secret
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <input
+                readOnly
+                type={showWebhookSecret ? 'text' : 'password'}
+                value={webhookSecret}
+                className={`flex-1 min-w-0 rounded-xl border px-3 py-2 text-xs font-mono outline-none ${inputClass}`}
+              />
+              <button
+                type="button"
+                onClick={() => setShowWebhookSecret((v) => !v)}
+                className={`rounded-xl border p-2 cursor-pointer ${
+                  isDark
+                    ? 'border-white/10 bg-white/[0.04] text-slate-200'
+                    : 'border-slate-200 bg-white text-slate-700'
+                }`}
+                title={showWebhookSecret ? 'Hide Secret' : 'Show Secret'}
+              >
+                {showWebhookSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => copyText('secret', webhookSecret)}
+                className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold cursor-pointer ${
+                  isDark
+                    ? 'border-white/10 bg-white/[0.04] text-slate-200'
+                    : 'border-slate-200 bg-white text-slate-700'
+                }`}
+              >
+                {copiedField === 'secret' ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+                <span>{copiedField === 'secret' ? 'Copied' : 'Copy'}</span>
+              </button>
+            </div>
+
+            <div className="space-y-1">
+              <span className={`block text-[11px] font-semibold ${labelText}`}>
+                App JSON Payload Format (also supports <code className="font-mono">rawSms</code>)
+              </span>
+              <pre
+                className={`overflow-x-auto rounded-xl border p-2.5 text-[11px] font-mono leading-relaxed ${
+                  isDark
+                    ? 'border-white/10 bg-[#050912] text-emerald-300'
+                    : 'border-slate-200 bg-slate-900 text-emerald-300'
+                }`}
+              >{`{
+  "gateway": "BKASH",
+  "trxId": "BKS98X72KL",
+  "senderNumber": "01712345678",
+  "amount": 499
+}`}</pre>
+            </div>
+          </div>
+        </div>
+
+        {/* Manual Test / Pre-record Transaction + Live Incoming Feed */}
+        <div className={`rounded-xl border p-4 space-y-3.5 ${subtleSurface}`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`text-xs font-bold ${headingText}`}>
+                Incoming bKash &amp; Nagad Transactions
+              </span>
+              <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-400">
+                Ready: {webhookStats.unclaimedCount}
+              </span>
+              <span className="rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-bold text-sky-400">
+                Claimed: {webhookStats.claimedCount}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void loadWebhookData()}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer ${
+                isDark
+                  ? 'border-white/10 bg-white/[0.04] text-slate-200'
+                  : 'border-slate-200 bg-white text-slate-700'
+              }`}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loadingWebhook ? 'animate-spin' : ''}`} />
+              <span>Refresh Feed</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            <select
+              value={manualTrxForm.gateway}
+              onChange={(e) =>
+                setManualTrxForm((p) => ({
+                  ...p,
+                  gateway: e.target.value as 'BKASH' | 'NAGAD',
+                }))
+              }
+              className={`rounded-xl border px-3 py-2 text-xs font-semibold outline-none ${inputClass}`}
+            >
+              <option value="BKASH">bKash</option>
+              <option value="NAGAD">Nagad</option>
+            </select>
+            <input
+              placeholder="TrxID (e.g. BKS98X72KL)"
+              value={manualTrxForm.trxId}
+              onChange={(e) =>
+                setManualTrxForm((p) => ({ ...p, trxId: e.target.value.toUpperCase() }))
+              }
+              className={`rounded-xl border px-3 py-2 text-xs font-mono uppercase outline-none ${inputClass}`}
+            />
+            <input
+              placeholder="Sender (017XXXXXXXX)"
+              value={manualTrxForm.senderNumber}
+              onChange={(e) => setManualTrxForm((p) => ({ ...p, senderNumber: e.target.value }))}
+              className={`rounded-xl border px-3 py-2 text-xs font-mono outline-none ${inputClass}`}
+            />
+            <input
+              type="number"
+              min={1}
+              placeholder="Amount (৳)"
+              value={manualTrxForm.amount}
+              onChange={(e) => setManualTrxForm((p) => ({ ...p, amount: e.target.value }))}
+              className={`rounded-xl border px-3 py-2 text-xs font-mono outline-none ${inputClass}`}
+            />
+            <button
+              type="button"
+              disabled={addingManualTrx}
+              onClick={() => void handleManualAddTrx()}
+              style={{ color: '#FFFFFF' }}
+              className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3 py-2 text-xs font-semibold text-white cursor-pointer disabled:opacity-60"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>{addingManualTrx ? 'Adding...' : 'Add TrxID'}</span>
+            </button>
+          </div>
+
+          {webhookFeed.length === 0 ? (
+            <p className={`text-xs py-2 ${mutedText}`}>
+              No bKash/Nagad webhook transactions received yet. Send a POST request from your companion app or add a test TrxID above.
+            </p>
+          ) : (
+            <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+              {webhookFeed.map((item) => (
+                <div
+                  key={item.id}
+                  className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                    isDark ? 'border-white/[0.06] bg-[#060B15]' : 'border-slate-200 bg-white'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className="rounded-md px-2 py-0.5 text-[10px] font-extrabold text-white"
+                      style={{
+                        backgroundColor: item.gateway === 'NAGAD' ? '#EC5A24' : '#E2136E',
+                      }}
+                    >
+                      {item.gateway}
+                    </span>
+                    <code className={`font-mono font-bold ${headingText}`}>{item.trxId}</code>
+                    <span className={`font-mono ${mutedText}`}>From: {item.senderNumber}</span>
+                    <strong className="text-emerald-500 tabular-nums">৳{item.amountTk}</strong>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        item.status === 'CLAIMED'
+                          ? 'bg-sky-500/15 text-sky-400'
+                          : 'bg-emerald-500/15 text-emerald-400'
+                      }`}
+                    >
+                      {item.status}
+                    </span>
+                    {item.status !== 'CLAIMED' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteWebhookItem(item.id)}
+                        className="text-rose-500 hover:text-rose-400 p-1 cursor-pointer"
+                        title="Delete Unclaimed Record"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 

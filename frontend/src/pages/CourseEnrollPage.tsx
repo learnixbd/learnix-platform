@@ -96,6 +96,9 @@ export const CourseEnrollPage: React.FC = () => {
   const [enrolling, setEnrolling] = useState(false);
   const [enrollError, setEnrollError] = useState('');
   const [enrollSuccess, setEnrollSuccess] = useState(false);
+  const [disabledPopupMethod, setDisabledPopupMethod] = useState<
+    'ALL' | 'BKASH' | 'NAGAD' | 'WALLET' | null
+  >(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -146,15 +149,13 @@ export const CourseEnrollPage: React.FC = () => {
   const nagadEnabled = paymentsEnabled && platformCfg.nagadEnabled;
   const walletEnabled = paymentsEnabled && platformCfg.walletEnabled;
 
-  useEffect(() => {
-    const enabledIds: Array<'BKASH' | 'NAGAD' | 'WALLET'> = [];
-    if (bkashEnabled) enabledIds.push('BKASH');
-    if (nagadEnabled) enabledIds.push('NAGAD');
-    if (walletEnabled) enabledIds.push('WALLET');
-    if (enabledIds.length > 0 && !enabledIds.includes(selectedMethod)) {
-      setSelectedMethod(enabledIds[0]);
-    }
-  }, [bkashEnabled, nagadEnabled, walletEnabled, selectedMethod]);
+  const firstEnabledMethod: 'BKASH' | 'NAGAD' | 'WALLET' | null = bkashEnabled
+    ? 'BKASH'
+    : nagadEnabled
+      ? 'NAGAD'
+      : walletEnabled
+        ? 'WALLET'
+        : null;
 
   const offerDeadlineMs = useMemo(
     () =>
@@ -313,7 +314,20 @@ export const CourseEnrollPage: React.FC = () => {
     }
 
     if (!paymentsEnabled || (!bkashEnabled && !nagadEnabled && !walletEnabled)) {
-      setEnrollError('কোর্স পেমেন্ট সাময়িকভাবে বন্ধ রয়েছে। কিছুক্ষণ পর আবার চেষ্টা করো।');
+      setDisabledPopupMethod('ALL');
+      return;
+    }
+
+    if (selectedMethod === 'BKASH' && !bkashEnabled) {
+      setDisabledPopupMethod('BKASH');
+      return;
+    }
+    if (selectedMethod === 'NAGAD' && !nagadEnabled) {
+      setDisabledPopupMethod('NAGAD');
+      return;
+    }
+    if (selectedMethod === 'WALLET' && !walletEnabled) {
+      setDisabledPopupMethod('WALLET');
       return;
     }
 
@@ -635,135 +649,115 @@ export const CourseEnrollPage: React.FC = () => {
               )}
             </div>
 
-            {/* Payment Method Grid (dynamically reflects Admin ON/OFF switches) */}
+            {/* Payment Method Grid (all methods selectable; OFF method shows modern popup on Pay click) */}
             {afterCouponCents > 0 && (
               <>
                 <h2 className="mt-6 mb-2.5 text-[15px] font-extrabold">Payment method</h2>
-                {!paymentsEnabled || (!bkashEnabled && !nagadEnabled && !walletEnabled) ? (
-                  <div
-                    className="rounded-[22px] p-4 text-center text-[13px] font-bold"
-                    style={{
-                      backgroundColor: cardHex,
-                      border: `1px solid ${lnHex}`,
-                      color: '#e0293f',
-                    }}
-                  >
-                    কোর্স পেমেন্ট অপশন বর্তমানে সাময়িকভাবে বন্ধ রয়েছে।
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 gap-2.5">
-                    {(
-                      [
-                        bkashEnabled
-                          ? {
-                              id: 'BKASH' as const,
-                              name: 'bKash',
-                              sub: '',
-                              icon: (
-                                <img
-                                  src="/icons/bkash-official.png"
-                                  alt="bKash"
-                                  className="h-full w-full object-cover"
-                                />
-                              ),
-                              bg: '#e2136e',
-                              full: !nagadEnabled,
-                            }
-                          : null,
-                        nagadEnabled
-                          ? {
-                              id: 'NAGAD' as const,
-                              name: 'Nagad',
-                              sub: '',
-                              icon: (
-                                <img
-                                  src="/icons/nagad-official.png"
-                                  alt="Nagad"
-                                  className="h-full w-full object-cover"
-                                />
-                              ),
-                              bg: '#ee6b1f',
-                              full: !bkashEnabled,
-                            }
-                          : null,
-                        walletEnabled
-                          ? {
-                              id: 'WALLET' as const,
-                              name: 'Profile Balance',
-                              sub:
-                                selectedMethod === 'WALLET' && availableWalletCents < afterCouponCents
-                                  ? 'পর্যাপ্ত ব্যালেন্স নেই — অন্য পেমেন্ট মেথড বেছে নাও'
-                                  : 'Learnix balance থেকে পে করো',
-                              icon: <span className="text-[20px] font-black text-white">৳</span>,
-                              bg: '#0d9b6c',
-                              full: true,
-                            }
-                          : null,
-                      ].filter(Boolean) as Array<{
-                        id: 'BKASH' | 'NAGAD' | 'WALLET';
-                        name: string;
-                        sub: string;
-                        icon: React.ReactNode;
-                        bg: string;
-                        full: boolean;
-                      }>
-                    ).map((pm) => {
-                      const active = selectedMethod === pm.id;
-                      return (
-                        <button
-                          key={pm.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedMethod(pm.id);
-                            setEnrollError('');
-                          }}
-                          className={`flex items-center gap-2.5 rounded-[22px] p-3 text-left transition-all cursor-pointer ${
-                            pm.full ? 'col-span-2' : ''
-                          }`}
-                          style={{
-                            backgroundColor: cardHex,
-                            border: `1.5px solid ${active ? '#7c3aed' : lnHex}`,
-                            boxShadow: active
-                              ? '0 0 0 3px rgba(124, 58, 237, 0.20)'
-                              : '0 10px 26px rgba(59, 23, 128, 0.06)',
-                          }}
-                        >
-                          <span
-                            className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-[13px]"
-                            style={{ backgroundColor: pm.bg }}
-                          >
-                            {pm.icon}
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block text-[14.5px] font-extrabold">{pm.name}</span>
-                            {pm.sub && (
-                              <small
-                                className="mt-0.5 block text-[12px] font-medium"
-                                style={{
-                                  color:
-                                    pm.id === 'WALLET' &&
-                                    active &&
-                                    availableWalletCents < afterCouponCents
-                                      ? '#e0293f'
-                                      : muHex,
-                                }}
-                              >
-                                {pm.sub}
-                              </small>
-                            )}
-                          </span>
-                          <span
-                            className="h-[22px] w-[22px] shrink-0 rounded-full transition-all"
-                            style={{
-                              border: active ? '6.5px solid #7c3aed' : `2px solid ${lnHex}`,
-                              backgroundColor: active ? '#ffffff' : 'transparent',
-                            }}
+                <div className="grid grid-cols-2 gap-2.5">
+                  {(
+                    [
+                      {
+                        id: 'BKASH' as const,
+                        name: 'bKash',
+                        sub: '',
+                        icon: (
+                          <img
+                            src="/icons/bkash-official.png"
+                            alt="bKash"
+                            className="h-full w-full object-cover"
                           />
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                        ),
+                        bg: '#e2136e',
+                        full: false,
+                        enabled: bkashEnabled,
+                      },
+                      {
+                        id: 'NAGAD' as const,
+                        name: 'Nagad',
+                        sub: '',
+                        icon: (
+                          <img
+                            src="/icons/nagad-official.png"
+                            alt="Nagad"
+                            className="h-full w-full object-cover"
+                          />
+                        ),
+                        bg: '#ee6b1f',
+                        full: false,
+                        enabled: nagadEnabled,
+                      },
+                      {
+                        id: 'WALLET' as const,
+                        name: 'Profile Balance',
+                        sub:
+                          selectedMethod === 'WALLET' &&
+                          walletEnabled &&
+                          availableWalletCents < afterCouponCents
+                            ? 'পর্যাপ্ত ব্যালেন্স নেই — অন্য পেমেন্ট মেথড বেছে নাও'
+                            : 'Learnix balance থেকে পে করো',
+                        icon: <span className="text-[20px] font-black text-white">৳</span>,
+                        bg: '#0d9b6c',
+                        full: true,
+                        enabled: walletEnabled,
+                      },
+                    ]
+                  ).map((pm) => {
+                    const active = selectedMethod === pm.id;
+                    return (
+                      <button
+                        key={pm.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedMethod(pm.id);
+                          setEnrollError('');
+                        }}
+                        className={`flex items-center gap-2.5 rounded-[22px] p-3 text-left transition-all cursor-pointer ${
+                          pm.full ? 'col-span-2' : ''
+                        }`}
+                        style={{
+                          backgroundColor: cardHex,
+                          border: `1.5px solid ${active ? '#7c3aed' : lnHex}`,
+                          boxShadow: active
+                            ? '0 0 0 3px rgba(124, 58, 237, 0.20)'
+                            : '0 10px 26px rgba(59, 23, 128, 0.06)',
+                        }}
+                      >
+                        <span
+                          className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-[13px]"
+                          style={{ backgroundColor: pm.bg }}
+                        >
+                          {pm.icon}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[14.5px] font-extrabold">{pm.name}</span>
+                          {pm.sub && (
+                            <small
+                              className="mt-0.5 block text-[12px] font-medium"
+                              style={{
+                                color:
+                                  pm.id === 'WALLET' &&
+                                  active &&
+                                  pm.enabled &&
+                                  availableWalletCents < afterCouponCents
+                                    ? '#e0293f'
+                                    : muHex,
+                              }}
+                            >
+                              {pm.sub}
+                            </small>
+                          )}
+                        </span>
+                        <span
+                          className="h-[22px] w-[22px] shrink-0 rounded-full transition-all"
+                          style={{
+                            border: active ? '6.5px solid #7c3aed' : `2px solid ${lnHex}`,
+                            backgroundColor: active ? '#ffffff' : 'transparent',
+                          }}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
               </>
             )}
 
@@ -805,11 +799,7 @@ export const CourseEnrollPage: React.FC = () => {
             <div className="mt-4">
               <button
                 type="button"
-                disabled={
-                  enrolling ||
-                  (afterCouponCents > 0 &&
-                    (!paymentsEnabled || (!bkashEnabled && !nagadEnabled && !walletEnabled)))
-                }
+                disabled={enrolling}
                 onClick={() => void handleCheckout()}
                 className="lx-shimmer-pay w-full rounded-[20px] py-[18px] text-[18px] font-extrabold text-white shadow-[0_12px_28px_rgba(91,33,214,0.32)] transition-transform active:scale-[0.98] disabled:opacity-55 cursor-pointer"
               >
@@ -829,6 +819,197 @@ export const CourseEnrollPage: React.FC = () => {
           </>
         )}
       </div>
+
+      {/* Modern Royal-Purple Theme Popup when an OFF Payment Method is clicked */}
+      {disabledPopupMethod && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setDisabledPopupMethod(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center px-5 py-6 backdrop-blur-md transition-opacity"
+          style={{ backgroundColor: 'rgba(13, 9, 25, 0.72)' }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-[380px] overflow-hidden rounded-[28px] p-6 sm:p-7 text-center transition-all"
+            style={{
+              backgroundColor: cardHex,
+              border: `1px solid ${lnHex}`,
+              boxShadow: isDark
+                ? '0 28px 64px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(185, 149, 255, 0.14)'
+                : '0 24px 60px rgba(59, 23, 128, 0.28)',
+            }}
+          >
+            {/* Top Gradient Accent Bar */}
+            <div
+              className="absolute inset-x-0 top-0 h-1.5"
+              style={{
+                background:
+                  disabledPopupMethod === 'BKASH'
+                    ? 'linear-gradient(90deg, #e2136e, #7c3aed)'
+                    : disabledPopupMethod === 'NAGAD'
+                      ? 'linear-gradient(90deg, #ee6b1f, #7c3aed)'
+                      : 'linear-gradient(90deg, #7c3aed, #b995ff, #4c1bb8)',
+              }}
+            />
+
+            {/* Branded Glowing Status Icon */}
+            <div className="mx-auto mt-1 mb-4 flex h-[68px] w-[68px] items-center justify-center rounded-[22px] relative">
+              <div
+                className="absolute inset-0 rounded-[22px] opacity-20"
+                style={{
+                  background:
+                    disabledPopupMethod === 'BKASH'
+                      ? '#e2136e'
+                      : disabledPopupMethod === 'NAGAD'
+                        ? '#ee6b1f'
+                        : '#7c3aed',
+                }}
+              />
+              {disabledPopupMethod === 'BKASH' ? (
+                <img
+                  src="/icons/bkash-official.png"
+                  alt="bKash"
+                  className="h-11 w-11 rounded-[13px] object-cover shadow-md"
+                />
+              ) : disabledPopupMethod === 'NAGAD' ? (
+                <img
+                  src="/icons/nagad-official.png"
+                  alt="Nagad"
+                  className="h-11 w-11 rounded-[13px] object-cover shadow-md"
+                />
+              ) : (
+                <span
+                  className="grid h-12 w-12 place-items-center rounded-[15px] text-2xl font-black text-white shadow-md"
+                  style={{
+                    background: 'linear-gradient(135deg, #8b46f6, #4c1bb8)',
+                  }}
+                >
+                  !
+                </span>
+              )}
+            </div>
+
+            <span
+              className="inline-block rounded-full px-3 py-1 text-[11px] font-extrabold tracking-wide uppercase"
+              style={{
+                backgroundColor: isDark ? 'rgba(244, 63, 94, 0.16)' : '#fff1f2',
+                color: isDark ? '#fda4af' : '#e11d48',
+                border: `1px solid ${isDark ? 'rgba(244, 63, 94, 0.3)' : '#fecdd3'}`,
+              }}
+            >
+              সাময়িকভাবে বন্ধ
+            </span>
+
+            <h3 className="mt-3 text-[20px] font-extrabold leading-snug" style={{ color: txHex }}>
+              {disabledPopupMethod === 'BKASH'
+                ? 'bKash পেমেন্ট এখন বন্ধ আছে'
+                : disabledPopupMethod === 'NAGAD'
+                  ? 'Nagad পেমেন্ট এখন বন্ধ আছে'
+                  : disabledPopupMethod === 'WALLET'
+                    ? 'Profile Balance পেমেন্ট বন্ধ আছে'
+                    : 'পেমেন্ট গেটওয়ে সাময়িকভাবে বন্ধ'}
+            </h3>
+
+            <p className="mt-2.5 text-[14px] leading-relaxed font-medium" style={{ color: muHex }}>
+              {disabledPopupMethod === 'ALL'
+                ? 'এই মুহূর্তে সকল পেমেন্ট মেথড সাময়িকভাবে বন্ধ আছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।'
+                : `দুঃখিত, এই মুহূর্তে ${
+                    disabledPopupMethod === 'BKASH'
+                      ? 'bKash'
+                      : disabledPopupMethod === 'NAGAD'
+                        ? 'Nagad'
+                        : 'Profile Balance'
+                  } পেমেন্ট পদ্ধতি সাময়িকভাবে বন্ধ আছে। দয়া করে অন্য পেমেন্ট মেথডগুলো চেষ্টা করুন।`}
+            </p>
+
+            {/* Quick Switch Pills for Available Methods */}
+            {firstEnabledMethod && (
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                {bkashEnabled && disabledPopupMethod !== 'BKASH' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedMethod('BKASH');
+                      setDisabledPopupMethod(null);
+                    }}
+                    className="inline-flex items-center gap-2 rounded-2xl px-3.5 py-2 text-xs font-extrabold transition-transform active:scale-95 cursor-pointer"
+                    style={{
+                      backgroundColor: isDark ? '#251c42' : '#f5f0ff',
+                      border: `1px solid ${lnHex}`,
+                      color: txHex,
+                    }}
+                  >
+                    <img
+                      src="/icons/bkash-official.png"
+                      alt="bKash"
+                      className="h-5 w-5 rounded-md object-cover"
+                    />
+                    <span>bKash বেছে নিন</span>
+                  </button>
+                )}
+                {nagadEnabled && disabledPopupMethod !== 'NAGAD' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedMethod('NAGAD');
+                      setDisabledPopupMethod(null);
+                    }}
+                    className="inline-flex items-center gap-2 rounded-2xl px-3.5 py-2 text-xs font-extrabold transition-transform active:scale-95 cursor-pointer"
+                    style={{
+                      backgroundColor: isDark ? '#251c42' : '#f5f0ff',
+                      border: `1px solid ${lnHex}`,
+                      color: txHex,
+                    }}
+                  >
+                    <img
+                      src="/icons/nagad-official.png"
+                      alt="Nagad"
+                      className="h-5 w-5 rounded-md object-cover"
+                    />
+                    <span>Nagad বেছে নিন</span>
+                  </button>
+                )}
+                {walletEnabled && disabledPopupMethod !== 'WALLET' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedMethod('WALLET');
+                      setDisabledPopupMethod(null);
+                    }}
+                    className="inline-flex items-center gap-2 rounded-2xl px-3.5 py-2 text-xs font-extrabold transition-transform active:scale-95 cursor-pointer"
+                    style={{
+                      backgroundColor: isDark ? '#251c42' : '#f5f0ff',
+                      border: `1px solid ${lnHex}`,
+                      color: txHex,
+                    }}
+                  >
+                    <span className="grid h-5 w-5 place-items-center rounded-md bg-[#0d9b6c] text-[11px] font-black text-white">
+                      ৳
+                    </span>
+                    <span>Profile Balance</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="mt-5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (firstEnabledMethod) {
+                    setSelectedMethod(firstEnabledMethod);
+                  }
+                  setDisabledPopupMethod(null);
+                }}
+                className="lx-shimmer-pay w-full rounded-[16px] py-3.5 text-[15px] font-extrabold text-white shadow-[0_10px_24px_rgba(91,33,214,0.32)] transition-transform active:scale-[0.98] cursor-pointer"
+              >
+                {firstEnabledMethod ? 'অন্য পেমেন্ট মেথড চেষ্টা করুন' : 'ঠিক আছে'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { prisma } from '../lib/prisma';
 import { isPaidActiveEnrollment, resolvePaidPriceCents } from '../lib/courseAds';
 import { getPlatformConfig } from '../lib/platformConfig';
+import { getPaymentWebhookConfig } from './paymentWebhook';
 import { normalizeBangladeshPhone } from './wallet';
 import { requireAuth, AuthRequest } from '../middleware/auth';
 
@@ -159,31 +160,34 @@ router.post('/checkout', requireAuth, async (req: AuthRequest, res, next) => {
     }
 
     const calc = await evaluateCouponForCourse(userId, body.courseId, body.couponCode);
-    const platformCfg = await getPlatformConfig();
+    const [platformCfg, webhookCfg] = await Promise.all([
+      getPlatformConfig(),
+      getPaymentWebhookConfig(),
+    ]);
 
     if (calc.finalCents > 0) {
       if (!platformCfg.paymentsEnabled) {
         return res.status(403).json({
           code: 'PAYMENTS_DISABLED',
-          error: 'কোর্স পেমেন্ট বর্তমানে সাময়িকভাবে বন্ধ রয়েছে। কিছুক্ষণ পর আবার চেষ্টা করো।',
+          error: 'দুঃখিত, এই মুহূর্তে পেমেন্ট সাময়িকভাবে বন্ধ আছে। দয়া করে কিছুক্ষণ পর অন্য মাধ্যম চেষ্টা করুন।',
         });
       }
       if ((body.useWalletBalance || body.paymentMethod === 'WALLET') && !platformCfg.walletEnabled) {
         return res.status(403).json({
           code: 'WALLET_PAYMENT_DISABLED',
-          error: 'প্রোফাইল ব্যালেন্স পেমেন্ট বর্তমানে বন্ধ রয়েছে। অন্য পেমেন্ট মেথড বেছে নাও।',
+          error: 'দুঃখিত, এই মুহূর্তে Profile Balance পেমেন্ট সাময়িকভাবে বন্ধ আছে। দয়া করে অন্য পেমেন্ট মেথডগুলো চেষ্টা করুন।',
         });
       }
       if (body.paymentMethod === 'BKASH' && !platformCfg.bkashEnabled) {
         return res.status(403).json({
           code: 'BKASH_PAYMENT_DISABLED',
-          error: 'bKash পেমেন্ট বর্তমানে বন্ধ রয়েছে। অন্য পেমেন্ট মেথড বেছে নাও।',
+          error: 'দুঃখিত, এই মুহূর্তে bKash পেমেন্ট সাময়িকভাবে বন্ধ আছে। দয়া করে অন্য পেমেন্ট মেথডগুলো চেষ্টা করুন।',
         });
       }
       if (body.paymentMethod === 'NAGAD' && !platformCfg.nagadEnabled) {
         return res.status(403).json({
           code: 'NAGAD_PAYMENT_DISABLED',
-          error: 'Nagad পেমেন্ট বর্তমানে বন্ধ রয়েছে। অন্য পেমেন্ট মেথড বেছে নাও।',
+          error: 'দুঃখিত, এই মুহূর্তে Nagad পেমেন্ট সাময়িকভাবে বন্ধ আছে। দয়া করে অন্য পেমেন্ট মেথডগুলো চেষ্টা করুন।',
         });
       }
     }
@@ -204,6 +208,7 @@ router.post('/checkout', requireAuth, async (req: AuthRequest, res, next) => {
       let providerLabel = 'LEARNIX_WALLET';
       let paymentRef = `LNX-WLT-${uuidv4().slice(0, 12).toUpperCase()}`;
       let normalizedPhone: string | null = null;
+      let matchedWebhookId: string | null = null;
 
       if (gatewayDueCents > 0) {
         if (body.paymentMethod === 'WALLET') {
@@ -217,37 +222,71 @@ router.post('/checkout', requireAuth, async (req: AuthRequest, res, next) => {
           );
         }
 
+        const gatewayDisplay = body.paymentMethod === 'BKASH' ? 'bKash' : 'Nagad';
         normalizedPhone = body.payerPhone
           ? normalizeBangladeshPhone(body.payerPhone)
           : freshUser.verifiedPhoneNorm || null;
         if (body.payerPhone && body.payerPhone.trim() && !normalizedPhone) {
           throw Object.assign(
             new Error(
-              `সঠিক ১১ ডিজিটের ${body.paymentMethod === 'BKASH' ? 'bKash' : 'Nagad'} নম্বর দাও (যেমন: 017XXXXXXXX)।`
+              `সঠিক ১১ ডিজিটের ${gatewayDisplay} নম্বর দাও (যেমন: 017XXXXXXXX)।`
             ),
             { status: 400, code: 'INVALID_PAYER_PHONE' }
           );
         }
 
         const cleanTrx = (body.transactionId || '').trim().toUpperCase();
-        if (!/^[A-Z0-9_-]{6,40}$/.test(cleanTrx)) {
+        if (!/^[A-Z0-9_-]{5,40}$/.test(cleanTrx)) {
           throw Object.assign(
             new Error(
-              `সঠিক ${body.paymentMethod === 'BKASH' ? 'bKash' : 'Nagad'} Transaction ID (TrxID) দাও।`
+              `সঠিক ${gatewayDisplay} Transaction ID (TrxID) দাও।`
             ),
             { status: 400, code: 'INVALID_TRANSACTION_ID' }
           );
         }
 
         paymentRef = `${body.paymentMethod}-${cleanTrx}`;
-        const [dupPay, dupWallet] = await Promise.all([
+        const [dupPay, dupWallet, webhookRecord] = await Promise.all([
           tx.payment.findUnique({ where: { providerPaymentRef: paymentRef }, select: { id: true } }),
           tx.walletTransaction.findUnique({ where: { reference: paymentRef }, select: { id: true } }),
+          tx.mobilePaymentWebhook.findUnique({
+            where: {
+              gateway_trxId: {
+                gateway: body.paymentMethod,
+                trxId: cleanTrx,
+              },
+            },
+          }),
         ]);
-        if (dupPay || dupWallet) {
+
+        if (dupPay || dupWallet || webhookRecord?.status === 'CLAIMED') {
           throw Object.assign(
             new Error('এই Transaction ID ইতোমধ্যে ব্যবহৃত হয়েছে। সঠিক নতুন TrxID দাও।'),
             { status: 409, code: 'DUPLICATE_TRANSACTION_ID' }
+          );
+        }
+
+        const requiredTk = Math.ceil(gatewayDueCents / 100);
+        if (webhookRecord) {
+          const receivedTk = Math.round(webhookRecord.amountTk);
+          if (webhookRecord.amountCents + 50 < requiredTk * 100) {
+            throw Object.assign(
+              new Error(
+                `পেমেন্টের পরিমাণ সঠিক নয় (পাওয়া গেছে ৳${receivedTk}, প্রয়োজন ৳${requiredTk})। সঠিক পরিমাণ Send Money করে নতুন TrxID দিন।`
+              ),
+              { status: 400, code: 'PAYMENT_AMOUNT_MISMATCH' }
+            );
+          }
+          matchedWebhookId = webhookRecord.id;
+          if (!normalizedPhone && /^01[3-9]\d{8}$/.test(webhookRecord.senderNumber)) {
+            normalizedPhone = webhookRecord.senderNumber;
+          }
+        } else if (webhookCfg.strictTrxVerification) {
+          throw Object.assign(
+            new Error(
+              `এই ${gatewayDisplay} Transaction ID (${cleanTrx}) এখনো আমাদের সিস্টেমে পাওয়া যায়নি। Send Money করার কয়েক সেকেন্ড অপেক্ষা করে সঠিক TrxID দিয়ে আবার VERIFY ক্লিক করুন।`
+            ),
+            { status: 400, code: 'TRX_NOT_VERIFIED_YET' }
           );
         }
 
@@ -303,6 +342,25 @@ router.post('/checkout', requireAuth, async (req: AuthRequest, res, next) => {
           providerPaymentRef: paymentRef,
         },
       });
+
+      if (matchedWebhookId) {
+        const claimed = await tx.mobilePaymentWebhook.updateMany({
+          where: { id: matchedWebhookId, status: 'UNCLAIMED' },
+          data: {
+            status: 'CLAIMED',
+            claimedByUserId: userId,
+            claimedCourseId: calc.course.id,
+            claimedPaymentId: payment.id,
+            claimedAt: new Date(),
+          },
+        });
+        if (claimed.count !== 1) {
+          throw Object.assign(
+            new Error('এই Transaction ID ইতোমধ্যে ব্যবহৃত হয়েছে। সঠিক নতুন TrxID দাও।'),
+            { status: 409, code: 'DUPLICATE_TRANSACTION_ID' }
+          );
+        }
+      }
 
       if (calc.coupon) {
         await tx.coupon.update({

@@ -44,9 +44,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 52;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.51';
+const LATEST_DEFAULT_VERSION_CODE = 53;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.52';
 const LATEST_DEFAULT_SIZE_MB = 8.08;
+
+const DEFAULT_V1_0_52_NOTES = [
+  '- Added real-time bKash & Nagad Companion App Webhook TrxID, Sender Number & Amount verification',
+  '- Added modern royal-purple notice dialog when a selected payment method is temporarily disabled by Admin',
+  '- Full Admin control over bKash/Nagad numbers, payment option ON/OFF switches, teachers & dual pricing',
+].join('\n');
 
 const DEFAULT_V1_0_51_NOTES = [
   '- Synced new Learnix brand wordmark, royal-purple Lix Onboarding & 1:1 Exam Hub with Leaderboard and OMR across Web & App',
@@ -590,7 +596,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_50_NOTES,
+        releaseNotes: DEFAULT_V1_0_52_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -626,7 +632,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_50_NOTES,
+                releaseNotes: DEFAULT_V1_0_52_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),

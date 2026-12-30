@@ -21,6 +21,7 @@ import studentRoutes from './routes/student';
 import walletRoutes from './routes/wallet';
 import adminRoutes from './routes/admin';
 import autoUploadRoutes from './routes/autoUpload';
+import paymentWebhookRoutes from './routes/paymentWebhook';
 import appRoutes, {
   enforceAndroidMinVersion,
   getAndroidReleaseConfig,
@@ -104,6 +105,10 @@ app.use(
       'X-Learnix-Drm',
       'X-Learnix-Seg-Drm',
       'X-Learnix-Upload-Secret',
+      'X-Learnix-Payment-Secret',
+      'X-Learnix-Signature',
+      'X-Learnix-Timestamp',
+      'X-Api-Key',
     ],
     exposedHeaders: [
       'Accept-Ranges',
@@ -189,6 +194,14 @@ const autoUploadLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+const paymentWebhookLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 900,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { ok: false, error: 'Too many payment webhook requests. Slow down.' },
+});
+
 const telemetryLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 240,
@@ -205,6 +218,7 @@ app.post(
 );
 
 app.use('/api/auto-upload', autoUploadLimiter, autoUploadRoutes);
+app.use('/api/payment-webhook', paymentWebhookLimiter, paymentWebhookRoutes);
 app.use('/api', globalLimiter);
 app.use('/api', (req, res, next) => {
   if (req.path.startsWith('/courses/media')) return next();
@@ -221,8 +235,8 @@ app.use('/api/auth/google', authLimiter);
 app.use('/api/auth/forgot-password', authLimiter);
 
 app.get('/api/health', async (_req, res) => {
-  let version = '1.0.51';
-  let versionCode = 52;
+  let version = '1.0.52';
+  let versionCode = 53;
   try {
     const rel = await getAndroidReleaseConfig();
     version = rel.latestVersionName;

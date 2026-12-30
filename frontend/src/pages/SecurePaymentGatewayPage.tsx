@@ -71,7 +71,7 @@ export const SecurePaymentGatewayPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { paymentGateways: publicGateways } = usePlatformConfig();
+  const { config: platformCfg, paymentGateways: publicGateways } = usePlatformConfig();
 
   const methodParam = (searchParams.get('method') || 'BKASH').toUpperCase();
   const gatewayMethod: 'BKASH' | 'NAGAD' = methodParam === 'NAGAD' ? 'NAGAD' : 'BKASH';
@@ -172,6 +172,52 @@ export const SecurePaymentGatewayPage: React.FC = () => {
   const payableTk = Math.max(1, Math.ceil(gatewayPayableCents / 100));
 
   const isBkash = gatewayMethod === 'BKASH';
+  const methodIsEnabled =
+    platformCfg.paymentsEnabled &&
+    publicGateways.paymentsEnabled !== false &&
+    (isBkash ? platformCfg.bkashEnabled : platformCfg.nagadEnabled);
+
+  if (!methodIsEnabled) {
+    return (
+      <div className="min-h-screen bg-[#0d0919] flex items-center justify-center px-5 py-8">
+        <div className="relative w-full max-w-[390px] overflow-hidden rounded-[28px] border border-[#2c2450] bg-[#1a1430] p-7 text-center text-[#efecfa] shadow-[0_28px_64px_rgba(0,0,0,0.65)]">
+          <div
+            className="absolute inset-x-0 top-0 h-1.5"
+            style={{
+              background: isBkash
+                ? 'linear-gradient(90deg, #e2136e, #7c3aed)'
+                : 'linear-gradient(90deg, #ee6b1f, #7c3aed)',
+            }}
+          />
+          <div className="mx-auto mt-1 mb-4 flex h-16 w-16 items-center justify-center rounded-[20px] bg-white/10">
+            <img
+              src={isBkash ? '/icons/bkash-official.png' : '/icons/nagad-official.png'}
+              alt={isBkash ? 'bKash' : 'Nagad'}
+              className="h-11 w-11 rounded-[12px] object-cover shadow"
+            />
+          </div>
+          <span className="inline-block rounded-full border border-rose-500/30 bg-rose-500/15 px-3 py-1 text-[11px] font-extrabold text-rose-300">
+            সাময়িকভাবে বন্ধ
+          </span>
+          <h1 className="mt-3 text-xl font-extrabold">
+            {isBkash ? 'bKash পেমেন্ট এখন বন্ধ আছে' : 'Nagad পেমেন্ট এখন বন্ধ আছে'}
+          </h1>
+          <p className="mt-2.5 text-sm leading-relaxed text-[#a49dc0]">
+            দুঃখিত, এই মুহূর্তে {isBkash ? 'bKash' : 'Nagad'} পেমেন্ট পদ্ধতি সাময়িকভাবে বন্ধ আছে। দয়া করে অন্য পেমেন্ট মেথডগুলো চেষ্টা করুন।
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate(`/enroll/${course.slug}`, { replace: true })}
+            className="mt-6 w-full rounded-[16px] py-3.5 text-sm font-extrabold text-white shadow-lg cursor-pointer"
+            style={{ background: 'linear-gradient(135deg, #8b46f6, #4c1bb8)' }}
+          >
+            অন্য পেমেন্ট মেথড চেষ্টা করুন
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const brandColor = isBkash ? '#E2136E' : '#EC5A24';
   const copyBtnBg = isBkash ? '#B50E57' : '#BD4216';
   const dialCode = isBkash ? '*247#' : '*167#';

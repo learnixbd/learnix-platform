@@ -91,11 +91,23 @@ footer{max-width:430px;margin:auto;padding:8px 18px calc(24px + var(--sab));back
 @keyframes sh{to{background-position:250% 0}}
 footer p{text-align:center;font-size:12px;color:#e0293f;font-weight:700;margin-top:8px;min-height:18px}
 
-#okModal{position:fixed;inset:0;z-index:40;background:#0d0919cc;backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:24px}
-.okBox{width:100%;max-width:360px;background:var(--card);border:1px solid var(--ln);border-radius:28px;padding:28px 22px;text-align:center;box-shadow:0 24px 48px #0006;animation:up .3s both}
+#okModal,#offModal{position:fixed;inset:0;z-index:40;background:#0d0919cc;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;padding:22px}
+.okBox,.offBox{position:relative;overflow:hidden;width:100%;max-width:366px;background:var(--card);border:1px solid var(--ln);border-radius:28px;padding:26px 22px 24px;text-align:center;box-shadow:0 26px 56px #0007;animation:popModal .26s cubic-bezier(.22,1,.36,1) both}
+@keyframes popModal{from{opacity:0;transform:scale(.92) translateY(14px)}to{opacity:1;transform:scale(1) translateY(0)}}
 .okRing{width:72px;height:72px;border-radius:50%;margin:0 auto 14px;background:#12a47422;color:#12a474;font-size:36px;font-weight:900;display:grid;place-items:center;border:2px solid #12a47455}
-.okBox h3{font-size:22px;margin-bottom:6px}
-.okBox p{font-size:13.5px;color:var(--mu);line-height:1.45}
+.okBox h3,.offBox h3{font-size:20px;line-height:1.3;margin-bottom:8px}
+.okBox p,.offBox p{font-size:13.8px;color:var(--mu);line-height:1.55}
+.offTopBar{position:absolute;left:0;right:0;top:0;height:6px;background:linear-gradient(90deg,#7c3aed,#b995ff,#4c1bb8)}
+.offIconWrap{width:66px;height:66px;border-radius:22px;margin:2px auto 12px;display:grid;place-items:center;background:#7c3aed1c}
+.offIconWrap img{width:44px;height:44px;border-radius:13px;object-fit:cover;box-shadow:0 6px 16px #0003}
+.offIconWrap b{width:46px;height:46px;border-radius:15px;display:grid;place-items:center;font-size:24px;color:#fff;background:linear-gradient(135deg,#8b46f6,#4c1bb8)}
+.offPill{display:inline-block;padding:4px 12px;border-radius:99px;font-size:11px;font-weight:800;color:#e11d48;background:#fff1f2;border:1px solid #fecdd3;margin-bottom:10px}
+[data-theme=dark] .offPill{color:#fda4af;background:#f43f5e26;border-color:#f43f5e4d}
+.offAlts{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:14px}
+.offAltBtn{display:inline-flex;align-items:center;gap:7px;padding:8px 13px;border-radius:15px;border:1px solid var(--ln);background:var(--bg);color:var(--tx);font-size:12.5px;font-weight:800;cursor:pointer}
+.offAltBtn img{width:20px;height:20px;border-radius:6px;object-fit:cover}
+.offAltBtn i{width:20px;height:20px;border-radius:6px;background:#0d9b6c;color:#fff;font-style:normal;font-size:11px;font-weight:900;display:grid;place-items:center}
+#offCloseBtn{margin-top:18px;width:100%;border:0;border-radius:16px;padding:14px;font-size:15px;font-weight:800;color:#fff;background:linear-gradient(110deg,#7c3aed 30%,#b995ff 50%,#4c1bb8 70%) 0/250% 100%;animation:sh 3s linear infinite;cursor:pointer;box-shadow:0 10px 24px #5b21d645}
 </style></head><body>
 <main>
   <header>
@@ -164,6 +176,18 @@ footer p{text-align:center;font-size:12px;color:#e0293f;font-weight:700;margin-t
   </div>
 </div>
 
+<div id="offModal" hidden>
+  <div class="offBox" id="offBoxCard">
+    <div class="offTopBar" id="offTopBar"></div>
+    <div class="offIconWrap" id="offIconWrap"><b>!</b></div>
+    <span class="offPill">সাময়িকভাবে বন্ধ</span>
+    <h3 id="offTitle">পেমেন্ট মেথড সাময়িকভাবে বন্ধ</h3>
+    <p id="offBody">দুঃখিত, এই মুহূর্তে নির্বাচিত পেমেন্ট পদ্ধতি সাময়িকভাবে বন্ধ আছে। দয়া করে অন্য পেমেন্ট মেথডগুলো চেষ্টা করুন।</p>
+    <div class="offAlts" id="offAlts"></div>
+    <button type="button" id="offCloseBtn">অন্য পেমেন্ট মেথড চেষ্টা করুন</button>
+  </div>
+</div>
+
 <script>
 (()=>{
   const $ = id => document.getElementById(id);
@@ -221,34 +245,29 @@ footer p{text-align:center;font-size:12px;color:#e0293f;font-weight:700;margin-t
     ['WALLET', 'Profile Balance', 'Learnix balance থেকে পে করো', '৳', '#0d9b6c']
   ];
 
-  function getActiveMethods() {
-    if (!paymentsEnabled) return [];
-    return ALL_METHODS.filter(([code]) => {
-      if (code === 'BKASH') return bkashEnabled;
-      if (code === 'NAGAD') return nagadEnabled;
-      if (code === 'WALLET') return walletEnabled;
-      return true;
-    });
+  function isMethodEnabled(code) {
+    if (!paymentsEnabled) return false;
+    if (code === 'BKASH') return bkashEnabled;
+    if (code === 'NAGAD') return nagadEnabled;
+    if (code === 'WALLET') return walletEnabled;
+    return false;
+  }
+
+  function getFirstEnabledCode() {
+    for (const [code] of ALL_METHODS) {
+      if (isMethodEnabled(code)) return code;
+    }
+    return null;
   }
 
   function buildPaymentCards() {
     const pms = $('pms');
     pms.innerHTML = '';
-    const active = getActiveMethods();
-    if (active.length === 0) {
-      method = '';
-      const notice = document.createElement('div');
-      notice.className = 'box';
-      notice.style.cssText = 'grid-column:1/-1;margin-top:0;text-align:center;color:#e0293f;font-weight:700;font-size:13.5px';
-      notice.textContent = 'পেমেন্ট গেটওয়ে সাময়িকভাবে বন্ধ আছে। ফ্রি কুপন থাকলে প্রয়োগ করো অথবা সাপোর্টে যোগাযোগ করো।';
-      pms.appendChild(notice);
-      return;
+    if (!ALL_METHODS.some(([c]) => c === method)) {
+      method = 'BKASH';
     }
-    if (!active.some(([code]) => code === method)) {
-      method = active[0][0];
-    }
-    active.forEach(([code, name, desc, iconHtml, color], idx) => {
-      const isFullWidth = code === 'WALLET' || active.length === 1 || (active.length % 2 === 1 && idx === active.length - 1);
+    ALL_METHODS.forEach(([code, name, desc, iconHtml, color]) => {
+      const isFullWidth = code === 'WALLET';
       const lbl = document.createElement('label');
       lbl.className = 'box pm' + (isFullWidth ? ' full' : '') + (method === code ? ' sel' : '');
       lbl.style.cssText = `--c:${color}`;
@@ -258,7 +277,7 @@ footer p{text-align:center;font-size:12px;color:#e0293f;font-weight:700;margin-t
         method = code;
         $('note').textContent = '';
         pms.querySelectorAll('.pm').forEach((el, k) => {
-          el.classList.toggle('sel', active[k] && active[k][0] === method);
+          el.classList.toggle('sel', ALL_METHODS[k] && ALL_METHODS[k][0] === method);
         });
         syncWalletHint();
       };
@@ -266,6 +285,80 @@ footer p{text-align:center;font-size:12px;color:#e0293f;font-weight:700;margin-t
     });
   }
   buildPaymentCards();
+
+  function showMethodOffPopup(targetCode) {
+    const firstAvail = getFirstEnabledCode();
+    const allOff = !paymentsEnabled || !firstAvail;
+    const code = allOff ? 'ALL' : (targetCode || method);
+
+    if (code === 'BKASH') {
+      $('offTopBar').style.background = 'linear-gradient(90deg,#e2136e,#7c3aed)';
+      $('offIconWrap').style.background = '#e2136e20';
+      $('offIconWrap').innerHTML = '<img src="bkash.png" alt="bKash">';
+      $('offTitle').textContent = 'bKash পেমেন্ট এখন বন্ধ আছে';
+      $('offBody').textContent = 'দুঃখিত, এই মুহূর্তে bKash পেমেন্ট পদ্ধতি সাময়িকভাবে বন্ধ আছে। দয়া করে অন্য পেমেন্ট মেথডগুলো চেষ্টা করুন।';
+    } else if (code === 'NAGAD') {
+      $('offTopBar').style.background = 'linear-gradient(90deg,#ee6b1f,#7c3aed)';
+      $('offIconWrap').style.background = '#ee6b1f20';
+      $('offIconWrap').innerHTML = '<img src="nagad.png" alt="Nagad">';
+      $('offTitle').textContent = 'Nagad পেমেন্ট এখন বন্ধ আছে';
+      $('offBody').textContent = 'দুঃখিত, এই মুহূর্তে Nagad পেমেন্ট পদ্ধতি সাময়িকভাবে বন্ধ আছে। দয়া করে অন্য পেমেন্ট মেথডগুলো চেষ্টা করুন।';
+    } else if (code === 'WALLET') {
+      $('offTopBar').style.background = 'linear-gradient(90deg,#0d9b6c,#7c3aed)';
+      $('offIconWrap').style.background = '#0d9b6c20';
+      $('offIconWrap').innerHTML = '<b>৳</b>';
+      $('offTitle').textContent = 'Profile Balance পেমেন্ট বন্ধ আছে';
+      $('offBody').textContent = 'দুঃখিত, এই মুহূর্তে Profile Balance পেমেন্ট পদ্ধতি সাময়িকভাবে বন্ধ আছে। দয়া করে অন্য পেমেন্ট মেথডগুলো চেষ্টা করুন।';
+    } else {
+      $('offTopBar').style.background = 'linear-gradient(90deg,#7c3aed,#b995ff,#4c1bb8)';
+      $('offIconWrap').style.background = '#7c3aed20';
+      $('offIconWrap').innerHTML = '<b>!</b>';
+      $('offTitle').textContent = 'পেমেন্ট গেটওয়ে সাময়িকভাবে বন্ধ';
+      $('offBody').textContent = 'এই মুহূর্তে সকল পেমেন্ট মেথড সাময়িকভাবে বন্ধ আছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।';
+    }
+
+    const alts = $('offAlts');
+    alts.innerHTML = '';
+    if (!allOff) {
+      ALL_METHODS.forEach(([c, label]) => {
+        if (c !== code && isMethodEnabled(c)) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'offAltBtn';
+          btn.innerHTML = c === 'BKASH'
+            ? '<img src="bkash.png" alt="bKash"><span>bKash বেছে নিন</span>'
+            : c === 'NAGAD'
+              ? '<img src="nagad.png" alt="Nagad"><span>Nagad বেছে নিন</span>'
+              : '<i>৳</i><span>Profile Balance</span>';
+          btn.onclick = () => {
+            method = c;
+            buildPaymentCards();
+            syncWalletHint();
+            $('offModal').hidden = true;
+          };
+          alts.appendChild(btn);
+        }
+      });
+    }
+
+    $('offCloseBtn').textContent = firstAvail ? 'অন্য পেমেন্ট মেথড চেষ্টা করুন' : 'ঠিক আছে';
+    $('offCloseBtn').onclick = () => {
+      if (firstAvail) {
+        method = firstAvail;
+        buildPaymentCards();
+        syncWalletHint();
+      }
+      $('offModal').hidden = true;
+    };
+    $('offModal').hidden = false;
+  }
+
+  $('offModal').onclick = (ev) => {
+    if (ev.target === $('offModal')) {
+      $('offModal').hidden = true;
+    }
+  };
+  window.__lxShowMethodOffModal = (code) => showMethodOffPopup(code);
 
   function syncWalletHint() {
     const sub = $('pmSub_WALLET');
@@ -300,15 +393,10 @@ footer p{text-align:center;font-size:12px;color:#e0293f;font-weight:700;margin-t
     }
 
     $('sumTotal').textContent = fmtComma(state.finalTk);
-    const active = getActiveMethods();
+    $('pay').disabled = false;
     if (state.finalTk <= 0) {
-      $('pay').disabled = false;
       $('pay').textContent = 'Enroll Free Now';
-    } else if (active.length === 0) {
-      $('pay').disabled = true;
-      $('pay').textContent = 'Payments Currently Paused';
     } else {
-      $('pay').disabled = false;
       $('pay').textContent = 'Pay ' + fmtPlain(state.finalTk) + ' & Enroll';
     }
     syncWalletHint();
@@ -426,6 +514,10 @@ footer p{text-align:center;font-size:12px;color:#e0293f;font-weight:700;margin-t
 
   $('pay').onclick = () => {
     $('note').textContent = '';
+    if (state.finalTk > 0 && !isMethodEnabled(method)) {
+      showMethodOffPopup(method);
+      return;
+    }
     const b = bridge();
     if (b && b.submitCheckout) {
       b.submitCheckout(method);
