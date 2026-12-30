@@ -462,7 +462,8 @@ export function doesCourseBelongToCreator(
   course: CourseForAttribution,
   creator: ParsedCreatorProfile
 ): boolean {
-  if (creator.courseIds.includes(course.id)) return true;
+  if (!course || !creator) return false;
+  if (Array.isArray(creator.courseIds) && creator.courseIds.includes(course.id)) return true;
 
   if (creator.categoryId && course.category?.id && creator.categoryId === course.category.id) {
     return true;
@@ -485,7 +486,9 @@ export function doesCourseBelongToCreator(
     return /\b(acs|apars)\b/.test(probe);
   }
 
-  return creator.keywords.some((kw) => kw && probe.includes(kw.toLowerCase()));
+  return Array.isArray(creator.keywords)
+    ? creator.keywords.some((kw) => kw && probe.includes(kw.toLowerCase()))
+    : false;
 }
 
 /**
@@ -498,13 +501,14 @@ export function doesCourseBelongToTeacher(
   course: CourseForAttribution,
   teacher: ParsedCreatorProfile
 ): boolean {
-  if (teacher.courseIds.includes(course.id)) return true;
+  if (!course || !teacher) return false;
+  if (Array.isArray(teacher.courseIds) && teacher.courseIds.includes(course.id)) return true;
 
   const inst = (course.instructorName || '').trim().toLowerCase();
-  const tName = teacher.name.trim().toLowerCase();
+  const tName = (teacher.name || '').trim().toLowerCase();
   if (inst && tName && inst === tName) return true;
 
-  if (teacher.keywords.length === 0) return false;
+  if (!Array.isArray(teacher.keywords) || teacher.keywords.length === 0) return false;
   const haystack = [
     course.instructorName || '',
     course.instructorTitle || '',

@@ -348,11 +348,23 @@ router.get('/courses', async (_req, res, next) => {
       }
       for (const ch of course.chapters) countLessons(ch.lessons);
 
-      const teacherIds = directory.teachers
-        .filter((t) => t.courseIds.includes(course.id) || doesCourseBelongToTeacher(t, course as never))
-        .map((t) => t.id);
+      const matchedTeachers = directory.teachers.filter(
+        (t) =>
+          (Array.isArray(t.courseIds) && t.courseIds.includes(course.id)) ||
+          doesCourseBelongToTeacher(course, t)
+      );
+      const teacherIds = matchedTeachers.map((t) => t.id);
+      const teachers = matchedTeachers.map((t) => ({
+        id: t.id,
+        slug: t.slug,
+        name: t.name,
+        subtitle: t.subtitle,
+        avatarUrl: t.avatarUrl,
+      }));
       const matchedCreator = directory.creators.find(
-        (cp) => cp.courseIds.includes(course.id) || doesCourseBelongToCreator(cp, course as never)
+        (cp) =>
+          (Array.isArray(cp.courseIds) && cp.courseIds.includes(course.id)) ||
+          doesCourseBelongToCreator(course, cp)
       );
 
       let features: string[] = [];
@@ -373,6 +385,7 @@ router.get('/courses', async (_req, res, next) => {
       return {
         ...course,
         teacherIds,
+        teachers,
         creatorProfileId: matchedCreator?.id || null,
         features,
         tags,

@@ -83,7 +83,7 @@ function resolveCourseTeachers(
     for (const t of teacherEntries) {
       if (t.isActive === false) continue;
       const explicit = Array.isArray(t.courseIds) && t.courseIds.includes(course.id);
-      if (explicit || doesCourseBelongToTeacher(t, course as never)) {
+      if (explicit || doesCourseBelongToTeacher(course, t)) {
         const key = t.name.trim().toLowerCase();
         if (!seenNames.has(key)) {
           seenNames.add(key);
