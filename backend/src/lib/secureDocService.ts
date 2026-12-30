@@ -2,10 +2,12 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { Readable, Transform } from 'stream';
+import { pipeline } from 'stream/promises';
 import { Response } from 'express';
 import { GetObjectCommand, HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import mammoth from 'mammoth';
-import { env } from '../config/env';
+import { env, isRemotePdfEngineConfigured } from '../config/env';
 import {
   getAllActivePoolIds,
   getBucketNameForPool,
@@ -170,6 +172,119 @@ const DOC_RANGE_SESSION_TTL_MS = 45 * 60 * 1000;
 const MAX_DOC_RANGE_CHUNK_BYTES = 4 * 1024 * 1024;
 const docRangeSessions = new Map<string, SecureDocRangeSession>();
 
+// ============================================================================
+// Stateless AES-256-GCM Document Stream Token (`LXDT1`) + Dedicated Pro PDF Engine RPC
+// ============================================================================
+interface StatelessDocTokenPayload {
+  u: string; // userId
+  k: string; // cacheKey
+  sk?: string; // internal R2/local storageKey
+  ru?: string; // normalized external fetchUrl
+  fs: number; // fileSize
+  pc?: number; // pageCount
+  sd: string; // 32-char hex mask seed
+  exp: number; // expiresAtMs
+}
+
+const internalDocPresignCache = new Map<string, { url: string; expiresAtMs: number }>();
+
+function getDocTokenKey(): Buffer {
+  return crypto
+    .createHash('sha256')
+    .update(`lx-doc-token-v1:${env.sessionEncryptionSecret}:${env.videoSigningSecret}`, 'utf8')
+    .digest();
+}
+
+function encodeStatelessDocToken(payload: StatelessDocTokenPayload): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getDocTokenKey(), iv);
+  const enc = Buffer.concat([cipher.update(JSON.stringify(payload), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `LXDT1.${iv.toString('base64url')}.${enc.toString('base64url')}.${tag.toString('base64url')}`;
+}
+
+function decodeStatelessDocToken(token: string): StatelessDocTokenPayload | null {
+  if (!token || !token.startsWith('LXDT1.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 4) return null;
+  try {
+    const iv = Buffer.from(parts[1], 'base64url');
+    const enc = Buffer.from(parts[2], 'base64url');
+    const tag = Buffer.from(parts[3], 'base64url');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getDocTokenKey(), iv);
+    decipher.setAuthTag(tag);
+    const json = Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
+    const parsed = JSON.parse(json) as StatelessDocTokenPayload;
+    if (!parsed || typeof parsed.u !== 'string' || typeof parsed.sd !== 'string') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function getOrCreateInternalDocFetchUrl(
+  loc?: ResolvedStorageDocLocation,
+  remoteUrl?: string
+): Promise<string | null> {
+  if (remoteUrl && /^https?:\/\//i.test(remoteUrl)) {
+    return remoteUrl;
+  }
+  if (!loc || loc.kind !== 'R2' || !loc.client || !loc.bucketName) {
+    return null;
+  }
+  const cacheId = `${loc.poolId || 'primary'}::${loc.bucketName}::${loc.rawKey}`;
+  const now = Date.now();
+  const hit = internalDocPresignCache.get(cacheId);
+  if (hit && hit.expiresAtMs - now > 15 * 60 * 1000) {
+    return hit.url;
+  }
+  const signedUrl = await getSignedUrl(
+    loc.client,
+    new GetObjectCommand({ Bucket: loc.bucketName, Key: loc.rawKey }),
+    { expiresIn: 7200 }
+  );
+  if (internalDocPresignCache.size > 1500) {
+    const oldest = internalDocPresignCache.keys().next().value;
+    if (oldest) internalDocPresignCache.delete(oldest);
+  }
+  internalDocPresignCache.set(cacheId, {
+    url: signedUrl,
+    expiresAtMs: now + 7200 * 1000,
+  });
+  return signedUrl;
+}
+
+async function callRemotePdfEngine(
+  urlPath: string,
+  payload: Record<string, unknown>,
+  timeoutMs = 35_000
+): Promise<globalThis.Response> {
+  const rawBody = Buffer.from(JSON.stringify(payload), 'utf8');
+  const tsStr = String(Date.now());
+  const bodySha = crypto.createHash('sha256').update(rawBody).digest('hex');
+  const sig = crypto
+    .createHmac('sha256', env.pdfEngineSecret)
+    .update(`POST:${urlPath}:${tsStr}:${bodySha}`, 'utf8')
+    .digest('hex');
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(`${env.pdfEngineUrl}${urlPath}`, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Lx-Pdf-Ts': tsStr,
+        'X-Lx-Pdf-Sig': sig,
+      },
+      body: rawBody,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function buildDocMaskTable(seed: Uint8Array): Uint8Array {
   const maskTable = new Uint8Array(256);
   for (let i = 0; i < 256; i++) {
@@ -318,6 +433,8 @@ export async function resolvePdfSourceForBackgroundServer(
 }
 
 export function warmBackgroundCoursePdfStartup(): void {
+  // When Dedicated Remote Pro PDF Engine is configured, the main backend never spawns local MuPDF WASM!
+  if (isRemotePdfEngineConfigured) return;
   startBackgroundCoursePdfPrewarmer(async (fileUrl) => {
     const resolved = await resolvePdfSourceForBackgroundServer(fileUrl);
     return resolved ? resolved.pdfSource : null;
@@ -340,8 +457,99 @@ export async function initSecureDocumentSession(params: {
   const hintKind = detectDocumentFormatLabel(params.fileUrl) || 'PDF';
   const storageKey = extractInternalStorageKey(params.fileUrl);
 
-  // 1. Zero-Download Server-Side Background PDF Page Stream (renders crisp pages on server; client downloads 0 MB PDF!)
+  // 0. Dedicated Pro PDF Server Path (0 MB PDF/WASM memory on Main Backend!)
   const resolvedPdf = await resolvePdfSourceForBackgroundServer(params.fileUrl);
+  if (isRemotePdfEngineConfigured && resolvedPdf) {
+    const internalFetchUrl = await getOrCreateInternalDocFetchUrl(
+      resolvedPdf.loc,
+      resolvedPdf.pdfSource.fetchUrl
+    );
+    if (internalFetchUrl) {
+      try {
+        const resp = await callRemotePdfEngine('/internal/v1/inspect', {
+          cacheKey: resolvedPdf.pdfSource.cacheKey,
+          fetchUrl: internalFetchUrl,
+        });
+        const bodyJson = (await resp.json().catch(() => ({}))) as {
+          ok?: boolean;
+          code?: string;
+          pageCount?: number;
+          defaultAspectRatio?: number;
+          fileSize?: number;
+        };
+
+        if (resp.ok && bodyJson.ok && Number(bodyJson.pageCount) >= 1) {
+          const seed = crypto.randomBytes(16);
+          const seedHex = seed.toString('hex');
+          const fileSize = Number(bodyJson.fileSize) || resolvedPdf.loc?.fileSize || 0;
+          const pageCount = Math.max(1, Number(bodyJson.pageCount) || 1);
+          const defaultAspectRatio = Number(bodyJson.defaultAspectRatio) || 16 / 9;
+
+          const statelessTok = encodeStatelessDocToken({
+            u: params.userId,
+            k: resolvedPdf.pdfSource.cacheKey,
+            ...(storageKey ? { sk: storageKey } : {}),
+            ...(resolvedPdf.pdfSource.fetchUrl ? { ru: resolvedPdf.pdfSource.fetchUrl } : {}),
+            fs: fileSize,
+            pc: pageCount,
+            sd: seedHex,
+            exp: now + DOC_RANGE_SESSION_TTL_MS,
+          });
+
+          return {
+            mode: 'PDF_PAGE_STREAM',
+            kind: 'PDF',
+            title: params.title,
+            watermark: params.watermark,
+            fileSize,
+            pageCount,
+            defaultAspectRatio,
+            seedHex,
+            streamToken: statelessTok,
+            chunkSize: 512 * 1024,
+          };
+        }
+
+        if (bodyJson.code === 'TOO_LARGE_FOR_PAGE_RENDER') {
+          const seedHex = crypto.randomBytes(16).toString('hex');
+          const fileSize = Number(bodyJson.fileSize) || resolvedPdf.loc?.fileSize || 0;
+          const statelessTok = encodeStatelessDocToken({
+            u: params.userId,
+            k: resolvedPdf.pdfSource.cacheKey,
+            ...(storageKey ? { sk: storageKey } : {}),
+            ...(resolvedPdf.pdfSource.fetchUrl ? { ru: resolvedPdf.pdfSource.fetchUrl } : {}),
+            fs: fileSize,
+            sd: seedHex,
+            exp: now + DOC_RANGE_SESSION_TTL_MS,
+          });
+          return {
+            mode: 'PDF_RANGE_STREAM',
+            kind: 'PDF',
+            title: params.title,
+            watermark: params.watermark,
+            fileSize,
+            seedHex,
+            streamToken: statelessTok,
+            chunkSize: 512 * 1024,
+          };
+        }
+
+        if (bodyJson.code === 'NOT_A_PDF_BINARY') {
+          return {
+            mode: 'LXDOC1_BINARY',
+            kind: hintKind === 'PDF' ? 'DOCX' : hintKind,
+            title: params.title,
+            watermark: params.watermark,
+            fileSize: resolvedPdf.loc?.fileSize || 0,
+          };
+        }
+      } catch (remoteErr) {
+        console.warn('[Learnix PDF Router] Remote PDF Pro server unreachable, using fallback:', remoteErr);
+      }
+    }
+  }
+
+  // 1. Local Fallback Background PDF Page Stream
   if (resolvedPdf) {
     try {
       const pdfMeta = await inspectAndPreparePdfDocument(resolvedPdf.pdfSource);
@@ -446,8 +654,96 @@ export async function streamMaskedPdfPage(params: {
   requestedWidth?: number;
   res: Response;
 }): Promise<void> {
-  const session = docRangeSessions.get(params.token);
   const now = Date.now();
+  const stateless = decodeStatelessDocToken(params.token);
+
+  if (stateless) {
+    if (stateless.exp <= now || stateless.u !== params.userId) {
+      params.res.status(403).json({ error: 'Protected slide page session expired.' });
+      return;
+    }
+
+    let internalFetchUrl: string | null = stateless.ru || null;
+    let loc: ResolvedStorageDocLocation | null = null;
+    if (!internalFetchUrl && stateless.sk) {
+      loc = await resolveInternalStorageDocument(stateless.sk);
+      if (loc) {
+        internalFetchUrl = await getOrCreateInternalDocFetchUrl(loc);
+      }
+    }
+
+    if (isRemotePdfEngineConfigured && internalFetchUrl) {
+      try {
+        const maxPages = Math.max(1, stateless.pc || 1);
+        const safePage = Math.max(1, Math.min(maxPages, Math.floor(params.pageNumber || 1)));
+        const upstream = await callRemotePdfEngine('/internal/v1/page', {
+          cacheKey: stateless.k,
+          fetchUrl: internalFetchUrl,
+          pageNumber: safePage,
+          pageCount: maxPages,
+          requestedWidth: Number(params.requestedWidth) || 1360,
+          seedHex: stateless.sd,
+        });
+
+        if (upstream.ok && upstream.body) {
+          params.res.status(200);
+          params.res.setHeader('Content-Type', 'application/octet-stream');
+          const cl = upstream.headers.get('content-length');
+          if (cl) params.res.setHeader('Content-Length', cl);
+          params.res.setHeader(
+            'Cache-Control',
+            'private, no-store, no-cache, must-revalidate, max-age=0'
+          );
+          params.res.setHeader('X-Content-Type-Options', 'nosniff');
+          await pipeline(Readable.fromWeb(upstream.body as any), params.res).catch(() => {});
+          return;
+        }
+      } catch (err) {
+        console.warn('[Learnix PDF Router] Remote page stream fallback triggered:', err);
+      }
+    }
+
+    // Stateless fallback to local renderer if remote engine had a transient hiccup
+    const fallbackSource: PdfSourceDescriptor | null = stateless.ru
+      ? { cacheKey: stateless.k, kind: 'REMOTE_URL', fetchUrl: stateless.ru }
+      : loc && loc.kind === 'R2' && loc.client && loc.bucketName
+        ? {
+            cacheKey: stateless.k,
+            kind: 'R2',
+            client: loc.client,
+            bucketName: loc.bucketName,
+            rawKey: loc.rawKey,
+            fileSize: loc.fileSize,
+          }
+        : loc && loc.kind === 'LOCAL' && loc.localPath
+          ? { cacheKey: stateless.k, kind: 'LOCAL', localPath: loc.localPath, fileSize: loc.fileSize }
+          : null;
+
+    if (!fallbackSource) {
+      params.res.status(404).json({ error: 'Protected slide source unavailable.' });
+      return;
+    }
+
+    const maxPages = Math.max(1, stateless.pc || 1);
+    const safePage = Math.max(1, Math.min(maxPages, Math.floor(params.pageNumber || 1)));
+    const widthBucket = normalizeRenderWidthBucket(params.requestedWidth);
+    const rawJpg = await renderPdfPageBuffer(fallbackSource, safePage, widthBucket);
+    const maskTable = buildDocMaskTable(Buffer.from(stateless.sd, 'hex'));
+    const pageSalt = (safePage * 29) & 255;
+    const masked = Buffer.allocUnsafe(rawJpg.length);
+    for (let i = 0; i < rawJpg.length; i++) {
+      masked[i] = rawJpg[i] ^ maskTable[(i + pageSalt) & 255];
+    }
+    params.res.status(200);
+    params.res.setHeader('Content-Type', 'application/octet-stream');
+    params.res.setHeader('Content-Length', String(masked.length));
+    params.res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate, max-age=0');
+    params.res.setHeader('X-Content-Type-Options', 'nosniff');
+    params.res.end(masked);
+    return;
+  }
+
+  const session = docRangeSessions.get(params.token);
   if (!session || session.expiresAt <= now || session.userId !== params.userId || !session.pdfSource) {
     params.res.status(403).json({ error: 'Protected slide page session expired.' });
     return;
@@ -492,8 +788,54 @@ export async function streamMaskedDocumentRange(params: {
   end: number;
   res: Response;
 }): Promise<void> {
-  const session = docRangeSessions.get(params.token);
   const now = Date.now();
+  const stateless = decodeStatelessDocToken(params.token);
+
+  if (stateless) {
+    if (stateless.exp <= now || stateless.u !== params.userId) {
+      params.res.status(403).json({ error: 'Protected document stream session expired.' });
+      return;
+    }
+
+    let internalFetchUrl: string | null = stateless.ru || null;
+    let loc: ResolvedStorageDocLocation | null = null;
+    if (!internalFetchUrl && stateless.sk) {
+      loc = await resolveInternalStorageDocument(stateless.sk);
+      if (loc) {
+        internalFetchUrl = await getOrCreateInternalDocFetchUrl(loc);
+      }
+    }
+
+    if (isRemotePdfEngineConfigured && internalFetchUrl) {
+      try {
+        const upstream = await callRemotePdfEngine('/internal/v1/range', {
+          cacheKey: stateless.k,
+          fetchUrl: internalFetchUrl,
+          start: params.start,
+          end: params.end,
+          fileSize: stateless.fs || loc?.fileSize || 0,
+          seedHex: stateless.sd,
+        });
+        if (upstream.ok && upstream.body) {
+          params.res.status(200);
+          params.res.setHeader('Content-Type', 'application/octet-stream');
+          const cl = upstream.headers.get('content-length');
+          if (cl) params.res.setHeader('Content-Length', cl);
+          params.res.setHeader(
+            'Cache-Control',
+            'private, no-store, no-cache, must-revalidate, max-age=0'
+          );
+          params.res.setHeader('X-Content-Type-Options', 'nosniff');
+          await pipeline(Readable.fromWeb(upstream.body as any), params.res).catch(() => {});
+          return;
+        }
+      } catch (err) {
+        console.warn('[Learnix PDF Router] Remote range stream fallback triggered:', err);
+      }
+    }
+  }
+
+  const session = docRangeSessions.get(params.token);
   if (!session || session.expiresAt <= now || session.userId !== params.userId) {
     params.res.status(403).json({ error: 'Protected document stream session expired.' });
     return;
@@ -643,6 +985,54 @@ export async function resolveAndSealDocument(params: {
   title: string;
   watermark: string;
 }): Promise<Buffer> {
+  if (isRemotePdfEngineConfigured) {
+    try {
+      const trimmed = params.fileUrl.trim();
+      const storageKey = extractInternalStorageKey(trimmed);
+      let fetchUrl: string | null = null;
+      let cacheKey = '';
+      let hintName = 'document';
+      let contentType = 'application/octet-stream';
+
+      if (storageKey) {
+        const loc = await resolveInternalStorageDocument(storageKey);
+        if (loc) {
+          fetchUrl = await getOrCreateInternalDocFetchUrl(loc);
+          cacheKey = hashPdfSourceKey(`seal:${loc.poolId || 'p'}:${loc.rawKey}:${loc.fileSize}`);
+          hintName = loc.hintName;
+          contentType = loc.contentType;
+        }
+      } else if (/^https?:\/\//i.test(trimmed)) {
+        fetchUrl = normalizeExternalDocFetchUrl(trimmed);
+        cacheKey = hashPdfSourceKey(`seal-remote:${fetchUrl}`);
+        hintName = fetchUrl.split('?')[0].split('/').pop() || 'document';
+      }
+
+      if (fetchUrl && cacheKey) {
+        const resp = await callRemotePdfEngine(
+          '/internal/v1/seal-doc',
+          {
+            cacheKey,
+            fetchUrl,
+            title: params.title,
+            watermark: params.watermark,
+            hintName,
+            contentType,
+          },
+          45_000
+        );
+        if (resp.ok) {
+          const ab = await resp.arrayBuffer();
+          if (ab.byteLength > 26) {
+            return Buffer.from(ab);
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[Learnix PDF Router] Remote seal-doc fallback triggered:', err);
+    }
+  }
+
   const { bytes, hintName, contentType } = await loadRawDocumentBytes(params.fileUrl);
   if (!bytes || bytes.length === 0) {
     throw Object.assign(new Error('Document is empty'), { status: 404 });

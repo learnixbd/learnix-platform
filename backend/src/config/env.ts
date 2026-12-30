@@ -113,7 +113,15 @@ export const env = {
 
   // Secret API key exclusively for automated video upload & server release sync
   videoUploadApiSecret: process.env.VIDEO_UPLOAD_API_SECRET || '',
+
+  // Dedicated Isolated Pro PDF Server (Zero-Leak High-Concurrency Remote Engine)
+  pdfEngineUrl: (process.env.PDF_ENGINE_URL || '').trim().replace(/\/+$/, ''),
+  pdfEngineSecret: (process.env.PDF_ENGINE_SECRET || '').trim(),
 };
+
+export const isRemotePdfEngineConfigured = Boolean(
+  env.pdfEngineUrl && /^https?:\/\//i.test(env.pdfEngineUrl) && env.pdfEngineSecret.length >= 16
+);
 
 export const isR2Configured = Boolean(
   env.r2.accountId && env.r2.accessKeyId && env.r2.secretAccessKey && env.r2.bucketName

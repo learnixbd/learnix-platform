@@ -4,6 +4,8 @@ backend/.env
 backend/prisma/dev.db
 backend/prisma/dev.db-journal
 backend/storage/
+pdf-server/.pdf-disk-cache/
+pdf-server/dist/
 frontend/.env
 frontend/.env.production
 frontend/android/.gradle/
