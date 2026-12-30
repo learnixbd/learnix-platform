@@ -45,9 +45,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 54;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.53';
+const LATEST_DEFAULT_VERSION_CODE = 55;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.54';
 const LATEST_DEFAULT_SIZE_MB = 8.15;
+
+const DEFAULT_V1_0_54_NOTES = [
+  '- Continue Learning now shows only purchased courses after playing a video, ordered by your last played course',
+  '- YouTube-style Auto adaptive video quality (144p, 360p, 480p, 720p, 1080p) with fast start, automatic speed ramp-up & manual lock',
+  '- Interactive Admin Thumbnail & Avatar Cropper with Round, Square & 16:9 modes, Zoom In/Out & precision drag positioning',
+].join('\n');
 
 const DEFAULT_V1_0_53_NOTES = [
   '- Upgraded server-side Google Play Integrity & native hardware chip security verification',
@@ -603,7 +609,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_53_NOTES,
+        releaseNotes: DEFAULT_V1_0_54_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -639,7 +645,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_53_NOTES,
+                releaseNotes: DEFAULT_V1_0_54_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),

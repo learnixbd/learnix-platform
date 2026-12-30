@@ -72,6 +72,39 @@ function fmtTime(sec: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
+function normalizeStandardTierHeight(width: number, height: number): number {
+  if (!height || height <= 0) return 0;
+  const shortEdge = width > 0 && height > 0 ? Math.min(width, height) : height;
+  if (shortEdge >= 120 && shortEdge <= 180) return 144;
+  if (shortEdge > 180 && shortEdge <= 270) return 240;
+  if (shortEdge > 270 && shortEdge <= 400) return 360;
+  if (shortEdge > 400 && shortEdge <= 560) return 480;
+  if (shortEdge >= 640 && shortEdge <= 820) return 720;
+  if (shortEdge >= 960 && shortEdge <= 1160) return 1080;
+  return shortEdge;
+}
+
+function estimateInitialAbrBandwidthBps(): number {
+  try {
+    const nav = navigator as Navigator & {
+      connection?: { downlink?: number; effectiveType?: string; saveData?: boolean };
+    };
+    const conn = nav.connection;
+    if (conn) {
+      if (conn.saveData) return 320_000;
+      if (typeof conn.downlink === 'number' && conn.downlink > 0) {
+        const seeded = Math.round(conn.downlink * 1_000_000 * 0.58);
+        return Math.max(220_000, Math.min(seeded, 6_500_000));
+      }
+      if (conn.effectiveType === 'slow-2g' || conn.effectiveType === '2g') return 220_000;
+      if (conn.effectiveType === '3g') return 620_000;
+    }
+  } catch {
+    // ignore unsupported Network Information API
+  }
+  return 1_200_000;
+}
+
 export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
   bsaHash,
   proofSeed,
@@ -96,6 +129,7 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
   const hideTimerRef = useRef<number | null>(null);
   const singleTapTimerRef = useRef<number | null>(null);
   const seekClearTimerRef = useRef<number | null>(null);
+  const initialSyncFiredRef = useRef(false);
   const lastTapRef = useRef<{ time: number; side: 'left' | 'right'; count: number }>({
     time: 0,
     side: 'left',
@@ -197,6 +231,7 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
     setBuffering(true);
     setStreamError(null);
     setNextCountdown(null);
+    initialSyncFiredRef.current = false;
     setQualities([{ index: -1, label: 'Auto', height: 0 }]);
     setActiveQuality(-1);
     setAutoResolutionLabel('');
@@ -255,6 +290,9 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
                     const loaded =
                       data instanceof ArrayBuffer ? data.byteLength : new Blob([data]).size;
                     const now = performance.now();
+                    const elapsedMs = Math.max(2, now - startTime);
+                    const firstByteTime = startTime + Math.min(20, elapsedMs * 0.15);
+                    const bwEstimate = loaded > 0 ? Math.round((loaded * 8 * 1000) / elapsedMs) : 0;
                     callbacks.onSuccess(
                       { url: context.url, data },
                       {
@@ -262,8 +300,8 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
                         loaded,
                         total: loaded,
                         chunkCount: 1,
-                        bwEstimate: 0,
-                        loading: { start: startTime, first: now, end: now },
+                        bwEstimate,
+                        loading: { start: startTime, first: firstByteTime, end: now },
                         parsing: { start: now, end: now },
                         buffering: { start: 0, first: 0, end: 0 },
                       },
@@ -286,10 +324,13 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
               lowLatencyMode: false,
               startLevel: -1,
               startFragPrefetch: true,
-              capLevelToPlayerSize: true,
-              abrEwmaDefaultEstimate: 2_500_000,
-              abrBandWidthFactor: 0.92,
-              abrBandWidthUpFactor: 0.75,
+              testBandwidth: true,
+              capLevelToPlayerSize: false,
+              abrEwmaDefaultEstimate: estimateInitialAbrBandwidthBps(),
+              abrEwmaFastVoD: 2.0,
+              abrEwmaSlowVoD: 6.0,
+              abrBandWidthFactor: 0.9,
+              abrBandWidthUpFactor: 0.82,
               maxBufferLength: 32,
               maxMaxBufferLength: 60,
               backBufferLength: 35,
@@ -310,12 +351,16 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
               networkRecoveries = 0;
               const seenHeights = new Set<number>();
               const parsedLevels = data.levels
-                .map((lvl, idx) => ({
-                  index: idx,
-                  height: lvl.height || 0,
-                  label: lvl.height ? `${lvl.height}p` : `Level ${idx + 1}`,
-                }))
-                .sort((a, b) => b.height - a.height)
+                .map((lvl, idx) => {
+                  const tierH = normalizeStandardTierHeight(lvl.width || 0, lvl.height || 0);
+                  return {
+                    index: idx,
+                    height: tierH,
+                    bitrate: lvl.bitrate || 0,
+                    label: tierH > 0 ? `${tierH}p` : `Level ${idx + 1}`,
+                  };
+                })
+                .sort((a, b) => b.height - a.height || b.bitrate - a.bitrate)
                 .filter((lvl) => {
                   if (lvl.height === 0) return true;
                   if (seenHeights.has(lvl.height)) return false;
@@ -335,7 +380,8 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
             hls.on(Hls.Events.LEVEL_SWITCHED, (_evt, data) => {
               const lvl = hls.levels[data.level];
               if (lvl?.height) {
-                setAutoResolutionLabel(`${lvl.height}p`);
+                const tierH = normalizeStandardTierHeight(lvl.width || 0, lvl.height);
+                setAutoResolutionLabel(`${tierH || lvl.height}p`);
               }
             });
 
@@ -368,11 +414,12 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
             onMetadataReady: (vh) => {
               if (cancelled) return;
               if (vh > 0) {
-                const hLabel = `${vh}p`;
+                const tierH = normalizeStandardTierHeight(video.videoWidth || 0, vh) || vh;
+                const hLabel = `${tierH}p`;
                 setAutoResolutionLabel(hLabel);
                 setQualities([
                   { index: -1, label: 'Auto', height: 0 },
-                  { index: 0, label: hLabel, height: vh },
+                  { index: 0, label: hLabel, height: tierH },
                 ]);
               }
               setBuffering(false);
@@ -486,6 +533,9 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
                     const loaded =
                       data instanceof ArrayBuffer ? data.byteLength : new Blob([data]).size;
                     const now = performance.now();
+                    const elapsedMs = Math.max(2, now - startTime);
+                    const firstByteTime = startTime + Math.min(20, elapsedMs * 0.15);
+                    const bwEstimate = loaded > 0 ? Math.round((loaded * 8 * 1000) / elapsedMs) : 0;
                     callbacks.onSuccess(
                       { url: targetUrl, data },
                       {
@@ -493,8 +543,8 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
                         loaded,
                         total: loaded,
                         chunkCount: 1,
-                        bwEstimate: 0,
-                        loading: { start: startTime, first: now, end: now },
+                        bwEstimate,
+                        loading: { start: startTime, first: firstByteTime, end: now },
                         parsing: { start: now, end: now },
                         buffering: { start: 0, first: 0, end: 0 },
                       },
@@ -518,10 +568,13 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
             lowLatencyMode: false,
             startLevel: -1,
             startFragPrefetch: true,
-            capLevelToPlayerSize: true,
-            abrEwmaDefaultEstimate: 2_500_000,
-            abrBandWidthFactor: 0.92,
-            abrBandWidthUpFactor: 0.75,
+            testBandwidth: true,
+            capLevelToPlayerSize: false,
+            abrEwmaDefaultEstimate: estimateInitialAbrBandwidthBps(),
+            abrEwmaFastVoD: 2.0,
+            abrEwmaSlowVoD: 6.0,
+            abrBandWidthFactor: 0.9,
+            abrBandWidthUpFactor: 0.82,
             maxBufferLength: 45,
             maxMaxBufferLength: 90,
             backBufferLength: 45,
@@ -551,12 +604,16 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
             networkRecoveries = 0;
             const seenHeights = new Set<number>();
             const parsedLevels = data.levels
-              .map((lvl, idx) => ({
-                index: idx,
-                height: lvl.height || 0,
-                label: lvl.height ? `${lvl.height}p` : `Level ${idx + 1}`,
-              }))
-              .sort((a, b) => b.height - a.height)
+              .map((lvl, idx) => {
+                const tierH = normalizeStandardTierHeight(lvl.width || 0, lvl.height || 0);
+                return {
+                  index: idx,
+                  height: tierH,
+                  bitrate: lvl.bitrate || 0,
+                  label: tierH > 0 ? `${tierH}p` : `Level ${idx + 1}`,
+                };
+              })
+              .sort((a, b) => b.height - a.height || b.bitrate - a.bitrate)
               .filter((lvl) => {
                 if (lvl.height === 0) return true;
                 if (seenHeights.has(lvl.height)) return false;
@@ -575,7 +632,8 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
           hls.on(Hls.Events.LEVEL_SWITCHED, (_evt, data) => {
             const lvl = hls.levels[data.level];
             if (lvl?.height) {
-              setAutoResolutionLabel(`${lvl.height}p`);
+              const tierH = normalizeStandardTierHeight(lvl.width || 0, lvl.height);
+              setAutoResolutionLabel(`${tierH || lvl.height}p`);
             }
           });
 
@@ -601,11 +659,14 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
           video.load();
           video.onloadedmetadata = () => {
             if (video.videoHeight > 0) {
-              const hLabel = `${video.videoHeight}p`;
+              const tierH =
+                normalizeStandardTierHeight(video.videoWidth || 0, video.videoHeight) ||
+                video.videoHeight;
+              const hLabel = `${tierH}p`;
               setAutoResolutionLabel(hLabel);
               setQualities([
                 { index: -1, label: 'Auto', height: 0 },
-                { index: 0, label: hLabel, height: video.videoHeight },
+                { index: 0, label: hLabel, height: tierH },
               ]);
             }
             if (resumePositionSec > 2) video.currentTime = resumePositionSec;
@@ -788,7 +849,14 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
   const handleQualityChange = (levelIndex: number) => {
     setActiveQuality(levelIndex);
     if (hlsRef.current) {
-      hlsRef.current.currentLevel = levelIndex;
+      if (levelIndex === -1) {
+        hlsRef.current.currentLevel = -1;
+        hlsRef.current.nextLevel = -1;
+        hlsRef.current.loadLevel = -1;
+      } else {
+        hlsRef.current.nextLevel = levelIndex;
+        hlsRef.current.currentLevel = levelIndex;
+      }
     }
     setSettingsMenu('none');
     scheduleHideControls();
@@ -887,7 +955,18 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
           }
         }}
         onWaiting={() => setBuffering(true)}
-        onPlaying={() => setBuffering(false)}
+        onPlaying={() => {
+          setBuffering(false);
+          if (!initialSyncFiredRef.current && videoRef.current && onProgressSync) {
+            initialSyncFiredRef.current = true;
+            onProgressSync(
+              videoRef.current.currentTime,
+              videoRef.current.duration || 0,
+              videoRef.current.playbackRate,
+              false
+            );
+          }
+        }}
         onTimeUpdate={() => {
           const v = videoRef.current;
           if (!v) return;

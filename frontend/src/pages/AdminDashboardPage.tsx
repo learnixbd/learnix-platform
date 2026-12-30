@@ -41,8 +41,15 @@ import {
   Zap,
   Copy,
   UserPlus,
+  Crop,
 } from 'lucide-react';
 import { apiFetch, apiUploadSmallAsset, formatPrice, resolveApiUrl } from '../lib/api';
+import {
+  AdminImageCropModal,
+  AdminImageCropRequest,
+  CropShapeMode,
+  inspectImageDimensions,
+} from '../components/AdminImageCropModal';
 import { invalidateClientEdgeCache } from '../lib/edgeCache';
 import { useAuth } from '../context/AuthContext';
 import { useLearnixTheme } from '../lib/theme';
@@ -327,7 +334,9 @@ function formatDurationShort(sec?: number | null): string {
   return `${m}m ${String(s).padStart(2, '0')}s`;
 }
 
-function detectVideoDurationSec(file: File): Promise<number> {
+function detectVideoMediaMeta(
+  file: File
+): Promise<{ durationSec: number; width: number; height: number }> {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
     const video = document.createElement('video');
@@ -337,15 +346,21 @@ function detectVideoDurationSec(file: File): Promise<number> {
     };
     video.onloadedmetadata = () => {
       const dur = Number.isFinite(video.duration) ? Math.round(video.duration) : 0;
+      const width = video.videoWidth || 0;
+      const height = video.videoHeight || 0;
       cleanup();
-      resolve(dur);
+      resolve({ durationSec: dur, width, height });
     };
     video.onerror = () => {
       cleanup();
-      resolve(0);
+      resolve({ durationSec: 0, width: 0, height: 0 });
     };
     video.src = url;
   });
+}
+
+function detectVideoDurationSec(file: File): Promise<number> {
+  return detectVideoMediaMeta(file).then((m) => m.durationSec);
 }
 
 const SwitchToggle: React.FC<{
@@ -405,6 +420,7 @@ export const AdminDashboardPage: React.FC = () => {
   const [feedback, setFeedback] = useState('');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [purgingCache, setPurgingCache] = useState(false);
+  const [activeCropRequest, setActiveCropRequest] = useState<AdminImageCropRequest | null>(null);
 
   // UI Filter & Drawer States
   const [showCreateCourse, setShowCreateCourse] = useState(false);
@@ -896,8 +912,75 @@ export const AdminDashboardPage: React.FC = () => {
     return { url: res.publicMediaUrl, poolIndex: res.poolIndex };
   };
 
-  const handleCourseThumbnailFile = async (file: File | null) => {
-    if (!file) return;
+  // Opens interactive Round / Square / 16:9 Zoom & Drag Cropper whenever image exceeds target size or aspect ratio
+  const routeImageThroughCropper = async (opts: {
+    file: File;
+    title: string;
+    defaultShape: CropShapeMode;
+    targetWidth: number;
+    targetHeight: number;
+    forceOpen?: boolean;
+    onReadyFile: (finalFile: File) => Promise<void>;
+  }) => {
+    const dims = await inspectImageDimensions(opts.file);
+    const targetAspect = opts.targetWidth / Math.max(1, opts.targetHeight);
+    const actualAspect = dims.width > 0 && dims.height > 0 ? dims.width / dims.height : targetAspect;
+    const exceedsSize = dims.width > opts.targetWidth || dims.height > opts.targetHeight;
+    const aspectMismatch = Math.abs(actualAspect - targetAspect) > 0.035;
+
+    if (opts.forceOpen || exceedsSize || aspectMismatch) {
+      setActiveCropRequest({
+        file: opts.file,
+        title: opts.title,
+        defaultShape: opts.defaultShape,
+        targetWidth: opts.targetWidth,
+        targetHeight: opts.targetHeight,
+        sourceWidth: dims.width,
+        sourceHeight: dims.height,
+        isOversized: exceedsSize || aspectMismatch,
+        onComplete: opts.onReadyFile,
+        onSkipOriginal: opts.onReadyFile,
+      });
+      return;
+    }
+
+    await opts.onReadyFile(opts.file);
+  };
+
+  const openCropperForExistingUrl = async (opts: {
+    imageUrl: string;
+    title: string;
+    defaultShape: CropShapeMode;
+    targetWidth: number;
+    targetHeight: number;
+    onReadyFile: (finalFile: File) => Promise<void>;
+  }) => {
+    if (!opts.imageUrl) return;
+    setFeedback('');
+    try {
+      const resolved = resolveApiUrl(opts.imageUrl);
+      const resp = await fetch(resolved, { credentials: 'include' });
+      if (!resp.ok) throw new Error('Unable to load image for cropping');
+      const blob = await resp.blob();
+      const ext = blob.type.includes('png') ? 'png' : 'jpg';
+      const file = new File([blob], `adjust-${Date.now()}.${ext}`, {
+        type: blob.type || 'image/jpeg',
+      });
+      await routeImageThroughCropper({
+        file,
+        title: opts.title,
+        defaultShape: opts.defaultShape,
+        targetWidth: opts.targetWidth,
+        targetHeight: opts.targetHeight,
+        forceOpen: true,
+        onReadyFile: opts.onReadyFile,
+      });
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to open image cropper');
+    }
+  };
+
+  const uploadCourseThumbnailDirect = async (file: File) => {
     setCourseThumbUploading(true);
     setFeedback('');
     try {
@@ -911,8 +994,19 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
-  const handleVideoThumbnailFile = async (file: File | null) => {
+  const handleCourseThumbnailFile = async (file: File | null) => {
     if (!file) return;
+    await routeImageThroughCropper({
+      file,
+      title: 'Crop & Position Course Thumbnail',
+      defaultShape: 'widescreen',
+      targetWidth: 1280,
+      targetHeight: 720,
+      onReadyFile: uploadCourseThumbnailDirect,
+    });
+  };
+
+  const uploadVideoThumbnailDirect = async (file: File) => {
     setVideoThumbUploading(true);
     setFeedback('');
     try {
@@ -930,8 +1024,19 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
-  const handleEditLessonThumbnailFile = async (file: File | null, courseId: string) => {
+  const handleVideoThumbnailFile = async (file: File | null) => {
     if (!file) return;
+    await routeImageThroughCropper({
+      file,
+      title: 'Crop & Position Lecture Thumbnail',
+      defaultShape: 'widescreen',
+      targetWidth: 1280,
+      targetHeight: 720,
+      onReadyFile: uploadVideoThumbnailDirect,
+    });
+  };
+
+  const uploadEditLessonThumbnailDirect = async (file: File, courseId: string) => {
     setEditLessonThumbUploading(true);
     setFeedback('');
     try {
@@ -947,6 +1052,18 @@ export const AdminDashboardPage: React.FC = () => {
     } finally {
       setEditLessonThumbUploading(false);
     }
+  };
+
+  const handleEditLessonThumbnailFile = async (file: File | null, courseId: string) => {
+    if (!file) return;
+    await routeImageThroughCropper({
+      file,
+      title: 'Crop & Position Lecture Thumbnail',
+      defaultShape: 'widescreen',
+      targetWidth: 1280,
+      targetHeight: 720,
+      onReadyFile: (cropped) => uploadEditLessonThumbnailDirect(cropped, courseId),
+    });
   };
 
   const handleCaptureFrameFromUploadFile = async () => {
@@ -1180,8 +1297,7 @@ export const AdminDashboardPage: React.FC = () => {
     });
   };
 
-  const handleUploadNewProfilePhoto = async (file: File | null) => {
-    if (!file) return;
+  const uploadNewProfilePhotoDirect = async (file: File) => {
     setProfileUploadingId('__new__');
     setFeedback('');
     try {
@@ -1196,8 +1312,23 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
-  const handleUploadEditProfilePhoto = async (file: File | null, entryId: string, kind: 'CREATOR' | 'TEACHER') => {
+  const handleUploadNewProfilePhoto = async (file: File | null) => {
     if (!file) return;
+    await routeImageThroughCropper({
+      file,
+      title: `Crop & Position ${directoryKind === 'CREATOR' ? 'Creator' : 'Teacher'} Photo`,
+      defaultShape: 'round',
+      targetWidth: 600,
+      targetHeight: 600,
+      onReadyFile: uploadNewProfilePhotoDirect,
+    });
+  };
+
+  const uploadEditProfilePhotoDirect = async (
+    file: File,
+    entryId: string,
+    kind: 'CREATOR' | 'TEACHER'
+  ) => {
     setProfileUploadingId(entryId);
     setFeedback('');
     try {
@@ -1221,6 +1352,22 @@ export const AdminDashboardPage: React.FC = () => {
     } finally {
       setProfileUploadingId(null);
     }
+  };
+
+  const handleUploadEditProfilePhoto = async (
+    file: File | null,
+    entryId: string,
+    kind: 'CREATOR' | 'TEACHER'
+  ) => {
+    if (!file) return;
+    await routeImageThroughCropper({
+      file,
+      title: `Crop & Position ${kind === 'CREATOR' ? 'Creator' : 'Teacher'} Photo`,
+      defaultShape: 'round',
+      targetWidth: 600,
+      targetHeight: 600,
+      onReadyFile: (cropped) => uploadEditProfilePhotoDirect(cropped, entryId, kind),
+    });
   };
 
   const handleCreateDirectoryProfile = async (e: React.FormEvent) => {
@@ -1546,8 +1693,7 @@ export const AdminDashboardPage: React.FC = () => {
     await loadAdminData();
   };
 
-  const handleEditCourseThumbnailFile = async (file: File | null, courseId: string) => {
-    if (!file) return;
+  const uploadEditCourseThumbnailDirect = async (file: File, courseId: string) => {
     setEditCourseThumbUploading(true);
     setFeedback('');
     try {
@@ -1568,8 +1714,19 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
-  const handleEditCourseCoverFile = async (file: File | null, courseId: string) => {
+  const handleEditCourseThumbnailFile = async (file: File | null, courseId: string) => {
     if (!file) return;
+    await routeImageThroughCropper({
+      file,
+      title: 'Crop & Position Course Thumbnail',
+      defaultShape: 'widescreen',
+      targetWidth: 1280,
+      targetHeight: 720,
+      onReadyFile: (cropped) => uploadEditCourseThumbnailDirect(cropped, courseId),
+    });
+  };
+
+  const uploadEditCourseCoverDirect = async (file: File, courseId: string) => {
     setEditCourseCoverUploading(true);
     setFeedback('');
     try {
@@ -1581,6 +1738,18 @@ export const AdminDashboardPage: React.FC = () => {
     } finally {
       setEditCourseCoverUploading(false);
     }
+  };
+
+  const handleEditCourseCoverFile = async (file: File | null, courseId: string) => {
+    if (!file) return;
+    await routeImageThroughCropper({
+      file,
+      title: 'Crop & Position Hero Cover Banner',
+      defaultShape: 'widescreen',
+      targetWidth: 1920,
+      targetHeight: 1080,
+      onReadyFile: (cropped) => uploadEditCourseCoverDirect(cropped, courseId),
+    });
   };
 
   const startEditCourse = (c: AdminCourse) => {
@@ -2205,7 +2374,9 @@ export const AdminDashboardPage: React.FC = () => {
         const itemTitle = isFirst
           ? videoTitle.trim()
           : f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || `Lecture ${currentLecNum}`;
-        const itemDuration = isFirst && videoDurationSec > 0 ? videoDurationSec : await detectVideoDurationSec(f);
+        const mediaMeta = await detectVideoMediaMeta(f);
+        const itemDuration =
+          isFirst && videoDurationSec > 0 ? videoDurationSec : mediaMeta.durationSec;
 
         const { objectKey } = await uploadSingleFileToR2(
           f,
@@ -2246,6 +2417,8 @@ export const AdminDashboardPage: React.FC = () => {
             objectKey,
             mimeType: f.type || 'video/mp4',
             fileSizeBytes: f.size,
+            ...(mediaMeta.width > 0 ? { sourceWidth: mediaMeta.width } : {}),
+            ...(mediaMeta.height > 0 ? { sourceHeight: mediaMeta.height } : {}),
           }),
         });
 
@@ -3735,9 +3908,32 @@ export const AdminDashboardPage: React.FC = () => {
                                       type="file"
                                       accept="image/*"
                                       className="hidden"
-                                      onChange={(e) => handleCourseThumbnailFile(e.target.files?.[0] || null)}
+                                      onChange={(e) => {
+                                        const picked = e.target.files?.[0] || null;
+                                        e.currentTarget.value = '';
+                                        void handleCourseThumbnailFile(picked);
+                                      }}
                                     />
                                   </label>
+                                  {newCourse.thumbnailUrl && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void openCropperForExistingUrl({
+                                          imageUrl: newCourse.thumbnailUrl,
+                                          title: 'Crop & Position Course Thumbnail',
+                                          defaultShape: 'widescreen',
+                                          targetWidth: 1280,
+                                          targetHeight: 720,
+                                          onReadyFile: uploadCourseThumbnailDirect,
+                                        })
+                                      }
+                                      className={`inline-flex shrink-0 items-center gap-1 rounded-xl border px-2.5 py-2 text-xs font-semibold cursor-pointer ${secondaryBtn}`}
+                                    >
+                                      <Crop className="h-3.5 w-3.5" />
+                                      <span>Crop</span>
+                                    </button>
+                                  )}
                                   <input
                                     placeholder="or paste image URL"
                                     value={newCourse.thumbnailUrl}
@@ -4306,11 +4502,33 @@ export const AdminDashboardPage: React.FC = () => {
                                             type="file"
                                             accept="image/*"
                                             className="hidden"
-                                            onChange={(e) =>
-                                              handleEditCourseThumbnailFile(e.target.files?.[0] || null, c.id)
-                                            }
+                                            onChange={(e) => {
+                                              const picked = e.target.files?.[0] || null;
+                                              e.currentTarget.value = '';
+                                              void handleEditCourseThumbnailFile(picked, c.id);
+                                            }}
                                           />
                                         </label>
+                                        {editCourseForm.thumbnailUrl && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              void openCropperForExistingUrl({
+                                                imageUrl: editCourseForm.thumbnailUrl,
+                                                title: 'Crop & Position Course Thumbnail',
+                                                defaultShape: 'widescreen',
+                                                targetWidth: 1280,
+                                                targetHeight: 720,
+                                                onReadyFile: (cropped) =>
+                                                  uploadEditCourseThumbnailDirect(cropped, c.id),
+                                              })
+                                            }
+                                            className={`inline-flex shrink-0 items-center gap-1 rounded-xl border px-2.5 py-2 text-xs font-semibold cursor-pointer ${secondaryBtn}`}
+                                          >
+                                            <Crop className="h-3.5 w-3.5" />
+                                            <span>Crop</span>
+                                          </button>
+                                        )}
                                         <input
                                           placeholder="Thumbnail URL"
                                           value={editCourseForm.thumbnailUrl}
@@ -4345,11 +4563,33 @@ export const AdminDashboardPage: React.FC = () => {
                                             type="file"
                                             accept="image/*"
                                             className="hidden"
-                                            onChange={(e) =>
-                                              handleEditCourseCoverFile(e.target.files?.[0] || null, c.id)
-                                            }
+                                            onChange={(e) => {
+                                              const picked = e.target.files?.[0] || null;
+                                              e.currentTarget.value = '';
+                                              void handleEditCourseCoverFile(picked, c.id);
+                                            }}
                                           />
                                         </label>
+                                        {editCourseForm.coverUrl && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              void openCropperForExistingUrl({
+                                                imageUrl: editCourseForm.coverUrl,
+                                                title: 'Crop & Position Hero Cover Banner',
+                                                defaultShape: 'widescreen',
+                                                targetWidth: 1920,
+                                                targetHeight: 1080,
+                                                onReadyFile: (cropped) =>
+                                                  uploadEditCourseCoverDirect(cropped, c.id),
+                                              })
+                                            }
+                                            className={`inline-flex shrink-0 items-center gap-1 rounded-xl border px-2.5 py-2 text-xs font-semibold cursor-pointer ${secondaryBtn}`}
+                                          >
+                                            <Crop className="h-3.5 w-3.5" />
+                                            <span>Crop</span>
+                                          </button>
+                                        )}
                                         <input
                                           placeholder="Cover Banner URL"
                                           value={editCourseForm.coverUrl}
@@ -5050,14 +5290,39 @@ export const AdminDashboardPage: React.FC = () => {
                                                                       type="file"
                                                                       accept="image/*"
                                                                       className="hidden"
-                                                                      onChange={(e) =>
-                                                                        handleEditLessonThumbnailFile(
-                                                                          e.target.files?.[0] || null,
+                                                                      onChange={(e) => {
+                                                                        const picked = e.target.files?.[0] || null;
+                                                                        e.currentTarget.value = '';
+                                                                        void handleEditLessonThumbnailFile(
+                                                                          picked,
                                                                           c.id
-                                                                        )
-                                                                      }
+                                                                        );
+                                                                      }}
                                                                     />
                                                                   </label>
+                                                                  {editLessonForm.thumbnailUrl && (
+                                                                    <button
+                                                                      type="button"
+                                                                      onClick={() =>
+                                                                        void openCropperForExistingUrl({
+                                                                          imageUrl: editLessonForm.thumbnailUrl,
+                                                                          title: 'Crop & Position Lecture Thumbnail',
+                                                                          defaultShape: 'widescreen',
+                                                                          targetWidth: 1280,
+                                                                          targetHeight: 720,
+                                                                          onReadyFile: (cropped) =>
+                                                                            uploadEditLessonThumbnailDirect(
+                                                                              cropped,
+                                                                              c.id
+                                                                            ),
+                                                                        })
+                                                                      }
+                                                                      className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-semibold cursor-pointer ${secondaryBtn}`}
+                                                                    >
+                                                                      <Crop className="h-3 w-3" />
+                                                                      <span>Crop</span>
+                                                                    </button>
+                                                                  )}
                                                                   <input
                                                                     placeholder="Lecture Thumbnail URL (optional)"
                                                                     value={editLessonForm.thumbnailUrl}
@@ -5619,11 +5884,33 @@ export const AdminDashboardPage: React.FC = () => {
                                       type="file"
                                       accept="image/*"
                                       className="hidden"
-                                      onChange={(e) =>
-                                        handleUploadNewProfilePhoto(e.target.files?.[0] || null)
-                                      }
+                                      onChange={(e) => {
+                                        const picked = e.target.files?.[0] || null;
+                                        e.currentTarget.value = '';
+                                        void handleUploadNewProfilePhoto(picked);
+                                      }}
                                     />
                                   </label>
+
+                                  {newProfileForm.avatarUrl && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void openCropperForExistingUrl({
+                                          imageUrl: newProfileForm.avatarUrl,
+                                          title: `Crop & Position ${directoryKind === 'CREATOR' ? 'Creator' : 'Teacher'} Photo`,
+                                          defaultShape: 'round',
+                                          targetWidth: 600,
+                                          targetHeight: 600,
+                                          onReadyFile: uploadNewProfilePhotoDirect,
+                                        })
+                                      }
+                                      className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold cursor-pointer ${secondaryBtn}`}
+                                    >
+                                      <Crop className="h-3.5 w-3.5" />
+                                      <span>Crop</span>
+                                    </button>
+                                  )}
 
                                   {newProfileForm.avatarUrl && (
                                     <button
@@ -5906,13 +6193,15 @@ export const AdminDashboardPage: React.FC = () => {
                                         type="file"
                                         accept="image/*"
                                         className="hidden"
-                                        onChange={(e) =>
-                                          handleUploadEditProfilePhoto(
-                                            e.target.files?.[0] || null,
+                                        onChange={(e) => {
+                                          const picked = e.target.files?.[0] || null;
+                                          e.currentTarget.value = '';
+                                          void handleUploadEditProfilePhoto(
+                                            picked,
                                             entry.id,
                                             entry.kind
-                                          )
-                                        }
+                                          );
+                                        }}
                                       />
                                     </label>
                                   </div>
@@ -6070,15 +6359,41 @@ export const AdminDashboardPage: React.FC = () => {
                                             type="file"
                                             accept="image/*"
                                             className="hidden"
-                                            onChange={(e) =>
-                                              handleUploadEditProfilePhoto(
-                                                e.target.files?.[0] || null,
+                                            onChange={(e) => {
+                                              const picked = e.target.files?.[0] || null;
+                                              e.currentTarget.value = '';
+                                              void handleUploadEditProfilePhoto(
+                                                picked,
                                                 entry.id,
                                                 entry.kind
-                                              )
-                                            }
+                                              );
+                                            }}
                                           />
                                         </label>
+                                        {editProfileForm.avatarUrl && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              void openCropperForExistingUrl({
+                                                imageUrl: editProfileForm.avatarUrl,
+                                                title: `Crop & Position ${entry.kind === 'CREATOR' ? 'Creator' : 'Teacher'} Photo`,
+                                                defaultShape: 'round',
+                                                targetWidth: 600,
+                                                targetHeight: 600,
+                                                onReadyFile: (cropped) =>
+                                                  uploadEditProfilePhotoDirect(
+                                                    cropped,
+                                                    entry.id,
+                                                    entry.kind
+                                                  ),
+                                              })
+                                            }
+                                            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer ${secondaryBtn}`}
+                                          >
+                                            <Crop className="h-3.5 w-3.5" />
+                                            <span>Crop</span>
+                                          </button>
+                                        )}
                                         {editProfileForm.avatarUrl && (
                                           <button
                                             type="button"
@@ -6819,9 +7134,32 @@ export const AdminDashboardPage: React.FC = () => {
                                   type="file"
                                   accept="image/*"
                                   className="hidden"
-                                  onChange={(e) => handleVideoThumbnailFile(e.target.files?.[0] || null)}
+                                  onChange={(e) => {
+                                    const picked = e.target.files?.[0] || null;
+                                    e.currentTarget.value = '';
+                                    void handleVideoThumbnailFile(picked);
+                                  }}
                                 />
                               </label>
+                              {videoThumbnailUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void openCropperForExistingUrl({
+                                      imageUrl: videoThumbnailUrl,
+                                      title: 'Crop & Position Lecture Thumbnail',
+                                      defaultShape: 'widescreen',
+                                      targetWidth: 1280,
+                                      targetHeight: 720,
+                                      onReadyFile: uploadVideoThumbnailDirect,
+                                    })
+                                  }
+                                  className={`inline-flex shrink-0 items-center gap-1 rounded-xl border px-2.5 py-2 text-xs font-semibold cursor-pointer ${secondaryBtn}`}
+                                >
+                                  <Crop className="h-3.5 w-3.5" />
+                                  <span>Crop</span>
+                                </button>
+                              )}
                               <input
                                 placeholder="or paste thumbnail URL"
                                 value={videoThumbnailUrl}
@@ -8879,6 +9217,12 @@ export const AdminDashboardPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <AdminImageCropModal
+        request={activeCropRequest}
+        isDark={isDark}
+        onClose={() => setActiveCropRequest(null)}
+      />
     </div>
   );
 };

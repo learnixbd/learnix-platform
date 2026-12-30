@@ -31,6 +31,9 @@ export interface CourseCardData {
   isEnrolled?: boolean;
   enrollmentTier?: string | null;
   progressPercent?: number;
+  lastLessonId?: string;
+  lastLessonTitle?: string;
+  lastWatchedAt?: string;
 }
 
 export const CourseCard: React.FC<{
@@ -40,6 +43,7 @@ export const CourseCard: React.FC<{
   smallTitle?: boolean;
   enrolledBanner?: boolean;
   minimalTile?: boolean;
+  resumeDirect?: boolean;
 }> = ({
   course,
   compact = false,
@@ -47,6 +51,7 @@ export const CourseCard: React.FC<{
   smallTitle = false,
   enrolledBanner = false,
   minimalTile = false,
+  resumeDirect = false,
 }) => {
   const { user } = useAuth();
   const thumbRef = useRef<HTMLDivElement>(null);
@@ -55,7 +60,9 @@ export const CourseCard: React.FC<{
   const targetHref = !user
     ? `/join/${course.slug}`
     : course.isEnrolled
-      ? `/courses/${course.slug}`
+      ? resumeDirect && course.lastLessonId
+        ? `/watch/${course.lastLessonId}`
+        : `/courses/${course.slug}`
       : `/enroll/${course.slug}`;
   const linkState = !user ? { course } : undefined;
 

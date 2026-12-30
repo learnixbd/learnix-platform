@@ -57,7 +57,8 @@ const CourseRow: React.FC<{
   courses: CourseCardData[];
   showWhenEmpty?: boolean;
   smallTitle?: boolean;
-}> = ({ title, subtitle, courses, showWhenEmpty = false, smallTitle = false }) => {
+  resumeDirect?: boolean;
+}> = ({ title, subtitle, courses, showWhenEmpty = false, smallTitle = false, resumeDirect = false }) => {
   if ((!courses || courses.length === 0) && !showWhenEmpty) return null;
 
   return (
@@ -77,7 +78,7 @@ const CourseRow: React.FC<{
         >
           {courses.map((course) => (
             <div key={course.id} className="snap-start">
-              <CourseCard course={course} compact smallTitle={smallTitle} />
+              <CourseCard course={course} compact smallTitle={smallTitle} resumeDirect={resumeDirect} />
             </div>
           ))}
         </HoverScrollRow>
@@ -714,11 +715,12 @@ export const HomePage: React.FC = () => {
             />
           ))}
 
-          {platformCfg.continueLearningEnabled && (
+          {platformCfg.continueLearningEnabled && catalogHome.continueLearning.length > 0 && (
             <CourseRow
               title="Continue Learning"
-              subtitle="Pick up right where you left off with synced playback positions"
+              subtitle="Pick up right where you left off in your enrolled courses"
               courses={catalogHome.continueLearning}
+              resumeDirect
             />
           )}
 

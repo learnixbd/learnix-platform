@@ -57,6 +57,7 @@ import com.learnix.app.ui.course.CourseEnrollActivity;
 import com.learnix.app.ui.course.CreatorCoursesActivity;
 import com.learnix.app.ui.course.CreatorsSectionHelper;
 import com.learnix.app.ui.notifications.NotificationsActivity;
+import com.learnix.app.ui.player.VideoPlayerActivity;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -77,6 +78,11 @@ import java.util.Set;
 public class HomeFragment extends Fragment {
     private static final long HERO_AUTO_SCROLL_MS = 3000L;
     private static final long HERO_TOUCH_HOLD_MS = 5000L;
+    private static volatile boolean sContinueRefreshNeeded = false;
+
+    public static void markContinueDirty() {
+        sContinueRefreshNeeded = true;
+    }
 
     private static final String[] HOME_BATCH_CHIPS = new String[]{
             "All Courses", "Admission", "HSC 28", "HSC 27", "SSC 27", "SSC 26",
@@ -475,6 +481,10 @@ public class HomeFragment extends Fragment {
     public void onResume() {
         super.onResume();
         scheduleHeroAutoScroll();
+        if (heroInitialized && (sContinueRefreshNeeded || ApiClient.isLoggedIn())) {
+            sContinueRefreshNeeded = false;
+            loadHome(true);
+        }
     }
 
     @Override
@@ -881,27 +891,17 @@ public class HomeFragment extends Fragment {
     }
 
     private void bindContinueLearningCard(Models.HomeResponse data) {
-        if (!cfgContinueLearningEnabled) {
+        if (!cfgContinueLearningEnabled || !ApiClient.isLoggedIn() || data == null
+                || data.continueLearning == null || data.continueLearning.isEmpty()) {
             sectionContinueCard.setVisibility(View.GONE);
             return;
         }
         Models.CourseCard target = null;
-        if (data.continueLearning != null && !data.continueLearning.isEmpty()) {
-            target = data.continueLearning.get(0);
-        }
-        if (target == null && data.recentlyAdded != null) {
-            for (Models.CourseCard c : data.recentlyAdded) {
-                if (c != null && c.isEnrolled) {
-                    target = c;
-                    break;
-                }
+        for (Models.CourseCard c : data.continueLearning) {
+            if (c != null && c.isEnrolled && c.lastLessonId != null && !c.lastLessonId.trim().isEmpty()) {
+                target = c;
+                break;
             }
-            if (target == null && !data.recentlyAdded.isEmpty()) {
-                target = data.recentlyAdded.get(0);
-            }
-        }
-        if (target == null && !heroCourses.isEmpty()) {
-            target = heroCourses.get(0);
         }
 
         if (target == null) {
@@ -933,12 +933,26 @@ public class HomeFragment extends Fragment {
                 .into(ivContinueBanner);
 
         tvContinueTitle.setText(activeCourse.title != null ? activeCourse.title : "");
-        tvContinueSubtitle.setText(formatCourseMetaLine(activeCourse));
+        if (activeCourse.lastLessonTitle != null && !activeCourse.lastLessonTitle.trim().isEmpty()) {
+            tvContinueSubtitle.setText(activeCourse.lastLessonTitle.trim());
+        } else {
+            tvContinueSubtitle.setText(formatCourseMetaLine(activeCourse));
+        }
         btnContinueGo.setText("Continue →");
 
-        View.OnClickListener clickAction = v -> openCourse(activeCourse);
-        cvContinueLearning.setOnClickListener(clickAction);
-        btnContinueGo.setOnClickListener(clickAction);
+        cvContinueLearning.setOnClickListener(v -> openCourse(activeCourse));
+        btnContinueGo.setOnClickListener(v -> {
+            if (activeCourse.lastLessonId != null && !activeCourse.lastLessonId.trim().isEmpty()) {
+                Intent pi = new Intent(requireContext(), VideoPlayerActivity.class);
+                pi.putExtra("lessonId", activeCourse.lastLessonId.trim());
+                if (activeCourse.lastLessonTitle != null && !activeCourse.lastLessonTitle.trim().isEmpty()) {
+                    pi.putExtra("lessonTitle", activeCourse.lastLessonTitle.trim());
+                }
+                startActivity(pi);
+            } else {
+                openCourse(activeCourse);
+            }
+        });
     }
 
     private View buildCompactSearchCourseCard(Context ctx, Models.CourseCard course) {

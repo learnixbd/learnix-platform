@@ -332,7 +332,13 @@ router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
       string,
       { progressPercent: number; completedLessons: number; state: EffectiveEnrollmentState }
     >();
-    let continueLearning: Array<ReturnType<typeof formatCourseCard> & { lastLessonId?: string }> = [];
+    let continueLearning: Array<
+      ReturnType<typeof formatCourseCard> & {
+        lastLessonId?: string;
+        lastLessonTitle?: string;
+        lastWatchedAt?: string;
+      }
+    > = [];
 
     if (req.user) {
       const isAdminUser = req.user.role === 'ADMIN';
@@ -348,8 +354,14 @@ router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
           orderBy: { lastWatchedAt: 'desc' },
         }),
       ]);
+
+      const purchasedCourseIds = new Set<string>();
       for (const e of enrollments) {
-        if (!isAdminUser && !isPaidActiveEnrollment(e)) continue;
+        const paidEnrolled = isPaidActiveEnrollment(e);
+        if (paidEnrolled) {
+          purchasedCourseIds.add(e.courseId);
+        }
+        if (!isAdminUser && !paidEnrolled) continue;
         enrollmentMap.set(e.courseId, {
           progressPercent: e.progressPercent,
           completedLessons: e.completedLessons,
@@ -357,18 +369,37 @@ router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
         });
       }
 
-      const lastLessonByCourse = new Map<string, string>();
+      const lastPlayedByCourse = new Map<
+        string,
+        { lessonId: string; lessonTitle: string; watchedAtIso: string }
+      >();
       for (const p of recentProgress) {
+        if (!p.lesson || !p.lesson.chapter) continue;
         const cid = p.lesson.chapter.courseId;
-        if (!lastLessonByCourse.has(cid)) lastLessonByCourse.set(cid, p.lessonId);
+        // Strict rule: ONLY include courses the user has genuinely purchased/enrolled AND played a video in
+        if (!purchasedCourseIds.has(cid)) continue;
+        if (!lastPlayedByCourse.has(cid)) {
+          lastPlayedByCourse.set(cid, {
+            lessonId: p.lessonId,
+            lessonTitle: p.lesson.title,
+            watchedAtIso: p.lastWatchedAt.toISOString(),
+          });
+        }
       }
 
-      continueLearning = courses
-        .filter((c) => enrollmentMap.has(c.id))
-        .map((c) => ({
-          ...formatCourseCard(c, enrollmentMap, directory.teachers),
-          lastLessonId: lastLessonByCourse.get(c.id),
-        }));
+      const courseById = new Map(courses.map((c) => [c.id, c]));
+      // Preserve exact `lastWatchedAt DESC` order so index 0 is ALWAYS the last course whose video was played
+      for (const [cid, lastInfo] of lastPlayedByCourse.entries()) {
+        const matchedCourse = courseById.get(cid);
+        if (!matchedCourse) continue;
+        continueLearning.push({
+          ...formatCourseCard(matchedCourse, enrollmentMap, directory.teachers),
+          isEnrolled: true,
+          lastLessonId: lastInfo.lessonId,
+          lastLessonTitle: lastInfo.lessonTitle,
+          lastWatchedAt: lastInfo.watchedAtIso,
+        });
+      }
     }
 
     const allFormatted = courses.map((c) => formatCourseCard(c, enrollmentMap, directory.teachers));
@@ -464,7 +495,7 @@ router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
       },
       {
         isPublic: !req.user,
-        browserMaxAgeSec: 25,
+        browserMaxAgeSec: req.user ? 0 : 25,
         edgeMaxAgeSec: 120,
         swrSec: 600,
         cacheHit: baseCatalog.hit,
@@ -837,7 +868,7 @@ router.get('/creators/:creatorSlug', optionalAuth, async (req: AuthRequest, res,
       },
       {
         isPublic: !req.user,
-        browserMaxAgeSec: 25,
+        browserMaxAgeSec: req.user ? 0 : 25,
         edgeMaxAgeSec: 120,
         swrSec: 600,
         cacheHit: baseCatalog.hit,

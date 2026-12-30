@@ -15,6 +15,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { apiFetch, getDeviceId, resolveApiUrl } from '../lib/api';
+import { invalidateClientEdgeCache } from '../lib/edgeCache';
 import { syncServerClock } from '../lib/deviceCrypto';
 import { isNativeMobile } from '../lib/nativeSecurity';
 import { authorizeLessonViaSwEnclave, revokeSwEnclaveMount } from '../lib/swEnclave';
@@ -280,6 +281,7 @@ export const WatchPage: React.FC = () => {
           method: 'POST',
           body: JSON.stringify({ positionSec, durationSec, playbackRate: rate, completed }),
         });
+        invalidateClientEdgeCache();
       } catch {
         // Non-blocking sync
       }

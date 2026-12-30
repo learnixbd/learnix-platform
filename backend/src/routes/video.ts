@@ -641,11 +641,32 @@ async function executeLessonAuthorizationCore(
       }
 
       const parsedQualities: string[] = (() => {
+        if (streamType === 'MP4') {
+          try {
+            const raw = JSON.parse(asset?.qualitiesJson || '[]');
+            if (Array.isArray(raw)) {
+              const strList = raw.map(String);
+              // Ignore legacy hardcoded 5-item placeholder on single-track MP4 files
+              const isLegacyPlaceholder =
+                strList.length === 5 &&
+                strList.includes('1080p') &&
+                strList.includes('720p') &&
+                strList.includes('480p') &&
+                strList.includes('360p');
+              if (!isLegacyPlaceholder && strList.length > 0) {
+                return strList;
+              }
+            }
+          } catch {
+            // ignore
+          }
+          return ['Auto'];
+        }
         try {
-          const raw = JSON.parse(asset?.qualitiesJson || '["Auto","1080p","720p","480p","360p"]');
-          return Array.isArray(raw) ? raw.map(String) : ['Auto', '1080p', '720p', '480p', '360p'];
+          const raw = JSON.parse(asset?.qualitiesJson || '["Auto"]');
+          return Array.isArray(raw) && raw.length > 0 ? raw.map(String) : ['Auto'];
         } catch {
-          return ['Auto', '1080p', '720p', '480p', '360p'];
+          return ['Auto'];
         }
       })();
 

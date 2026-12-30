@@ -136,6 +136,8 @@ public final class Models {
         public int progressPercent;
         public int completedLessons;
         public String lastLessonId;
+        public String lastLessonTitle;
+        public String lastWatchedAt;
     }
 
     public static class PlatformSection {
