@@ -52,6 +52,7 @@ public class CourseEnrollActivity extends AppCompatActivity {
     private String slug;
     private Models.CourseDetail course;
     private Models.WalletSummaryResponse wallet;
+    private Models.PlatformConfigResponse platformBundle;
     private boolean isDarkTheme = false;
 
     private WebView wvCheckout;
@@ -191,6 +192,27 @@ public class CourseEnrollActivity extends AppCompatActivity {
     }
 
     private void loadCheckoutData() {
+        ApiClient.get("/app/platform-config", Models.PlatformConfigResponse.class,
+                new ApiClient.Callback<Models.PlatformConfigResponse>() {
+                    @Override
+                    public void onSuccess(Models.PlatformConfigResponse data) {
+                        platformBundle = data;
+                        if (data != null && data.config != null && data.config.checkoutOfferHours > 0) {
+                            long maxAllowed = System.currentTimeMillis() + (data.config.checkoutOfferHours * 3_600_000L);
+                            if (offerDeadlineMs <= System.currentTimeMillis() || offerDeadlineMs > maxAllowed + 86_400_000L) {
+                                offerDeadlineMs = maxAllowed;
+                            }
+                        }
+                        if (course != null) {
+                            pushCheckoutStateToWebView();
+                        }
+                    }
+
+                    @Override
+                    public void onError(String message, int statusCode) {
+                    }
+                });
+
         ApiClient.get("/wallet/summary", Models.WalletSummaryResponse.class,
                 new ApiClient.Callback<Models.WalletSummaryResponse>() {
                     @Override
@@ -239,6 +261,7 @@ public class CourseEnrollActivity extends AppCompatActivity {
 
     private int resolveBasePaidCents() {
         if (course == null) return 49900;
+        if (!course.isPremium && course.priceCents == 0 && course.paidPriceCents == 0) return 0;
         if (course.paidPriceCents > 0) return course.paidPriceCents;
         if (course.priceCents > 0) return course.priceCents;
         if (course.originalCents != null && course.originalCents > 0) return course.originalCents;
@@ -305,6 +328,32 @@ public class CourseEnrollActivity extends AppCompatActivity {
             obj.put("unitsLabel", unitsLabel);
             obj.put("offerDeadlineMs", offerDeadlineMs);
 
+            boolean paymentsEnabled = true;
+            boolean bkashEnabled = true;
+            boolean nagadEnabled = true;
+            boolean walletEnabled = true;
+            boolean timerEnabled = true;
+
+            if (platformBundle != null && platformBundle.config != null) {
+                paymentsEnabled = platformBundle.config.paymentsEnabled;
+                bkashEnabled = platformBundle.config.bkashEnabled;
+                nagadEnabled = platformBundle.config.nagadEnabled;
+                walletEnabled = platformBundle.config.walletEnabled;
+                timerEnabled = platformBundle.config.checkoutTimerEnabled;
+            } else if (wallet != null && wallet.paymentGateways != null) {
+                if (wallet.paymentGateways.paymentsEnabled != null) paymentsEnabled = wallet.paymentGateways.paymentsEnabled;
+                if (wallet.paymentGateways.bkashEnabled != null) bkashEnabled = wallet.paymentGateways.bkashEnabled;
+                if (wallet.paymentGateways.nagadEnabled != null) nagadEnabled = wallet.paymentGateways.nagadEnabled;
+                if (wallet.paymentGateways.walletEnabled != null) walletEnabled = wallet.paymentGateways.walletEnabled;
+                if (wallet.paymentGateways.checkoutTimerEnabled != null) timerEnabled = wallet.paymentGateways.checkoutTimerEnabled;
+            }
+
+            obj.put("paymentsEnabled", paymentsEnabled);
+            obj.put("bkashEnabled", bkashEnabled);
+            obj.put("nagadEnabled", nagadEnabled);
+            obj.put("walletEnabled", walletEnabled);
+            obj.put("timerEnabled", timerEnabled);
+
             wvCheckout.evaluateJavascript("window.__lxHydrateCheckout && window.__lxHydrateCheckout(" + obj + ");", null);
         } catch (Exception ignored) {
         }
@@ -322,14 +371,24 @@ public class CourseEnrollActivity extends AppCompatActivity {
     }
 
     private String resolveMerchantNumber(String gw) {
+        if (platformBundle != null && platformBundle.paymentGateways != null) {
+            if ("BKASH".equalsIgnoreCase(gw) && platformBundle.paymentGateways.bkashNumber != null
+                    && !platformBundle.paymentGateways.bkashNumber.trim().isEmpty()) {
+                return platformBundle.paymentGateways.bkashNumber.trim();
+            }
+            if ("NAGAD".equalsIgnoreCase(gw) && platformBundle.paymentGateways.nagadNumber != null
+                    && !platformBundle.paymentGateways.nagadNumber.trim().isEmpty()) {
+                return platformBundle.paymentGateways.nagadNumber.trim();
+            }
+        }
         if (wallet != null && wallet.paymentGateways != null) {
             if ("BKASH".equalsIgnoreCase(gw) && wallet.paymentGateways.bkashNumber != null
                     && !wallet.paymentGateways.bkashNumber.trim().isEmpty()) {
-                return wallet.paymentGateways.bkashNumber;
+                return wallet.paymentGateways.bkashNumber.trim();
             }
             if ("NAGAD".equalsIgnoreCase(gw) && wallet.paymentGateways.nagadNumber != null
                     && !wallet.paymentGateways.nagadNumber.trim().isEmpty()) {
-                return wallet.paymentGateways.nagadNumber;
+                return wallet.paymentGateways.nagadNumber.trim();
             }
         }
         return "BKASH".equalsIgnoreCase(gw) ? "01560052209" : "01771416086";

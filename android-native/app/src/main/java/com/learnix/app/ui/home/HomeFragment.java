@@ -126,18 +126,24 @@ public class HomeFragment extends Fragment {
 
     private String selectedChip = "All Courses";
     private String currentQuery = "";
+    private String[] activeBatchChips = HOME_BATCH_CHIPS;
+    private long activeHeroAutoScrollMs = HERO_AUTO_SCROLL_MS;
+    private boolean cfgHeroCarouselEnabled = true;
+    private boolean cfgRecentlyAddedEnabled = true;
+    private boolean cfgContinueLearningEnabled = true;
+    private Models.HomeResponse lastHomeData = null;
 
     private final Handler heroHandler = new Handler(Looper.getMainLooper());
     private final Runnable heroAutoTick = new Runnable() {
         @Override
         public void run() {
-            if (!isAdded() || rvHeroCarousel == null || heroCourses.size() <= 1) return;
+            if (!isAdded() || !cfgHeroCarouselEnabled || rvHeroCarousel == null || heroCourses.size() <= 1) return;
             if (rvHeroCarousel.getVisibility() == View.VISIBLE
                     && (SystemClock.uptimeMillis() - lastHeroTouchUptimeMs) > HERO_TOUCH_HOLD_MS) {
                 int next = (currentHeroPos + 1) % heroCourses.size();
                 rvHeroCarousel.smoothScrollToPosition(next);
             }
-            heroHandler.postDelayed(this, HERO_AUTO_SCROLL_MS);
+            heroHandler.postDelayed(this, activeHeroAutoScrollMs);
         }
     };
 
@@ -233,7 +239,53 @@ public class HomeFragment extends Fragment {
             CreatorsSectionHelper.populateInto(requireContext(), homeCreators);
         }
 
+        loadPlatformConfig(homeCreators);
         loadHome(false);
+    }
+
+    private void loadPlatformConfig(@Nullable final LinearLayout homeCreators) {
+        ApiClient.get("/app/platform-config", Models.PlatformConfigResponse.class, new ApiClient.Callback<Models.PlatformConfigResponse>() {
+            @Override
+            public void onSuccess(Models.PlatformConfigResponse res) {
+                if (!isAdded() || res == null || res.config == null) return;
+                Models.PlatformConfig cfg = res.config;
+                cfgHeroCarouselEnabled = cfg.heroCarouselEnabled;
+                cfgRecentlyAddedEnabled = cfg.recentlyAddedEnabled;
+                cfgContinueLearningEnabled = cfg.continueLearningEnabled;
+                if (cfg.heroAutoSlideSec >= 2) {
+                    activeHeroAutoScrollMs = cfg.heroAutoSlideSec * 1000L;
+                }
+                if (cfg.batchFilterPills != null && !cfg.batchFilterPills.isEmpty()) {
+                    List<String> pills = new ArrayList<>();
+                    pills.add("All Courses");
+                    for (String p : cfg.batchFilterPills) {
+                        if (p != null && !p.trim().isEmpty() && !"All Courses".equalsIgnoreCase(p.trim())) {
+                            pills.add(p.trim());
+                        }
+                    }
+                    activeBatchChips = pills.toArray(new String[0]);
+                    renderBatchFilterChips();
+                }
+                if (homeCreators != null && getContext() != null) {
+                    CreatorsSectionHelper.applyPlatformVisibility(getContext(), homeCreators, cfg.creatorsRowEnabled, cfg.teachersRowEnabled);
+                }
+                if (!cfgHeroCarouselEnabled) {
+                    rvHeroCarousel.setVisibility(View.GONE);
+                    heroDotsContainer.setVisibility(View.GONE);
+                    heroHandler.removeCallbacks(heroAutoTick);
+                } else if (lastHomeData != null && heroCourses.isEmpty()) {
+                    bindHeroSlides(lastHomeData);
+                }
+                if (lastHomeData != null) {
+                    bindCourseSections(lastHomeData);
+                    bindContinueLearningCard(lastHomeData);
+                }
+            }
+
+            @Override
+            public void onError(String message, int statusCode) {
+            }
+        });
     }
 
     private void styleHeaderAndThemeSurfaces(View root) {
@@ -371,8 +423,8 @@ public class HomeFragment extends Fragment {
         llBatchChipsRow.removeAllViews();
         Context ctx = requireContext();
 
-        for (int i = 0; i < HOME_BATCH_CHIPS.length; i++) {
-            final String chipLabel = HOME_BATCH_CHIPS[i];
+        for (int i = 0; i < activeBatchChips.length; i++) {
+            final String chipLabel = activeBatchChips[i];
             boolean active = chipLabel.equalsIgnoreCase(selectedChip);
 
             TextView pill = new TextView(ctx);
@@ -439,8 +491,8 @@ public class HomeFragment extends Fragment {
 
     private void scheduleHeroAutoScroll() {
         heroHandler.removeCallbacks(heroAutoTick);
-        if (heroCourses.size() > 1 && rvHeroCarousel != null && rvHeroCarousel.getVisibility() == View.VISIBLE) {
-            heroHandler.postDelayed(heroAutoTick, HERO_AUTO_SCROLL_MS);
+        if (cfgHeroCarouselEnabled && heroCourses.size() > 1 && rvHeroCarousel != null && rvHeroCarousel.getVisibility() == View.VISIBLE) {
+            heroHandler.postDelayed(heroAutoTick, activeHeroAutoScrollMs);
         }
     }
 
@@ -522,6 +574,7 @@ public class HomeFragment extends Fragment {
                 progressBar.setVisibility(View.GONE);
                 swipeRefresh.setRefreshing(false);
                 if (data == null) return;
+                lastHomeData = data;
 
                 if (!preserveHero || !heroInitialized) {
                     bindHeroSlides(data);
@@ -565,7 +618,7 @@ public class HomeFragment extends Fragment {
             }
         }
 
-        if (heroCourses.isEmpty()) {
+        if (!cfgHeroCarouselEnabled || heroCourses.isEmpty()) {
             rvHeroCarousel.setVisibility(View.GONE);
             heroDotsContainer.setVisibility(View.GONE);
             heroHandler.removeCallbacks(heroAutoTick);
@@ -620,9 +673,23 @@ public class HomeFragment extends Fragment {
 
     private static String formatCourseMetaLine(Models.CourseCard c) {
         List<String> parts = new ArrayList<>(3);
-        String instructor = (c.instructorName != null && !c.instructorName.trim().isEmpty())
-                ? c.instructorName.trim()
-                : "Learnix Academic Team";
+        String instructor = null;
+        if (c.teachers != null && !c.teachers.isEmpty()) {
+            List<String> tNames = new ArrayList<>();
+            for (Models.CourseTeacher t : c.teachers) {
+                if (t != null && t.name != null && !t.name.trim().isEmpty()) {
+                    tNames.add(t.name.trim());
+                }
+            }
+            if (!tNames.isEmpty()) {
+                instructor = TextUtils.join(", ", tNames);
+            }
+        }
+        if (instructor == null || instructor.isEmpty()) {
+            instructor = (c.instructorName != null && !c.instructorName.trim().isEmpty())
+                    ? c.instructorName.trim()
+                    : "Learnix Academic Team";
+        }
         parts.add(instructor);
 
         String batch = (c.batchName != null && !c.batchName.trim().isEmpty())
@@ -644,7 +711,7 @@ public class HomeFragment extends Fragment {
         int renderedSectionCount = 0;
 
         // 1. Recently Added
-        if (data.recentlyAdded != null && !data.recentlyAdded.isEmpty()) {
+        if (cfgRecentlyAddedEnabled && data.recentlyAdded != null && !data.recentlyAdded.isEmpty()) {
             addHorizontalCourseSection("Recently Added", null, data.recentlyAdded);
             renderedSectionCount++;
         }
@@ -814,6 +881,10 @@ public class HomeFragment extends Fragment {
     }
 
     private void bindContinueLearningCard(Models.HomeResponse data) {
+        if (!cfgContinueLearningEnabled) {
+            sectionContinueCard.setVisibility(View.GONE);
+            return;
+        }
         Models.CourseCard target = null;
         if (data.continueLearning != null && !data.continueLearning.isEmpty()) {
             target = data.continueLearning.get(0);

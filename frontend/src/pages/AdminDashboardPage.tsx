@@ -47,6 +47,7 @@ import { invalidateClientEdgeCache } from '../lib/edgeCache';
 import { useAuth } from '../context/AuthContext';
 import { useLearnixTheme } from '../lib/theme';
 import { AdminCommunitySettingsCard } from '../components/CommunityJoinModal';
+import { AdminPlatformFeaturesTab } from '../components/AdminPlatformFeaturesTab';
 import { CreatorAvatarGraphic, resetCreatorsMemoryCache } from '../components/CreatorsSection';
 
 interface AdminAnalytics {
@@ -146,9 +147,17 @@ interface AdminCourse {
   instructorName?: string;
   instructorTitle?: string;
   instructorAvatar?: string | null;
+  instructorBio?: string | null;
+  teacherIds?: string[];
+  teachers?: Array<{ id: string; slug?: string; name: string; subtitle?: string | null; avatarUrl?: string | null }>;
+  creatorProfileId?: string | null;
+  features?: string[];
+  tags?: string[];
   categoryId?: string;
   level?: 'Beginner' | 'Intermediate' | 'Advanced' | string;
+  language?: string;
   priceCents: number;
+  originalCents?: number | null;
   isPremium: boolean;
   isFeatured?: boolean;
   isPopular?: boolean;
@@ -188,6 +197,9 @@ interface AdminStudent {
   fullName: string;
   email: string;
   role: string;
+  isActive?: boolean;
+  walletBalanceCents?: number;
+  walletBalanceTk?: number;
   enrollments: Array<{ id: string; course: { id: string; title: string } }>;
   examCount: number;
   deviceLock?: {
@@ -254,6 +266,20 @@ interface EdgeCacheStats {
   mediaMisses: number;
 }
 
+interface AdminQuestionItem {
+  id: string;
+  examId: string;
+  prompt: string;
+  options: Array<{ id: string; text: string }>;
+  correctOption: string;
+  explanation: string;
+  marks: number;
+  chapterName: string;
+  topic: string;
+  questionType: string;
+  difficulty: string;
+}
+
 type AdminTabId =
   | 'analytics'
   | 'courses'
@@ -262,6 +288,7 @@ type AdminTabId =
   | 'exams'
   | 'coupons'
   | 'students'
+  | 'platform-settings'
   | 'app-updates';
 
 const ACCENT_SWATCHES = [
@@ -444,8 +471,12 @@ export const AdminDashboardPage: React.FC = () => {
     thumbnailUrl: 'https://images.unsplash.com/photo-1555949963-aa79dcee981c?auto=format&fit=crop&w=900&q=80',
     instructorName: 'Learnix Academic Team',
     instructorTitle: 'Senior Instructor',
+    teacherIds: [] as string[],
     categoryId: '',
+    originalDollars: '1000',
     priceDollars: '499',
+    featuresText:
+      'Subject-wise Classes, Notes & Exams\nAdaptive HD Streaming\nChapter & Topic structured lectures',
     isPremium: true,
     subjects: ['পদার্থবিজ্ঞান', 'রসায়ন', 'উচ্চতর গণিত'] as string[],
   });
@@ -481,17 +512,75 @@ export const AdminDashboardPage: React.FC = () => {
     subtitle: '',
     className: '',
     batchName: '',
+    originalDollars: '',
     priceDollars: '0',
     categoryId: '',
     instructorName: '',
     instructorTitle: '',
+    instructorAvatar: '',
+    instructorBio: '',
+    teacherIds: [] as string[],
+    featuresText: '',
     level: 'Intermediate' as 'Beginner' | 'Intermediate' | 'Advanced',
     description: '',
     thumbnailUrl: '',
     coverUrl: '',
     isPremium: false,
     isFeatured: false,
+    isPopular: false,
     isPublished: true,
+  });
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [editNoteForm, setEditNoteForm] = useState({
+    title: '',
+    chapterId: '',
+    topic: '',
+    fileUrl: '',
+  });
+  const [editingCouponId, setEditingCouponId] = useState<string | null>(null);
+  const [editCouponForm, setEditCouponForm] = useState({
+    code: '',
+    discountType: 'PERCENTAGE' as 'PERCENTAGE' | 'FIXED',
+    discountValue: 20,
+    maxUses: '',
+    courseId: '',
+  });
+  const [editingExamId, setEditingExamId] = useState<string | null>(null);
+  const [editExamForm, setEditExamForm] = useState({
+    title: '',
+    description: '',
+    subject: '',
+    chapterName: '',
+    className: '',
+    groupName: '',
+    batchName: '',
+    examType: 'CHAPTER' as 'PRACTICE' | 'MODEL' | 'CHAPTER' | 'SUBJECT' | 'FULL_LENGTH',
+    questionFormat: 'MCQ' as 'MCQ' | 'CQ' | 'KA_VANDAR' | 'KHA_VANDAR' | 'WRITTEN',
+    sourceTag: 'BOARD' as 'BOARD' | 'SCHOOL' | 'MADRASA' | 'TEST_PAPER' | 'MODEL',
+    durationMinutes: 30,
+    negativeMarking: 0,
+    isLive: false,
+  });
+  const [managingQuestionsExamId, setManagingQuestionsExamId] = useState<string | null>(null);
+  const [examQuestionsList, setExamQuestionsList] = useState<AdminQuestionItem[]>([]);
+  const [loadingExamQuestions, setLoadingExamQuestions] = useState(false);
+  const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null);
+  const [editQuestionForm, setEditQuestionForm] = useState({
+    prompt: '',
+    optA: '',
+    optB: '',
+    optC: '',
+    optD: '',
+    correctOption: 'a',
+    explanation: '',
+    marks: 1,
+  });
+  const [editingStudentId, setEditingStudentId] = useState<string | null>(null);
+  const [editStudentForm, setEditStudentForm] = useState({
+    fullName: '',
+    role: 'STUDENT' as 'STUDENT' | 'ADMIN',
+    isActive: true,
+    walletBalanceTk: 0,
   });
   const [editingSubjectId, setEditingSubjectId] = useState<string | null>(null);
   const [editSubjectName, setEditSubjectName] = useState('');
@@ -1288,7 +1377,14 @@ export const AdminDashboardPage: React.FC = () => {
       const slug =
         newCourse.slug.trim() ||
         newCourse.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-      const priceCents = Math.round(Number(newCourse.priceDollars || 0) * 100);
+      const priceCents = Math.max(0, Math.round(Number(newCourse.priceDollars || 0) * 100));
+      const origNum = Number(newCourse.originalDollars || 0);
+      const originalCents =
+        origNum > 0 ? Math.max(priceCents, Math.round(origNum * 100)) : null;
+      const features = newCourse.featuresText
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean);
       await apiFetch('/admin/courses', {
         method: 'POST',
         body: JSON.stringify({
@@ -1305,19 +1401,25 @@ export const AdminDashboardPage: React.FC = () => {
           thumbnailUrl: newCourse.thumbnailUrl,
           instructorName: newCourse.instructorName,
           instructorTitle: newCourse.instructorTitle,
+          teacherIds: newCourse.teacherIds,
           categoryId: newCourse.categoryId || undefined,
           priceCents,
+          originalCents,
+          features: features.length > 0 ? features : undefined,
           isPremium: priceCents > 0,
           isPublished: true,
           subjects: newCourse.subjects,
         }),
       });
+      invalidateClientEdgeCache();
+      resetCreatorsMemoryCache();
       setNewCourse((p) => ({
         ...p,
         title: '',
         slug: '',
         subtitle: '',
         description: '',
+        teacherIds: [],
       }));
       setShowCreateCourse(false);
       setFeedback('Course created and published.');
@@ -1372,8 +1474,39 @@ export const AdminDashboardPage: React.FC = () => {
 
   const handleDeleteNote = async (noteId: string) => {
     await apiFetch(`/admin/notes/${noteId}`, { method: 'DELETE' });
+    if (editingNoteId === noteId) setEditingNoteId(null);
     setFeedback('Note deleted.');
     await loadAdminData();
+  };
+
+  const startEditNote = (n: AdminNote) => {
+    setEditingNoteId(n.id);
+    setEditNoteForm({
+      title: n.title || '',
+      chapterId: n.chapterId || '',
+      topic: n.topic || '',
+      fileUrl: n.fileUrl || '',
+    });
+  };
+
+  const handleSaveNoteEdit = async (e: React.FormEvent, noteId: string) => {
+    e.preventDefault();
+    try {
+      await apiFetch(`/admin/notes/${noteId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          title: editNoteForm.title.trim(),
+          chapterId: editNoteForm.chapterId || null,
+          topic: editNoteForm.topic.trim() || null,
+          fileUrl: editNoteForm.fileUrl.trim() || null,
+        }),
+      });
+      setEditingNoteId(null);
+      setFeedback('Note updated.');
+      await loadAdminData();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to update note');
+    }
   };
 
   const handleAddSubjectExam = async (e: React.FormEvent, courseId: string, subject: AdminSubject) => {
@@ -1453,21 +1586,34 @@ export const AdminDashboardPage: React.FC = () => {
   const startEditCourse = (c: AdminCourse) => {
     setEditingCourseId(c.id);
     const lvl = c.level === 'Beginner' || c.level === 'Advanced' ? c.level : 'Intermediate';
+    const discountTk = Math.round((c.priceCents || 0) / 100);
+    const mainTk =
+      c.originalCents && c.originalCents > 0
+        ? Math.round(c.originalCents / 100)
+        : discountTk > 0
+          ? Math.max(discountTk + 100, Math.ceil((discountTk * 1.65) / 50) * 50)
+          : 0;
     setEditCourseForm({
       title: c.title,
       subtitle: c.subtitle || '',
       className: c.className || '',
       batchName: c.batchName || '',
-      priceDollars: String(Math.round((c.priceCents || 0) / 100)),
+      originalDollars: mainTk > 0 ? String(mainTk) : '',
+      priceDollars: String(discountTk),
       categoryId: c.categoryId || c.category?.id || '',
       instructorName: c.instructorName || 'Learnix Academic Team',
       instructorTitle: c.instructorTitle || 'Senior Instructor',
+      instructorAvatar: c.instructorAvatar || '',
+      instructorBio: c.instructorBio || '',
+      teacherIds: Array.isArray(c.teacherIds) ? [...c.teacherIds] : [],
+      featuresText: Array.isArray(c.features) ? c.features.join('\n') : '',
       level: lvl,
       description: c.description || '',
       thumbnailUrl: c.thumbnailUrl || '',
       coverUrl: c.coverUrl || c.thumbnailUrl || '',
       isPremium: Boolean(c.isPremium),
       isFeatured: Boolean(c.isFeatured),
+      isPopular: Boolean(c.isPopular),
       isPublished: Boolean(c.isPublished),
     });
   };
@@ -1475,11 +1621,21 @@ export const AdminDashboardPage: React.FC = () => {
   const handleSaveCourseEdit = async (courseId: string) => {
     try {
       const priceCents = Math.max(0, Math.round(Number(editCourseForm.priceDollars || 0) * 100));
+      const rawOrig = editCourseForm.originalDollars.trim();
+      const originalCents =
+        rawOrig !== '' && Number(rawOrig) > 0
+          ? Math.max(priceCents, Math.round(Number(rawOrig) * 100))
+          : null;
       const thumb = editCourseForm.thumbnailUrl.trim();
       const cover = editCourseForm.coverUrl.trim() || thumb;
       const matchedTeacher = teacherEntries.find(
         (t) => t.name.toLowerCase() === editCourseForm.instructorName.trim().toLowerCase()
       );
+      const features = editCourseForm.featuresText
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const avatarVal = editCourseForm.instructorAvatar.trim() || matchedTeacher?.avatarUrl || null;
       await apiFetch(`/admin/courses/${courseId}`, {
         method: 'PATCH',
         body: JSON.stringify({
@@ -1488,21 +1644,28 @@ export const AdminDashboardPage: React.FC = () => {
           className: editCourseForm.className.trim() || null,
           batchName: editCourseForm.batchName.trim() || null,
           priceCents,
+          originalCents,
           categoryId: editCourseForm.categoryId || undefined,
           instructorName: editCourseForm.instructorName.trim() || undefined,
           instructorTitle: editCourseForm.instructorTitle.trim() || undefined,
-          ...(matchedTeacher?.avatarUrl ? { instructorAvatar: matchedTeacher.avatarUrl } : {}),
+          instructorAvatar: avatarVal,
+          instructorBio: editCourseForm.instructorBio.trim() || null,
+          teacherIds: editCourseForm.teacherIds,
+          features,
           level: editCourseForm.level,
           isPremium: priceCents > 0 ? true : editCourseForm.isPremium,
           isFeatured: editCourseForm.isFeatured,
+          isPopular: editCourseForm.isPopular,
           isPublished: editCourseForm.isPublished,
           description: editCourseForm.description.trim() || undefined,
           thumbnailUrl: thumb || undefined,
           coverUrl: cover || undefined,
         }),
       });
+      invalidateClientEdgeCache();
+      resetCreatorsMemoryCache();
       setEditingCourseId(null);
-      setFeedback('Course updated.');
+      setFeedback('Course teachers, main & discount prices, and details updated.');
       await loadAdminData();
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : 'Failed to update course');
@@ -2170,8 +2333,208 @@ export const AdminDashboardPage: React.FC = () => {
   const handleDeleteCoupon = async (coupon: AdminCoupon) => {
     if (!window.confirm(`Delete promo coupon "${coupon.code}"?`)) return;
     await apiFetch(`/admin/coupons/${coupon.id}`, { method: 'DELETE' });
+    if (editingCouponId === coupon.id) setEditingCouponId(null);
     setFeedback(`Coupon "${coupon.code}" deleted.`);
     await loadAdminData();
+  };
+
+  const startEditCoupon = (cp: AdminCoupon) => {
+    setEditingCouponId(cp.id);
+    setEditCouponForm({
+      code: cp.code,
+      discountType: cp.discountType === 'FIXED' ? 'FIXED' : 'PERCENTAGE',
+      discountValue:
+        cp.discountType === 'FIXED' ? Math.round(cp.discountValue / 100) : cp.discountValue,
+      maxUses: cp.maxUses ? String(cp.maxUses) : '',
+      courseId: cp.course?.id || '',
+    });
+  };
+
+  const handleSaveCouponEdit = async (e: React.FormEvent, couponId: string) => {
+    e.preventDefault();
+    try {
+      await apiFetch(`/admin/coupons/${couponId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          code: editCouponForm.code.trim().toUpperCase(),
+          discountType: editCouponForm.discountType,
+          discountValue:
+            editCouponForm.discountType === 'FIXED'
+              ? Math.max(100, Math.round(Number(editCouponForm.discountValue || 1) * 100))
+              : Math.max(1, Math.min(100, Math.round(Number(editCouponForm.discountValue || 1)))),
+          maxUses: editCouponForm.maxUses.trim() ? Number(editCouponForm.maxUses) : null,
+          courseId: editCouponForm.courseId || null,
+        }),
+      });
+      setEditingCouponId(null);
+      setFeedback('Coupon updated.');
+      await loadAdminData();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to update coupon');
+    }
+  };
+
+  const startEditExam = (ex: AdminExamItem) => {
+    setEditingExamId(ex.id);
+    setEditExamForm({
+      title: ex.title,
+      description: ex.description || ex.title,
+      subject: ex.subject,
+      chapterName: ex.chapterName || '',
+      className: ex.className || 'Class 10',
+      groupName: ex.groupName || 'Science',
+      batchName: ex.batchName || 'SSC 27',
+      examType: (ex.examType as typeof editExamForm.examType) || 'CHAPTER',
+      questionFormat: (ex.questionFormat as typeof editExamForm.questionFormat) || 'MCQ',
+      sourceTag: (ex.sourceTag as typeof editExamForm.sourceTag) || 'BOARD',
+      durationMinutes: ex.durationMinutes || 30,
+      negativeMarking: ex.negativeMarking ?? 0,
+      isLive: Boolean(ex.isLive),
+    });
+  };
+
+  const handleSaveExamEdit = async (e: React.FormEvent, examId: string) => {
+    e.preventDefault();
+    try {
+      await apiFetch(`/admin/exams/${examId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          ...editExamForm,
+          chapterName: editExamForm.chapterName.trim() || null,
+          durationMinutes: Math.max(1, Number(editExamForm.durationMinutes) || 20),
+          negativeMarking: Math.max(0, Number(editExamForm.negativeMarking) || 0),
+        }),
+      });
+      setEditingExamId(null);
+      setFeedback('Exam updated.');
+      await loadAdminData();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to update exam');
+    }
+  };
+
+  const toggleManageExamQuestions = async (examId: string) => {
+    if (managingQuestionsExamId === examId) {
+      setManagingQuestionsExamId(null);
+      setEditingQuestionId(null);
+      return;
+    }
+    setManagingQuestionsExamId(examId);
+    setEditingQuestionId(null);
+    setLoadingExamQuestions(true);
+    try {
+      const res = await apiFetch<{ questions: AdminQuestionItem[] }>(
+        `/admin/exams/${examId}/questions`
+      );
+      setExamQuestionsList(res.questions || []);
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to load questions');
+    } finally {
+      setLoadingExamQuestions(false);
+    }
+  };
+
+  const startEditQuestion = (q: AdminQuestionItem) => {
+    setEditingQuestionId(q.id);
+    const opts = q.options || [];
+    setEditQuestionForm({
+      prompt: q.prompt,
+      optA: opts[0]?.text || '',
+      optB: opts[1]?.text || '',
+      optC: opts[2]?.text || '',
+      optD: opts[3]?.text || '',
+      correctOption: q.correctOption || opts[0]?.id || 'a',
+      explanation: q.explanation || '',
+      marks: q.marks || 1,
+    });
+  };
+
+  const handleSaveQuestionEdit = async (
+    e: React.FormEvent,
+    q: AdminQuestionItem,
+    examId: string
+  ) => {
+    e.preventDefault();
+    try {
+      const ids = [
+        q.options[0]?.id || 'a',
+        q.options[1]?.id || 'b',
+        q.options[2]?.id || 'c',
+        q.options[3]?.id || 'd',
+      ];
+      const nextOptions = [
+        { id: ids[0], text: editQuestionForm.optA.trim() || 'Option A' },
+        { id: ids[1], text: editQuestionForm.optB.trim() || 'Option B' },
+        { id: ids[2], text: editQuestionForm.optC.trim() || 'Option C' },
+        { id: ids[3], text: editQuestionForm.optD.trim() || 'Option D' },
+      ];
+      await apiFetch(`/admin/questions/${q.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          prompt: editQuestionForm.prompt.trim(),
+          options: nextOptions,
+          correctOption: ids.includes(editQuestionForm.correctOption)
+            ? editQuestionForm.correctOption
+            : ids[0],
+          explanation: editQuestionForm.explanation.trim(),
+          marks: Math.max(0.25, Number(editQuestionForm.marks) || 1),
+        }),
+      });
+      setEditingQuestionId(null);
+      const res = await apiFetch<{ questions: AdminQuestionItem[] }>(
+        `/admin/exams/${examId}/questions`
+      );
+      setExamQuestionsList(res.questions || []);
+      setFeedback('Question updated.');
+      await loadAdminData();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to update question');
+    }
+  };
+
+  const handleDeleteQuestionItem = async (questionId: string, examId: string) => {
+    if (!window.confirm('Delete this question?')) return;
+    try {
+      await apiFetch(`/admin/questions/${questionId}`, { method: 'DELETE' });
+      setExamQuestionsList((prev) => prev.filter((q) => q.id !== questionId));
+      setFeedback('Question deleted.');
+      await loadAdminData();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to delete question');
+    }
+  };
+
+  const startEditStudent = (s: AdminStudent) => {
+    setEditingStudentId(s.id);
+    setEditStudentForm({
+      fullName: s.fullName,
+      role: s.role === 'ADMIN' ? 'ADMIN' : 'STUDENT',
+      isActive: s.isActive !== false,
+      walletBalanceTk: Math.max(
+        0,
+        s.walletBalanceTk ?? Math.floor((s.walletBalanceCents || 0) / 100)
+      ),
+    });
+  };
+
+  const handleSaveStudentEdit = async (e: React.FormEvent, userId: string) => {
+    e.preventDefault();
+    try {
+      await apiFetch(`/admin/students/${userId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          fullName: editStudentForm.fullName.trim(),
+          role: editStudentForm.role,
+          isActive: editStudentForm.isActive,
+          walletBalanceTk: Math.max(0, Number(editStudentForm.walletBalanceTk) || 0),
+        }),
+      });
+      setEditingStudentId(null);
+      setFeedback('Student profile & wallet balance updated.');
+      await loadAdminData();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Failed to update student');
+    }
   };
 
   const handleCreateExam = async (e: React.FormEvent) => {
@@ -2407,6 +2770,12 @@ export const AdminDashboardPage: React.FC = () => {
     },
     { id: 'coupons', label: 'Coupons', group: 'growth', icon: Tag, count: coupons.length },
     { id: 'students', label: 'Students', group: 'growth', icon: Users, count: students.length },
+    {
+      id: 'platform-settings',
+      label: 'Payments & Features',
+      group: 'growth',
+      icon: CreditCard,
+    },
     { id: 'app-updates', label: 'App & Links', group: 'growth', icon: Smartphone },
   ];
 
@@ -3210,7 +3579,7 @@ export const AdminDashboardPage: React.FC = () => {
                                 </div>
                               </div>
 
-                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                                 <div>
                                   <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
                                     Class
@@ -3250,7 +3619,21 @@ export const AdminDashboardPage: React.FC = () => {
 
                                 <div>
                                   <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
-                                    Price (৳ BDT)
+                                    Main Price (৳ Regular)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    placeholder="e.g. 1200"
+                                    value={newCourse.originalDollars}
+                                    onChange={(e) => setNewCourse({ ...newCourse, originalDollars: e.target.value })}
+                                    className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none transition-colors ${inputClass}`}
+                                  />
+                                </div>
+
+                                <div>
+                                  <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
+                                    Discount Price (৳ Selling)
                                   </label>
                                   <input
                                     type="number"
@@ -3263,18 +3646,75 @@ export const AdminDashboardPage: React.FC = () => {
                                 </div>
                               </div>
 
-                              <div>
-                                <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
-                                  Description
-                                </label>
-                                <textarea
-                                  required
-                                  rows={3}
-                                  placeholder="Course overview, syllabus highlights, and target students..."
-                                  value={newCourse.description}
-                                  onChange={(e) => setNewCourse({ ...newCourse, description: e.target.value })}
-                                  className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none transition-colors ${inputClass}`}
-                                />
+                              {teacherEntries.length > 0 && (
+                                <div>
+                                  <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
+                                    Course Teachers (Select 1 or more)
+                                  </label>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {teacherEntries.map((t) => {
+                                      const picked = newCourse.teacherIds.includes(t.id);
+                                      return (
+                                        <button
+                                          key={t.id}
+                                          type="button"
+                                          onClick={() =>
+                                            setNewCourse((p) => {
+                                              const nextIds = picked
+                                                ? p.teacherIds.filter((id) => id !== t.id)
+                                                : [...p.teacherIds, t.id];
+                                              return {
+                                                ...p,
+                                                teacherIds: nextIds,
+                                                instructorName:
+                                                  !picked && (!p.instructorName || p.instructorName === 'Learnix Academic Team')
+                                                    ? t.name
+                                                    : p.instructorName,
+                                                instructorTitle:
+                                                  !picked && t.subtitle ? t.subtitle : p.instructorTitle,
+                                              };
+                                            })
+                                          }
+                                          style={picked ? { color: '#FFFFFF' } : undefined}
+                                          className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                                            picked ? 'bg-[#1570EF] text-white' : `border ${secondaryBtn}`
+                                          }`}
+                                        >
+                                          <span>{t.name}</span>
+                                          {picked && <Check className="h-3 w-3" />}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                  <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
+                                    Description
+                                  </label>
+                                  <textarea
+                                    required
+                                    rows={3}
+                                    placeholder="Course overview, syllabus highlights, and target students..."
+                                    value={newCourse.description}
+                                    onChange={(e) => setNewCourse({ ...newCourse, description: e.target.value })}
+                                    className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none transition-colors ${inputClass}`}
+                                  />
+                                </div>
+                                <div>
+                                  <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
+                                    Course Highlights / Features (one per line)
+                                  </label>
+                                  <textarea
+                                    rows={3}
+                                    placeholder="Subject-wise Classes, Notes & Exams&#10;Adaptive HD Streaming"
+                                    value={newCourse.featuresText}
+                                    onChange={(e) => setNewCourse({ ...newCourse, featuresText: e.target.value })}
+                                    className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none transition-colors ${inputClass}`}
+                                  />
+                                </div>
                               </div>
                             </div>
 
@@ -3527,8 +3967,17 @@ export const AdminDashboardPage: React.FC = () => {
                                     <div className={`text-xs ${mutedText}`}>
                                       <span className={`font-semibold tabular-nums ${headingText}`}>
                                         {formatPrice(c.priceCents)}
-                                      </span>{' '}
-                                      · {c.instructorName || 'Learnix Faculty'} · {courseStats.totalSubjects} subjects ·{' '}
+                                      </span>
+                                      {c.originalCents && c.originalCents > c.priceCents ? (
+                                        <span className="ml-1.5 line-through opacity-75 tabular-nums">
+                                          {formatPrice(c.originalCents)}
+                                        </span>
+                                      ) : null}{' '}
+                                      ·{' '}
+                                      {c.teachers && c.teachers.length > 0
+                                        ? c.teachers.map((t) => t.name).join(', ')
+                                        : c.instructorName || 'Learnix Faculty'}{' '}
+                                      · {courseStats.totalSubjects} subjects ·{' '}
                                       {courseStats.totalChapters} chapters · {c._count.enrollments} enrolled
                                     </div>
                                   </div>
@@ -3650,7 +4099,23 @@ export const AdminDashboardPage: React.FC = () => {
 
                                     <div>
                                       <label className={`block text-[11px] font-semibold mb-1 ${labelText}`}>
-                                        Price (৳ BDT)
+                                        Main Price (৳ Regular)
+                                      </label>
+                                      <input
+                                        type="number"
+                                        min={0}
+                                        placeholder="e.g. 1200"
+                                        value={editCourseForm.originalDollars}
+                                        onChange={(e) =>
+                                          setEditCourseForm((p) => ({ ...p, originalDollars: e.target.value }))
+                                        }
+                                        className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
+                                      />
+                                    </div>
+
+                                    <div>
+                                      <label className={`block text-[11px] font-semibold mb-1 ${labelText}`}>
+                                        Discount Price (৳ Selling)
                                       </label>
                                       <input
                                         type="number"
@@ -3745,6 +4210,34 @@ export const AdminDashboardPage: React.FC = () => {
 
                                     <div>
                                       <label className={`block text-[11px] font-semibold mb-1 ${labelText}`}>
+                                        Instructor Avatar URL
+                                      </label>
+                                      <input
+                                        placeholder="https://... (optional)"
+                                        value={editCourseForm.instructorAvatar}
+                                        onChange={(e) =>
+                                          setEditCourseForm((p) => ({ ...p, instructorAvatar: e.target.value }))
+                                        }
+                                        className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
+                                      />
+                                    </div>
+
+                                    <div>
+                                      <label className={`block text-[11px] font-semibold mb-1 ${labelText}`}>
+                                        Instructor Bio
+                                      </label>
+                                      <input
+                                        placeholder="Short faculty bio..."
+                                        value={editCourseForm.instructorBio}
+                                        onChange={(e) =>
+                                          setEditCourseForm((p) => ({ ...p, instructorBio: e.target.value }))
+                                        }
+                                        className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
+                                      />
+                                    </div>
+
+                                    <div>
+                                      <label className={`block text-[11px] font-semibold mb-1 ${labelText}`}>
                                         Level
                                       </label>
                                       <select
@@ -3763,6 +4256,40 @@ export const AdminDashboardPage: React.FC = () => {
                                       </select>
                                     </div>
                                   </div>
+
+                                  {teacherEntries.length > 0 && (
+                                    <div>
+                                      <label className={`block text-[11px] font-semibold mb-1.5 ${labelText}`}>
+                                        Course Teachers (Assign multiple teachers to this course)
+                                      </label>
+                                      <div className="flex flex-wrap gap-1.5">
+                                        {teacherEntries.map((t) => {
+                                          const picked = editCourseForm.teacherIds.includes(t.id);
+                                          return (
+                                            <button
+                                              key={t.id}
+                                              type="button"
+                                              onClick={() =>
+                                                setEditCourseForm((p) => ({
+                                                  ...p,
+                                                  teacherIds: picked
+                                                    ? p.teacherIds.filter((id) => id !== t.id)
+                                                    : [...p.teacherIds, t.id],
+                                                }))
+                                              }
+                                              style={picked ? { color: '#FFFFFF' } : undefined}
+                                              className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                                                picked ? 'bg-[#1570EF] text-white' : `border ${secondaryBtn}`
+                                              }`}
+                                            >
+                                              <span>{t.name}</span>
+                                              {picked && <Check className="h-3 w-3" />}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+                                  )}
 
                                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                                     <div className="space-y-2">
@@ -3844,18 +4371,34 @@ export const AdminDashboardPage: React.FC = () => {
                                     </div>
                                   </div>
 
-                                  <div>
-                                    <label className={`block text-[11px] font-semibold mb-1 ${labelText}`}>
-                                      Description
-                                    </label>
-                                    <textarea
-                                      rows={2}
-                                      value={editCourseForm.description}
-                                      onChange={(e) =>
-                                        setEditCourseForm((p) => ({ ...p, description: e.target.value }))
-                                      }
-                                      className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
-                                    />
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                    <div>
+                                      <label className={`block text-[11px] font-semibold mb-1 ${labelText}`}>
+                                        Description
+                                      </label>
+                                      <textarea
+                                        rows={3}
+                                        value={editCourseForm.description}
+                                        onChange={(e) =>
+                                          setEditCourseForm((p) => ({ ...p, description: e.target.value }))
+                                        }
+                                        className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className={`block text-[11px] font-semibold mb-1 ${labelText}`}>
+                                        Course Highlights / Features (one per line)
+                                      </label>
+                                      <textarea
+                                        rows={3}
+                                        placeholder="Subject-wise Classes, Notes & Exams&#10;Adaptive HD Streaming"
+                                        value={editCourseForm.featuresText}
+                                        onChange={(e) =>
+                                          setEditCourseForm((p) => ({ ...p, featuresText: e.target.value }))
+                                        }
+                                        className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
+                                      />
+                                    </div>
                                   </div>
 
                                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
@@ -3872,6 +4415,12 @@ export const AdminDashboardPage: React.FC = () => {
                                         checked={editCourseForm.isFeatured}
                                         onChange={(v) => setEditCourseForm((p) => ({ ...p, isFeatured: v }))}
                                         label="Featured Hero"
+                                      />
+                                      <SwitchToggle
+                                        isDark={isDark}
+                                        checked={editCourseForm.isPopular}
+                                        onChange={(v) => setEditCourseForm((p) => ({ ...p, isPopular: v }))}
+                                        label="Popular Course"
                                       />
                                       <SwitchToggle
                                         isDark={isDark}
@@ -4659,32 +5208,97 @@ export const AdminDashboardPage: React.FC = () => {
                                               {activeSubject.notes.map((n) => (
                                                 <div
                                                   key={n.id}
-                                                  className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${nestedSurface}`}
+                                                  className={`rounded-xl border px-3.5 py-2.5 text-xs space-y-2.5 ${nestedSurface}`}
                                                 >
-                                                  <div className="flex items-center gap-2 min-w-0">
-                                                    <FileText className="h-4 w-4 text-emerald-500 shrink-0" />
-                                                    <span className={`font-semibold truncate ${headingText}`}>
-                                                      {n.title}
-                                                    </span>
-                                                    {n.topic && (
-                                                      <span
-                                                        className={`rounded-md px-2 py-0.5 text-[10px] font-semibold shrink-0 ${
-                                                          isDark
-                                                            ? 'bg-indigo-500/15 text-indigo-300'
-                                                            : 'bg-indigo-50 text-indigo-700'
-                                                        }`}
-                                                      >
-                                                        {n.topic}
+                                                  <div className="flex items-center justify-between gap-2">
+                                                    <div className="flex items-center gap-2 min-w-0">
+                                                      <FileText className="h-4 w-4 text-emerald-500 shrink-0" />
+                                                      <span className={`font-semibold truncate ${headingText}`}>
+                                                        {n.title}
                                                       </span>
-                                                    )}
+                                                      {n.topic && (
+                                                        <span
+                                                          className={`rounded-md px-2 py-0.5 text-[10px] font-semibold shrink-0 ${
+                                                            isDark
+                                                              ? 'bg-indigo-500/15 text-indigo-300'
+                                                              : 'bg-indigo-50 text-indigo-700'
+                                                          }`}
+                                                        >
+                                                          {n.topic}
+                                                        </span>
+                                                      )}
+                                                    </div>
+                                                    <div className="flex items-center gap-1 shrink-0">
+                                                      <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                          editingNoteId === n.id
+                                                            ? setEditingNoteId(null)
+                                                            : startEditNote(n)
+                                                        }
+                                                        className={`rounded-lg border p-1 cursor-pointer ${secondaryBtn}`}
+                                                        title="Edit Note"
+                                                      >
+                                                        <Pencil className="h-3.5 w-3.5" />
+                                                      </button>
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => handleDeleteNote(n.id)}
+                                                        className="text-rose-500 hover:text-rose-400 p-1 cursor-pointer"
+                                                      >
+                                                        <Trash2 className="h-3.5 w-3.5" />
+                                                      </button>
+                                                    </div>
                                                   </div>
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => handleDeleteNote(n.id)}
-                                                    className="text-rose-500 hover:text-rose-400 p-1 cursor-pointer"
-                                                  >
-                                                    <Trash2 className="h-3.5 w-3.5" />
-                                                  </button>
+
+                                                  {editingNoteId === n.id && (
+                                                    <form
+                                                      onSubmit={(e) => handleSaveNoteEdit(e, n.id)}
+                                                      className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-white/10"
+                                                    >
+                                                      <input
+                                                        required
+                                                        placeholder="Note Title"
+                                                        value={editNoteForm.title}
+                                                        onChange={(e) =>
+                                                          setEditNoteForm((p) => ({ ...p, title: e.target.value }))
+                                                        }
+                                                        className={`rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                                      />
+                                                      <input
+                                                        placeholder="Topic / Tag"
+                                                        value={editNoteForm.topic}
+                                                        onChange={(e) =>
+                                                          setEditNoteForm((p) => ({ ...p, topic: e.target.value }))
+                                                        }
+                                                        className={`rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                                      />
+                                                      <input
+                                                        placeholder="File URL (PDF / Docx)"
+                                                        value={editNoteForm.fileUrl}
+                                                        onChange={(e) =>
+                                                          setEditNoteForm((p) => ({ ...p, fileUrl: e.target.value }))
+                                                        }
+                                                        className={`rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                                      />
+                                                      <div className="sm:col-span-3 flex justify-end gap-1.5">
+                                                        <button
+                                                          type="button"
+                                                          onClick={() => setEditingNoteId(null)}
+                                                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${secondaryBtn}`}
+                                                        >
+                                                          Cancel
+                                                        </button>
+                                                        <button
+                                                          type="submit"
+                                                          style={{ color: '#FFFFFF' }}
+                                                          className="rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                                                        >
+                                                          Save Note
+                                                        </button>
+                                                      </div>
+                                                    </form>
+                                                  )}
                                                 </div>
                                               ))}
                                             </div>
@@ -6726,7 +7340,29 @@ export const AdminDashboardPage: React.FC = () => {
                                     </div>
                                   </div>
 
-                                  <div className="flex items-center gap-1.5 shrink-0">
+                                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        editingExamId === ex.id ? setEditingExamId(null) : startEditExam(ex)
+                                      }
+                                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold cursor-pointer ${secondaryBtn}`}
+                                    >
+                                      <Pencil className="h-3 w-3" />
+                                      <span>Edit</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleManageExamQuestions(ex.id)}
+                                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold cursor-pointer ${
+                                        managingQuestionsExamId === ex.id
+                                          ? 'bg-[#1570EF] text-white border-[#1570EF]'
+                                          : secondaryBtn
+                                      }`}
+                                      style={managingQuestionsExamId === ex.id ? { color: '#FFFFFF' } : undefined}
+                                    >
+                                      <span>Qs ({ex._count?.questions ?? 0})</span>
+                                    </button>
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -6750,6 +7386,258 @@ export const AdminDashboardPage: React.FC = () => {
                                     </button>
                                   </div>
                                 </div>
+
+                                {editingExamId === ex.id && (
+                                  <form
+                                    onSubmit={(e) => handleSaveExamEdit(e, ex.id)}
+                                    className={`rounded-xl border p-3 space-y-2.5 ${nestedSurface}`}
+                                  >
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                      <input
+                                        required
+                                        placeholder="Exam Title"
+                                        value={editExamForm.title}
+                                        onChange={(e) =>
+                                          setEditExamForm((p) => ({ ...p, title: e.target.value }))
+                                        }
+                                        className={`rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                      />
+                                      <input
+                                        required
+                                        placeholder="Subject"
+                                        value={editExamForm.subject}
+                                        onChange={(e) =>
+                                          setEditExamForm((p) => ({ ...p, subject: e.target.value }))
+                                        }
+                                        className={`rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                      />
+                                      <input
+                                        placeholder="Chapter Name"
+                                        value={editExamForm.chapterName}
+                                        onChange={(e) =>
+                                          setEditExamForm((p) => ({ ...p, chapterName: e.target.value }))
+                                        }
+                                        className={`rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                      />
+                                      <input
+                                        placeholder="Batch (e.g. SSC 27 / HSC 27)"
+                                        value={editExamForm.batchName}
+                                        onChange={(e) =>
+                                          setEditExamForm((p) => ({ ...p, batchName: e.target.value }))
+                                        }
+                                        className={`rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                      />
+                                    </div>
+                                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                      <select
+                                        value={editExamForm.questionFormat}
+                                        onChange={(e) =>
+                                          setEditExamForm((p) => ({
+                                            ...p,
+                                            questionFormat: e.target.value as typeof editExamForm.questionFormat,
+                                          }))
+                                        }
+                                        className={`rounded-lg border px-2 py-1.5 text-xs outline-none ${inputClass}`}
+                                      >
+                                        <option value="MCQ">MCQ</option>
+                                        <option value="CQ">CQ</option>
+                                        <option value="KA_VANDAR">ক ভাণ্ডার</option>
+                                        <option value="KHA_VANDAR">খ ভাণ্ডার</option>
+                                      </select>
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        placeholder="Minutes"
+                                        value={editExamForm.durationMinutes}
+                                        onChange={(e) =>
+                                          setEditExamForm((p) => ({
+                                            ...p,
+                                            durationMinutes: Number(e.target.value),
+                                          }))
+                                        }
+                                        className={`rounded-lg border px-2 py-1.5 text-xs outline-none ${inputClass}`}
+                                      />
+                                      <input
+                                        type="number"
+                                        min={0}
+                                        step="0.05"
+                                        placeholder="Neg. Mark"
+                                        value={editExamForm.negativeMarking}
+                                        onChange={(e) =>
+                                          setEditExamForm((p) => ({
+                                            ...p,
+                                            negativeMarking: Number(e.target.value),
+                                          }))
+                                        }
+                                        className={`rounded-lg border px-2 py-1.5 text-xs outline-none ${inputClass}`}
+                                      />
+                                      <div className="flex items-center">
+                                        <SwitchToggle
+                                          isDark={isDark}
+                                          checked={editExamForm.isLive}
+                                          onChange={(v) => setEditExamForm((p) => ({ ...p, isLive: v }))}
+                                          label="LIVE"
+                                        />
+                                      </div>
+                                    </div>
+                                    <div className="flex justify-end gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingExamId(null)}
+                                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${secondaryBtn}`}
+                                      >
+                                        Cancel
+                                      </button>
+                                      <button
+                                        type="submit"
+                                        style={{ color: '#FFFFFF' }}
+                                        className="rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                                      >
+                                        Save Exam
+                                      </button>
+                                    </div>
+                                  </form>
+                                )}
+
+                                {managingQuestionsExamId === ex.id && (
+                                  <div className={`rounded-xl border p-3 space-y-2 ${nestedSurface}`}>
+                                    {loadingExamQuestions ? (
+                                      <div className={`text-xs ${mutedText}`}>Loading questions...</div>
+                                    ) : examQuestionsList.length === 0 ? (
+                                      <div className={`text-xs ${mutedText}`}>No questions in this exam yet.</div>
+                                    ) : (
+                                      <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                                        {examQuestionsList.map((q, qIdx) => (
+                                          <div
+                                            key={q.id}
+                                            className={`rounded-lg border p-2.5 space-y-2 ${subtleSurface}`}
+                                          >
+                                            <div className="flex items-start justify-between gap-2">
+                                              <div className={`text-xs font-semibold ${headingText}`}>
+                                                Q{qIdx + 1}. {q.prompt}
+                                              </div>
+                                              <div className="flex items-center gap-1 shrink-0">
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    editingQuestionId === q.id
+                                                      ? setEditingQuestionId(null)
+                                                      : startEditQuestion(q)
+                                                  }
+                                                  className={`rounded border p-1 cursor-pointer ${secondaryBtn}`}
+                                                >
+                                                  <Pencil className="h-3 w-3" />
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleDeleteQuestionItem(q.id, ex.id)}
+                                                  className="text-rose-500 p-1 cursor-pointer"
+                                                >
+                                                  <Trash2 className="h-3 w-3" />
+                                                </button>
+                                              </div>
+                                            </div>
+
+                                            {editingQuestionId === q.id && (
+                                              <form
+                                                onSubmit={(e) => handleSaveQuestionEdit(e, q, ex.id)}
+                                                className="space-y-2 pt-1.5 border-t border-white/10"
+                                              >
+                                                <input
+                                                  required
+                                                  value={editQuestionForm.prompt}
+                                                  onChange={(e) =>
+                                                    setEditQuestionForm((p) => ({ ...p, prompt: e.target.value }))
+                                                  }
+                                                  className={`w-full rounded-lg border px-2 py-1 text-xs outline-none ${inputClass}`}
+                                                />
+                                                <div className="grid grid-cols-2 gap-1.5">
+                                                  <input
+                                                    value={editQuestionForm.optA}
+                                                    onChange={(e) =>
+                                                      setEditQuestionForm((p) => ({ ...p, optA: e.target.value }))
+                                                    }
+                                                    placeholder="Option A"
+                                                    className={`rounded-lg border px-2 py-1 text-xs outline-none ${inputClass}`}
+                                                  />
+                                                  <input
+                                                    value={editQuestionForm.optB}
+                                                    onChange={(e) =>
+                                                      setEditQuestionForm((p) => ({ ...p, optB: e.target.value }))
+                                                    }
+                                                    placeholder="Option B"
+                                                    className={`rounded-lg border px-2 py-1 text-xs outline-none ${inputClass}`}
+                                                  />
+                                                  <input
+                                                    value={editQuestionForm.optC}
+                                                    onChange={(e) =>
+                                                      setEditQuestionForm((p) => ({ ...p, optC: e.target.value }))
+                                                    }
+                                                    placeholder="Option C"
+                                                    className={`rounded-lg border px-2 py-1 text-xs outline-none ${inputClass}`}
+                                                  />
+                                                  <input
+                                                    value={editQuestionForm.optD}
+                                                    onChange={(e) =>
+                                                      setEditQuestionForm((p) => ({ ...p, optD: e.target.value }))
+                                                    }
+                                                    placeholder="Option D"
+                                                    className={`rounded-lg border px-2 py-1 text-xs outline-none ${inputClass}`}
+                                                  />
+                                                </div>
+                                                <div className="grid grid-cols-2 gap-1.5">
+                                                  <select
+                                                    value={editQuestionForm.correctOption}
+                                                    onChange={(e) =>
+                                                      setEditQuestionForm((p) => ({
+                                                        ...p,
+                                                        correctOption: e.target.value,
+                                                      }))
+                                                    }
+                                                    className={`rounded-lg border px-2 py-1 text-xs outline-none ${inputClass}`}
+                                                  >
+                                                    {(q.options || []).map((o, idx) => (
+                                                      <option key={o.id} value={o.id}>
+                                                        Correct: Option {String.fromCharCode(65 + idx)}
+                                                      </option>
+                                                    ))}
+                                                  </select>
+                                                  <input
+                                                    value={editQuestionForm.explanation}
+                                                    onChange={(e) =>
+                                                      setEditQuestionForm((p) => ({
+                                                        ...p,
+                                                        explanation: e.target.value,
+                                                      }))
+                                                    }
+                                                    placeholder="Explanation"
+                                                    className={`rounded-lg border px-2 py-1 text-xs outline-none ${inputClass}`}
+                                                  />
+                                                </div>
+                                                <div className="flex justify-end gap-1.5">
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => setEditingQuestionId(null)}
+                                                    className={`rounded border px-2 py-0.5 text-[11px] font-semibold cursor-pointer ${secondaryBtn}`}
+                                                  >
+                                                    Cancel
+                                                  </button>
+                                                  <button
+                                                    type="submit"
+                                                    style={{ color: '#FFFFFF' }}
+                                                    className="rounded bg-emerald-600 px-2.5 py-0.5 text-[11px] font-semibold text-white cursor-pointer"
+                                                  >
+                                                    Save Q
+                                                  </button>
+                                                </div>
+                                              </form>
+                                            )}
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
 
                                 {isAddingQ && (
                                   <form
@@ -7032,6 +7920,17 @@ export const AdminDashboardPage: React.FC = () => {
                                 <div className="flex items-center gap-1.5">
                                   <button
                                     type="button"
+                                    onClick={() =>
+                                      editingCouponId === cp.id ? setEditingCouponId(null) : startEditCoupon(cp)
+                                    }
+                                    title="Edit Coupon"
+                                    className={`rounded-xl border p-1.5 cursor-pointer ${secondaryBtn}`}
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </button>
+
+                                  <button
+                                    type="button"
                                     onClick={() => toggleCouponActive(cp)}
                                     className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                                       cp.isActive
@@ -7060,6 +7959,94 @@ export const AdminDashboardPage: React.FC = () => {
                                   </button>
                                 </div>
                               </div>
+
+                              {editingCouponId === cp.id && (
+                                <form
+                                  onSubmit={(e) => handleSaveCouponEdit(e, cp.id)}
+                                  className={`rounded-xl border p-3 space-y-2.5 ${subtleSurface}`}
+                                >
+                                  <div className="grid grid-cols-2 gap-2">
+                                    <input
+                                      required
+                                      value={editCouponForm.code}
+                                      onChange={(e) =>
+                                        setEditCouponForm((p) => ({
+                                          ...p,
+                                          code: e.target.value.toUpperCase(),
+                                        }))
+                                      }
+                                      placeholder="CODE"
+                                      className={`rounded-lg border px-2.5 py-1.5 font-mono text-xs uppercase outline-none ${inputClass}`}
+                                    />
+                                    <select
+                                      value={editCouponForm.discountType}
+                                      onChange={(e) =>
+                                        setEditCouponForm((p) => ({
+                                          ...p,
+                                          discountType: e.target.value as 'PERCENTAGE' | 'FIXED',
+                                        }))
+                                      }
+                                      className={`rounded-lg border px-2 py-1.5 text-xs outline-none ${inputClass}`}
+                                    >
+                                      <option value="PERCENTAGE">% Off</option>
+                                      <option value="FIXED">৳ BDT Off</option>
+                                    </select>
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      value={editCouponForm.discountValue}
+                                      onChange={(e) =>
+                                        setEditCouponForm((p) => ({
+                                          ...p,
+                                          discountValue: Number(e.target.value),
+                                        }))
+                                      }
+                                      placeholder="Discount Value"
+                                      className={`rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                    />
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      value={editCouponForm.maxUses}
+                                      onChange={(e) =>
+                                        setEditCouponForm((p) => ({ ...p, maxUses: e.target.value }))
+                                      }
+                                      placeholder="Max Uses (empty=∞)"
+                                      className={`rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                    />
+                                  </div>
+                                  <select
+                                    value={editCouponForm.courseId}
+                                    onChange={(e) =>
+                                      setEditCouponForm((p) => ({ ...p, courseId: e.target.value }))
+                                    }
+                                    className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                  >
+                                    <option value="">All Courses</option>
+                                    {courses.map((c) => (
+                                      <option key={c.id} value={c.id}>
+                                        {c.title}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <div className="flex justify-end gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingCouponId(null)}
+                                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${secondaryBtn}`}
+                                    >
+                                      Cancel
+                                    </button>
+                                    <button
+                                      type="submit"
+                                      style={{ color: '#FFFFFF' }}
+                                      className="rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                                    >
+                                      Save Coupon
+                                    </button>
+                                  </div>
+                                </form>
+                              )}
 
                               <div className="space-y-1.5">
                                 <div className={`flex items-center justify-between text-[11px] tabular-nums ${mutedText}`}>
@@ -7183,12 +8170,23 @@ export const AdminDashboardPage: React.FC = () => {
                                           {(s.fullName || s.email || 'U').charAt(0).toUpperCase()}
                                         </div>
                                         <div className="min-w-0">
-                                          <div className={`font-semibold truncate ${headingText}`}>
-                                            {s.fullName}
+                                          <div className="flex items-center gap-1.5">
+                                            <span className={`font-semibold truncate ${headingText}`}>
+                                              {s.fullName}
+                                            </span>
+                                            {s.isActive === false && (
+                                              <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-400">
+                                                Suspended
+                                              </span>
+                                            )}
                                           </div>
                                           <div className={`text-xs truncate ${mutedText}`}>{s.email}</div>
                                           <div className={`text-[11px] mt-0.5 tabular-nums ${mutedText}`}>
-                                            {s.examCount} exams attempted
+                                            Wallet:{' '}
+                                            <strong className={headingText}>
+                                              ৳{s.walletBalanceTk ?? Math.floor((s.walletBalanceCents || 0) / 100)}
+                                            </strong>{' '}
+                                            · {s.examCount} exams
                                           </div>
                                         </div>
                                       </div>
@@ -7294,18 +8292,102 @@ export const AdminDashboardPage: React.FC = () => {
                                       )}
                                     </td>
                                     <td className="py-3.5 text-right">
-                                      {s.deviceLock?.locked ? (
-                                        <button
-                                          type="button"
-                                          onClick={() => handleResetDeviceLock(s)}
-                                          className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${secondaryBtn}`}
-                                        >
-                                          <RotateCcw className="h-3 w-3" />
-                                          <span>Reset Session</span>
-                                        </button>
-                                      ) : (
-                                        <span className={`text-xs ${mutedText}`}>—</span>
-                                      )}
+                                      <div className="flex flex-col items-end gap-2">
+                                        <div className="flex items-center justify-end gap-1.5">
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              editingStudentId === s.id
+                                                ? setEditingStudentId(null)
+                                                : startEditStudent(s)
+                                            }
+                                            className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${secondaryBtn}`}
+                                          >
+                                            <Pencil className="h-3 w-3" />
+                                            <span>Edit</span>
+                                          </button>
+                                          {s.deviceLock?.locked && (
+                                            <button
+                                              type="button"
+                                              onClick={() => handleResetDeviceLock(s)}
+                                              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${secondaryBtn}`}
+                                            >
+                                              <RotateCcw className="h-3 w-3" />
+                                              <span>Reset</span>
+                                            </button>
+                                          )}
+                                        </div>
+
+                                        {editingStudentId === s.id && (
+                                          <form
+                                            onSubmit={(e) => handleSaveStudentEdit(e, s.id)}
+                                            className={`w-64 rounded-xl border p-3 text-left space-y-2 ${subtleSurface}`}
+                                          >
+                                            <input
+                                              required
+                                              value={editStudentForm.fullName}
+                                              onChange={(e) =>
+                                                setEditStudentForm((p) => ({ ...p, fullName: e.target.value }))
+                                              }
+                                              placeholder="Full Name"
+                                              className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                            />
+                                            <div className="grid grid-cols-2 gap-1.5">
+                                              <select
+                                                value={editStudentForm.role}
+                                                onChange={(e) =>
+                                                  setEditStudentForm((p) => ({
+                                                    ...p,
+                                                    role: e.target.value as 'STUDENT' | 'ADMIN',
+                                                  }))
+                                                }
+                                                className={`rounded-lg border px-2 py-1.5 text-xs outline-none ${inputClass}`}
+                                              >
+                                                <option value="STUDENT">STUDENT</option>
+                                                <option value="ADMIN">ADMIN</option>
+                                              </select>
+                                              <input
+                                                type="number"
+                                                min={0}
+                                                value={editStudentForm.walletBalanceTk}
+                                                onChange={(e) =>
+                                                  setEditStudentForm((p) => ({
+                                                    ...p,
+                                                    walletBalanceTk: Number(e.target.value),
+                                                  }))
+                                                }
+                                                placeholder="Wallet ৳"
+                                                className={`rounded-lg border px-2 py-1.5 text-xs outline-none ${inputClass}`}
+                                              />
+                                            </div>
+                                            <SwitchToggle
+                                              isDark={isDark}
+                                              accent="emerald"
+                                              checked={editStudentForm.isActive}
+                                              onChange={(v) =>
+                                                setEditStudentForm((p) => ({ ...p, isActive: v }))
+                                              }
+                                              label="Account Active"
+                                            />
+                                            <div className="flex justify-end gap-1.5">
+                                              <button
+                                                type="button"
+                                                onClick={() => setEditingStudentId(null)}
+                                                className={`rounded-lg border px-2 py-1 text-[11px] font-semibold cursor-pointer ${secondaryBtn}`}
+                                              >
+                                                Cancel
+                                              </button>
+                                              <button
+                                                type="submit"
+                                                style={{ color: '#FFFFFF' }}
+                                                className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                                              >
+                                                Save
+                                              </button>
+                                            </div>
+                                          </form>
+                                        )}
+                                      </div>
                                     </td>
                                   </tr>
                                 );
@@ -7419,10 +8501,13 @@ export const AdminDashboardPage: React.FC = () => {
                                 <div className={`flex flex-wrap items-center justify-between gap-2 pt-2 border-t text-xs ${dividerBorder}`}>
                                   <div className="flex items-center gap-3">
                                     <span className={mutedText}>
-                                      Courses: <strong className={headingText}>{s.enrollments.length}</strong>
+                                      Wallet:{' '}
+                                      <strong className={headingText}>
+                                        ৳{s.walletBalanceTk ?? Math.floor((s.walletBalanceCents || 0) / 100)}
+                                      </strong>
                                     </span>
                                     <span className={mutedText}>
-                                      Exams: <strong className={headingText}>{s.examCount}</strong>
+                                      Courses: <strong className={headingText}>{s.enrollments.length}</strong>
                                     </span>
                                     {s.deviceLock?.locked && (
                                       <span
@@ -7437,17 +8522,101 @@ export const AdminDashboardPage: React.FC = () => {
                                     )}
                                   </div>
 
-                                  {s.deviceLock?.locked && (
+                                  <div className="flex items-center gap-1.5">
                                     <button
                                       type="button"
-                                      onClick={() => handleResetDeviceLock(s)}
+                                      onClick={() =>
+                                        editingStudentId === s.id
+                                          ? setEditingStudentId(null)
+                                          : startEditStudent(s)
+                                      }
                                       className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${secondaryBtn}`}
                                     >
-                                      <RotateCcw className="h-3 w-3" />
-                                      <span>Reset</span>
+                                      <Pencil className="h-3 w-3" />
+                                      <span>Edit</span>
                                     </button>
-                                  )}
+                                    {s.deviceLock?.locked && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleResetDeviceLock(s)}
+                                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${secondaryBtn}`}
+                                      >
+                                        <RotateCcw className="h-3 w-3" />
+                                        <span>Reset</span>
+                                      </button>
+                                    )}
+                                  </div>
                                 </div>
+
+                                {editingStudentId === s.id && (
+                                  <form
+                                    onSubmit={(e) => handleSaveStudentEdit(e, s.id)}
+                                    className={`rounded-xl border p-3 space-y-2 ${nestedSurface}`}
+                                  >
+                                    <input
+                                      required
+                                      value={editStudentForm.fullName}
+                                      onChange={(e) =>
+                                        setEditStudentForm((p) => ({ ...p, fullName: e.target.value }))
+                                      }
+                                      placeholder="Full Name"
+                                      className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                    />
+                                    <div className="grid grid-cols-2 gap-2">
+                                      <select
+                                        value={editStudentForm.role}
+                                        onChange={(e) =>
+                                          setEditStudentForm((p) => ({
+                                            ...p,
+                                            role: e.target.value as 'STUDENT' | 'ADMIN',
+                                          }))
+                                        }
+                                        className={`rounded-lg border px-2 py-1.5 text-xs outline-none ${inputClass}`}
+                                      >
+                                        <option value="STUDENT">STUDENT</option>
+                                        <option value="ADMIN">ADMIN</option>
+                                      </select>
+                                      <input
+                                        type="number"
+                                        min={0}
+                                        value={editStudentForm.walletBalanceTk}
+                                        onChange={(e) =>
+                                          setEditStudentForm((p) => ({
+                                            ...p,
+                                            walletBalanceTk: Number(e.target.value),
+                                          }))
+                                        }
+                                        placeholder="Wallet ৳"
+                                        className={`rounded-lg border px-2 py-1.5 text-xs outline-none ${inputClass}`}
+                                      />
+                                    </div>
+                                    <div className="flex items-center justify-between pt-1">
+                                      <SwitchToggle
+                                        isDark={isDark}
+                                        accent="emerald"
+                                        checked={editStudentForm.isActive}
+                                        onChange={(v) => setEditStudentForm((p) => ({ ...p, isActive: v }))}
+                                        label="Active"
+                                      />
+                                      <div className="flex gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => setEditingStudentId(null)}
+                                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${secondaryBtn}`}
+                                        >
+                                          Cancel
+                                        </button>
+                                        <button
+                                          type="submit"
+                                          style={{ color: '#FFFFFF' }}
+                                          className="rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                                        >
+                                          Save
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </form>
+                                )}
                               </div>
                             );
                           })}
@@ -7455,6 +8624,11 @@ export const AdminDashboardPage: React.FC = () => {
                       </>
                     )}
                   </div>
+                )}
+
+                {/* TAB 7.5: PAYMENTS (BKASH/NAGAD NUMBERS & ON/OFF) & ALL SITE/APP FEATURES */}
+                {tab === 'platform-settings' && (
+                  <AdminPlatformFeaturesTab isDark={isDark} onFeedback={setFeedback} />
                 )}
 
                 {/* TAB 8: APP & COMMUNITY LINKS */}

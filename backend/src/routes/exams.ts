@@ -234,6 +234,10 @@ interface CachedQbExamRow {
 
 const qbSnapshotCache = new Map<string, { expiresAt: number; rows: CachedQbExamRow[] }>();
 
+export function invalidateQuestionBankCache(): void {
+  qbSnapshotCache.clear();
+}
+
 async function loadCachedPublishedQbExams(
   className: string,
   groupName: string,

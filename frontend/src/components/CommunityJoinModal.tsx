@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Check, Users } from 'lucide-react';
-import { LearnixLogo, LearnixWordmark } from './LearnixLogo';
+import { LearnixWordmark } from './LearnixLogo';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { useLearnixTheme } from '../lib/theme';
+import { notifyPlatformConfigChanged } from '../lib/platformConfig';
 
 export interface CommunityLinksConfig {
   enabled: boolean;
@@ -21,6 +22,8 @@ const DEFAULT_COMMUNITY: CommunityLinksConfig = {
 };
 
 type ChannelKey = 'whatsapp' | 'tg_channel' | 'tg_group';
+
+const BN_DIGITS = ['০', '১', '২', '৩'];
 
 export const CommunityJoinModal: React.FC = () => {
   const { user, markCommunityJoined } = useAuth();
@@ -40,7 +43,6 @@ export const CommunityJoinModal: React.FC = () => {
       !user.communityJoined
   );
 
-  // Restore per-user clicked channels from localStorage so switching apps/tabs never loses progress
   useEffect(() => {
     if (!user || !shouldEvaluate) {
       setLoaded(false);
@@ -87,7 +89,9 @@ export const CommunityJoinModal: React.FC = () => {
     };
   }, [user, shouldEvaluate, markCommunityJoined]);
 
-  const allThreeOpened = opened.whatsapp && opened.tg_channel && opened.tg_group;
+  const openedCount =
+    (opened.whatsapp ? 1 : 0) + (opened.tg_channel ? 1 : 0) + (opened.tg_group ? 1 : 0);
+  const allThreeOpened = openedCount === 3;
 
   const finalizeJoin = async () => {
     if (!user || completing) return;
@@ -101,27 +105,11 @@ export const CommunityJoinModal: React.FC = () => {
     try {
       await apiFetch('/student/community-joined', { method: 'POST' });
     } catch {
-      // persisted locally too so user isn't blocked on transient glitch
+      // persisted locally too
     }
     markCommunityJoined();
     setCompleting(false);
   };
-
-  // Automatically unlock and dismiss when returning to the tab after opening all 3 links
-  useEffect(() => {
-    if (!allThreeOpened || !shouldEvaluate) return;
-    const onFocus = () => {
-      void finalizeJoin();
-    };
-    window.addEventListener('focus', onFocus);
-    const timer = window.setTimeout(() => {
-      void finalizeJoin();
-    }, 900);
-    return () => {
-      window.removeEventListener('focus', onFocus);
-      window.clearTimeout(timer);
-    };
-  }, [allThreeOpened, shouldEvaluate]);
 
   if (!shouldEvaluate || !loaded || (config && !config.enabled)) {
     return null;
@@ -144,129 +132,180 @@ export const CommunityJoinModal: React.FC = () => {
     });
   };
 
-  const buttons: Array<{ key: ChannelKey; label: string; url: string; defaultBg: string }> = [
+  const channels: Array<{
+    key: ChannelKey;
+    title: string;
+    subtitle: string;
+    url: string;
+    color: string;
+    svg: React.ReactNode;
+  }> = [
     {
       key: 'whatsapp',
-      label: 'Join WhatsApp Channel',
+      title: 'WhatsApp চ্যানেল',
+      subtitle: 'অফিশিয়াল আপডেট ও রিমাইন্ডার',
       url: activeConfig.whatsappChannelUrl,
-      defaultBg: '#F4F4F5',
+      color: '#1ebe5d',
+      svg: (
+        <svg viewBox="0 0 24 24" className="h-[25px] w-[25px]" fill="none" stroke="#fff" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M3 21l1.7-5A8.5 8.5 0 1 1 8 19.6L3 21z" />
+          <path d="M9.5 9.5c.3 2 2.5 4.2 4.5 4.5l1.5-1.2 2 1v1.5a2 2 0 0 1-2.2 1.7A11 11 0 0 1 7 8.7 2 2 0 0 1 8.7 6.5h1.5l1 2z" />
+        </svg>
+      ),
     },
     {
       key: 'tg_channel',
-      label: 'Join Telegram Channel',
+      title: 'Telegram চ্যানেল',
+      subtitle: 'লেকচার শিট, PDF ও নোটিশ',
       url: activeConfig.telegramChannelUrl,
-      defaultBg: '#F4F4F5',
+      color: '#229ED9',
+      svg: (
+        <svg viewBox="0 0 24 24" className="h-[25px] w-[25px]" fill="none" stroke="#fff" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M21.5 4.5L2.5 11.5l6.5 2.5 2.5 6.5 3.5-4.5 4.5 3.5z" />
+          <path d="M9 14l12.5-9.5" />
+        </svg>
+      ),
     },
     {
       key: 'tg_group',
-      label: 'Join Telegram Group',
+      title: 'Telegram গ্রুপ',
+      subtitle: 'শিক্ষার্থী আলোচনা ও প্রশ্নোত্তর',
       url: activeConfig.telegramGroupUrl,
-      defaultBg: '#D4D4D8',
+      color: '#7c3aed',
+      svg: (
+        <svg viewBox="0 0 24 24" className="h-[25px] w-[25px]" fill="none" stroke="#fff" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="9" cy="8" r="3.5" />
+          <path d="M2.5 19c0-3.2 2.9-5.5 6.5-5.5s6.5 2.3 6.5 5.5" />
+          <circle cx="17.5" cy="9" r="2.5" />
+          <path d="M17.5 14c2.5 0 4.5 1.7 4.5 4.2" />
+        </svg>
+      ),
     },
   ];
 
-  const openedCount =
-    (opened.whatsapp ? 1 : 0) + (opened.tg_channel ? 1 : 0) + (opened.tg_group ? 1 : 0);
-
   return (
     <AnimatePresence>
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        transition={{ duration: 0.22 }}
-        className="fixed inset-0 z-[90] flex items-center justify-center bg-black/75 backdrop-blur-md p-4 select-none"
+      <div
+        className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center sm:p-4 backdrop-blur-md"
+        style={{ backgroundColor: 'rgba(11, 4, 32, 0.82)' }}
+        role="dialog"
+        aria-modal="true"
       >
         <motion.div
-          initial={{ opacity: 0, scale: 0.92, y: 16 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.95, y: 10 }}
-          transition={{ type: 'spring', stiffness: 280, damping: 25 }}
-          className="w-full max-w-[390px] overflow-hidden rounded-2xl border border-white/10 shadow-[0_32px_96px_rgba(0,0,0,0.9)]"
-          style={{ backgroundColor: '#16171A', color: '#FFFFFF' }}
+          initial={{ opacity: 0, y: 60 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: 40 }}
+          transition={{ type: 'spring', stiffness: 280, damping: 26 }}
+          className="w-full max-w-[430px] overflow-hidden rounded-t-[34px] sm:rounded-[34px] border-t sm:border border-white/20 text-white shadow-[0_-20px_60px_rgba(124,58,237,0.38)]"
+          style={{
+            background: 'radial-gradient(circle at 50% 0%, #4a1d9e, #160a33 55%, #0c061d)',
+          }}
         >
-          {/* Top Pure Black Brand Hero Block */}
-          <div
-            className="flex items-center justify-center gap-3.5 px-6 py-12 border-b border-white/[0.06]"
-            style={{ backgroundColor: '#000000' }}
-          >
-            <LearnixLogo size={48} />
-            <LearnixWordmark height={28} isDark />
+          <div className="flex justify-center pt-7 pb-1 px-5">
+            <LearnixWordmark height={38} isDark />
           </div>
 
-          {/* Bottom Modal Content */}
-          <div className="px-5 sm:px-6 pt-5 pb-4 space-y-4">
-            <div className="space-y-1.5">
-              <h2
-                className="font-display text-lg sm:text-[20px] font-extrabold tracking-tight"
-                style={{ color: '#FFFFFF' }}
-              >
-                Stay Connected with Us!
+          <div className="px-5 pt-3 pb-6 text-center space-y-3.5">
+            <div>
+              <h2 className="text-[22px] font-extrabold tracking-tight text-white">
+                Learnix কমিউনিটিতে যোগ দাও
               </h2>
-              <p
-                className="text-[12.5px] sm:text-[13px] leading-relaxed"
-                style={{ color: '#9CA3AF' }}
-              >
-                Join our WhatsApp Channel, Telegram Channel and Telegram Group
+              <p className="mt-1 text-[13.5px] text-[#bfb3e6]">
+                ক্লাস আপডেট, নোট আর নোটিশ সবার আগে পাও
               </p>
             </div>
 
-            {/* 3 Mandatory Community Buttons */}
-            <div className="space-y-2.5 pt-1">
-              {buttons.map((btn, idx) => {
-                const isDone = opened[btn.key];
+            {/* 3-segment gold progress bar */}
+            <div className="flex gap-1.5">
+              {[0, 1, 2].map((idx) => (
+                <span
+                  key={idx}
+                  className="h-[5px] flex-1 rounded-full transition-all duration-300"
+                  style={{
+                    background:
+                      idx < openedCount
+                        ? 'linear-gradient(90deg, #f5d477, #ffeab0)'
+                        : 'rgba(255,255,255,0.13)',
+                  }}
+                />
+              ))}
+            </div>
+
+            <div className="grid gap-2.5 text-left">
+              {channels.map((ch) => {
+                const isDone = opened[ch.key];
                 return (
                   <button
-                    key={btn.key}
+                    key={ch.key}
                     type="button"
-                    onClick={() => handleOpenChannel(btn.key, btn.url)}
-                    className={`w-full flex items-center justify-center gap-2 rounded-lg py-3 px-4 text-[13.5px] font-bold transition-all duration-150 cursor-pointer outline-none ${
-                      idx === 0 && !isDone
-                        ? 'ring-2 ring-[#38BDF8]/80 ring-offset-2 ring-offset-[#16171A]'
-                        : 'hover:brightness-95 active:scale-[0.985]'
-                    }`}
+                    onClick={() => handleOpenChannel(ch.key, ch.url)}
+                    className="flex items-center gap-3.5 rounded-[22px] p-3 transition-transform active:scale-[0.97] cursor-pointer text-left"
                     style={{
-                      backgroundColor: isDone ? '#ECFDF5' : btn.defaultBg,
-                      color: isDone ? '#065F46' : '#09090B',
+                      backgroundColor: 'rgba(255,255,255,0.06)',
+                      border: `1px solid ${isDone ? 'rgba(245, 212, 119, 0.55)' : 'rgba(255,255,255,0.11)'}`,
                     }}
                   >
-                    {isDone && <Check className="h-4 w-4 stroke-[2.8] text-emerald-600 shrink-0" />}
-                    <span>{btn.label}</span>
+                    <span
+                      className="grid h-[50px] w-[50px] shrink-0 place-items-center rounded-[17px]"
+                      style={{
+                        backgroundColor: ch.color,
+                        boxShadow: `0 8px 22px ${ch.color}66`,
+                      }}
+                    >
+                      {ch.svg}
+                    </span>
+                    <span className="min-w-0 flex-1 leading-snug">
+                      <span className="block text-[16px] font-bold text-white">{ch.title}</span>
+                      <small className="block text-[12px] font-medium text-[#bfb3e6]">
+                        {ch.subtitle}
+                      </small>
+                    </span>
+                    <span
+                      className="shrink-0 rounded-full px-3.5 py-1.5 text-[12.5px] font-extrabold"
+                      style={{
+                        backgroundColor: isDone ? '#f5d477' : '#ffffff',
+                        color: '#24095e',
+                      }}
+                    >
+                      {isDone ? '✓ যুক্ত' : 'যোগ দাও'}
+                    </span>
                   </button>
                 );
               })}
             </div>
 
-            {/* Footer Status / Continue Unlock */}
-            <div className="pt-0.5 text-center">
-              {allThreeOpened ? (
-                <button
-                  type="button"
-                  disabled={completing}
-                  onClick={() => void finalizeJoin()}
-                  className="w-full rounded-lg py-2.5 text-xs font-extrabold transition-opacity hover:opacity-90 cursor-pointer"
-                  style={{ backgroundColor: '#10B981', color: '#FFFFFF' }}
-                >
-                  {completing ? 'Opening Learnix...' : 'Continue to Learnix'}
-                </button>
-              ) : (
-                <p className="text-[11.5px] font-medium" style={{ color: '#9CA3AF' }}>
-                  {openedCount > 0
-                    ? `Open all 3 to continue. (${openedCount}/3 opened)`
-                    : 'Open all 3 to continue.'}
-                </p>
-              )}
-            </div>
+            <button
+              type="button"
+              disabled={!allThreeOpened || completing}
+              onClick={() => void finalizeJoin()}
+              className="w-full rounded-[20px] py-4 text-[17px] font-extrabold transition-all cursor-pointer disabled:cursor-not-allowed"
+              style={
+                allThreeOpened
+                  ? {
+                      background:
+                        'linear-gradient(110deg, #8b46f6 30%, #b992ff 50%, #4c1bb8 70%)',
+                      color: '#ffffff',
+                      boxShadow: '0 14px 30px rgba(106, 31, 232, 0.35)',
+                    }
+                  : {
+                      backgroundColor: 'rgba(255,255,255,0.08)',
+                      color: 'rgba(255,255,255,0.5)',
+                    }
+              }
+            >
+              {completing
+                ? 'প্রবেশ করা হচ্ছে...'
+                : allThreeOpened
+                  ? '৩/৩ সম্পন্ন · শুরু করো'
+                  : `${BN_DIGITS[openedCount]}/৩ সম্পন্ন`}
+            </button>
           </div>
         </motion.div>
-      </motion.div>
+      </div>
     </AnimatePresence>
   );
 };
 
-/**
- * Admin Panel Configuration Card to edit the 3 First-Login Community Links anytime.
- */
 export const AdminCommunitySettingsCard: React.FC = () => {
   const [theme] = useLearnixTheme();
   const isDark = theme === 'dark';
@@ -294,7 +333,10 @@ export const AdminCommunitySettingsCard: React.FC = () => {
           body: JSON.stringify(form),
         }
       );
-      if (res.community) setForm(res.community);
+      if (res.community) {
+        setForm(res.community);
+        notifyPlatformConfigChanged({ community: res.community });
+      }
       setFeedback(res.message || 'Community links saved.');
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : 'Could not save community links');
@@ -336,7 +378,7 @@ export const AdminCommunitySettingsCard: React.FC = () => {
               Community Channels
             </h3>
             <p className={`text-xs mt-0.5 leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-              Configure the WhatsApp and Telegram links shown to new students after their first login.
+              Configure the WhatsApp and Telegram links shown to new students after their first login on App and Web.
             </p>
           </div>
         </div>

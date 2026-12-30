@@ -331,6 +331,21 @@ public class ProfileFragment extends Fragment {
         }
         final boolean hasPhone = currentPhone != null && currentPhone.trim().length() >= 10;
 
+        ApiClient.get("/app/platform-config", Models.PlatformConfigResponse.class, new ApiClient.Callback<Models.PlatformConfigResponse>() {
+            @Override
+            public void onSuccess(Models.PlatformConfigResponse res) {
+                if (!isAdded() || getView() == null || res == null || res.config == null) return;
+                View refCard = getView().findViewById(R.id.cardProfileReferEarn);
+                View walCard = getView().findViewById(R.id.cardProfileWalletBalance);
+                if (refCard != null) refCard.setVisibility(res.config.referralEnabled ? View.VISIBLE : View.GONE);
+                if (walCard != null) walCard.setVisibility(res.config.walletEnabled ? View.VISIBLE : View.GONE);
+            }
+
+            @Override
+            public void onError(String message, int statusCode) {
+            }
+        });
+
         ApiClient.get("/student/dashboard", Models.DashboardResponse.class, new ApiClient.Callback<Models.DashboardResponse>() {
             @Override
             public void onSuccess(Models.DashboardResponse data) {

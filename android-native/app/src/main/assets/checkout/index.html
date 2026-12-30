@@ -75,8 +75,8 @@ details button{border:0;border-radius:14px;padding:0 18px;background:#6a1fe8;col
 .pm i img{width:100%;height:100%;object-fit:cover;display:block}
 .pm span{flex:1;min-width:0;font-weight:800;font-size:14.5px}
 .pm small{display:none;font-weight:500;font-size:12px;color:var(--mu);margin-top:2px}
-#pms .pm:last-child{grid-column:1/-1}
-#pms .pm:last-child small{display:block}
+#pms .pm.full{grid-column:1/-1}
+#pms .pm.full small{display:block}
 .pm input{appearance:none;-webkit-appearance:none;width:22px;height:22px;flex:none;border-radius:50%;border:2px solid var(--ln);transition:.22s}
 .pm.sel{border-color:#7c3aed;box-shadow:0 0 0 3px #7c3aed33}
 .pm input:checked{border:6.5px solid #7c3aed;background:#fff}
@@ -169,6 +169,11 @@ footer p{text-align:center;font-size:12px;color:#e0293f;font-weight:700;margin-t
   const $ = id => document.getElementById(id);
   const bridge = () => window.LearnixCheckoutBridge || null;
   let offerEndMs = Date.now() + 7 * 86400000;
+  let timerEnabled = true;
+  let paymentsEnabled = true;
+  let bkashEnabled = true;
+  let nagadEnabled = true;
+  let walletEnabled = true;
   let method = 'BKASH';
   let state = {
     title: '',
@@ -190,6 +195,10 @@ footer p{text-align:center;font-size:12px;color:#e0293f;font-weight:700;margin-t
   }
 
   function tick() {
+    if (!timerEnabled) {
+      $('offer').hidden = true;
+      return;
+    }
     const s = Math.floor((offerEndMs - Date.now()) / 1000);
     if (s <= 0) {
       $('offer').hidden = true;
@@ -206,18 +215,42 @@ footer p{text-align:center;font-size:12px;color:#e0293f;font-weight:700;margin-t
   tick();
   setInterval(tick, 1000);
 
-  const METHODS = [
+  const ALL_METHODS = [
     ['BKASH', 'bKash', 'Mobile banking', '<img src="bkash.png" alt="bKash">', '#e2136e'],
     ['NAGAD', 'Nagad', 'Mobile banking', '<img src="nagad.png" alt="Nagad">', '#ee6b1f'],
     ['WALLET', 'Profile Balance', 'Learnix balance থেকে পে করো', '৳', '#0d9b6c']
   ];
 
+  function getActiveMethods() {
+    if (!paymentsEnabled) return [];
+    return ALL_METHODS.filter(([code]) => {
+      if (code === 'BKASH') return bkashEnabled;
+      if (code === 'NAGAD') return nagadEnabled;
+      if (code === 'WALLET') return walletEnabled;
+      return true;
+    });
+  }
+
   function buildPaymentCards() {
     const pms = $('pms');
     pms.innerHTML = '';
-    METHODS.forEach(([code, name, desc, iconHtml, color], idx) => {
+    const active = getActiveMethods();
+    if (active.length === 0) {
+      method = '';
+      const notice = document.createElement('div');
+      notice.className = 'box';
+      notice.style.cssText = 'grid-column:1/-1;margin-top:0;text-align:center;color:#e0293f;font-weight:700;font-size:13.5px';
+      notice.textContent = 'পেমেন্ট গেটওয়ে সাময়িকভাবে বন্ধ আছে। ফ্রি কুপন থাকলে প্রয়োগ করো অথবা সাপোর্টে যোগাযোগ করো।';
+      pms.appendChild(notice);
+      return;
+    }
+    if (!active.some(([code]) => code === method)) {
+      method = active[0][0];
+    }
+    active.forEach(([code, name, desc, iconHtml, color], idx) => {
+      const isFullWidth = code === 'WALLET' || active.length === 1 || (active.length % 2 === 1 && idx === active.length - 1);
       const lbl = document.createElement('label');
-      lbl.className = 'box pm' + (method === code ? ' sel' : '');
+      lbl.className = 'box pm' + (isFullWidth ? ' full' : '') + (method === code ? ' sel' : '');
       lbl.style.cssText = `--c:${color}`;
       lbl.innerHTML = `<i>${iconHtml}</i><span>${name}<small id="pmSub_${code}">${desc}</small></span><input type="radio" name="p" ${method === code ? 'checked' : ''}>`;
       const inp = lbl.querySelector('input');
@@ -225,7 +258,7 @@ footer p{text-align:center;font-size:12px;color:#e0293f;font-weight:700;margin-t
         method = code;
         $('note').textContent = '';
         pms.querySelectorAll('.pm').forEach((el, k) => {
-          el.classList.toggle('sel', METHODS[k][0] === method);
+          el.classList.toggle('sel', active[k] && active[k][0] === method);
         });
         syncWalletHint();
       };
@@ -267,7 +300,17 @@ footer p{text-align:center;font-size:12px;color:#e0293f;font-weight:700;margin-t
     }
 
     $('sumTotal').textContent = fmtComma(state.finalTk);
-    $('pay').textContent = 'Pay ' + fmtPlain(state.finalTk) + ' & Enroll';
+    const active = getActiveMethods();
+    if (state.finalTk <= 0) {
+      $('pay').disabled = false;
+      $('pay').textContent = 'Enroll Free Now';
+    } else if (active.length === 0) {
+      $('pay').disabled = true;
+      $('pay').textContent = 'Payments Currently Paused';
+    } else {
+      $('pay').disabled = false;
+      $('pay').textContent = 'Pay ' + fmtPlain(state.finalTk) + ' & Enroll';
+    }
     syncWalletHint();
   }
 
@@ -296,13 +339,20 @@ footer p{text-align:center;font-size:12px;color:#e0293f;font-weight:700;margin-t
     state.couponDiscTk = Number(d.couponDiscTk || 0);
     state.walletBalanceTk = Number(d.walletBalanceTk || 0);
 
+    if (d.paymentsEnabled !== undefined) paymentsEnabled = !!d.paymentsEnabled;
+    if (d.bkashEnabled !== undefined) bkashEnabled = !!d.bkashEnabled;
+    if (d.nagadEnabled !== undefined) nagadEnabled = !!d.nagadEnabled;
+    if (d.walletEnabled !== undefined) walletEnabled = !!d.walletEnabled;
+    if (d.timerEnabled !== undefined) timerEnabled = !!d.timerEnabled;
+
     if (d.studentsText) $('stStudents').textContent = d.studentsText;
     if (d.unitsCount !== undefined) $('stUnits').textContent = d.unitsCount;
     if (d.unitsLabel) $('stUnitsLbl').textContent = d.unitsLabel;
     if (d.offerDeadlineMs) {
       offerEndMs = Number(d.offerDeadlineMs);
-      tick();
     }
+    tick();
+    buildPaymentCards();
     renderPrices();
   };
 

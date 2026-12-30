@@ -79,6 +79,15 @@ interface CourseSubjectItem {
   exams: CourseExamItem[];
 }
 
+interface CourseTeacherInfo {
+  id: string;
+  name: string;
+  title: string;
+  avatarUrl: string | null;
+  bio: string | null;
+  slug: string;
+}
+
 interface CourseDetail {
   id: string;
   slug: string;
@@ -89,7 +98,9 @@ interface CourseDetail {
   coverUrl: string;
   instructorName: string;
   instructorTitle: string;
+  instructorAvatar?: string | null;
   instructorBio: string | null;
+  teachers?: CourseTeacherInfo[];
   category: { name: string; slug: string };
   className?: string | null;
   batchName?: string | null;
@@ -286,18 +297,35 @@ export const CourseDetailsPage: React.FC = () => {
 
   // Strict enrollment lock: non-demo videos & notes ALWAYS stay locked until explicit enrollment
   const hasFullCourseAccess = Boolean(course.isEnrolled);
-  const resolvedPaidPriceCents = course.paidPriceCents || course.priceCents || 49900;
+  const resolvedPaidPriceCents =
+    typeof course.paidPriceCents === 'number'
+      ? course.paidPriceCents
+      : typeof course.priceCents === 'number'
+        ? course.priceCents
+        : 49900;
   const resolvedOrigPriceCents =
     course.originalCents && course.originalCents > resolvedPaidPriceCents
       ? course.originalCents
-      : Math.max(resolvedPaidPriceCents + 10000, Math.ceil((resolvedPaidPriceCents * 1.65) / 5000) * 5000);
+      : resolvedPaidPriceCents > 0
+        ? Math.max(
+            resolvedPaidPriceCents + 10000,
+            Math.ceil((resolvedPaidPriceCents * 1.65) / 5000) * 5000
+          )
+        : 0;
   const resolvedDiscountPct =
-    course.discountPercent && course.discountPercent > 0
-      ? course.discountPercent
-      : Math.max(
-          1,
-          Math.min(95, Math.round(((resolvedOrigPriceCents - resolvedPaidPriceCents) / resolvedOrigPriceCents) * 100))
-        );
+    resolvedOrigPriceCents > resolvedPaidPriceCents
+      ? course.discountPercent && course.discountPercent > 0
+        ? course.discountPercent
+        : Math.max(
+            1,
+            Math.min(
+              95,
+              Math.round(
+                ((resolvedOrigPriceCents - resolvedPaidPriceCents) / resolvedOrigPriceCents) * 100
+              )
+            )
+          )
+      : 0;
   const selectedSubject = selectedSubjectId
     ? normalizedSubjects.find((s) => s.id === selectedSubjectId) || null
     : null;
@@ -943,6 +971,49 @@ export const CourseDetailsPage: React.FC = () => {
             </h1>
             <p className="text-base text-slate-300 leading-relaxed">{course.description}</p>
 
+            {/* Course Teachers / Instructors Strip */}
+            {course.teachers && course.teachers.length > 0 && (
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                {course.teachers.map((t) => {
+                  const inner = (
+                    <>
+                      {t.avatarUrl ? (
+                        <img
+                          src={resolveApiUrl(t.avatarUrl)}
+                          alt={t.name}
+                          className="h-9 w-9 rounded-full object-cover border border-white/20"
+                        />
+                      ) : (
+                        <span className="grid h-9 w-9 place-items-center rounded-full bg-violet-600/40 text-xs font-extrabold text-white border border-white/20">
+                          {t.name.charAt(0).toUpperCase()}
+                        </span>
+                      )}
+                      <div className="leading-tight">
+                        <div className="text-xs font-bold text-white">{t.name}</div>
+                        <div className="text-[11px] text-slate-300">{t.title}</div>
+                      </div>
+                    </>
+                  );
+                  return t.slug ? (
+                    <Link
+                      key={t.id}
+                      to={`/creators/${t.slug}`}
+                      className="inline-flex items-center gap-2.5 rounded-2xl border border-white/15 bg-white/[0.06] px-3 py-1.5 hover:bg-white/[0.12] transition"
+                    >
+                      {inner}
+                    </Link>
+                  ) : (
+                    <div
+                      key={t.id}
+                      className="inline-flex items-center gap-2.5 rounded-2xl border border-white/15 bg-white/[0.06] px-3 py-1.5"
+                    >
+                      {inner}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center gap-5 text-sm text-slate-300 pt-1">
               <span className="flex items-center gap-1.5">
                 <Clock className="h-4 w-4 text-violet-400" />
@@ -966,12 +1037,16 @@ export const CourseDetailsPage: React.FC = () => {
                   <span className="font-display text-3xl font-extrabold text-white">
                     {formatPrice(resolvedPaidPriceCents)}
                   </span>
-                  <span className="text-sm font-semibold text-slate-400 line-through">
-                    {formatPrice(resolvedOrigPriceCents)}
-                  </span>
-                  <span className="rounded-full bg-rose-500 px-2.5 py-0.5 text-[10.5px] font-extrabold text-white shadow">
-                    {resolvedDiscountPct}% OFF
-                  </span>
+                  {resolvedOrigPriceCents > resolvedPaidPriceCents && (
+                    <span className="text-sm font-semibold text-slate-400 line-through">
+                      {formatPrice(resolvedOrigPriceCents)}
+                    </span>
+                  )}
+                  {resolvedDiscountPct > 0 && (
+                    <span className="rounded-full bg-rose-500 px-2.5 py-0.5 text-[10.5px] font-extrabold text-white shadow">
+                      {resolvedDiscountPct}% OFF
+                    </span>
+                  )}
                 </div>
               </div>
 

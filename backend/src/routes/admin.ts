@@ -59,6 +59,8 @@ import {
   ingestRemoteThumbnailToR2,
 } from '../lib/secureDocService';
 import { getPaymentGatewayNumbers, updatePaymentGatewayNumbers } from './wallet';
+import { getPlatformConfig, updatePlatformConfig } from '../lib/platformConfig';
+import { invalidateQuestionBankCache } from './exams';
 import { env, isR2Configured } from '../config/env';
 
 const router = Router();
@@ -78,11 +80,55 @@ router.use((req, res, next) => {
     res.on('finish', () => {
       if (res.statusCode >= 200 && res.statusCode < 300) {
         invalidateCatalogEdgeCache();
+        invalidateQuestionBankCache();
       }
     });
   }
   next();
 });
+
+async function syncCourseDirectoryBindings(
+  courseId: string,
+  teacherIds?: string[],
+  creatorProfileId?: string | null
+) {
+  if (teacherIds === undefined && creatorProfileId === undefined) return;
+  const profiles = await prisma.creatorProfile.findMany({
+    select: { id: true, kind: true, courseIdsJson: true },
+  });
+  const teacherSet = teacherIds ? new Set(teacherIds) : null;
+
+  for (const p of profiles) {
+    let ids: string[] = [];
+    try {
+      const parsed = JSON.parse(p.courseIdsJson || '[]');
+      if (Array.isArray(parsed)) ids = parsed.map(String);
+    } catch {
+      ids = [];
+    }
+    const had = ids.includes(courseId);
+    let nextIds = ids;
+
+    if (p.kind === 'TEACHER' && teacherSet !== null) {
+      const shouldHave = teacherSet.has(p.id);
+      if (shouldHave && !had) nextIds = [...ids, courseId];
+      else if (!shouldHave && had) nextIds = ids.filter((id) => id !== courseId);
+    } else if (p.kind === 'CREATOR' && creatorProfileId !== undefined) {
+      const shouldHave = Boolean(creatorProfileId && p.id === creatorProfileId);
+      if (shouldHave && !had) nextIds = [...ids, courseId];
+      else if (!shouldHave && had) nextIds = ids.filter((id) => id !== courseId);
+    }
+
+    if (nextIds !== ids) {
+      await prisma.creatorProfile.update({
+        where: { id: p.id },
+        data: { courseIdsJson: JSON.stringify(Array.from(new Set(nextIds))) },
+      });
+    }
+  }
+
+  await syncCreatorDirectorySnapshotAndPurgeCache();
+}
 
 // ------------------------------------------------------------
 // 1. Analytics Overview
@@ -169,10 +215,48 @@ router.post('/categories', async (req, res, next) => {
         slug: z.string().min(2).max(80),
         icon: z.string().optional(),
         description: z.string().optional(),
+        sortOrder: z.number().int().optional(),
       })
       .parse(req.body);
     const category = await prisma.category.create({ data });
     return res.status(201).json({ category });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/categories/:categoryId', async (req, res, next) => {
+  try {
+    const data = z
+      .object({
+        name: z.string().min(2).max(80).optional(),
+        slug: z.string().min(2).max(80).optional(),
+        icon: z.string().nullable().optional(),
+        description: z.string().nullable().optional(),
+        sortOrder: z.number().int().optional(),
+      })
+      .parse(req.body);
+    const category = await prisma.category.update({
+      where: { id: String(req.params.categoryId) },
+      data,
+    });
+    return res.json({ category });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/categories/:categoryId', async (req, res, next) => {
+  try {
+    const categoryId = String(req.params.categoryId);
+    const used = await prisma.course.count({ where: { categoryId } });
+    if (used > 0) {
+      return res.status(400).json({
+        error: `Cannot delete category while ${used} course(s) belong to it. Reassign those courses first.`,
+      });
+    }
+    await prisma.category.delete({ where: { id: categoryId } });
+    return res.json({ message: 'Category deleted' });
   } catch (err) {
     next(err);
   }
@@ -239,6 +323,8 @@ router.get('/courses', async (_req, res, next) => {
       orderBy: { createdAt: 'desc' },
     });
 
+    const directory = await getAllCreatorDirectoryEntries(true);
+
     const enrichedCourses = courses.map((course) => {
       let totalLessons = 0;
       let uploadedVideos = 0;
@@ -262,8 +348,34 @@ router.get('/courses', async (_req, res, next) => {
       }
       for (const ch of course.chapters) countLessons(ch.lessons);
 
+      const teacherIds = directory.teachers
+        .filter((t) => t.courseIds.includes(course.id) || doesCourseBelongToTeacher(t, course as never))
+        .map((t) => t.id);
+      const matchedCreator = directory.creators.find(
+        (cp) => cp.courseIds.includes(course.id) || doesCourseBelongToCreator(cp, course as never)
+      );
+
+      let features: string[] = [];
+      let tags: string[] = [];
+      try {
+        const pf = JSON.parse(course.featuresJson || '[]');
+        if (Array.isArray(pf)) features = pf.map(String);
+      } catch {
+        features = [];
+      }
+      try {
+        const pt = JSON.parse(course.tagsJson || '[]');
+        if (Array.isArray(pt)) tags = pt.map(String);
+      } catch {
+        tags = [];
+      }
+
       return {
         ...course,
+        teacherIds,
+        creatorProfileId: matchedCreator?.id || null,
+        features,
+        tags,
         stats: {
           totalSubjects: course.subjects.length,
           totalChapters: course.chapters.length,
@@ -308,12 +420,23 @@ router.post('/courses', async (req, res, next) => {
         coverUrl: mediaUrlSchema.optional(),
         instructorName: z.string().min(2).default('Learnix Academic Team'),
         instructorTitle: z.string().default('Senior Instructor'),
+        instructorAvatar: mediaUrlSchema.nullable().optional(),
+        instructorBio: z.string().max(2000).nullable().optional(),
+        teacherIds: z.array(z.string().min(1)).optional(),
+        creatorProfileId: z.string().nullable().optional(),
         categoryId: z.string().optional(),
         level: z.enum(['Beginner', 'Intermediate', 'Advanced']).default('Intermediate'),
+        language: z.string().min(2).max(40).default('Bangla'),
         priceCents: z.number().int().min(0).default(0),
+        originalCents: z.number().int().min(0).nullable().optional(),
         isPremium: z.boolean().default(true),
         isFeatured: z.boolean().default(false),
+        isPopular: z.boolean().default(false),
         isPublished: z.boolean().default(true),
+        ratingAvg: z.number().min(1).max(5).optional(),
+        ratingCount: z.number().int().min(0).optional(),
+        features: z.array(z.string().min(1).max(200)).optional(),
+        tags: z.array(z.string().min(1).max(80)).optional(),
         subjects: z.array(z.string().min(1).max(100)).optional(),
       })
       .parse(req.body);
@@ -350,6 +473,33 @@ router.post('/courses', async (req, res, next) => {
     const cleanSubjects = Array.from(
       new Set((data.subjects || []).map((s) => s.trim()).filter(Boolean))
     );
+    const cleanFeatures =
+      data.features && data.features.length > 0
+        ? data.features.map((f) => f.trim()).filter(Boolean)
+        : [
+            'Subject-wise Classes, Notes & Exams',
+            'Adaptive HD Streaming',
+            'Chapter & Topic structured lectures',
+          ];
+    const cleanTags = (data.tags || []).map((t) => t.trim()).filter(Boolean);
+
+    let leadName = data.instructorName.trim();
+    let leadTitle = data.instructorTitle.trim();
+    let leadAvatar = data.instructorAvatar || null;
+    let leadBio = data.instructorBio?.trim() || null;
+
+    if (data.teacherIds && data.teacherIds.length > 0) {
+      const selectedTeachers = await prisma.creatorProfile.findMany({
+        where: { id: { in: data.teacherIds }, kind: 'TEACHER' },
+        orderBy: { sortOrder: 'asc' },
+      });
+      if (selectedTeachers.length > 0) {
+        leadName = selectedTeachers.map((t) => t.name).join(', ');
+        leadTitle = selectedTeachers[0].subtitle || leadTitle;
+        leadAvatar = leadAvatar || selectedTeachers[0].avatarUrl || null;
+        leadBio = leadBio || selectedTeachers[0].bio || null;
+      }
+    }
 
     const course = await prisma.course.create({
       data: {
@@ -361,19 +511,26 @@ router.post('/courses', async (req, res, next) => {
         batchName: cleanBatch,
         thumbnailUrl: defaultThumb,
         coverUrl: data.coverUrl || defaultThumb,
-        instructorName: data.instructorName.trim(),
-        instructorTitle: data.instructorTitle.trim(),
+        instructorName: leadName,
+        instructorTitle: leadTitle,
+        instructorAvatar: leadAvatar,
+        instructorBio: leadBio,
         categoryId,
         level: data.level,
+        language: data.language,
         priceCents: data.priceCents,
-        isPremium: data.isPremium,
+        originalCents:
+          data.originalCents !== undefined && data.originalCents !== null
+            ? Math.max(data.originalCents, data.priceCents)
+            : null,
+        isPremium: data.priceCents > 0 ? true : data.isPremium,
         isFeatured: data.isFeatured,
+        isPopular: data.isPopular,
         isPublished: data.isPublished,
-        featuresJson: JSON.stringify([
-          'Subject-wise Classes, Notes & Exams',
-          'Adaptive HD Streaming',
-          'Chapter & Topic structured lectures',
-        ]),
+        ...(data.ratingAvg !== undefined ? { ratingAvg: data.ratingAvg } : {}),
+        ...(data.ratingCount !== undefined ? { ratingCount: data.ratingCount } : {}),
+        featuresJson: JSON.stringify(cleanFeatures),
+        tagsJson: JSON.stringify(cleanTags),
         subjects: cleanSubjects.length
           ? {
               create: cleanSubjects.map((name, idx) => ({
@@ -386,6 +543,8 @@ router.post('/courses', async (req, res, next) => {
       include: { category: true, subjects: { orderBy: { sortOrder: 'asc' } } },
     });
 
+    await syncCourseDirectoryBindings(course.id, data.teacherIds, data.creatorProfileId);
+
     return res.status(201).json({ course });
   } catch (err) {
     next(err);
@@ -394,19 +553,31 @@ router.post('/courses', async (req, res, next) => {
 
 router.patch('/courses/:courseId', async (req, res, next) => {
   try {
+    const courseId = String(req.params.courseId);
     const data = z
       .object({
         title: z.string().min(2).max(160).optional(),
+        slug: z.string().min(2).max(160).optional(),
         subtitle: z.string().optional(),
         description: z.string().optional(),
         className: z.string().max(80).nullable().optional(),
         batchName: z.string().max(80).nullable().optional(),
-        instructorName: z.string().min(2).max(120).optional(),
-        instructorTitle: z.string().max(120).optional(),
+        instructorName: z.string().min(2).max(240).optional(),
+        instructorTitle: z.string().max(160).optional(),
         instructorAvatar: mediaUrlSchema.nullable().optional(),
+        instructorBio: z.string().max(2000).nullable().optional(),
+        teacherIds: z.array(z.string().min(1)).optional(),
+        creatorProfileId: z.string().nullable().optional(),
         categoryId: z.string().min(1).optional(),
         level: z.enum(['Beginner', 'Intermediate', 'Advanced']).optional(),
+        language: z.string().min(2).max(40).optional(),
         priceCents: z.number().int().min(0).optional(),
+        originalCents: z.number().int().min(0).nullable().optional(),
+        totalDurationSec: z.number().int().min(0).optional(),
+        ratingAvg: z.number().min(1).max(5).optional(),
+        ratingCount: z.number().int().min(0).optional(),
+        features: z.array(z.string().min(1).max(200)).optional(),
+        tags: z.array(z.string().min(1).max(80)).optional(),
         isPremium: z.boolean().optional(),
         isFeatured: z.boolean().optional(),
         isPopular: z.boolean().optional(),
@@ -416,10 +587,41 @@ router.patch('/courses/:courseId', async (req, res, next) => {
       })
       .parse(req.body);
 
+    const { teacherIds, creatorProfileId, features, tags, ...rest } = data;
+    const updatePayload: Record<string, unknown> = { ...rest };
+
+    if (features !== undefined) {
+      updatePayload.featuresJson = JSON.stringify(
+        features.map((f) => f.trim()).filter(Boolean)
+      );
+    }
+    if (tags !== undefined) {
+      updatePayload.tagsJson = JSON.stringify(tags.map((t) => t.trim()).filter(Boolean));
+    }
+
+    if (teacherIds && teacherIds.length > 0 && !rest.instructorName) {
+      const selectedTeachers = await prisma.creatorProfile.findMany({
+        where: { id: { in: teacherIds }, kind: 'TEACHER' },
+        orderBy: { sortOrder: 'asc' },
+      });
+      if (selectedTeachers.length > 0) {
+        updatePayload.instructorName = selectedTeachers.map((t) => t.name).join(', ');
+        if (!rest.instructorTitle && selectedTeachers[0].subtitle) {
+          updatePayload.instructorTitle = selectedTeachers[0].subtitle;
+        }
+        if (rest.instructorAvatar === undefined && selectedTeachers[0].avatarUrl) {
+          updatePayload.instructorAvatar = selectedTeachers[0].avatarUrl;
+        }
+      }
+    }
+
     const course = await prisma.course.update({
-      where: { id: String(req.params.courseId) },
-      data,
+      where: { id: courseId },
+      data: updatePayload,
     });
+
+    await syncCourseDirectoryBindings(courseId, teacherIds, creatorProfileId);
+
     return res.json({ course });
   } catch (err) {
     next(err);
@@ -537,6 +739,30 @@ router.post('/courses/:courseId/notes', async (req, res, next) => {
       },
     });
     return res.status(201).json({ note });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/notes/:noteId', async (req, res, next) => {
+  try {
+    const data = z
+      .object({
+        title: z.string().min(1).max(180).optional(),
+        subjectId: z.string().nullable().optional(),
+        chapterId: z.string().nullable().optional(),
+        topic: z.string().max(160).nullable().optional(),
+        description: z.string().max(1000).nullable().optional(),
+        fileUrl: mediaUrlSchema.nullable().optional(),
+        content: z.string().nullable().optional(),
+        sortOrder: z.number().int().optional(),
+      })
+      .parse(req.body);
+    const note = await prisma.courseNote.update({
+      where: { id: String(req.params.noteId) },
+      data,
+    });
+    return res.json({ note });
   } catch (err) {
     next(err);
   }
@@ -1013,8 +1239,16 @@ router.post('/videos/import-link', async (req, res, next) => {
 
 router.get('/payment-gateways', async (_req, res, next) => {
   try {
-    const gateways = await getPaymentGatewayNumbers();
-    return res.json({ gateways });
+    const [gateways, cfg] = await Promise.all([getPaymentGatewayNumbers(), getPlatformConfig()]);
+    return res.json({
+      gateways: {
+        ...gateways,
+        paymentsEnabled: cfg.paymentsEnabled,
+        bkashEnabled: cfg.bkashEnabled,
+        nagadEnabled: cfg.nagadEnabled,
+        walletEnabled: cfg.walletEnabled,
+      },
+    });
   } catch (err) {
     next(err);
   }
@@ -1024,12 +1258,38 @@ router.put('/payment-gateways', async (req, res, next) => {
   try {
     const body = z
       .object({
-        bkashNumber: z.string().trim().min(10).max(20),
-        nagadNumber: z.string().trim().min(10).max(20),
+        bkashNumber: z.string().trim().min(6).max(30),
+        nagadNumber: z.string().trim().min(6).max(30),
+        paymentsEnabled: z.boolean().optional(),
+        bkashEnabled: z.boolean().optional(),
+        nagadEnabled: z.boolean().optional(),
+        walletEnabled: z.boolean().optional(),
       })
       .parse(req.body || {});
-    const gateways = await updatePaymentGatewayNumbers(body);
-    return res.json({ gateways, message: 'bKash & Nagad receiver numbers updated.' });
+
+    const [gateways, cfg] = await Promise.all([
+      updatePaymentGatewayNumbers({
+        bkashNumber: body.bkashNumber,
+        nagadNumber: body.nagadNumber,
+      }),
+      updatePlatformConfig({
+        ...(body.paymentsEnabled !== undefined ? { paymentsEnabled: body.paymentsEnabled } : {}),
+        ...(body.bkashEnabled !== undefined ? { bkashEnabled: body.bkashEnabled } : {}),
+        ...(body.nagadEnabled !== undefined ? { nagadEnabled: body.nagadEnabled } : {}),
+        ...(body.walletEnabled !== undefined ? { walletEnabled: body.walletEnabled } : {}),
+      }),
+    ]);
+
+    return res.json({
+      gateways: {
+        ...gateways,
+        paymentsEnabled: cfg.paymentsEnabled,
+        bkashEnabled: cfg.bkashEnabled,
+        nagadEnabled: cfg.nagadEnabled,
+        walletEnabled: cfg.walletEnabled,
+      },
+      message: 'bKash & Nagad numbers and payment options updated.',
+    });
   } catch (err) {
     next(err);
   }
@@ -1544,6 +1804,8 @@ router.get('/students', async (_req, res, next) => {
         role: s.role.name,
         emailVerified: s.emailVerified,
         isActive: s.isActive,
+        walletBalanceCents: s.walletBalanceCents,
+        walletBalanceTk: Math.floor((s.walletBalanceCents || 0) / 100),
         createdAt: s.createdAt,
         enrollments: s.enrollments,
         examCount: s._count.examAttempts,
@@ -1557,6 +1819,104 @@ router.get('/students', async (_req, res, next) => {
           lastActiveAt: s.sessions[0]?.lastActiveAt || null,
         },
       })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/students/:userId', async (req, res, next) => {
+  try {
+    const userId = String(req.params.userId);
+    const data = z
+      .object({
+        fullName: z.string().min(2).max(120).optional(),
+        isActive: z.boolean().optional(),
+        role: z.enum(['STUDENT', 'ADMIN']).optional(),
+        walletBalanceTk: z.number().min(0).max(10_000_000).optional(),
+        walletAdjustmentNote: z.string().max(240).optional(),
+      })
+      .parse(req.body);
+
+    const existing = await prisma.user.findUnique({
+      where: { id: userId },
+      include: { role: true },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: 'Student account not found' });
+    }
+
+    let nextRoleId: string | undefined;
+    if (data.role && data.role !== existing.role.name) {
+      let roleRow = await prisma.role.findUnique({ where: { name: data.role } });
+      if (!roleRow) {
+        roleRow = await prisma.role.create({ data: { name: data.role } });
+      }
+      nextRoleId = roleRow.id;
+    }
+
+    const nextWalletCents =
+      data.walletBalanceTk !== undefined
+        ? Math.max(0, Math.round(data.walletBalanceTk * 100))
+        : undefined;
+    const walletDiffCents =
+      nextWalletCents !== undefined ? nextWalletCents - existing.walletBalanceCents : 0;
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const u = await tx.user.update({
+        where: { id: userId },
+        data: {
+          ...(data.fullName !== undefined ? { fullName: data.fullName.trim() } : {}),
+          ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
+          ...(nextRoleId ? { roleId: nextRoleId } : {}),
+          ...(nextWalletCents !== undefined ? { walletBalanceCents: nextWalletCents } : {}),
+          ...(data.isActive === false ? { sessionVersion: { increment: 1 } } : {}),
+        },
+        include: { role: true },
+      });
+
+      if (data.isActive === false) {
+        await tx.userSession.updateMany({
+          where: { userId, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+      }
+
+      if (nextWalletCents !== undefined && walletDiffCents !== 0) {
+        const refCode = `LNX-ADM-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
+        await tx.walletTransaction.create({
+          data: {
+            userId,
+            type: walletDiffCents > 0 ? 'ADMIN_CREDIT' : 'ADMIN_DEBIT',
+            amountCents: walletDiffCents,
+            balanceAfter: nextWalletCents,
+            provider: 'WALLET',
+            reference: refCode,
+            note:
+              data.walletAdjustmentNote?.trim() ||
+              `Admin wallet balance update (${walletDiffCents > 0 ? '+' : ''}৳${Math.round(walletDiffCents / 100)})`,
+          },
+        });
+      }
+
+      return u;
+    });
+
+    if (data.isActive === false || nextRoleId) {
+      invalidateSessionCacheByUserId(userId);
+      revokeAllBsaTicketsForUser(userId);
+    }
+
+    return res.json({
+      student: {
+        id: updated.id,
+        fullName: updated.fullName,
+        email: updated.email,
+        role: updated.role.name,
+        isActive: updated.isActive,
+        walletBalanceCents: updated.walletBalanceCents,
+        walletBalanceTk: Math.floor(updated.walletBalanceCents / 100),
+      },
     });
   } catch (err) {
     next(err);
@@ -1678,10 +2038,39 @@ router.post('/coupons', async (req, res, next) => {
 
 router.patch('/coupons/:couponId', async (req, res, next) => {
   try {
-    const data = z.object({ isActive: z.boolean() }).parse(req.body);
+    const data = z
+      .object({
+        code: z.string().min(3).max(40).optional(),
+        description: z.string().nullable().optional(),
+        discountType: z.enum(['PERCENTAGE', 'FIXED']).optional(),
+        discountValue: z.number().int().min(1).optional(),
+        minPurchaseCents: z.number().int().min(0).optional(),
+        maxUses: z.number().int().min(1).nullable().optional(),
+        perUserLimit: z.number().int().min(1).optional(),
+        courseId: z.string().nullable().optional(),
+        isActive: z.boolean().optional(),
+        expiresAt: z.string().nullable().optional(),
+      })
+      .parse(req.body);
+
+    const updateData: Record<string, unknown> = {};
+    if (data.code !== undefined) updateData.code = data.code.trim().toUpperCase();
+    if (data.description !== undefined) updateData.description = data.description;
+    if (data.discountType !== undefined) updateData.discountType = data.discountType;
+    if (data.discountValue !== undefined) updateData.discountValue = data.discountValue;
+    if (data.minPurchaseCents !== undefined) updateData.minPurchaseCents = data.minPurchaseCents;
+    if (data.maxUses !== undefined) updateData.maxUses = data.maxUses;
+    if (data.perUserLimit !== undefined) updateData.perUserLimit = data.perUserLimit;
+    if (data.courseId !== undefined) updateData.courseId = data.courseId || null;
+    if (data.isActive !== undefined) updateData.isActive = data.isActive;
+    if (data.expiresAt !== undefined) {
+      updateData.expiresAt = data.expiresAt ? new Date(data.expiresAt) : null;
+    }
+
     const coupon = await prisma.coupon.update({
       where: { id: String(req.params.couponId) },
-      data,
+      data: updateData,
+      include: { course: { select: { id: true, title: true } } },
     });
     return res.json({ coupon });
   } catch (err) {
@@ -1756,10 +2145,158 @@ router.post('/exams', async (req, res, next) => {
   }
 });
 
+router.patch('/exams/:examId', async (req, res, next) => {
+  try {
+    const data = z
+      .object({
+        title: z.string().min(2).max(180).optional(),
+        description: z.string().min(2).optional(),
+        examType: z.enum(['PRACTICE', 'MODEL', 'CHAPTER', 'SUBJECT', 'FULL_LENGTH']).optional(),
+        subject: z.string().min(1).optional(),
+        className: z.string().min(1).max(60).optional(),
+        groupName: z.string().min(1).max(60).optional(),
+        batchName: z.string().min(1).max(60).optional(),
+        chapterName: z.string().nullable().optional(),
+        questionFormat: z.enum(['MCQ', 'CQ', 'KA_VANDAR', 'KHA_VANDAR', 'WRITTEN']).optional(),
+        sourceTag: z.enum(['BOARD', 'SCHOOL', 'MADRASA', 'TEST_PAPER', 'MODEL']).optional(),
+        isLive: z.boolean().optional(),
+        isPublished: z.boolean().optional(),
+        courseId: z.string().nullable().optional(),
+        subjectId: z.string().nullable().optional(),
+        durationMinutes: z.number().int().min(1).max(300).optional(),
+        totalMarks: z.number().min(0).optional(),
+        passingPercent: z.number().min(1).max(100).optional(),
+        negativeMarking: z.number().min(0).max(5).optional(),
+        randomizeQuestions: z.boolean().optional(),
+        randomizeOptions: z.boolean().optional(),
+      })
+      .parse(req.body);
+
+    const exam = await prisma.exam.update({
+      where: { id: String(req.params.examId) },
+      data: {
+        ...data,
+        ...(data.courseId !== undefined ? { courseId: data.courseId || null } : {}),
+        ...(data.subjectId !== undefined ? { subjectId: data.subjectId || null } : {}),
+      },
+      include: {
+        course: { select: { id: true, title: true } },
+        _count: { select: { questions: true, attempts: true } },
+      },
+    });
+    return res.json({ exam });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.delete('/exams/:examId', async (req, res, next) => {
   try {
     await prisma.exam.delete({ where: { id: String(req.params.examId) } });
     return res.json({ message: 'Exam deleted' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/exams/:examId/questions', async (req, res, next) => {
+  try {
+    const examId = String(req.params.examId);
+    const rows = await prisma.question.findMany({
+      where: { examId },
+      orderBy: { sortOrder: 'asc' },
+    });
+    return res.json({
+      questions: rows.map((q) => {
+        let options: Array<{ id: string; text: string }> = [];
+        try {
+          const parsed = JSON.parse(q.optionsJson || '[]');
+          if (Array.isArray(parsed)) options = parsed;
+        } catch {
+          options = [];
+        }
+        return {
+          id: q.id,
+          examId: q.examId,
+          prompt: q.prompt,
+          options,
+          correctOption: q.correctOption,
+          explanation: q.explanation,
+          marks: q.marks,
+          chapterName: q.chapterName,
+          topic: q.topic,
+          questionType: q.questionType,
+          difficulty: q.difficulty,
+          sortOrder: q.sortOrder,
+        };
+      }),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/questions/:questionId', async (req, res, next) => {
+  try {
+    const questionId = String(req.params.questionId);
+    const data = z
+      .object({
+        prompt: z.string().min(2).optional(),
+        options: z.array(z.object({ id: z.string(), text: z.string().min(1) })).min(2).optional(),
+        correctOption: z.string().min(1).optional(),
+        explanation: z.string().optional(),
+        marks: z.number().min(0.25).optional(),
+        chapterName: z.string().optional(),
+        topic: z.string().optional(),
+        questionType: z.enum(['MCQ', 'CQ', 'WRITTEN', 'KA', 'KHA']).optional(),
+        difficulty: z.enum(['Easy', 'Medium', 'Hard']).optional(),
+      })
+      .parse(req.body);
+
+    const { options, ...rest } = data;
+    const updated = await prisma.question.update({
+      where: { id: questionId },
+      data: {
+        ...rest,
+        ...(options ? { optionsJson: JSON.stringify(options) } : {}),
+      },
+    });
+
+    const agg = await prisma.question.aggregate({
+      where: { examId: updated.examId },
+      _sum: { marks: true },
+    });
+    await prisma.exam.update({
+      where: { id: updated.examId },
+      data: { totalMarks: agg._sum.marks || 0 },
+    });
+
+    return res.json({ question: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/questions/:questionId', async (req, res, next) => {
+  try {
+    const questionId = String(req.params.questionId);
+    const existing = await prisma.question.findUnique({
+      where: { id: questionId },
+      select: { id: true, examId: true },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: 'Question not found' });
+    }
+    await prisma.question.delete({ where: { id: questionId } });
+    const agg = await prisma.question.aggregate({
+      where: { examId: existing.examId },
+      _sum: { marks: true },
+    });
+    await prisma.exam.update({
+      where: { id: existing.examId },
+      data: { totalMarks: agg._sum.marks || 0 },
+    });
+    return res.json({ message: 'Question deleted' });
   } catch (err) {
     next(err);
   }
@@ -2433,6 +2970,82 @@ router.post('/edge-cache/purge', async (_req, res) => {
     edgeCache: getEdgeCacheStats(),
     message: 'Edge and hot catalog cache purged.',
   });
+});
+
+// ------------------------------------------------------------
+// 9. Global Platform Features, Payment Options & UI Controls
+// ------------------------------------------------------------
+router.get('/platform-config', async (_req, res, next) => {
+  try {
+    const [config, paymentGateways, community] = await Promise.all([
+      getPlatformConfig(),
+      getPaymentGatewayNumbers(),
+      getCommunityLinksConfig(),
+    ]);
+    return res.json({ config, paymentGateways, community });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/platform-config', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        config: z
+          .object({
+            announcementEnabled: z.boolean().optional(),
+            announcementTitle: z.string().max(240).optional(),
+            announcementSubtitle: z.string().max(300).optional(),
+            announcementBgColor: z.string().max(20).optional(),
+            announcementLinkUrl: z.string().max(500).optional(),
+            paymentsEnabled: z.boolean().optional(),
+            checkoutTimerEnabled: z.boolean().optional(),
+            checkoutOfferHours: z.number().min(1).max(720).optional(),
+            bkashEnabled: z.boolean().optional(),
+            nagadEnabled: z.boolean().optional(),
+            walletEnabled: z.boolean().optional(),
+            referralEnabled: z.boolean().optional(),
+            referralRewardTk: z.number().min(0).max(5000).optional(),
+            heroCarouselEnabled: z.boolean().optional(),
+            heroAutoSlideSec: z.number().min(3).max(30).optional(),
+            creatorsRowEnabled: z.boolean().optional(),
+            teachersRowEnabled: z.boolean().optional(),
+            continueLearningEnabled: z.boolean().optional(),
+            recentlyAddedEnabled: z.boolean().optional(),
+            batchFilterPills: z.array(z.string().min(1).max(40)).optional(),
+            supportWhatsappUrl: z.string().max(500).optional(),
+            supportTelegramUrl: z.string().max(500).optional(),
+            supportEmail: z.string().max(160).optional(),
+            facebookPageUrl: z.string().max(500).optional(),
+            footerDisclaimer: z.string().max(1500).optional(),
+            copyrightText: z.string().max(120).optional(),
+          })
+          .optional(),
+        paymentGateways: z
+          .object({
+            bkashNumber: z.string().min(6).max(30),
+            nagadNumber: z.string().min(6).max(30),
+          })
+          .optional(),
+      })
+      .parse(req.body);
+
+    const [config, paymentGateways] = await Promise.all([
+      body.config ? updatePlatformConfig(body.config) : getPlatformConfig(),
+      body.paymentGateways
+        ? updatePaymentGatewayNumbers(body.paymentGateways)
+        : getPaymentGatewayNumbers(),
+    ]);
+
+    return res.json({
+      message: 'Platform features, payment options & gateway numbers saved.',
+      config,
+      paymentGateways,
+    });
+  } catch (err) {
+    next(err);
+  }
 });
 
 export default router;

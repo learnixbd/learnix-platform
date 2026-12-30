@@ -4,12 +4,13 @@ import { z } from 'zod';
 import { v4 as uuidv4 } from 'uuid';
 import { prisma } from '../lib/prisma';
 import { sha256 } from '../lib/crypto';
+import { getPlatformConfig } from '../lib/platformConfig';
 import { requireAuth, AuthRequest } from '../middleware/auth';
 
 const router = Router();
 
 export const REFERRAL_REWARD_TK = 50;
-export const REFERRAL_REWARD_CENTS = REFERRAL_REWARD_TK * 100; // 5000 cents = ৳50
+export const REFERRAL_REWARD_CENTS = REFERRAL_REWARD_TK * 100; // default 5000 cents = ৳50
 
 const PAYMENT_GATEWAY_META_KEY = 'payment_gateway_numbers_v1';
 
@@ -155,7 +156,7 @@ router.get('/summary', requireAuth, async (req: AuthRequest, res, next) => {
     const userId = req.user!.sub;
     const referralCode = await ensureUserReferralCode(userId);
 
-    const [user, referralClaims, transactions, gateways] = await Promise.all([
+    const [user, referralClaims, transactions, gateways, platformCfg] = await Promise.all([
       prisma.user.findUniqueOrThrow({
         where: { id: userId },
         select: {
@@ -178,6 +179,7 @@ router.get('/summary', requireAuth, async (req: AuthRequest, res, next) => {
         take: 30,
       }),
       getPaymentGatewayNumbers(),
+      getPlatformConfig(),
     ]);
 
     const referredUserIds = referralClaims.map((c) => c.referredUserId);
@@ -191,17 +193,27 @@ router.get('/summary', requireAuth, async (req: AuthRequest, res, next) => {
 
     const totalReferralEarnedCents = referralClaims.reduce((acc, c) => acc + c.rewardCents, 0);
     const resolvedPhone = user.verifiedPhoneNorm || extractBioPhone(user.bio) || null;
+    const activeRewardTk = platformCfg.referralRewardTk;
 
     return res.json({
       balanceCents: user.walletBalanceCents,
       balanceTk: Math.floor(user.walletBalanceCents / 100),
       referralCode: user.referralCode || referralCode,
-      referralRewardTk: REFERRAL_REWARD_TK,
+      referralRewardTk: activeRewardTk,
+      referralEnabled: platformCfg.referralEnabled,
       totalReferrals: referralClaims.length,
       totalReferralEarnedTk: Math.floor(totalReferralEarnedCents / 100),
       hasClaimedReferral: Boolean(user.referredById),
       verifiedPhone: resolvedPhone,
-      paymentGateways: gateways,
+      paymentGateways: {
+        ...gateways,
+        paymentsEnabled: platformCfg.paymentsEnabled,
+        bkashEnabled: platformCfg.bkashEnabled,
+        nagadEnabled: platformCfg.nagadEnabled,
+        walletEnabled: platformCfg.walletEnabled,
+        checkoutTimerEnabled: platformCfg.checkoutTimerEnabled,
+        checkoutOfferHours: platformCfg.checkoutOfferHours,
+      },
       referrals: referralClaims.map((c) => ({
         id: c.id,
         friendName: nameMap.get(c.referredUserId) || 'Learnix Student',
@@ -359,6 +371,16 @@ router.post('/referral/claim', requireAuth, async (req: AuthRequest, res, next) 
       });
     }
 
+    const platformCfg = await getPlatformConfig();
+    if (!platformCfg.referralEnabled) {
+      return res.status(403).json({
+        code: 'REFERRAL_DISABLED',
+        error: 'রেফারেল সিস্টেম বর্তমানে সাময়িকভাবে বন্ধ রয়েছে।',
+      });
+    }
+    const activeRewardTk = platformCfg.referralRewardTk;
+    const activeRewardCents = activeRewardTk * 100;
+
     try {
       const outcome = await prisma.$transaction(async (tx) => {
         const duplicateClaim = await tx.referralHardwareClaim.findFirst({
@@ -417,14 +439,14 @@ router.post('/referral/claim', requireAuth, async (req: AuthRequest, res, next) 
             boundDeviceKeyHash: boundKeyHash,
             platform: req.user!.platform || 'WEB',
             ipHash,
-            rewardCents: REFERRAL_REWARD_CENTS,
+            rewardCents: activeRewardCents,
           },
         });
 
         const updatedReferrer = await tx.user.update({
           where: { id: referrer.id },
           data: {
-            walletBalanceCents: { increment: REFERRAL_REWARD_CENTS },
+            walletBalanceCents: { increment: activeRewardCents },
           },
           select: { walletBalanceCents: true },
         });
@@ -434,20 +456,20 @@ router.post('/referral/claim', requireAuth, async (req: AuthRequest, res, next) 
           data: {
             userId: referrer.id,
             type: 'REFERRAL_BONUS',
-            amountCents: REFERRAL_REWARD_CENTS,
+            amountCents: activeRewardCents,
             balanceAfter: updatedReferrer.walletBalanceCents,
             provider: 'REFERRAL',
             reference: refTxCode,
             senderPhone: phoneNorm,
-            note: `Referral bonus (+৳${REFERRAL_REWARD_TK}) for inviting ${me.fullName}`,
+            note: `Referral bonus (+৳${activeRewardTk}) for inviting ${me.fullName}`,
           },
         });
 
         await tx.notification.create({
           data: {
             userId: referrer.id,
-            title: `রেফারেল বোনাস +৳${REFERRAL_REWARD_TK}!`,
-            message: `${me.fullName} তোমার রেফার কোড ব্যবহার করে যুক্ত হয়েছে। তোমার প্রোফাইল ব্যালেন্সে ৳${REFERRAL_REWARD_TK} যোগ হয়েছে!`,
+            title: `রেফারেল বোনাস +৳${activeRewardTk}!`,
+            message: `${me.fullName} তোমার রেফার কোড ব্যবহার করে যুক্ত হয়েছে। তোমার প্রোফাইল ব্যালেন্সে ৳${activeRewardTk} যোগ হয়েছে!`,
             type: 'SYSTEM',
             linkUrl: '/dashboard',
           },
@@ -458,8 +480,8 @@ router.post('/referral/claim', requireAuth, async (req: AuthRequest, res, next) 
 
       return res.status(201).json({
         success: true,
-        message: `রেফার কোড সফলভাবে যুক্ত হয়েছে! ${referrer.fullName}-এর ব্যালেন্সে ৳${REFERRAL_REWARD_TK} যোগ হয়েছে।`,
-        rewardTk: REFERRAL_REWARD_TK,
+        message: `রেফার কোড সফলভাবে যুক্ত হয়েছে! ${referrer.fullName}-এর ব্যালেন্সে ৳${activeRewardTk} যোগ হয়েছে।`,
+        rewardTk: activeRewardTk,
         referrerBalanceTk: Math.floor(outcome.updatedReferrer.walletBalanceCents / 100),
       });
     } catch (txErr: unknown) {

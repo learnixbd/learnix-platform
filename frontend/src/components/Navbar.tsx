@@ -159,12 +159,12 @@ export const Navbar: React.FC = () => {
           </form>
         ) : !user ? (
           <>
-            <Link to="/" className="flex items-center gap-2 sm:gap-2.5 group shrink-0">
-              <LearnixLogo
-                size={32}
-                className="transition-transform duration-200 group-hover:scale-105"
+            <Link to="/" className="flex items-center group shrink-0">
+              <LearnixWordmark
+                height={32}
+                isDark={useDarkChrome}
+                className="transition-transform duration-200 group-hover:scale-[1.03]"
               />
-              <LearnixWordmark height={18} isDark={useDarkChrome} />
             </Link>
 
             {/* Logged-out header actions (Desktop & Mobile): Get App + Sign in + Sign up */}
@@ -207,12 +207,12 @@ export const Navbar: React.FC = () => {
         ) : (
           <>
             <div className="flex items-center gap-6">
-              <Link to="/" className="flex items-center gap-2.5 group">
-                <LearnixLogo
-                  size={34}
-                  className="transition-transform duration-200 group-hover:scale-105"
+              <Link to="/" className="flex items-center group shrink-0">
+                <LearnixWordmark
+                  height={34}
+                  isDark={useDarkChrome}
+                  className="transition-transform duration-200 group-hover:scale-[1.03]"
                 />
-                <LearnixWordmark height={19} isDark={useDarkChrome} />
               </Link>
 
               <nav

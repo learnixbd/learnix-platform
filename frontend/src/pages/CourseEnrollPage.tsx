@@ -4,6 +4,7 @@ import { CheckCircle2, Play } from 'lucide-react';
 import { apiFetch, resolveApiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { useLearnixTheme } from '../lib/theme';
+import { usePlatformConfig } from '../lib/platformConfig';
 
 interface EnrollCourseDetail {
   id: string;
@@ -48,18 +49,21 @@ function formatTakaNumber(cents: number): string {
   return tk.toLocaleString('en-IN');
 }
 
-function computeOfferDeadlineMs(seedStr: string): number {
+function computeOfferDeadlineMs(seedStr: string, offerHours = 168): number {
   let hash = 2166136261;
   for (let i = 0; i < seedStr.length; i += 1) {
     hash ^= seedStr.charCodeAt(i);
     hash = Math.imul(hash, 16777619);
   }
-  const cycleMs = 10 * 24 * 60 * 60 * 1000;
-  const offsetMs = (Math.abs(hash) % (6 * 24 * 60 * 60 * 1000)) + 3 * 24 * 60 * 60 * 1000;
+  const safeHours = Math.max(1, Math.min(720, offerHours || 168));
+  const cycleMs = Math.max(24, safeHours) * 60 * 60 * 1000;
+  const maxOffset = Math.max(3600_000, Math.floor(safeHours * 3600_000 * 0.85));
+  const minOffset = Math.max(1800_000, Math.floor(safeHours * 3600_000 * 0.35));
+  const offsetMs = (Math.abs(hash) % Math.max(1, maxOffset - minOffset)) + minOffset;
   const now = Date.now();
   const bucketStart = Math.floor(now / cycleMs) * cycleMs;
   let target = bucketStart + offsetMs;
-  if (target - now < 6 * 60 * 60 * 1000) {
+  if (target <= now + 600_000) {
     target += cycleMs;
   }
   return target;
@@ -70,6 +74,7 @@ export const CourseEnrollPage: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const [theme] = useLearnixTheme();
+  const { config: platformCfg, paymentGateways: publicGateways } = usePlatformConfig();
   const isDark = theme === 'dark';
 
   const [course, setCourse] = useState<EnrollCourseDetail | null>(null);
@@ -136,9 +141,28 @@ export const CourseEnrollPage: React.FC = () => {
     };
   }, [slug, navigate, user]);
 
+  const paymentsEnabled = platformCfg.paymentsEnabled && publicGateways.paymentsEnabled !== false;
+  const bkashEnabled = paymentsEnabled && platformCfg.bkashEnabled;
+  const nagadEnabled = paymentsEnabled && platformCfg.nagadEnabled;
+  const walletEnabled = paymentsEnabled && platformCfg.walletEnabled;
+
+  useEffect(() => {
+    const enabledIds: Array<'BKASH' | 'NAGAD' | 'WALLET'> = [];
+    if (bkashEnabled) enabledIds.push('BKASH');
+    if (nagadEnabled) enabledIds.push('NAGAD');
+    if (walletEnabled) enabledIds.push('WALLET');
+    if (enabledIds.length > 0 && !enabledIds.includes(selectedMethod)) {
+      setSelectedMethod(enabledIds[0]);
+    }
+  }, [bkashEnabled, nagadEnabled, walletEnabled, selectedMethod]);
+
   const offerDeadlineMs = useMemo(
-    () => computeOfferDeadlineMs(course?.id || slug || 'learnix-offer'),
-    [course?.id, slug]
+    () =>
+      computeOfferDeadlineMs(
+        course?.id || slug || 'learnix-offer',
+        platformCfg.checkoutOfferHours || 168
+      ),
+    [course?.id, slug, platformCfg.checkoutOfferHours]
   );
 
   const countdown = useMemo(() => {
@@ -285,6 +309,11 @@ export const CourseEnrollPage: React.FC = () => {
         setEnrollError(err instanceof Error ? err.message : 'Could not complete enrollment');
         setEnrolling(false);
       }
+      return;
+    }
+
+    if (!paymentsEnabled || (!bkashEnabled && !nagadEnabled && !walletEnabled)) {
+      setEnrollError('কোর্স পেমেন্ট সাময়িকভাবে বন্ধ রয়েছে। কিছুক্ষণ পর আবার চেষ্টা করো।');
       return;
     }
 
@@ -490,7 +519,7 @@ export const CourseEnrollPage: React.FC = () => {
             </section>
 
             {/* Discount Offer Countdown */}
-            {!countdown.expired && (
+            {platformCfg.checkoutTimerEnabled && !countdown.expired && (
               <div
                 className="mt-3.5 rounded-[24px] p-4 text-center"
                 style={{
@@ -606,107 +635,137 @@ export const CourseEnrollPage: React.FC = () => {
               )}
             </div>
 
-            {/* Payment Method Grid (2-col bKash & Nagad + full-width Profile Balance) */}
-            <h2 className="mt-6 mb-2.5 text-[15px] font-extrabold">Payment method</h2>
-            <div className="grid grid-cols-2 gap-2.5">
-              {(
-                [
-                  {
-                    id: 'BKASH' as const,
-                    name: 'bKash',
-                    sub: '',
-                    icon: (
-                      <img
-                        src="/icons/bkash-official.png"
-                        alt="bKash"
-                        className="h-full w-full object-cover"
-                      />
-                    ),
-                    bg: '#e2136e',
-                    full: false,
-                  },
-                  {
-                    id: 'NAGAD' as const,
-                    name: 'Nagad',
-                    sub: '',
-                    icon: (
-                      <img
-                        src="/icons/nagad-official.png"
-                        alt="Nagad"
-                        className="h-full w-full object-cover"
-                      />
-                    ),
-                    bg: '#ee6b1f',
-                    full: false,
-                  },
-                  {
-                    id: 'WALLET' as const,
-                    name: 'Profile Balance',
-                    sub:
-                      selectedMethod === 'WALLET' && availableWalletCents < afterCouponCents
-                        ? 'পর্যাপ্ত ব্যালেন্স নেই — bKash অথবা Nagad বেছে নাও'
-                        : 'Learnix balance থেকে পে করো',
-                    icon: <span className="text-[20px] font-black text-white">৳</span>,
-                    bg: '#0d9b6c',
-                    full: true,
-                  },
-                ]
-              ).map((pm) => {
-                const active = selectedMethod === pm.id;
-                return (
-                  <button
-                    key={pm.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedMethod(pm.id);
-                      setEnrollError('');
-                    }}
-                    className={`flex items-center gap-2.5 rounded-[22px] p-3 text-left transition-all cursor-pointer ${
-                      pm.full ? 'col-span-2' : ''
-                    }`}
+            {/* Payment Method Grid (dynamically reflects Admin ON/OFF switches) */}
+            {afterCouponCents > 0 && (
+              <>
+                <h2 className="mt-6 mb-2.5 text-[15px] font-extrabold">Payment method</h2>
+                {!paymentsEnabled || (!bkashEnabled && !nagadEnabled && !walletEnabled) ? (
+                  <div
+                    className="rounded-[22px] p-4 text-center text-[13px] font-bold"
                     style={{
                       backgroundColor: cardHex,
-                      border: `1.5px solid ${active ? '#7c3aed' : lnHex}`,
-                      boxShadow: active
-                        ? '0 0 0 3px rgba(124, 58, 237, 0.20)'
-                        : '0 10px 26px rgba(59, 23, 128, 0.06)',
+                      border: `1px solid ${lnHex}`,
+                      color: '#e0293f',
                     }}
                   >
-                    <span
-                      className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-[13px]"
-                      style={{ backgroundColor: pm.bg }}
-                    >
-                      {pm.icon}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-[14.5px] font-extrabold">{pm.name}</span>
-                      {pm.sub && (
-                        <small
-                          className="mt-0.5 block text-[12px] font-medium"
+                    কোর্স পেমেন্ট অপশন বর্তমানে সাময়িকভাবে বন্ধ রয়েছে।
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {(
+                      [
+                        bkashEnabled
+                          ? {
+                              id: 'BKASH' as const,
+                              name: 'bKash',
+                              sub: '',
+                              icon: (
+                                <img
+                                  src="/icons/bkash-official.png"
+                                  alt="bKash"
+                                  className="h-full w-full object-cover"
+                                />
+                              ),
+                              bg: '#e2136e',
+                              full: !nagadEnabled,
+                            }
+                          : null,
+                        nagadEnabled
+                          ? {
+                              id: 'NAGAD' as const,
+                              name: 'Nagad',
+                              sub: '',
+                              icon: (
+                                <img
+                                  src="/icons/nagad-official.png"
+                                  alt="Nagad"
+                                  className="h-full w-full object-cover"
+                                />
+                              ),
+                              bg: '#ee6b1f',
+                              full: !bkashEnabled,
+                            }
+                          : null,
+                        walletEnabled
+                          ? {
+                              id: 'WALLET' as const,
+                              name: 'Profile Balance',
+                              sub:
+                                selectedMethod === 'WALLET' && availableWalletCents < afterCouponCents
+                                  ? 'পর্যাপ্ত ব্যালেন্স নেই — অন্য পেমেন্ট মেথড বেছে নাও'
+                                  : 'Learnix balance থেকে পে করো',
+                              icon: <span className="text-[20px] font-black text-white">৳</span>,
+                              bg: '#0d9b6c',
+                              full: true,
+                            }
+                          : null,
+                      ].filter(Boolean) as Array<{
+                        id: 'BKASH' | 'NAGAD' | 'WALLET';
+                        name: string;
+                        sub: string;
+                        icon: React.ReactNode;
+                        bg: string;
+                        full: boolean;
+                      }>
+                    ).map((pm) => {
+                      const active = selectedMethod === pm.id;
+                      return (
+                        <button
+                          key={pm.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedMethod(pm.id);
+                            setEnrollError('');
+                          }}
+                          className={`flex items-center gap-2.5 rounded-[22px] p-3 text-left transition-all cursor-pointer ${
+                            pm.full ? 'col-span-2' : ''
+                          }`}
                           style={{
-                            color:
-                              pm.id === 'WALLET' &&
-                              active &&
-                              availableWalletCents < afterCouponCents
-                                ? '#e0293f'
-                                : muHex,
+                            backgroundColor: cardHex,
+                            border: `1.5px solid ${active ? '#7c3aed' : lnHex}`,
+                            boxShadow: active
+                              ? '0 0 0 3px rgba(124, 58, 237, 0.20)'
+                              : '0 10px 26px rgba(59, 23, 128, 0.06)',
                           }}
                         >
-                          {pm.sub}
-                        </small>
-                      )}
-                    </span>
-                    <span
-                      className="h-[22px] w-[22px] shrink-0 rounded-full transition-all"
-                      style={{
-                        border: active ? '6.5px solid #7c3aed' : `2px solid ${lnHex}`,
-                        backgroundColor: active ? '#ffffff' : 'transparent',
-                      }}
-                    />
-                  </button>
-                );
-              })}
-            </div>
+                          <span
+                            className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-[13px]"
+                            style={{ backgroundColor: pm.bg }}
+                          >
+                            {pm.icon}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-[14.5px] font-extrabold">{pm.name}</span>
+                            {pm.sub && (
+                              <small
+                                className="mt-0.5 block text-[12px] font-medium"
+                                style={{
+                                  color:
+                                    pm.id === 'WALLET' &&
+                                    active &&
+                                    availableWalletCents < afterCouponCents
+                                      ? '#e0293f'
+                                      : muHex,
+                                }}
+                              >
+                                {pm.sub}
+                              </small>
+                            )}
+                          </span>
+                          <span
+                            className="h-[22px] w-[22px] shrink-0 rounded-full transition-all"
+                            style={{
+                              border: active ? '6.5px solid #7c3aed' : `2px solid ${lnHex}`,
+                              backgroundColor: active ? '#ffffff' : 'transparent',
+                            }}
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            )}
 
             {/* Summary Breakdown Box */}
             <div
@@ -746,11 +805,19 @@ export const CourseEnrollPage: React.FC = () => {
             <div className="mt-4">
               <button
                 type="button"
-                disabled={enrolling}
+                disabled={
+                  enrolling ||
+                  (afterCouponCents > 0 &&
+                    (!paymentsEnabled || (!bkashEnabled && !nagadEnabled && !walletEnabled)))
+                }
                 onClick={() => void handleCheckout()}
-                className="lx-shimmer-pay w-full rounded-[20px] py-[18px] text-[18px] font-extrabold text-white shadow-[0_12px_28px_rgba(91,33,214,0.32)] transition-transform active:scale-[0.98] disabled:opacity-65 cursor-pointer"
+                className="lx-shimmer-pay w-full rounded-[20px] py-[18px] text-[18px] font-extrabold text-white shadow-[0_12px_28px_rgba(91,33,214,0.32)] transition-transform active:scale-[0.98] disabled:opacity-55 cursor-pointer"
               >
-                {enrolling ? 'Processing...' : `Pay ৳${payableTk} & Enroll`}
+                {enrolling
+                  ? 'Processing...'
+                  : afterCouponCents <= 0
+                    ? 'Enroll for Free'
+                    : `Pay ৳${payableTk} & Enroll`}
               </button>
 
               {enrollError && (

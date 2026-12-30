@@ -12,6 +12,7 @@ import { CreatorsSection } from '../components/CreatorsSection';
 import { HoverScrollRow } from '../components/HoverScrollRow';
 import { useAuth, AcademicProfile } from '../context/AuthContext';
 import { useLearnixTheme } from '../lib/theme';
+import { usePlatformConfig } from '../lib/platformConfig';
 
 export const COURSE_BATCH_PILLS = [
   { key: '', label: 'All' },
@@ -102,6 +103,7 @@ export function resolveStudentAcademicBatch(
 export const CoursesPage: React.FC = () => {
   const { user } = useAuth();
   const [theme] = useLearnixTheme();
+  const { config: platformCfg } = usePlatformConfig();
   const isDark = theme === 'dark';
   const [searchParams, setSearchParams] = useSearchParams();
   const urlQuery = searchParams.get('q') || '';
@@ -221,7 +223,13 @@ export const CoursesPage: React.FC = () => {
           </div>
         ) : (
           <div className="no-scrollbar flex items-center gap-2 overflow-x-auto max-w-full sm:max-w-[68%] pb-0.5">
-            {COURSE_BATCH_PILLS.map((pill) => {
+            {(platformCfg.batchFilterPills && platformCfg.batchFilterPills.length > 0
+              ? platformCfg.batchFilterPills.map((lbl) => ({
+                  key: lbl.toLowerCase() === 'all' ? '' : lbl,
+                  label: lbl,
+                }))
+              : COURSE_BATCH_PILLS
+            ).map((pill) => {
               const active = guestBatch === pill.key;
               return (
                 <button

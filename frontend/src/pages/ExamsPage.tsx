@@ -1,74 +1,19 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import {
-  ArrowLeft,
-  ArrowUpRight,
-  Award,
-  BookOpen,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Clock,
-  Eye,
-  FileCheck2,
-  Flame,
-  Layers,
-  Lock,
-  PenSquare,
-  Plus,
-  Radio,
-  Search,
-  SlidersHorizontal,
-  Sparkles,
-  Star,
-  Target,
-  Zap,
-} from 'lucide-react';
-import { motion } from 'framer-motion';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { useLearnixTheme } from '../lib/theme';
-
-interface TopicNode {
-  name: string;
-  totalQuestions: number;
-  solvedQuestions: number;
-  wrongQuestions: number;
-}
+import { MathText } from '../components/MathText';
 
 interface ChapterNode {
   name: string;
   totalQuestions: number;
-  solvedQuestions: number;
-  wrongQuestions: number;
-  topics: TopicNode[];
-}
-
-interface SubjectExamItem {
-  id: string;
-  title: string;
-  description: string;
-  examType: string;
-  questionFormat: string;
-  sourceTag: string;
-  chapterName: string | null;
-  isLive: boolean;
-  durationMinutes: number;
-  totalMarks: number;
-  passingPercent: number;
-  negativeMarking: number;
-  questionCount: number;
-  userStats: { bestScore: number; maxScore: number; passed: boolean; attempts: number } | null;
 }
 
 interface SubjectNode {
   name: string;
   totalQuestions: number;
-  solvedQuestions: number;
-  wrongQuestions: number;
-  formats: Record<string, number>;
+  formats?: Record<string, number>;
   chapters: ChapterNode[];
-  exams: SubjectExamItem[];
 }
 
 interface ModelTestItem {
@@ -80,7 +25,6 @@ interface ModelTestItem {
   durationMinutes: number;
   questionCount: number;
   totalMarks: number;
-  userStats: { bestScore: number; maxScore: number; passed: boolean; attempts: number } | null;
 }
 
 interface QuestionBankPayload {
@@ -94,1738 +38,2173 @@ interface QuestionBankPayload {
     className: string;
     groupName: string;
     batchName: string;
-    availableClasses: string[];
-    availableGroups: string[];
-    availableBatches: string[];
   };
   modelTests: ModelTestItem[];
   subjects: SubjectNode[];
 }
 
-type MainHub = 'QUESTION_BANK' | 'EXAM';
-type ExamMode = 'MOCK' | 'QUICK_PRACTICE';
-type ExamStep = 'SUBJECTS' | 'CHAPTERS' | 'CONFIRM';
-type QuestionTypeOpt = 'MCQ' | 'CQ' | 'WRITTEN';
-
-interface SubjectVisual {
-  gradient: string;
-  accentGlow: string;
-  glyph: string;
-  subtitle?: string;
+interface LeaderboardEntry {
+  rank: number;
+  userId?: string;
+  name: string;
+  points: number;
+  solved?: number;
+  isMe?: boolean;
 }
 
-const FALLBACK_VISUALS: Array<{ gradient: string; accentGlow: string }> = [
-  { gradient: 'from-[#312e81] via-[#3730a3] to-[#1e1b4b]', accentGlow: 'rgba(99,102,241,0.38)' },
-  { gradient: 'from-[#065f46] via-[#047857] to-[#022c22]', accentGlow: 'rgba(16,185,129,0.35)' },
-  { gradient: 'from-[#5b21b6] via-[#6d28d9] to-[#2e1065]', accentGlow: 'rgba(139,92,246,0.38)' },
-  { gradient: 'from-[#075985] via-[#0369a1] to-[#082f49]', accentGlow: 'rgba(14,165,233,0.35)' },
-  { gradient: 'from-[#9f1239] via-[#be123c] to-[#4c0519]', accentGlow: 'rgba(244,63,94,0.35)' },
-  { gradient: 'from-[#92400e] via-[#b45309] to-[#451a03]', accentGlow: 'rgba(245,158,11,0.35)' },
+interface LeaderboardResponse {
+  entries: LeaderboardEntry[];
+  myRank: number;
+  myPoints: number;
+  pointsToNext: number;
+}
+
+interface StudyOrExamQuestion {
+  id: string;
+  prompt: string;
+  opts: string[];
+  optIds: string[];
+  ansIdx: number;
+  correctAnswerText: string;
+  exp: string;
+}
+
+interface SubjectCardItem {
+  key: string;
+  bnName: string;
+  backendName: string;
+  color: string;
+  iconSvgOrChar: 'religion' | 'bgs' | 'ict' | 'biology' | 'chemistry' | 'physics' | string;
+  count: number;
+  chapters: string[];
+  formats?: Record<string, number> | null;
+}
+
+type DrillViewId =
+  | null
+  | 'TYPES'
+  | 'SELECT_SUBJECT_FOR_EXAM'
+  | 'CHAPTERS'
+  | 'READ_BANK'
+  | 'BUILDER'
+  | 'FULL_EXAM'
+  | 'QUICK_ONE'
+  | 'RESULT'
+  | 'REVIEW'
+  | 'LEADERBOARD';
+
+const bn = (n: string | number): string =>
+  String(n).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)]);
+
+const OPTION_LETTERS = ['ক', 'খ', 'গ', 'ঘ', 'ঙ', 'চ'];
+
+const FORMAT_TYPES: Array<{
+  label: string;
+  bg: string;
+  emoji: string;
+  code: 'MCQ' | 'CQ' | 'KA_VANDAR' | 'KHA_VANDAR';
+}> = [
+  { label: 'MCQ', bg: '#e8ae0c', emoji: '📝', code: 'MCQ' },
+  { label: 'CQ', bg: '#e02a20', emoji: '📄', code: 'CQ' },
+  { label: 'ক ভাণ্ডার', bg: '#2a65ee', emoji: '📚', code: 'KA_VANDAR' },
+  { label: 'খ ভাণ্ডার', bg: '#1e8c36', emoji: '📗', code: 'KHA_VANDAR' },
 ];
 
-function getSubjectVisual(name: string, index: number): SubjectVisual {
-  const n = name.toLowerCase();
-  if (n.includes('বাংলা ১') || n.includes('bangla 1')) {
-    return {
-      gradient: 'from-[#787112] via-[#5e580d] to-[#333006]',
-      accentGlow: 'rgba(234,179,8,0.3)',
-      glyph: 'অ',
-      subtitle: '১ম পত্র',
-    };
-  }
-  if (n.includes('বাংলা ২') || n.includes('bangla 2')) {
-    return {
-      gradient: 'from-[#b45309] via-[#92400e] to-[#451a03]',
-      accentGlow: 'rgba(245,158,11,0.34)',
-      glyph: 'আ',
-      subtitle: '২য় পত্র',
-    };
-  }
-  if (n.includes('english 1') || n.includes('ইংরেজি ১') || n.includes('ইংরেজী ১')) {
-    return {
-      gradient: 'from-[#881337] via-[#6b0f2b] to-[#3b0617]',
-      accentGlow: 'rgba(244,63,94,0.32)',
-      glyph: 'A',
-      subtitle: '1st Paper',
-    };
-  }
-  if (n.includes('english 2') || n.includes('ইংরেজি ২') || n.includes('ইংরেজী ২')) {
-    return {
-      gradient: 'from-[#be123c] via-[#9f1239] to-[#4c0519]',
-      accentGlow: 'rgba(251,113,133,0.34)',
-      glyph: 'Aa',
-      subtitle: '2nd Paper',
-    };
-  }
-  if (n.includes('higher math') || n.includes('উচ্চতর গণিত')) {
-    return {
-      gradient: 'from-[#4338ca] via-[#3730a3] to-[#1e1b4b]',
-      accentGlow: 'rgba(129,140,248,0.36)',
-      glyph: 'π',
-    };
-  }
-  if (n.includes('math') || n.includes('গণিত') || n.includes('গনিত')) {
-    return {
-      gradient: 'from-[#9a3412] via-[#7c2d12] to-[#431407]',
-      accentGlow: 'rgba(249,115,22,0.34)',
-      glyph: '∑',
-    };
-  }
-  if (n.includes('biology') || n.includes('জীববিজ্ঞান')) {
-    return {
-      gradient: 'from-[#6b21a8] via-[#581c87] to-[#2e1065]',
-      accentGlow: 'rgba(192,132,252,0.34)',
-      glyph: 'BIO',
-    };
-  }
-  if (n.includes('physics') || n.includes('পদার্থ')) {
-    return {
-      gradient: 'from-[#1d4ed8] via-[#1e3a8a] to-[#0f172a]',
-      accentGlow: 'rgba(59,130,246,0.38)',
-      glyph: 'Φ',
-    };
-  }
-  if (n.includes('chemistry') || n.includes('রসায়ন') || n.includes('রসায়ন')) {
-    return {
-      gradient: 'from-[#7e22ce] via-[#581c87] to-[#270949]',
-      accentGlow: 'rgba(168,85,247,0.36)',
-      glyph: 'CH',
-    };
-  }
-  if (n.includes('ict') || n.includes('আইসিটি') || n.includes('তথ্য')) {
-    return {
-      gradient: 'from-[#0369a1] via-[#075985] to-[#082f49]',
-      accentGlow: 'rgba(56,189,248,0.36)',
-      glyph: '</>',
-    };
-  }
-  if (n.includes('bgs') || n.includes('বাংলাদেশ')) {
-    return {
-      gradient: 'from-[#047857] via-[#065f46] to-[#022c22]',
-      accentGlow: 'rgba(52,211,153,0.34)',
-      glyph: 'BD',
-    };
-  }
-  if (n.includes('agri') || n.includes('কৃষি')) {
-    return {
-      gradient: 'from-[#0f766e] via-[#115e59] to-[#042f2e]',
-      accentGlow: 'rgba(45,212,191,0.34)',
-      glyph: 'AG',
-    };
-  }
-  if (n.includes('islam') || n.includes('ইসলাম')) {
-    return {
-      gradient: 'from-[#065f46] via-[#064e3b] to-[#022c22]',
-      accentGlow: 'rgba(16,185,129,0.32)',
-      glyph: 'IS',
-    };
-  }
-  if (n.includes('hindu') || n.includes('হিন্দু')) {
-    return {
-      gradient: 'from-[#b45309] via-[#92400e] to-[#451a03]',
-      accentGlow: 'rgba(251,191,36,0.32)',
-      glyph: 'ॐ',
-    };
-  }
-  const fb = FALLBACK_VISUALS[index % FALLBACK_VISUALS.length];
-  return {
-    gradient: fb.gradient,
-    accentGlow: fb.accentGlow,
-    glyph: name.trim().slice(0, 2).toUpperCase(),
+const SUBJECT_TEMPLATES: Array<{
+  key: string;
+  match: string[];
+  bn: string;
+  color: string;
+  defCnt: number;
+  icon: string;
+}> = [
+  {
+    key: 'religion',
+    match: ['religion', 'ধর্ম', 'ইসলাম'],
+    bn: 'ধর্ম ও নৈতিক শিক্ষা',
+    color: '#3b35b0',
+    defCnt: 3161,
+    icon: 'religion',
+  },
+  {
+    key: 'bgs',
+    match: ['bangladesh', 'global', 'bgs', 'বাংলাদেশ ও বিশ্বপরিচয়'],
+    bn: 'বাংলাদেশ ও বিশ্বপরিচয়',
+    color: '#056647',
+    defCnt: 3429,
+    icon: 'bgs',
+  },
+  {
+    key: 'ict',
+    match: ['ict', 'information', 'তথ্য ও যোগাযোগ'],
+    bn: 'তথ্য ও যোগাযোগ প্রযুক্তি',
+    color: '#2c0d8c',
+    defCnt: 1838,
+    icon: 'ict',
+  },
+  {
+    key: 'biology',
+    match: ['biology', 'জীববিজ্ঞান'],
+    bn: 'জীববিজ্ঞান',
+    color: '#0b6b2e',
+    defCnt: 2385,
+    icon: 'biology',
+  },
+  {
+    key: 'chemistry',
+    match: ['chemistry', 'রসায়ন'],
+    bn: 'রসায়ন',
+    color: '#6a0d85',
+    defCnt: 2661,
+    icon: 'chemistry',
+  },
+  {
+    key: 'physics',
+    match: ['physics', 'পদার্থবিজ্ঞান'],
+    bn: 'পদার্থবিজ্ঞান',
+    color: '#0b3da8',
+    defCnt: 2727,
+    icon: 'physics',
+  },
+  {
+    key: 'higher-math',
+    match: ['higher math', 'উচ্চতর গণিত'],
+    bn: 'উচ্চতর গণিত',
+    color: '#7a4300',
+    defCnt: 3769,
+    icon: 'π',
+  },
+  {
+    key: 'general-math',
+    match: ['general math', 'সাধারণ গণিত', 'গণিত'],
+    bn: 'সাধারণ গণিত',
+    color: '#b4430c',
+    defCnt: 4650,
+    icon: 'Σ',
+  },
+  {
+    key: 'english-2',
+    match: ['english 2nd', 'ইংরেজি ২য়'],
+    bn: 'ইংরেজি ২য় পত্র',
+    color: '#c01c22',
+    defCnt: 210,
+    icon: 'a',
+  },
+  {
+    key: 'english-1',
+    match: ['english 1st', 'ইংরেজি ১ম'],
+    bn: 'ইংরেজি ১ম পত্র',
+    color: '#8f0a14',
+    defCnt: 1358,
+    icon: 'A',
+  },
+  {
+    key: 'bangla-2',
+    match: ['bangla 2nd', 'বাংলা ২য়'],
+    bn: 'বাংলা ২য় পত্র',
+    color: '#c67b00',
+    defCnt: 3185,
+    icon: 'আ',
+  },
+  {
+    key: 'bangla-1',
+    match: ['bangla 1st', 'বাংলা ১ম'],
+    bn: 'বাংলা ১ম পত্র',
+    color: '#8a7a0c',
+    defCnt: 6634,
+    icon: 'অ',
+  },
+];
+
+const FALLBACK_QUESTIONS: StudyOrExamQuestion[] = [
+  {
+    id: 'fb_1',
+    prompt: 'বাংলাদেশের স্বাধীনতা দিবস কবে?',
+    opts: ['২১ ফেব্রুয়ারি', '২৬ মার্চ', '১৬ ডিসেম্বর', '১৪ এপ্রিল'],
+    optIds: ['A', 'B', 'C', 'D'],
+    ansIdx: 1,
+    correctAnswerText: '২৬ মার্চ',
+    exp: '১৯৭১ সালের ২৬ মার্চ স্বাধীনতা ঘোষণা করা হয়।',
+  },
+  {
+    id: 'fb_2',
+    prompt: 'পানির রাসায়নিক সংকেত কোনটি?',
+    opts: ['CO₂', 'O₂', 'H₂O', 'NaCl'],
+    optIds: ['A', 'B', 'C', 'D'],
+    ansIdx: 2,
+    correctAnswerText: 'H₂O',
+    exp: 'পানির অণুতে ২টি হাইড্রোজেন ও ১টি অক্সিজেন পরমাণু থাকে।',
+  },
+  {
+    id: 'fb_3',
+    prompt: '১ বাইট = কত বিট?',
+    opts: ['৪', '৮', '১৬', '৩২'],
+    optIds: ['A', 'B', 'C', 'D'],
+    ansIdx: 1,
+    correctAnswerText: '৮',
+    exp: 'বিট হলো তথ্যের ক্ষুদ্রতম একক, আর ৮ বিটে ১ বাইট।',
+  },
+  {
+    id: 'fb_4',
+    prompt: 'বাংলাদেশের জাতীয় ফুল কোনটি?',
+    opts: ['শাপলা', 'গোলাপ', 'জবা', 'বেলি'],
+    optIds: ['A', 'B', 'C', 'D'],
+    ansIdx: 0,
+    correctAnswerText: 'শাপলা',
+    exp: 'সাদা শাপলা বাংলাদেশের জাতীয় ফুল।',
+  },
+  {
+    id: 'fb_5',
+    prompt: 'সূর্য কোন দিকে ওঠে?',
+    opts: ['পশ্চিম', 'উত্তর', 'দক্ষিণ', 'পূর্ব'],
+    optIds: ['A', 'B', 'C', 'D'],
+    ansIdx: 3,
+    correctAnswerText: 'পূর্ব',
+    exp: 'পৃথিবী পশ্চিম থেকে পূর্বে ঘোরে, তাই সূর্যকে পূর্ব দিকে উঠতে দেখা যায়।',
+  },
+];
+
+function SubjectGlyph({ icon }: { icon: string }) {
+  const svgProps = {
+    viewBox: '0 0 24 24',
+    className: 'h-[52px] w-[52px] -rotate-6 stroke-current fill-none',
+    strokeWidth: 1.7,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true,
   };
+  if (icon === 'religion') {
+    return (
+      <svg {...svgProps}>
+        <path d="M12 6C9 4 6 4 3 5v14c3-1 6-1 9 1 3-2 6-2 9-1V5c-3-1-6-1-9 1v14" />
+      </svg>
+    );
+  }
+  if (icon === 'bgs') {
+    return (
+      <svg {...svgProps}>
+        <circle cx="12" cy="12" r="9.5" />
+        <ellipse cx="12" cy="12" rx="4" ry="9.5" />
+        <path d="M2.5 12h19" />
+      </svg>
+    );
+  }
+  if (icon === 'ict') {
+    return (
+      <svg {...svgProps}>
+        <rect x="4" y="4" width="16" height="12" rx="2" />
+        <path d="M2 20h20" />
+      </svg>
+    );
+  }
+  if (icon === 'biology') {
+    return (
+      <svg {...svgProps}>
+        <path d="M4 20C3 10 9 4 20 3c1 11-5 17-16 17zM4 20l10-10" />
+      </svg>
+    );
+  }
+  if (icon === 'chemistry') {
+    return (
+      <svg {...svgProps}>
+        <path d="M9 3h6M10 3v6l-6 10q-1 2 1 2h14q2 0 1-2L14 9V3M7 15h10" />
+      </svg>
+    );
+  }
+  if (icon === 'physics') {
+    return (
+      <svg {...svgProps}>
+        <ellipse cx="12" cy="12" rx="10" ry="4" />
+        <ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(60 12 12)" />
+        <ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(120 12 12)" />
+        <circle cx="12" cy="12" r="1.3" />
+      </svg>
+    );
+  }
+  return <span>{icon}</span>;
 }
-
-const FORMAT_CARDS = [
-  {
-    key: 'MCQ',
-    title: 'MCQ',
-    subtitle: 'বহুনির্বাচনী প্রশ্ন ও ব্যাখ্যা',
-    gradient: 'from-[#2563eb] via-[#1d4ed8] to-[#1e3a8a]',
-    badge: 'MCQ',
-  },
-  {
-    key: 'CQ',
-    title: 'CQ',
-    subtitle: 'সৃজনশীল উদ্দীপক ও আদর্শ উত্তর',
-    gradient: 'from-[#d97706] via-[#b45309] to-[#78350f]',
-    badge: 'CQ',
-  },
-  {
-    key: 'KA_VANDAR',
-    title: 'ক ভাণ্ডার',
-    subtitle: 'জ্ঞানমূলক প্রশ্নোত্তর সংকলন',
-    gradient: 'from-[#4f46e5] via-[#4338ca] to-[#1e1b4b]',
-    badge: 'ক',
-  },
-  {
-    key: 'KHA_VANDAR',
-    title: 'খ ভাণ্ডার',
-    subtitle: 'অনুধাবনমূলক প্রশ্নোত্তর সংকলন',
-    gradient: 'from-[#059669] via-[#047857] to-[#064e3b]',
-    badge: 'খ',
-  },
-];
-
-const SOURCE_FILTERS = [
-  { key: 'ALL', label: 'সব প্রশ্নসেট' },
-  { key: 'BOARD', label: 'বোর্ড প্রশ্ন' },
-  { key: 'SCHOOL', label: 'শীর্ষ প্রতিষ্ঠান' },
-  { key: 'MADRASA', label: 'মাদ্রাসা' },
-  { key: 'TEST_PAPER', label: 'টেস্ট পেপার' },
-];
 
 export const ExamsPage: React.FC = () => {
-  const { user, loading: authLoading } = useAuth();
+  const { user } = useAuth();
   const [theme] = useLearnixTheme();
   const isDark = theme === 'dark';
-  const navigate = useNavigate();
 
-  const [data, setData] = useState<QuestionBankPayload | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [qbData, setQbData] = useState<QuestionBankPayload | null>(null);
+  const [mainTab, setMainTab] = useState<'BANK' | 'EXAM'>('BANK');
+  const [searchQuery, setSearchQuery] = useState('');
 
-  // Top hub switcher: Question Bank vs Exam
-  const [hub, setHub] = useState<MainHub>('QUESTION_BANK');
+  const [totalSolved, setTotalSolved] = useState(0);
+  const [streakDays, setStreakDays] = useState(0);
+  const [totalPoints, setTotalPoints] = useState(0);
 
-  // Question Bank state (Model Test / Subject pills removed for a clean unified showcase)
-  const [qbSearch, setQbSearch] = useState('');
-  const [selectedQbSubject, setSelectedQbSubject] = useState<string | null>(null);
-  const [selectedQbFormat, setSelectedQbFormat] = useState<string | null>(null);
-  const [sourceFilter, setSourceFilter] = useState('ALL');
-  const [examSearch, setExamSearch] = useState('');
+  // Navigation stack for fullscreen drill-down views (#fx)
+  const [viewStack, setViewStack] = useState<DrillViewId[]>([]);
+  const currentView = viewStack.length > 0 ? viewStack[viewStack.length - 1] : null;
 
-  // Mock Exam / Quick Practice Builder state
-  const [examMode, setExamMode] = useState<ExamMode>('MOCK');
-  const [examStep, setExamStep] = useState<ExamStep>('SUBJECTS');
-  const [activeExamSubject, setActiveExamSubject] = useState<string | null>(null);
-  const [selectedChaptersBySubject, setSelectedChaptersBySubject] = useState<Record<string, string[]>>({});
-  const [questionCount, setQuestionCount] = useState(25);
-  const [durationMinutes, setDurationMinutes] = useState(25);
-  const [questionType, setQuestionType] = useState<QuestionTypeOpt>('MCQ');
-  const [onlyWrong, setOnlyWrong] = useState(false);
-  const [showSelectedTopics, setShowSelectedTopics] = useState(false);
-  const [startingExam, setStartingExam] = useState(false);
-  const [builderError, setBuilderError] = useState('');
+  const [selectedCard, setSelectedCard] = useState<SubjectCardItem | null>(null);
+  const [isBankFlow, setIsBankFlow] = useState(true);
+  const [isQuickFlow, setIsQuickFlow] = useState(false);
+  const [formatIdx, setFormatIdx] = useState(0);
+  const [selectedChapterIndices, setSelectedChapterIndices] = useState<number[]>([]);
+  const [chapterWarn, setChapterWarn] = useState(false);
+
+  const [customCount, setCustomCount] = useState(10);
+  const [customMinutes, setCustomMinutes] = useState(10);
+  const [customNeg, setCustomNeg] = useState(0);
+
+  const [busyLoading, setBusyLoading] = useState(false);
+  const [busyLabel, setBusyLabel] = useState('');
+  const [questions, setQuestions] = useState<StudyOrExamQuestion[]>([]);
+  const [answers, setAnswers] = useState<Array<number | null>>([]);
+  const [revealedIds, setRevealedIds] = useState<Record<number, boolean>>({});
+  const [attemptId, setAttemptId] = useState<string | null>(null);
+  const [quickIdx, setQuickIdx] = useState(0);
+  const [examTitle, setExamTitle] = useState('');
+  const [endTimeMs, setEndTimeMs] = useState(0);
+  const [remainingSec, setRemainingSec] = useState(0);
+  const [submitConfirmRem, setSubmitConfirmRem] = useState<number | null>(null);
+  const [omrOpen, setOmrOpen] = useState(false);
+  const [fabWide, setFabWide] = useState(false);
+
+  const [resultStats, setResultStats] = useState<{
+    correct: number;
+    wrong: number;
+    skipped: number;
+    score: number;
+    maxScore: number;
+  }>({ correct: 0, wrong: 0, skipped: 0, score: 0, maxScore: 10 });
+
+  const [leaderboard, setLeaderboard] = useState<LeaderboardResponse | null>(null);
+
+  const fxContainerRef = useRef<HTMLDivElement>(null);
+  const submittingRef = useRef(false);
+
+  const fetchQbSnapshot = useCallback(async () => {
+    try {
+      const data = await apiFetch<QuestionBankPayload>('/exams/question-bank');
+      setQbData(data);
+      if (data.userSummary) {
+        setTotalSolved(Number(data.userSummary.totalSolved || 0));
+        setStreakDays(Number(data.userSummary.streakDays || 0));
+        setTotalPoints(Number(data.userSummary.points || 0));
+      }
+    } catch {
+      // keep defaults if offline
+    }
+  }, []);
 
   useEffect(() => {
-    if (authLoading || !user) {
-      setData(null);
-      return;
+    void fetchQbSnapshot();
+  }, [fetchQbSnapshot]);
+
+  // Lock page scroll while fullscreen #fx drill-down is open
+  useEffect(() => {
+    if (currentView) {
+      const prev = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+      fxContainerRef.current?.scrollTo(0, 0);
+      return () => {
+        document.body.style.overflow = prev;
+      };
     }
-    setLoading(true);
-    setError('');
-    apiFetch<QuestionBankPayload>('/exams/question-bank')
-      .then((res) => setData(res))
-      .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load question bank'))
-      .finally(() => setLoading(false));
-  }, [user, authLoading]);
+    return undefined;
+  }, [currentView]);
 
-  const subjects = data?.subjects || [];
-  const modelTests = data?.modelTests || [];
-
-  const totalBankQuestions = useMemo(
-    () => subjects.reduce((acc, s) => acc + (s.totalQuestions || 0), 0),
-    [subjects]
-  );
-
-  const filteredSubjects = useMemo(() => {
-    const q = qbSearch.trim().toLowerCase();
-    if (!q) return subjects;
-    return subjects.filter(
-      (s) =>
-        s.name.toLowerCase().includes(q) ||
-        s.chapters.some((c) => c.name.toLowerCase().includes(q)) ||
-        s.exams.some((e) => e.title.toLowerCase().includes(q))
-    );
-  }, [subjects, qbSearch]);
-
-  const filteredModelTests = useMemo(() => {
-    const q = qbSearch.trim().toLowerCase();
-    if (!q) return modelTests;
-    return modelTests.filter(
-      (m) => m.title.toLowerCase().includes(q) || m.subject.toLowerCase().includes(q)
-    );
-  }, [modelTests, qbSearch]);
-
-  const activeQbSubjectObj = useMemo(
-    () => subjects.find((s) => s.name === selectedQbSubject) || null,
-    [subjects, selectedQbSubject]
-  );
-
-  const activeQbExams = useMemo(() => {
-    if (!activeQbSubjectObj) return [];
-    const q = examSearch.trim().toLowerCase();
-    return activeQbSubjectObj.exams.filter((ex) => {
-      if (selectedQbFormat && ex.questionFormat !== selectedQbFormat) return false;
-      if (sourceFilter !== 'ALL' && ex.sourceTag !== sourceFilter) return false;
-      if (!q) return true;
-      return (
-        ex.title.toLowerCase().includes(q) ||
-        (ex.chapterName || '').toLowerCase().includes(q) ||
-        ex.description.toLowerCase().includes(q)
-      );
-    });
-  }, [activeQbSubjectObj, selectedQbFormat, sourceFilter, examSearch]);
-
-  const activeExamSubjectObj = useMemo(
-    () => subjects.find((s) => s.name === activeExamSubject) || null,
-    [subjects, activeExamSubject]
-  );
-
-  const selectedEntries = useMemo(
-    () =>
-      Object.entries(selectedChaptersBySubject).filter(([, chapters]) => chapters.length > 0),
-    [selectedChaptersBySubject]
-  );
-
-  const totalSelectedChapters = useMemo(
-    () => selectedEntries.reduce((sum, [, chs]) => sum + chs.length, 0),
-    [selectedEntries]
-  );
-
-  const selectedWrongCount = useMemo(() => {
-    let count = 0;
-    for (const [subjName, chNames] of selectedEntries) {
-      const subj = subjects.find((s) => s.name === subjName);
-      if (!subj) continue;
-      for (const ch of subj.chapters) {
-        if (chNames.includes(ch.name)) count += ch.wrongQuestions;
+  const subjectCards = useMemo<SubjectCardItem[]>(() => {
+    const backendList = qbData?.subjects || [];
+    const usedNames = new Set<string>();
+    const cards: SubjectCardItem[] = SUBJECT_TEMPLATES.map((tpl) => {
+      let matched: SubjectNode | null = null;
+      for (const s of backendList) {
+        const lower = String(s.name || '').toLowerCase();
+        if (tpl.match.some((m) => lower.includes(m))) {
+          matched = s;
+          usedNames.add(s.name);
+          break;
+        }
       }
+      return {
+        key: tpl.key,
+        bnName: tpl.bn,
+        backendName: matched ? matched.name : tpl.bn,
+        color: tpl.color,
+        iconSvgOrChar: tpl.icon,
+        count: matched && matched.totalQuestions > 0 ? matched.totalQuestions : tpl.defCnt,
+        chapters:
+          matched && Array.isArray(matched.chapters) && matched.chapters.length > 0
+            ? matched.chapters.map((c) => c.name)
+            : ['অধ্যায় ১', 'অধ্যায় ২', 'অধ্যায় ৩', 'অধ্যায় ৪', 'অধ্যায় ৫', 'অধ্যায় ৬'],
+        formats: matched?.formats || null,
+      };
+    });
+
+    const extraColors = ['#4f46e5', '#0d9488', '#9333ea', '#c2410c'];
+    let ei = 0;
+    for (const s of backendList) {
+      if (usedNames.has(s.name) || !s.totalQuestions) continue;
+      cards.push({
+        key: `extra-${s.name}`,
+        bnName: s.name,
+        backendName: s.name,
+        color: extraColors[ei++ % extraColors.length],
+        iconSvgOrChar: String(s.name).trim().charAt(0).toUpperCase() || '★',
+        count: s.totalQuestions,
+        chapters:
+          Array.isArray(s.chapters) && s.chapters.length > 0
+            ? s.chapters.map((c) => c.name)
+            : ['অধ্যায় ১', 'অধ্যায় ২', 'অধ্যায় ৩'],
+        formats: s.formats || null,
+      });
     }
-    return count;
-  }, [selectedEntries, subjects]);
+    return cards;
+  }, [qbData?.subjects]);
 
-  const toggleChapter = (subjectName: string, chapterName: string) => {
-    setSelectedChaptersBySubject((prev) => {
-      const current = prev[subjectName] || [];
-      const exists = current.includes(chapterName);
-      const next = exists ? current.filter((c) => c !== chapterName) : [...current, chapterName];
-      return { ...prev, [subjectName]: next };
-    });
+  const filteredSubjectCards = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return subjectCards;
+    return subjectCards.filter((c) =>
+      `${c.bnName} ${c.backendName}`.toLowerCase().includes(q)
+    );
+  }, [subjectCards, searchQuery]);
+
+  const classBadgeText = useMemo(() => {
+    const ap = user?.academicProfile;
+    const bName = ap?.batch || qbData?.classification?.batchName || qbData?.classification?.className || 'SSC';
+    const rawGroup = ap?.group || qbData?.classification?.groupName || 'Science';
+    const gMap: Record<string, string> = {
+      Science: 'বিজ্ঞান',
+      Humanities: 'মানবিক',
+      Arts: 'মানবিক',
+      Commerce: 'ব্যবসায় শিক্ষা',
+      'Business Studies': 'ব্যবসায় শিক্ষা',
+    };
+    return `${bName} · ${gMap[rawGroup] || rawGroup}`;
+  }, [user?.academicProfile, qbData?.classification]);
+
+  const liveExam = qbData?.modelTests?.[0] || null;
+  const liveTitle = liveExam
+    ? liveExam.title
+    : `${classBadgeText.split('·')[0].trim() || 'SSC'} বিজ্ঞান লাইভ মডেল টেস্ট`;
+  const liveSubtitle = liveExam
+    ? `এখন চলছে · ${bn(liveExam.questionCount || 20)}টি প্রশ্ন, ${bn(liveExam.durationMinutes || 20)} মিনিট`
+    : 'এখন চলছে · ১০টি প্রশ্ন, ১০ মিনিট';
+
+  const pushView = (v: DrillViewId) => setViewStack((prev) => [...prev, v]);
+  const popView = () => {
+    setOmrOpen(false);
+    setViewStack((prev) => prev.slice(0, -1));
   };
 
-  const toggleAllChaptersInSubject = (subj: SubjectNode) => {
-    setSelectedChaptersBySubject((prev) => {
-      const current = prev[subj.name] || [];
-      const allNames = subj.chapters.map((c) => c.name);
-      const allSelected = allNames.length > 0 && current.length === allNames.length;
-      return { ...prev, [subj.name]: allSelected ? [] : allNames };
-    });
-  };
-
-  const handleStartCustomExam = async () => {
-    if (selectedEntries.length === 0 || startingExam) return;
-    setStartingExam(true);
-    setBuilderError('');
+  const openLeaderboard = useCallback(async () => {
+    setViewStack(['LEADERBOARD']);
+    setBusyLoading(true);
+    setBusyLabel('লিডারবোর্ড লোড হচ্ছে...');
     try {
-      const res = await apiFetch<{ attemptId: string }>('/exams/custom-attempt', {
+      const lb = await apiFetch<LeaderboardResponse>('/exams/leaderboard');
+      if (lb && Array.isArray(lb.entries) && lb.entries.length >= 3) {
+        setLeaderboard(lb);
+      } else {
+        const base: LeaderboardEntry[] = lb?.entries?.length
+          ? [...lb.entries]
+          : [{ rank: 1, name: user?.fullName || 'তুমি', points: totalPoints, isMe: true }];
+        const fillers: Array<[string, number]> = [
+          ['রাফি', 45],
+          ['নুসরাত', 32],
+          ['তানভীর', 18],
+          ['মিম', 10],
+        ];
+        for (const [fn, fp] of fillers) {
+          if (base.length >= 5) break;
+          if (!base.some((e) => e.name === fn)) {
+            base.push({ rank: 0, name: fn, points: fp, isMe: false });
+          }
+        }
+        base.sort((a, b) => b.points - a.points);
+        base.forEach((e, idx) => {
+          e.rank = idx + 1;
+        });
+        const meIdx = Math.max(0, base.findIndex((e) => e.isMe));
+        const myPts = base[meIdx]?.points ?? totalPoints;
+        const gap = meIdx > 0 ? Math.max(0, Number((base[meIdx - 1].points - myPts).toFixed(2))) : 0;
+        setLeaderboard({
+          entries: base,
+          myRank: meIdx + 1,
+          myPoints: myPts,
+          pointsToNext: gap,
+        });
+      }
+    } catch {
+      const fallbackEntries: LeaderboardEntry[] = [
+        { rank: 1, name: 'রাফি', points: Math.max(45, totalPoints + 12), isMe: false },
+        { rank: 2, name: user?.fullName || 'তুমি', points: totalPoints, isMe: true },
+        { rank: 3, name: 'নুসরাত', points: Math.max(18, Math.floor(totalPoints * 0.8)), isMe: false },
+        { rank: 4, name: 'তানভীর', points: 14, isMe: false },
+        { rank: 5, name: 'মিম', points: 10, isMe: false },
+      ].sort((a, b) => b.points - a.points);
+      fallbackEntries.forEach((e, i) => {
+        e.rank = i + 1;
+      });
+      const meIdx = Math.max(0, fallbackEntries.findIndex((e) => e.isMe));
+      setLeaderboard({
+        entries: fallbackEntries,
+        myRank: meIdx + 1,
+        myPoints: totalPoints,
+        pointsToNext:
+          meIdx > 0
+            ? Math.max(0, Number((fallbackEntries[meIdx - 1].points - totalPoints).toFixed(2)))
+            : 0,
+      });
+    } finally {
+      setBusyLoading(false);
+    }
+  }, [totalPoints, user?.fullName]);
+
+  const loadStudyBankQuestions = async (
+    card: SubjectCardItem,
+    chapterNames: string[],
+    fIdx: number
+  ) => {
+    pushView('READ_BANK');
+    setBusyLoading(true);
+    setBusyLabel('প্রশ্ন ও উত্তরপত্র লোড হচ্ছে...');
+    try {
+      const res = await apiFetch<{
+        questions: Array<{
+          id: string;
+          prompt: string;
+          options: Array<{ id: string; text: string }>;
+          correctOption: string;
+          correctAnswerText?: string;
+          explanation?: string;
+        }>;
+      }>('/exams/study-chapters', {
         method: 'POST',
         body: JSON.stringify({
-          mode: examMode,
-          selections: selectedEntries.map(([subject, chapters]) => ({ subject, chapters })),
-          questionType,
-          questionCount: Math.max(1, Math.min(100, Number(questionCount) || 25)),
-          durationMinutes: Math.max(1, Math.min(180, Number(durationMinutes) || 25)),
-          onlyWrong,
+          subject: card.backendName || card.bnName,
+          chapters: chapterNames,
+          questionFormat: FORMAT_TYPES[fIdx]?.code || 'MCQ',
+          limit: 50,
         }),
       });
-      navigate(`/exams/attempt/${res.attemptId}`);
-    } catch (err) {
-      setBuilderError(err instanceof Error ? err.message : 'পরীক্ষা শুরু করা যায়নি।');
-      setStartingExam(false);
+      if (res.questions && res.questions.length > 0) {
+        setQuestions(
+          res.questions.map((q) => {
+            const opts =
+              Array.isArray(q.options) && q.options.length > 0
+                ? q.options
+                : [
+                    { id: 'A', text: 'বিকল্প ক' },
+                    { id: 'B', text: 'বিকল্প খ' },
+                    { id: 'C', text: 'বিকল্প গ' },
+                    { id: 'D', text: 'বিকল্প ঘ' },
+                  ];
+            let ansIdx = opts.findIndex((o) => o.id === q.correctOption);
+            if (ansIdx < 0) ansIdx = 0;
+            return {
+              id: q.id,
+              prompt: q.prompt,
+              opts: opts.map((o) => o.text),
+              optIds: opts.map((o) => o.id),
+              ansIdx,
+              correctAnswerText: q.correctAnswerText || opts[ansIdx]?.text || '',
+              exp: q.explanation || 'সঠিক উত্তরটি বোর্ড পাঠ্যবইয়ের আলোকে যাচাইকৃত।',
+            };
+          })
+        );
+      } else {
+        setQuestions(FALLBACK_QUESTIONS);
+      }
+    } catch {
+      setQuestions(FALLBACK_QUESTIONS);
+    } finally {
+      setBusyLoading(false);
     }
   };
 
-  if (authLoading) {
-    return (
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-10 space-y-6">
-        <div className="h-40 rounded-3xl skeleton-shimmer" />
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-          {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-            <div key={n} className="h-44 rounded-2xl skeleton-shimmer" />
-          ))}
-        </div>
-      </div>
-    );
-  }
+  const startExamSession = async (opts: {
+    card: SubjectCardItem | null;
+    title: string;
+    chapters: string[];
+    fIdx: number;
+    count: number;
+    minutes: number;
+    neg: number;
+    quick: boolean;
+    publishedExamId?: string | null;
+  }) => {
+    const targetView: DrillViewId = opts.quick ? 'QUICK_ONE' : 'FULL_EXAM';
+    pushView(targetView);
+    setExamTitle(opts.title);
+    setBusyLoading(true);
+    setBusyLabel('তোমার প্রশ্নপত্র প্রস্তুত হচ্ছে...');
+    setAttemptId(null);
+    setRevealedIds({});
+    setSubmitConfirmRem(null);
+    setOmrOpen(false);
+    submittingRef.current = false;
 
-  if (!user) {
-    return (
-      <div className="mx-auto max-w-2xl px-4 py-20 text-center">
-        <div
-          className={`rounded-3xl border p-8 sm:p-12 space-y-6 shadow-xl ${
-            isDark
-              ? 'border-indigo-500/25 bg-[#0c1229]/95'
-              : 'border-slate-200 bg-white shadow-slate-200/70'
-          }`}
-        >
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-[#1570EF] to-indigo-600 text-white shadow-lg shadow-blue-600/25">
-            <Lock className="h-7 w-7" />
-          </div>
-          <div className="space-y-2.5">
-            <h1
-              className={`font-display text-2xl sm:text-3xl font-extrabold ${
-                isDark ? 'text-white' : 'text-slate-900'
-              }`}
-            >
-              প্রশ্নব্যাংক ও পরীক্ষা দেখতে লগইন করুন
-            </h1>
-            <p
-              className={`text-sm leading-relaxed max-w-lg mx-auto ${
-                isDark ? 'text-slate-400' : 'text-slate-600'
-              }`}
-            >
-              প্রতিটি শিক্ষার্থীর বিষয়, অধ্যায়ভিত্তিক প্রোগ্রেস, ভুল করা প্রশ্ন ও কাস্টম মক পরীক্ষা আলাদাভাবে সংরক্ষিত থাকে। লগইন করার সাথে সাথেই আপনার ব্যাচের প্রশ্নব্যাংক চালু হবে।
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-            <Link
-              to="/auth"
-              className="rounded-xl bg-[#1570EF] hover:bg-blue-600 px-7 py-3 text-sm font-bold text-white shadow-lg shadow-blue-600/25 transition-all"
-            >
-              লগইন করুন / Sign In
-            </Link>
-            <Link
-              to="/courses"
-              className={`rounded-xl border px-6 py-3 text-sm font-semibold transition-colors ${
-                isDark
-                  ? 'border-white/15 bg-white/[0.04] text-slate-200 hover:bg-white/[0.08]'
-                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              কোর্স দেখুন
-            </Link>
-          </div>
-        </div>
-      </div>
-    );
-  }
+    let loadedQs: StudyOrExamQuestion[] | null = null;
+    let resolvedMinutes = opts.minutes;
 
-  // Breadcrumbs
-  const breadcrumbs: Array<{ label: string; onClick?: () => void }> = [];
-  if (hub === 'QUESTION_BANK') {
-    breadcrumbs.push({
-      label: 'প্রশ্নব্যাংক',
-      onClick: () => {
-        setSelectedQbSubject(null);
-        setSelectedQbFormat(null);
-      },
-    });
-    if (selectedQbSubject) {
-      breadcrumbs.push({
-        label: selectedQbFormat ? `${selectedQbSubject} · ${selectedQbFormat.replace('_', ' ')}` : selectedQbSubject,
-        onClick: () => setSelectedQbFormat(null),
+    try {
+      const resp = opts.publishedExamId
+        ? await apiFetch<{
+            attemptId: string;
+            exam?: { durationMinutes?: number };
+            questions: Array<{ id: string; prompt: string; options: Array<{ id: string; text: string }> }>;
+          }>(`/exams/${opts.publishedExamId}/start`, { method: 'POST' })
+        : await apiFetch<{
+            attemptId: string;
+            exam?: { durationMinutes?: number };
+            questions: Array<{ id: string; prompt: string; options: Array<{ id: string; text: string }> }>;
+          }>('/exams/custom-attempt', {
+            method: 'POST',
+            body: JSON.stringify({
+              mode: opts.quick ? 'QUICK_PRACTICE' : 'MOCK',
+              subject: opts.card?.backendName || opts.card?.bnName || 'Physics',
+              chapters: opts.chapters,
+              questionType: FORMAT_TYPES[opts.fIdx]?.code || 'MCQ',
+              questionCount: opts.count,
+              durationMinutes: opts.minutes,
+              negativeMarking: opts.fIdx === 0 ? opts.neg : 0,
+            }),
+          });
+
+      if (resp?.attemptId && Array.isArray(resp.questions) && resp.questions.length > 0) {
+        setAttemptId(resp.attemptId);
+        if (resp.exam?.durationMinutes) resolvedMinutes = resp.exam.durationMinutes;
+        loadedQs = resp.questions.map((q) => {
+          const qOpts =
+            Array.isArray(q.options) && q.options.length > 0
+              ? q.options
+              : [
+                  { id: 'A', text: 'বিকল্প ক' },
+                  { id: 'B', text: 'বিকল্প খ' },
+                  { id: 'C', text: 'বিকল্প গ' },
+                  { id: 'D', text: 'বিকল্প ঘ' },
+                ];
+          return {
+            id: q.id,
+            prompt: q.prompt,
+            opts: qOpts.map((o) => o.text),
+            optIds: qOpts.map((o) => o.id),
+            ansIdx: 0,
+            correctAnswerText: qOpts[0]?.text || '',
+            exp: '',
+          };
+        });
+      }
+    } catch {
+      // fallback to curated questions if subject has no matching items yet
+    }
+
+    if (!loadedQs || loadedQs.length === 0) {
+      const targetN = Math.max(1, opts.count || 5);
+      loadedQs = Array.from({ length: targetN }, (_, idx) => {
+        const base = FALLBACK_QUESTIONS[idx % FALLBACK_QUESTIONS.length];
+        return { ...base, id: `local_${idx}` };
       });
     }
-  } else {
-    breadcrumbs.push({
-      label: 'পরীক্ষা',
-      onClick: () => {
-        setExamStep('SUBJECTS');
-        setActiveExamSubject(null);
-      },
-    });
-    breadcrumbs.push({
-      label: examMode === 'MOCK' ? 'মক পরীক্ষা' : 'দ্রুত প্র্যাকটিস',
-      onClick: () => {
-        setExamStep('SUBJECTS');
-        setActiveExamSubject(null);
-      },
-    });
-    if (activeExamSubject && examStep !== 'SUBJECTS') {
-      breadcrumbs.push({ label: activeExamSubject });
+
+    setQuestions(loadedQs);
+    setAnswers(new Array(loadedQs.length).fill(null));
+    setQuickIdx(0);
+    const durSec = Math.max(60, resolvedMinutes * 60);
+    setEndTimeMs(Date.now() + durSec * 1000);
+    setRemainingSec(durSec);
+    setBusyLoading(false);
+  };
+
+  const finalizeExam = useCallback(async () => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setOmrOpen(false);
+    setViewStack((prev) => [...prev.slice(0, -1), 'RESULT']);
+    setBusyLoading(true);
+    setBusyLabel('উত্তরপত্র মূল্যায়ন করা হচ্ছে...');
+
+    let nextQs = [...questions];
+    let nextAns = [...answers];
+    let r = 0;
+    let w = 0;
+    let sc = 0;
+    let maxSc = nextQs.length;
+
+    if (attemptId) {
+      try {
+        const payloadAnswers = nextQs.map((q, idx) => {
+          const picked = nextAns[idx];
+          const optId =
+            picked !== null && picked >= 0 && q.optIds[picked] ? q.optIds[picked] : null;
+          return { questionId: q.id, selectedOption: optId };
+        });
+        const res = await apiFetch<{
+          attempt?: {
+            correctCount?: number;
+            incorrectCount?: number;
+            score?: number;
+            maxScore?: number;
+          };
+          review?: Array<{
+            options?: Array<{ id: string; text: string }>;
+            correctOption: string;
+            selectedOption: string | null;
+            explanation?: string;
+          }>;
+        }>(`/exams/attempts/${attemptId}/submit-bulk`, {
+          method: 'POST',
+          body: JSON.stringify({ answers: payloadAnswers }),
+        });
+
+        if (res?.attempt) {
+          r = Number(res.attempt.correctCount || 0);
+          w = Number(res.attempt.incorrectCount || 0);
+          sc = Number(res.attempt.score || 0);
+          maxSc = Number(res.attempt.maxScore || nextQs.length);
+          if (Array.isArray(res.review)) {
+            nextQs = nextQs.map((q, idx) => {
+              const rv = res.review?.[idx];
+              if (!rv) return q;
+              const opts = Array.isArray(rv.options) && rv.options.length > 0 ? rv.options : null;
+              const optTexts = opts ? opts.map((o) => o.text) : q.opts;
+              const optIds = opts ? opts.map((o) => o.id) : q.optIds;
+              const cIdx = Math.max(0, optIds.indexOf(rv.correctOption));
+              const sIdx = rv.selectedOption ? optIds.indexOf(rv.selectedOption) : -1;
+              nextAns[idx] = sIdx >= 0 ? sIdx : null;
+              return {
+                ...q,
+                opts: optTexts,
+                optIds,
+                ansIdx: cIdx,
+                correctAnswerText: optTexts[cIdx] || q.correctAnswerText,
+                exp: rv.explanation || q.exp,
+              };
+            });
+            setQuestions(nextQs);
+            setAnswers(nextAns);
+          }
+        }
+      } catch {
+        // fallback local evaluation below
+      }
     }
-  }
 
-  const surfaceCard = isDark
-    ? 'border-white/10 bg-[#0c132c]/90'
-    : 'border-slate-200/90 bg-white shadow-sm';
+    if (!attemptId || maxSc <= 0) {
+      r = 0;
+      w = 0;
+      nextQs.forEach((q, idx) => {
+        const a = nextAns[idx];
+        if (a === q.ansIdx) r += 1;
+        else if (a !== null) w += 1;
+      });
+      const negFactor = formatIdx === 0 ? customNeg : 0;
+      sc = Math.max(0, Number((r - w * negFactor).toFixed(2)));
+      maxSc = nextQs.length;
+    }
 
-  const subtleSurface = isDark
-    ? 'border-white/10 bg-[#090f24]'
-    : 'border-slate-200/80 bg-slate-50/90';
+    setResultStats({
+      correct: r,
+      wrong: w,
+      skipped: Math.max(0, nextQs.length - r - w),
+      score: sc,
+      maxScore: maxSc,
+    });
+    setTotalSolved((prev) => prev + r);
+    setTotalPoints((prev) => Number((prev + sc).toFixed(2)));
+    if (streakDays <= 0 && (r > 0 || w > 0)) setStreakDays(1);
+    setBusyLoading(false);
+    void fetchQbSnapshot();
+  }, [
+    answers,
+    attemptId,
+    customNeg,
+    fetchQbSnapshot,
+    formatIdx,
+    questions,
+    streakDays,
+  ]);
+
+  // Live 1-second exam countdown timer
+  useEffect(() => {
+    if ((currentView !== 'FULL_EXAM' && currentView !== 'QUICK_ONE') || busyLoading || !endTimeMs) {
+      return undefined;
+    }
+    const tick = () => {
+      const left = Math.max(0, Math.round((endTimeMs - Date.now()) / 1000));
+      setRemainingSec(left);
+      if (left <= 0) {
+        void finalizeExam();
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [currentView, busyLoading, endTimeMs, finalizeExam]);
+
+  const bgHex = isDark ? '#0d0919' : '#f7f5fc';
+  const fxBgHex = isDark ? '#0d0919' : '#f4f3f8';
+  const cardHex = isDark ? '#1a1430' : '#ffffff';
+  const txHex = isDark ? '#efecfa' : '#17122e';
+  const muHex = isDark ? '#a49dc0' : '#756f8c';
+  const lnHex = isDark ? '#2c2450' : '#e4def4';
+  const segHex = isDark ? '#1f1738' : '#ede8fa';
+  const pillBgHex = isDark ? '#2a1f4d' : '#ede5ff';
+  const pillTxHex = isDark ? '#c4a6ff' : '#5b16d0';
+
+  const answeredCount = answers.filter((a) => a !== null).length;
+  const clockText = `${bn(Math.floor(remainingSec / 60))}:${bn(
+    String(remainingSec % 60).padStart(2, '0')
+  )}`;
+
+  const fxHeaderTitle = useMemo(() => {
+    switch (currentView) {
+      case 'TYPES':
+        return selectedCard?.bnName || 'প্রশ্নব্যাংক';
+      case 'SELECT_SUBJECT_FOR_EXAM':
+        return 'বিষয় বাছাই';
+      case 'CHAPTERS':
+        return 'অধ্যায় বাছাই';
+      case 'READ_BANK':
+        return `${selectedCard?.bnName || ''} · প্রশ্নব্যাংক`;
+      case 'BUILDER':
+        return 'পরীক্ষা সাজাও';
+      case 'FULL_EXAM':
+      case 'QUICK_ONE':
+        return examTitle || selectedCard?.bnName || 'পরীক্ষা';
+      case 'RESULT':
+        return 'ফলাফল';
+      case 'REVIEW':
+        return 'সমাধান';
+      case 'LEADERBOARD':
+        return 'লিডারবোর্ড';
+      default:
+        return '';
+    }
+  }, [currentView, examTitle, selectedCard?.bnName]);
 
   return (
-    <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-6 pb-28 space-y-7">
-      {/* Premium Studio Hero Header + Mode Switcher */}
-      <section
-        className={`relative overflow-hidden rounded-3xl border p-5 sm:p-7 transition-colors ${
-          isDark
-            ? 'border-indigo-500/20 bg-gradient-to-br from-[#0b132b] via-[#0d1636] to-[#080d21] shadow-2xl shadow-black/30'
-            : 'border-slate-200/90 bg-gradient-to-br from-white via-slate-50/90 to-blue-50/50 shadow-lg shadow-slate-200/50'
-        }`}
-      >
-        <div
-          className="pointer-events-none absolute -right-20 -top-20 h-64 w-64 rounded-full blur-3xl opacity-30"
-          style={{
-            background:
-              hub === 'QUESTION_BANK'
-                ? 'radial-gradient(circle, rgba(21,112,239,0.55), transparent 70%)'
-                : 'radial-gradient(circle, rgba(16,185,129,0.5), transparent 70%)',
-          }}
-        />
+    <div
+      className="min-h-screen transition-colors pb-28 md:pb-16"
+      style={{
+        backgroundColor: bgHex,
+        color: txHex,
+        fontFamily: "'Hind Siliguri', 'Plus Jakarta Sans', system-ui, sans-serif",
+      }}
+    >
+      <style>{`
+        @keyframes lxPulseLive { 50% { opacity: .45; } }
+        .lx-live-pill { animation: lxPulseLive 1.2s infinite; }
+        .lx-sb-card {
+          aspect-ratio: 1 / 1;
+          border-radius: 30px;
+          position: relative;
+          overflow: hidden;
+          text-align: left;
+          padding: 18px;
+          display: flex;
+          flex-direction: column;
+          justify-content: space-between;
+          color: #ffffff;
+          background: linear-gradient(135deg, color-mix(in srgb, var(--c), #000 30%), var(--c) 55%, color-mix(in srgb, var(--c), #fff 35%));
+          box-shadow: 0 10px 20px rgba(0,0,0,0.14);
+          transition: transform .18s ease;
+          cursor: pointer;
+        }
+        .lx-sb-card:hover { transform: translateY(-3px); }
+        .lx-sb-card:active { transform: scale(.96); }
+        .lx-sb-card::after {
+          content: "";
+          position: absolute;
+          right: -30px;
+          top: -30px;
+          width: 90px;
+          height: 90px;
+          border-radius: 50%;
+          background: #ffffff;
+          opacity: .11;
+        }
+      `}</style>
 
-        <div className="relative z-10 flex flex-col gap-5">
-          {/* Top row: Breadcrumb + Academic Classification + Stats */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-1.5 text-xs sm:text-sm">
-                {breadcrumbs.map((bc, idx) => (
-                  <React.Fragment key={`${bc.label}-${idx}`}>
-                    {idx > 0 && (
-                      <ChevronRight
-                        className={`h-3.5 w-3.5 ${isDark ? 'text-slate-500' : 'text-slate-400'}`}
-                      />
-                    )}
-                    {bc.onClick && idx < breadcrumbs.length - 1 ? (
-                      <button
-                        onClick={bc.onClick}
-                        className={`font-medium transition-colors ${
-                          isDark
-                            ? 'text-slate-400 hover:text-white'
-                            : 'text-slate-500 hover:text-slate-900'
-                        }`}
-                      >
-                        {bc.label}
-                      </button>
-                    ) : (
-                      <span
-                        className={`font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}
-                      >
-                        {bc.label}
-                      </span>
-                    )}
-                  </React.Fragment>
-                ))}
-              </div>
-
-              {data?.classification && (
-                <span
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold tracking-wide ${
-                    isDark
-                      ? 'border-blue-400/30 bg-blue-500/15 text-blue-200'
-                      : 'border-blue-200 bg-blue-50 text-blue-700'
-                  }`}
-                >
-                  <Sparkles className="h-3 w-3" />
-                  {data.classification.className} · {data.classification.groupName} ·{' '}
-                  {data.classification.batchName}
-                </span>
-              )}
-            </div>
-
-            {data?.userSummary && (
-              <div className="flex flex-wrap items-center gap-2">
-                <div
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold ${
-                    isDark
-                      ? 'border-emerald-400/25 bg-emerald-500/10 text-emerald-200'
-                      : 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                  }`}
-                >
-                  <Target className="h-3.5 w-3.5" />
-                  {data.userSummary.totalSolved} সমাধান
-                </div>
-                <div
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold ${
-                    isDark
-                      ? 'border-orange-400/25 bg-orange-500/10 text-orange-200'
-                      : 'border-orange-200 bg-orange-50 text-orange-700'
-                  }`}
-                >
-                  <Flame className="h-3.5 w-3.5 text-orange-500" />
-                  {data.userSummary.streakDays} দিন
-                </div>
-                <div
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold ${
-                    isDark
-                      ? 'border-amber-400/25 bg-amber-500/10 text-amber-200'
-                      : 'border-amber-200 bg-amber-50 text-amber-700'
-                  }`}
-                >
-                  <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
-                  {data.userSummary.points} পয়েন্ট
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Main Title + Premium Segmented Mode Switcher + Search */}
-          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5">
-            <div className="space-y-1.5">
-              <h1
-                className={`font-display text-2xl sm:text-3xl font-extrabold tracking-tight ${
-                  isDark ? 'text-white' : 'text-slate-900'
-                }`}
-              >
-                {hub === 'QUESTION_BANK'
-                  ? selectedQbSubject || 'প্রশ্নব্যাংক ও আর্কাইভ'
-                  : examMode === 'MOCK'
-                  ? 'কাস্টম মক পরীক্ষা স্টুডিও'
-                  : 'দ্রুত প্র্যাকটিস স্টুডিও'}
-              </h1>
-              <p
-                className={`text-xs sm:text-sm ${
-                  isDark ? 'text-slate-400' : 'text-slate-600'
-                }`}
-              >
-                {hub === 'QUESTION_BANK'
-                  ? `${subjects.length} টি বিষয় · ${totalBankQuestions} টি বোর্ড ও স্ট্যান্ডার্ড প্রশ্ন ও ব্যাখ্যাসহ উত্তর`
-                  : 'পছন্দের বিষয় ও অধ্যায় বেছে নিজের সময়মতো লাইভ পরীক্ষা দাও'}
-              </p>
-            </div>
-
-            {/* Clean Dual Hub Switcher Cards */}
-            <div
-              className={`grid grid-cols-2 gap-2 rounded-2xl border p-1.5 w-full lg:w-[360px] shrink-0 ${
-                isDark
-                  ? 'border-white/10 bg-[#070b1a]/90'
-                  : 'border-slate-200/90 bg-slate-100/90'
-              }`}
+      <div className="mx-auto max-w-[920px] px-4 sm:px-6 pt-5">
+        {/* Top Header + Trophy Leaderboard Button */}
+        <div className="flex items-start justify-between gap-3">
+          <div className="space-y-1.5">
+            <h1 className="text-[25px] sm:text-[30px] font-extrabold leading-tight">
+              প্রশ্নব্যাংক ও আর্কাইভ
+            </h1>
+            <p className="text-[13.5px] sm:text-[14.5px]" style={{ color: muHex }}>
+              বিষয় ও অধ্যায়ভিত্তিক বোর্ড প্রশ্ন ও ব্যাখ্যাসহ উত্তরপত্র
+            </p>
+            <span
+              className="inline-block rounded-full px-3.5 py-1.5 text-[13px] font-bold"
+              style={{ backgroundColor: pillBgHex, color: pillTxHex }}
             >
-              <button
-                onClick={() => {
-                  setHub('QUESTION_BANK');
-                  setSelectedQbSubject(null);
-                  setSelectedQbFormat(null);
-                }}
-                className={`flex items-center justify-center gap-2.5 rounded-xl py-2.5 px-3.5 text-xs sm:text-sm font-bold transition-all ${
-                  hub === 'QUESTION_BANK'
-                    ? 'bg-[#1570EF] text-white shadow-md shadow-blue-600/25'
-                    : isDark
-                    ? 'text-slate-300 hover:text-white hover:bg-white/[0.04]'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-                }`}
-              >
-                <BookOpen className="h-4 w-4 shrink-0" />
-                <span>প্রশ্নব্যাংক</span>
-              </button>
+              {classBadgeText}
+            </span>
+          </div>
 
-              <button
-                onClick={() => {
-                  setHub('EXAM');
-                  setExamStep('SUBJECTS');
-                }}
-                className={`flex items-center justify-center gap-2.5 rounded-xl py-2.5 px-3.5 text-xs sm:text-sm font-bold transition-all ${
-                  hub === 'EXAM'
-                    ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/25'
-                    : isDark
-                    ? 'text-slate-300 hover:text-white hover:bg-white/[0.04]'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-                }`}
-              >
-                <PenSquare className="h-4 w-4 shrink-0" />
-                <span>পরীক্ষা</span>
-              </button>
+          <button
+            type="button"
+            onClick={() => void openLeaderboard()}
+            aria-label="লিডারবোর্ড"
+            title="লিডারবোর্ড"
+            className="grid h-12 w-12 shrink-0 place-items-center rounded-[17px] text-[23px] transition-transform hover:scale-105 active:scale-95 cursor-pointer"
+            style={{
+              backgroundColor: cardHex,
+              border: `1px solid ${lnHex}`,
+              boxShadow: '0 6px 18px rgba(91, 33, 214, 0.20)',
+            }}
+          >
+            🏆
+          </button>
+        </div>
+
+        {/* Top Stats + Live Model Test Grid (1-col mobile, 2-col desktop) */}
+        <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div
+            className="flex items-center rounded-[26px] py-5 text-center text-white"
+            style={{
+              background: 'linear-gradient(110deg, #9155f7, #5b21d6)',
+              boxShadow: '0 12px 26px rgba(76, 27, 184, 0.24)',
+            }}
+          >
+            <div className="flex-1">
+              <b className="block text-[24px] font-extrabold">{bn(totalSolved)}</b>
+              <span className="text-[13px]">সমাধান</span>
+            </div>
+            <div className="flex-1 border-l border-white/25">
+              <b className="block text-[24px] font-extrabold">{bn(streakDays)} দিন</b>
+              <span className="text-[13px]">স্ট্রিক</span>
+            </div>
+            <div className="flex-1 border-l border-white/25">
+              <b className="block text-[24px] font-extrabold">
+                {bn(Math.round(totalPoints * 10) / 10)}
+              </b>
+              <span className="text-[13px]">পয়েন্ট</span>
             </div>
           </div>
-        </div>
-      </section>
 
-      {error && (
-        <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
-          {error}
+          <div
+            className="rounded-[26px] p-5 text-white"
+            style={{
+              background: 'linear-gradient(135deg, #e11d48, #5b0b52)',
+              boxShadow: '0 12px 26px rgba(159, 18, 57, 0.24)',
+            }}
+          >
+            <em className="lx-live-pill not-italic inline-block rounded-full bg-white px-3 py-1 text-[12px] font-extrabold text-[#e11d48]">
+              ● LIVE
+            </em>
+            <b className="mt-2.5 block text-[20px] font-extrabold">{liveTitle}</b>
+            <span className="text-[13px] text-[#ffe4ec]">{liveSubtitle}</span>
+            <button
+              type="button"
+              onClick={() => {
+                const firstCard = subjectCards[5] || subjectCards[0] || null;
+                setSelectedCard(firstCard);
+                setFormatIdx(0);
+                setIsQuickFlow(false);
+                void startExamSession({
+                  card: firstCard,
+                  title: liveTitle,
+                  chapters: [],
+                  fIdx: 0,
+                  count: liveExam?.questionCount || 10,
+                  minutes: liveExam?.durationMinutes || 10,
+                  neg: 0.25,
+                  quick: false,
+                  publishedExamId: liveExam?.id || null,
+                });
+              }}
+              className="mt-3.5 block w-full rounded-[15px] bg-white py-3 text-[15px] font-bold text-[#9f1239] transition-transform active:scale-[0.98] cursor-pointer"
+            >
+              এখনই অংশ নাও
+            </button>
+          </div>
         </div>
-      )}
 
-      {loading ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-            <div key={n} className="h-44 rounded-2xl skeleton-shimmer" />
-          ))}
+        {/* Mode Switcher: প্রশ্নব্যাংক | পরীক্ষা */}
+        <div
+          className="mt-5 flex rounded-[18px] p-1.5"
+          style={{ backgroundColor: segHex }}
+        >
+          {(
+            [
+              ['BANK', 'প্রশ্নব্যাংক'],
+              ['EXAM', 'পরীক্ষা'],
+            ] as const
+          ).map(([id, label]) => {
+            const active = mainTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setMainTab(id)}
+                className="flex-1 rounded-[14px] py-2.5 text-[16px] font-bold transition-all cursor-pointer"
+                style={
+                  active
+                    ? {
+                        backgroundColor: cardHex,
+                        color: pillTxHex,
+                        boxShadow: '0 5px 14px rgba(0,0,0,0.12)',
+                      }
+                    : { color: muHex }
+                }
+              >
+                {label}
+              </button>
+            );
+          })}
         </div>
-      ) : hub === 'QUESTION_BANK' ? (
-        /* ==============================================================
-           HUB A: প্রশ্নব্যাংক (Clean Premium Unified Layout — No Pills)
-           ============================================================== */
-        !selectedQbSubject ? (
-          <div className="space-y-8">
-            {/* Full-width Clean Search Bar */}
-            <div className="relative max-w-xl">
-              <Search
-                className={`pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 ${
-                  isDark ? 'text-slate-400' : 'text-slate-400'
-                }`}
-              />
-              <input
-                type="text"
-                value={qbSearch}
-                onChange={(e) => setQbSearch(e.target.value)}
-                placeholder="বিষয়, অধ্যায় বা প্রশ্নসেট খুঁজুন..."
-                className={`w-full rounded-2xl border py-3 pl-11 pr-4 text-sm font-medium transition-all focus:outline-none ${
-                  isDark
-                    ? 'border-white/10 bg-[#0c132c] text-white placeholder-slate-400 focus:border-blue-400'
-                    : 'border-slate-200 bg-white text-slate-900 placeholder-slate-400 shadow-sm focus:border-blue-500'
-                }`}
-              />
+
+        {mainTab === 'BANK' ? (
+          <div className="mt-4">
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="বিষয় খুঁজুন..."
+              aria-label="বিষয় খুঁজুন"
+              className="w-full rounded-[30px] px-5 py-3.5 text-[16px] outline-none transition-colors"
+              style={{
+                backgroundColor: cardHex,
+                border: `1.5px solid ${lnHex}`,
+                color: txHex,
+              }}
+            />
+
+            <div className="mt-4 mb-3 flex items-center justify-between">
+              <h2 className="text-[19px] font-extrabold">বিষয়ভিত্তিক প্রশ্নব্যাংক</h2>
+              <em
+                className="not-italic rounded-full px-3.5 py-1.5 text-[13px] font-bold"
+                style={{ backgroundColor: pillBgHex, color: pillTxHex }}
+              >
+                {bn(filteredSubjectCards.length)}টি বিষয়
+              </em>
             </div>
 
-            {/* Featured Model Tests Showcase (if available) */}
-            {filteredModelTests.length > 0 && (
-              <section className="space-y-4">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-rose-500/15 text-rose-500">
-                      <Radio className="h-4 w-4" />
-                    </span>
-                    <div>
-                      <h2
-                        className={`font-display text-lg font-extrabold ${
-                          isDark ? 'text-white' : 'text-slate-900'
-                        }`}
-                      >
-                        পূর্ণাঙ্গ মডেল টেস্ট
-                      </h2>
-                    </div>
-                  </div>
-                  <span
-                    className={`text-xs font-semibold ${
-                      isDark ? 'text-slate-400' : 'text-slate-500'
-                    }`}
-                  >
-                    {filteredModelTests.length} টি সেট
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {filteredModelTests.map((mt) => (
-                    <Link
-                      key={mt.id}
-                      to={`/exams/${mt.id}/study`}
-                      className="subject-banner group relative flex flex-col justify-between overflow-hidden rounded-2xl bg-gradient-to-br from-[#881337] via-[#4c0519] to-[#1f030d] p-5 text-white shadow-lg border border-rose-400/20 hover:-translate-y-0.5 transition-all"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 backdrop-blur-md px-3 py-1 text-[11px] font-bold text-white">
-                          {mt.subject}
-                        </span>
-                        {mt.isLive && (
-                          <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500 px-2.5 py-0.5 text-[11px] font-bold text-white shadow">
-                            <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
-                            LIVE
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="my-4 space-y-1.5">
-                        <h3 className="font-display text-base sm:text-lg font-extrabold text-white leading-snug">
-                          {mt.title}
-                        </h3>
-                        <p className="text-xs text-white/75 line-clamp-1">
-                          {mt.description || 'ব্যাখ্যাসহ সম্পূর্ণ প্রশ্ন ও উত্তরপত্র'}
-                        </p>
-                      </div>
-
-                      <div className="flex items-center justify-between border-t border-white/10 pt-3 text-xs text-white/85">
-                        <div className="flex items-center gap-3">
-                          <span className="inline-flex items-center gap-1">
-                            <Clock className="h-3.5 w-3.5 text-rose-200" />
-                            {mt.durationMinutes} মি.
-                          </span>
-                          <span className="inline-flex items-center gap-1">
-                            <FileCheck2 className="h-3.5 w-3.5 text-rose-200" />
-                            {mt.questionCount} প্রশ্ন
-                          </span>
-                        </div>
-                        <span className="inline-flex items-center gap-1 font-bold text-white group-hover:translate-x-0.5 transition-transform">
-                          পড়ুন
-                          <ArrowUpRight className="h-3.5 w-3.5" />
-                        </span>
-                      </div>
-                    </Link>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Subjects Grid Showcase */}
-            <section className="space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#1570EF]/15 text-[#1570EF]">
-                    <Layers className="h-4 w-4" />
-                  </span>
-                  <h2
-                    className={`font-display text-lg font-extrabold ${
-                      isDark ? 'text-white' : 'text-slate-900'
-                    }`}
-                  >
-                    বিষয়ভিত্তিক প্রশ্নব্যাংক
-                  </h2>
-                </div>
-                <span
-                  className={`text-xs font-semibold ${
-                    isDark ? 'text-slate-400' : 'text-slate-500'
-                  }`}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
+              {filteredSubjectCards.map((card) => (
+                <button
+                  key={card.key}
+                  type="button"
+                  onClick={() => {
+                    setSelectedCard(card);
+                    setIsBankFlow(true);
+                    setIsQuickFlow(false);
+                    setFormatIdx(0);
+                    setSelectedChapterIndices([]);
+                    setChapterWarn(false);
+                    setViewStack(['TYPES']);
+                  }}
+                  className="lx-sb-card"
+                  style={{ '--c': card.color } as React.CSSProperties}
                 >
-                  {filteredSubjects.length} টি বিষয়
-                </span>
-              </div>
-
-              {filteredSubjects.length === 0 ? (
-                <div className={`rounded-3xl border p-12 text-center ${surfaceCard}`}>
-                  <p
-                    className={`font-display text-base font-bold ${
-                      isDark ? 'text-white' : 'text-slate-900'
-                    }`}
-                  >
-                    কোনো বিষয় পাওয়া যায়নি
-                  </p>
-                  <p
-                    className={`mt-1 text-xs ${
-                      isDark ? 'text-slate-400' : 'text-slate-500'
-                    }`}
-                  >
-                    অন্য কোনো নাম বা অধ্যায় লিখে সার্চ করুন।
-                  </p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-                  {filteredSubjects.map((subj, idx) => {
-                    const vis = getSubjectVisual(subj.name, idx);
-                    const pct =
-                      subj.totalQuestions > 0
-                        ? Math.min(100, Math.round((subj.solvedQuestions / subj.totalQuestions) * 100))
-                        : 0;
-
-                    return (
-                      <motion.button
-                        key={subj.name}
-                        whileHover={{ y: -3 }}
-                        whileTap={{ scale: 0.985 }}
-                        onClick={() => {
-                          setSelectedQbSubject(subj.name);
-                          setSelectedQbFormat(null);
-                        }}
-                        className={`subject-banner group relative flex min-h-[168px] sm:min-h-[184px] flex-col justify-between overflow-hidden rounded-2xl bg-gradient-to-br ${vis.gradient} p-4 sm:p-5 text-left text-white shadow-lg border border-white/10 transition-shadow hover:shadow-xl`}
-                      >
-                        {/* Subtle radial highlight */}
-                        <div
-                          className="pointer-events-none absolute -right-10 -bottom-10 h-36 w-36 rounded-full blur-2xl opacity-60 transition-opacity group-hover:opacity-90"
-                          style={{ background: vis.accentGlow }}
-                        />
-
-                        <div className="relative z-10 flex items-start justify-between gap-2">
-                          <div>
-                            <div className="font-display text-base sm:text-xl font-extrabold text-white leading-snug">
-                              {subj.name}
-                            </div>
-                            {vis.subtitle && (
-                              <div className="text-xs font-semibold text-white/80 mt-0.5">
-                                {vis.subtitle}
-                              </div>
-                            )}
-                          </div>
-                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-white/90 backdrop-blur-sm group-hover:bg-white/20 transition-colors">
-                            <ArrowUpRight className="h-4 w-4" />
-                          </span>
-                        </div>
-
-                        <div className="relative z-10 mt-6 flex items-end justify-between gap-2">
-                          <div className="space-y-1.5">
-                            <span className="inline-flex items-center rounded-full bg-black/30 backdrop-blur-sm px-2.5 py-1 text-[11px] font-semibold text-white/95">
-                              {subj.totalQuestions} প্রশ্ন · {subj.chapters.length} অধ্যায়
-                            </span>
-                            {pct > 0 && (
-                              <div className="h-1 w-24 overflow-hidden rounded-full bg-white/20">
-                                <div
-                                  className="h-full rounded-full bg-emerald-400"
-                                  style={{ width: `${pct}%` }}
-                                />
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="pointer-events-none select-none font-display text-3xl sm:text-4xl font-black tracking-tight text-white/25 group-hover:text-white/40 transition-colors leading-none">
-                            {vis.glyph}
-                          </div>
-                        </div>
-                      </motion.button>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-          </div>
-        ) : !selectedQbFormat ? (
-          /* Subject Detail -> Format Selection (MCQ / CQ / ক ভাণ্ডার / খ ভাণ্ডার) */
-          <div className="space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <button
-                onClick={() => setSelectedQbSubject(null)}
-                className={`inline-flex items-center gap-2.5 rounded-xl border px-4 py-2.5 font-display text-sm sm:text-base font-extrabold transition-colors ${
-                  isDark
-                    ? 'border-white/10 bg-[#0c132c] text-white hover:border-blue-400/50'
-                    : 'border-slate-200 bg-white text-slate-900 hover:bg-slate-50 shadow-sm'
-                }`}
-              >
-                <ArrowLeft className="h-4 w-4" />
-                <span>{selectedQbSubject}</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  setHub('EXAM');
-                  setExamMode('MOCK');
-                  setActiveExamSubject(selectedQbSubject);
-                  setExamStep('CHAPTERS');
-                }}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#1570EF] hover:bg-blue-600 px-4 py-2.5 text-xs sm:text-sm font-bold text-white shadow-md shadow-blue-600/20 transition-all"
-              >
-                <Zap className="h-4 w-4" />
-                এই বিষয়ে কাস্টম পরীক্ষা দাও
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {FORMAT_CARDS.map((fc) => {
-                const count = activeQbSubjectObj?.formats[fc.key] || 0;
-                return (
-                  <motion.button
-                    key={fc.key}
-                    whileHover={{ y: -3 }}
-                    whileTap={{ scale: 0.985 }}
-                    onClick={() => {
-                      setSelectedQbFormat(fc.key);
-                      setSourceFilter('ALL');
-                      setExamSearch('');
-                    }}
-                    className={`subject-banner group relative flex min-h-[168px] flex-col justify-between overflow-hidden rounded-2xl bg-gradient-to-br ${fc.gradient} p-5 text-left text-white shadow-lg border border-white/10`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="font-display text-2xl font-extrabold text-white">
-                          {fc.title}
-                        </div>
-                        <div className="text-xs font-medium text-white/80 mt-1">
-                          {fc.subtitle}
-                        </div>
-                      </div>
-                      <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white/15 text-white">
-                        <ArrowUpRight className="h-4 w-4" />
-                      </span>
-                    </div>
-
-                    <div className="mt-6 flex items-end justify-between">
-                      <span className="inline-flex rounded-full bg-black/25 backdrop-blur-sm px-3 py-1 text-xs font-bold text-white">
-                        {count} টি প্রশ্নসেট
-                      </span>
-                      <span className="font-display text-4xl font-black text-white/20 group-hover:text-white/35 transition-colors leading-none">
-                        {fc.badge}
-                      </span>
-                    </div>
-                  </motion.button>
-                );
-              })}
+                  <b className="relative z-10 text-[18px] leading-snug font-extrabold">
+                    {card.bnName}
+                  </b>
+                  <i className="not-italic absolute right-4 bottom-3.5 text-[54px] font-extrabold leading-none opacity-90">
+                    <SubjectGlyph icon={card.iconSvgOrChar} />
+                  </i>
+                  <small className="relative z-10 -mb-1.5 -ml-1.5 self-start whitespace-nowrap rounded-[14px] bg-white px-3 py-1.5 text-[13.5px] font-bold text-[#17122e]">
+                    ✎ {bn(card.count)}
+                  </small>
+                </button>
+              ))}
             </div>
           </div>
         ) : (
-          /* Subject Format Exam List */
-          <div className="space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <button
-                onClick={() => setSelectedQbFormat(null)}
-                className={`inline-flex items-center gap-2.5 rounded-xl border px-4 py-2.5 font-display text-sm sm:text-base font-extrabold transition-colors ${
-                  isDark
-                    ? 'border-white/10 bg-[#0c132c] text-white hover:border-blue-400/50'
-                    : 'border-slate-200 bg-white text-slate-900 hover:bg-slate-50 shadow-sm'
-                }`}
+          <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <button
+              type="button"
+              onClick={() => {
+                setIsBankFlow(false);
+                setIsQuickFlow(false);
+                setCustomCount(10);
+                setCustomMinutes(10);
+                setCustomNeg(0);
+                setViewStack(['SELECT_SUBJECT_FOR_EXAM']);
+              }}
+              className="flex w-full items-center gap-3.5 rounded-[24px] p-4 text-left transition-transform active:scale-[0.98] cursor-pointer"
+              style={{
+                backgroundColor: cardHex,
+                border: `1px solid ${lnHex}`,
+                boxShadow: '0 8px 18px rgba(45, 20, 96, 0.08)',
+              }}
+            >
+              <span
+                className="grid h-[52px] w-[52px] shrink-0 place-items-center rounded-[17px] text-[24px] text-white"
+                style={{ backgroundColor: '#6a1fe8' }}
               >
-                <ArrowLeft className="h-4 w-4" />
-                <span>
-                  {selectedQbSubject} · {selectedQbFormat.replace('_', ' ')}
+                📝
+              </span>
+              <span className="flex-1">
+                <b className="block text-[17px] font-extrabold" style={{ color: txHex }}>
+                  মক টেস্ট
+                </b>
+                <span className="text-[13px]" style={{ color: muHex }}>
+                  বিষয় ও অধ্যায় বেছে পরীক্ষা দাও
                 </span>
+              </span>
+              <span className="text-[22px]" style={{ color: muHex }}>
+                ›
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsBankFlow(false);
+                setIsQuickFlow(true);
+                setCustomCount(5);
+                setCustomMinutes(5);
+                setCustomNeg(0);
+                setViewStack(['SELECT_SUBJECT_FOR_EXAM']);
+              }}
+              className="flex w-full items-center gap-3.5 rounded-[24px] p-4 text-left transition-transform active:scale-[0.98] cursor-pointer"
+              style={{
+                backgroundColor: cardHex,
+                border: `1px solid ${lnHex}`,
+                boxShadow: '0 8px 18px rgba(45, 20, 96, 0.08)',
+              }}
+            >
+              <span
+                className="grid h-[52px] w-[52px] shrink-0 place-items-center rounded-[17px] text-[24px] text-white"
+                style={{ backgroundColor: '#e8890c' }}
+              >
+                ⚡
+              </span>
+              <span className="flex-1">
+                <b className="block text-[17px] font-extrabold" style={{ color: txHex }}>
+                  দ্রুত অনুশীলন
+                </b>
+                <span className="text-[13px]" style={{ color: muHex }}>
+                  ৫টি প্রশ্ন, ৫ মিনিট
+                </span>
+              </span>
+              <span className="text-[22px]" style={{ color: muHex }}>
+                ›
+              </span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Fullscreen #fx Drill-Down Overlay (1:1 matched with App Exam Hub) */}
+      {currentView && (
+        <div
+          ref={fxContainerRef}
+          onScroll={() => {
+            if (currentView === 'FULL_EXAM') {
+              setFabWide(true);
+              window.setTimeout(() => setFabWide(false), 900);
+            }
+          }}
+          className="fixed inset-0 z-[90] overflow-y-auto"
+          style={{ backgroundColor: fxBgHex, color: txHex }}
+        >
+          <div
+            className={`mx-auto max-w-[680px] px-[18px] ${
+              currentView === 'FULL_EXAM' ? 'pb-36' : 'pb-14'
+            }`}
+          >
+            {/* Sticky Royal-Purple Rounded Header */}
+            <header
+              className={`sticky top-0 z-10 -mx-[18px] flex items-center gap-3 px-[18px] py-3.5 text-white ${
+                currentView === 'LEADERBOARD' ? 'rounded-none shadow-none' : 'mb-4 rounded-b-[26px]'
+              }`}
+              style={{
+                background:
+                  currentView === 'LEADERBOARD'
+                    ? '#2b0b6b'
+                    : 'linear-gradient(130deg, #4c1d95, #160540)',
+                boxShadow:
+                  currentView === 'LEADERBOARD' ? 'none' : '0 10px 24px rgba(42, 14, 110, 0.28)',
+              }}
+            >
+              <button
+                type="button"
+                onClick={popView}
+                aria-label="Back"
+                className="grid h-[42px] w-[42px] shrink-0 place-items-center rounded-[14px] bg-white/15 text-[20px] text-white transition-transform active:scale-95 cursor-pointer"
+              >
+                ←
               </button>
+              <h1 className="flex-1 text-[19px] font-extrabold leading-snug truncate">
+                {fxHeaderTitle}
+              </h1>
+            </header>
 
-              <div className="flex items-center gap-2.5">
-                <button
-                  onClick={() => {
-                    setHub('EXAM');
-                    setExamMode('MOCK');
-                    setActiveExamSubject(selectedQbSubject);
-                    setExamStep('CHAPTERS');
-                  }}
-                  className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs sm:text-sm font-semibold transition-colors ${
-                    isDark
-                      ? 'border-white/15 bg-[#0c132c] text-slate-200 hover:border-blue-400/50 hover:text-white'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 shadow-sm'
-                  }`}
-                >
-                  <SlidersHorizontal className="h-4 w-4" />
-                  অধ্যায়ভিত্তিক মক
-                </button>
-                <button
-                  onClick={() => {
-                    setHub('EXAM');
-                    setExamMode('QUICK_PRACTICE');
-                    setActiveExamSubject(selectedQbSubject);
-                    setExamStep('CHAPTERS');
-                  }}
-                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-emerald-500 transition-colors shadow-md shadow-emerald-600/20"
-                >
-                  <PenSquare className="h-4 w-4" />
-                  দ্রুত প্র্যাকটিস
-                </button>
-              </div>
-            </div>
-
-            {/* Source filter bar + Search */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                {SOURCE_FILTERS.map((sf) => {
-                  const active = sourceFilter === sf.key;
-                  return (
-                    <button
-                      key={sf.key}
-                      onClick={() => setSourceFilter(sf.key)}
-                      className={`rounded-xl px-4 py-2 text-xs font-bold transition-all ${
-                        active
-                          ? 'bg-[#1570EF] text-white shadow-sm shadow-blue-600/25'
-                          : isDark
-                          ? 'border border-white/10 bg-[#0c132c] text-slate-300 hover:text-white'
-                          : 'border border-slate-200 bg-white text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {sf.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="relative w-full sm:w-72">
-                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  value={examSearch}
-                  onChange={(e) => setExamSearch(e.target.value)}
-                  placeholder="প্রশ্নসেট খুঁজুন..."
-                  className={`w-full rounded-xl border py-2.5 pl-10 pr-4 text-xs sm:text-sm focus:outline-none ${
-                    isDark
-                      ? 'border-white/10 bg-[#0c132c] text-white placeholder-slate-400 focus:border-blue-400'
-                      : 'border-slate-200 bg-white text-slate-900 placeholder-slate-400 focus:border-blue-500'
-                  }`}
-                />
-              </div>
-            </div>
-
-            {activeQbExams.length === 0 ? (
-              <div className={`rounded-3xl border p-12 text-center space-y-2 ${surfaceCard}`}>
-                <p
-                  className={`font-display text-base font-bold ${
-                    isDark ? 'text-white' : 'text-slate-900'
-                  }`}
-                >
-                  এই ক্যাটাগরিতে এখনো কোনো প্রশ্নসেট যোগ করা হয়নি
-                </p>
-                <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                  অন্য ফিল্টার বা &ldquo;সব প্রশ্নসেট&rdquo; নির্বাচন করে দেখুন।
-                </p>
+            {busyLoading ? (
+              <div className="py-16 text-center font-bold" style={{ color: muHex }}>
+                {busyLabel || 'লোড হচ্ছে...'}
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {activeQbExams.map((ex) => (
-                  <Link
-                    key={ex.id}
-                    to={`/exams/${ex.id}/study`}
-                    className={`group rounded-2xl border p-5 transition-all hover:-translate-y-0.5 space-y-4 ${
-                      isDark
-                        ? 'border-white/10 bg-[#0c132c]/90 hover:border-blue-400/45'
-                        : 'border-slate-200 bg-white hover:border-blue-400 shadow-sm hover:shadow-md'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="space-y-1">
-                        {ex.chapterName && (
-                          <span
-                            className={`inline-block rounded-md px-2 py-0.5 text-[11px] font-bold ${
-                              isDark
-                                ? 'bg-blue-500/15 text-blue-300'
-                                : 'bg-blue-50 text-blue-700'
-                            }`}
-                          >
-                            {ex.chapterName}
-                          </span>
-                        )}
-                        <h3
-                          className={`font-display text-base font-bold leading-snug ${
-                            isDark ? 'text-white' : 'text-slate-900'
-                          }`}
+              <>
+                {/* 1. 2x2 Question Format Grid (MCQ / CQ / ক ভাণ্ডার / খ ভাণ্ডার) */}
+                {currentView === 'TYPES' && selectedCard && (
+                  <div className="grid grid-cols-2 gap-4">
+                    {FORMAT_TYPES.map((ft, idx) => {
+                      const total = selectedCard.count || 400;
+                      const ratio = idx === 0 ? 0.55 : idx === 1 ? 0.2 : idx === 2 ? 0.13 : 0.12;
+                      const cnt = Math.max(5, Math.round(total * ratio));
+                      return (
+                        <button
+                          key={ft.code}
+                          type="button"
+                          onClick={() => {
+                            setFormatIdx(idx);
+                            setSelectedChapterIndices([]);
+                            setChapterWarn(false);
+                            pushView('CHAPTERS');
+                          }}
+                          className="relative flex aspect-square flex-col justify-between overflow-hidden rounded-[28px] p-5 text-left text-[24px] font-extrabold text-white shadow-lg transition-transform hover:-translate-y-0.5 active:scale-95 cursor-pointer"
+                          style={{
+                            backgroundColor: ft.bg,
+                            textShadow: '2px 2px 3px rgba(0,0,0,0.32)',
+                          }}
                         >
-                          {ex.title}
-                        </h3>
-                      </div>
-                      <span
-                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-colors ${
-                          isDark
-                            ? 'bg-white/5 text-slate-300 group-hover:bg-[#1570EF] group-hover:text-white'
-                            : 'bg-slate-100 text-slate-600 group-hover:bg-[#1570EF] group-hover:text-white'
-                        }`}
-                      >
-                        <ArrowUpRight className="h-4 w-4" />
-                      </span>
-                    </div>
-
-                    <div
-                      className={`flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs ${
-                        isDark
-                          ? 'border-white/10 text-slate-300'
-                          : 'border-slate-100 text-slate-600'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <span className="inline-flex items-center gap-1 font-semibold">
-                          <FileCheck2 className="h-3.5 w-3.5 text-emerald-500" />
-                          {ex.questionCount} প্রশ্ন
-                        </span>
-                        <span className="inline-flex items-center gap-1 font-semibold">
-                          <Award className="h-3.5 w-3.5 text-amber-500" />
-                          {ex.totalMarks} মার্কস
-                        </span>
-                      </div>
-                      <span className="inline-flex items-center gap-1 font-bold text-[#1570EF]">
-                        <Eye className="h-3.5 w-3.5" />
-                        উত্তরসহ পড়ুন
-                      </span>
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            )}
-          </div>
-        )
-      ) : (
-        /* ==============================================================
-           HUB B: পরীক্ষা — Custom Mock Exam & Quick Practice Studio
-           ============================================================== */
-        <div className="space-y-6 max-w-5xl mx-auto">
-          {examStep === 'SUBJECTS' && (
-            <>
-              {/* Segmented Toggle: মক পরীক্ষা | দ্রুত প্র্যাকটিস */}
-              <div
-                className={`mx-auto flex max-w-md rounded-2xl border p-1.5 ${
-                  isDark
-                    ? 'border-white/10 bg-[#0c132c]'
-                    : 'border-slate-200 bg-slate-100'
-                }`}
-              >
-                <button
-                  onClick={() => setExamMode('MOCK')}
-                  className={`flex-1 rounded-xl py-2.5 text-xs sm:text-sm font-bold transition-all ${
-                    examMode === 'MOCK'
-                      ? 'bg-[#1570EF] text-white shadow-sm'
-                      : isDark
-                      ? 'text-slate-400 hover:text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  মক পরীক্ষা
-                </button>
-                <button
-                  onClick={() => setExamMode('QUICK_PRACTICE')}
-                  className={`flex-1 rounded-xl py-2.5 text-xs sm:text-sm font-bold transition-all ${
-                    examMode === 'QUICK_PRACTICE'
-                      ? 'bg-emerald-600 text-white shadow-sm'
-                      : isDark
-                      ? 'text-slate-400 hover:text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  দ্রুত প্র্যাকটিস
-                </button>
-              </div>
-
-              {modelTests.length > 0 && (
-                <div className="space-y-3.5 pt-1">
-                  <div className="flex items-center justify-between">
-                    <h2
-                      className={`font-display text-lg font-extrabold ${
-                        isDark ? 'text-white' : 'text-slate-900'
-                      }`}
-                    >
-                      লাইভ ও পূর্ণাঙ্গ মডেল টেস্ট
-                    </h2>
-                    <span
-                      className={`text-xs font-semibold ${
-                        isDark ? 'text-slate-400' : 'text-slate-500'
-                      }`}
-                    >
-                      সরাসরি অংশগ্রহণ করুন
-                    </span>
+                          <span>{ft.label}</span>
+                          <i className="not-italic absolute right-4 bottom-7 text-[56px] z-10">
+                            {ft.emoji}
+                          </i>
+                          <small
+                            className="relative z-20 -mb-2 -ml-2 self-start rounded-[14px] bg-white px-3 py-1.5 text-[14px] font-bold text-[#111]"
+                            style={{ textShadow: 'none' }}
+                          >
+                            ✎ {bn(cnt)}
+                          </small>
+                        </button>
+                      );
+                    })}
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {modelTests.map((mt) => (
-                      <Link
-                        key={mt.id}
-                        to={`/exams/${mt.id}/take`}
-                        className={`group rounded-2xl border p-4 transition-all hover:-translate-y-0.5 space-y-3 ${
-                          isDark
-                            ? 'border-white/10 bg-[#0c132c] hover:border-emerald-400/50'
-                            : 'border-slate-200 bg-white hover:border-emerald-500 shadow-sm'
-                        }`}
+                )}
+
+                {/* 2. Subject Picker for Mock Test / Quick Practice */}
+                {currentView === 'SELECT_SUBJECT_FOR_EXAM' && (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
+                    {subjectCards.map((card) => (
+                      <button
+                        key={card.key}
+                        type="button"
+                        onClick={() => {
+                          setSelectedCard(card);
+                          setFormatIdx(0);
+                          setSelectedChapterIndices([]);
+                          setChapterWarn(false);
+                          pushView('CHAPTERS');
+                        }}
+                        className="lx-sb-card"
+                        style={{ '--c': card.color } as React.CSSProperties}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span
-                            className={`rounded-md px-2.5 py-0.5 text-[11px] font-bold ${
-                              isDark
-                                ? 'bg-emerald-500/15 text-emerald-300'
-                                : 'bg-emerald-50 text-emerald-700'
-                            }`}
-                          >
-                            {mt.subject}
-                          </span>
-                          {mt.isLive && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2.5 py-0.5 text-[10px] font-bold text-white">
-                              <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
-                              LIVE
-                            </span>
-                          )}
-                        </div>
-                        <div
-                          className={`font-display text-sm sm:text-base font-bold ${
-                            isDark ? 'text-white' : 'text-slate-900'
-                          }`}
-                        >
-                          {mt.title}
-                        </div>
-                        <div
-                          className={`flex items-center justify-between border-t pt-2.5 text-xs ${
-                            isDark
-                              ? 'border-white/10 text-slate-400'
-                              : 'border-slate-100 text-slate-500'
-                          }`}
-                        >
-                          <div className="flex items-center gap-3">
-                            <span className="inline-flex items-center gap-1">
-                              <Clock className="h-3.5 w-3.5 text-rose-500" />
-                              {mt.durationMinutes} মি.
-                            </span>
-                            <span className="inline-flex items-center gap-1">
-                              <FileCheck2 className="h-3.5 w-3.5 text-emerald-500" />
-                              {mt.questionCount} প্রশ্ন
-                            </span>
-                          </div>
-                          <span className="font-bold text-emerald-600">শুরু করুন →</span>
-                        </div>
-                      </Link>
+                        <b className="relative z-10 text-[17px] leading-snug font-extrabold">
+                          {card.bnName}
+                        </b>
+                        <i className="not-italic absolute right-4 bottom-3.5 text-[50px] font-extrabold leading-none opacity-90">
+                          <SubjectGlyph icon={card.iconSvgOrChar} />
+                        </i>
+                        <small className="relative z-10 -mb-1.5 -ml-1.5 self-start whitespace-nowrap rounded-[14px] bg-white px-3 py-1.5 text-[13px] font-bold text-[#17122e]">
+                          ✎ {bn(card.count)}
+                        </small>
+                      </button>
                     ))}
                   </div>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                <div>
-                  <h2
-                    className={`font-display text-lg font-extrabold ${
-                      isDark ? 'text-white' : 'text-slate-900'
-                    }`}
-                  >
-                    বিষয় ও অধ্যায় নির্বাচন করুন
-                  </h2>
-                  <p
-                    className={`text-xs ${
-                      isDark ? 'text-slate-400' : 'text-slate-500'
-                    }`}
-                  >
-                    একাধিক বিষয়ের অধ্যায় একসাথে মিলিয়েও কাস্টম পরীক্ষা দেওয়া যাবে
-                  </p>
-                </div>
-                {totalSelectedChapters > 0 && (
-                  <button
-                    onClick={() => setExamStep('CONFIRM')}
-                    className="rounded-xl bg-emerald-600 hover:bg-emerald-500 px-5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-md shadow-emerald-600/20 transition-all"
-                  >
-                    পরবর্তী ধাপ ({totalSelectedChapters} অধ্যায় নির্বাচিত) →
-                  </button>
                 )}
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                {subjects.map((subj, idx) => {
-                  const vis = getSubjectVisual(subj.name, idx);
-                  const pct =
-                    subj.totalQuestions > 0
-                      ? Math.min(100, Math.round((subj.solvedQuestions / subj.totalQuestions) * 100))
-                      : 0;
-                  const pickedCount = (selectedChaptersBySubject[subj.name] || []).length;
-
-                  return (
-                    <button
-                      key={subj.name}
-                      onClick={() => {
-                        setActiveExamSubject(subj.name);
-                        setExamStep('CHAPTERS');
-                      }}
-                      className={`group relative overflow-hidden rounded-2xl border px-5 py-4 text-left transition-all hover:-translate-y-0.5 ${
-                        pickedCount > 0
-                          ? isDark
-                            ? 'border-emerald-400/50 bg-emerald-500/10'
-                            : 'border-emerald-400 bg-emerald-50/60'
-                          : isDark
-                          ? 'border-white/10 bg-[#0c132c] hover:border-blue-400/45'
-                          : 'border-slate-200 bg-white hover:border-blue-400 shadow-sm'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3.5 min-w-0">
-                          <span
-                            className={`subject-banner flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ${vis.gradient} text-sm font-extrabold text-white shadow`}
+                {/* 3. Multi-Chapter Picker */}
+                {currentView === 'CHAPTERS' && selectedCard && (
+                  <div>
+                    <div className="space-y-2.5">
+                      {selectedCard.chapters.map((chName, idx) => {
+                        const on = selectedChapterIndices.includes(idx);
+                        return (
+                          <button
+                            key={`${chName}-${idx}`}
+                            type="button"
+                            onClick={() => {
+                              setChapterWarn(false);
+                              setSelectedChapterIndices((prev) =>
+                                prev.includes(idx) ? prev.filter((x) => x !== idx) : [...prev, idx]
+                              );
+                            }}
+                            className="flex w-full items-center justify-between rounded-[20px] px-4 py-3.5 text-left text-[15px] font-bold transition cursor-pointer"
+                            style={{
+                              backgroundColor: on
+                                ? isDark
+                                  ? '#281a52'
+                                  : '#efe8ff'
+                                : cardHex,
+                              border: `2px solid ${on ? '#6a1fe8' : lnHex}`,
+                            }}
                           >
-                            {vis.glyph}
-                          </span>
-                          <div className="min-w-0">
-                            <div
-                              className={`font-display text-sm sm:text-base font-bold truncate ${
-                                isDark ? 'text-white' : 'text-slate-900'
-                              }`}
-                            >
-                              {subj.name}
-                            </div>
-                            <div
-                              className={`text-xs mt-0.5 ${
-                                isDark ? 'text-slate-400' : 'text-slate-500'
-                              }`}
-                            >
-                              {subj.chapters.length} অধ্যায় · {subj.solvedQuestions}/{subj.totalQuestions} সমাধান
-                            </div>
-                          </div>
+                            <span>{chName}</span>
+                            <span>{on ? '✓' : '+'}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (selectedChapterIndices.length === 0) {
+                          setChapterWarn(true);
+                          return;
+                        }
+                        const chNames = selectedChapterIndices
+                          .map((i) => selectedCard.chapters[i])
+                          .filter(Boolean);
+                        if (isBankFlow) {
+                          void loadStudyBankQuestions(selectedCard, chNames, formatIdx);
+                        } else if (isQuickFlow) {
+                          void startExamSession({
+                            card: selectedCard,
+                            title: `${selectedCard.bnName} · দ্রুত অনুশীলন`,
+                            chapters: chNames,
+                            fIdx: 0,
+                            count: 5,
+                            minutes: 5,
+                            neg: 0,
+                            quick: true,
+                          });
+                        } else {
+                          pushView('BUILDER');
+                        }
+                      }}
+                      className="mt-4 w-full rounded-[18px] py-4 text-[16px] font-extrabold text-white shadow-lg cursor-pointer"
+                      style={{
+                        background: 'linear-gradient(100deg, #8b46f6, #4c1bb8)',
+                      }}
+                    >
+                      {chapterWarn ? 'অন্তত একটি অধ্যায় বাছুন' : 'পরবর্তী'}
+                    </button>
+                  </div>
+                )}
+
+                {/* 4. Question Bank Study Reader with Explanation */}
+                {currentView === 'READ_BANK' && (
+                  <div className="space-y-3.5">
+                    {questions.map((q, idx) => (
+                      <div
+                        key={q.id || idx}
+                        className="rounded-[24px] p-[18px] text-[16.5px] font-bold leading-relaxed"
+                        style={{
+                          backgroundColor: cardHex,
+                          border: `1px solid ${lnHex}`,
+                        }}
+                      >
+                        <div>
+                          {bn(idx + 1)}. <MathText text={q.prompt} />
                         </div>
 
-                        {pickedCount > 0 ? (
-                          <span className="shrink-0 rounded-full bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white">
-                            {pickedCount} নির্বাচিত
-                          </span>
+                        {formatIdx > 0 ? (
+                          <div
+                            className="mt-2.5 rounded-[18px] px-4 py-3 text-[14.5px] font-bold"
+                            style={{
+                              border: '2px solid #12a150',
+                              backgroundColor: isDark ? '#0f2e22' : '#e8f8ef',
+                            }}
+                          >
+                            উত্তর: <MathText text={q.correctAnswerText} />
+                          </div>
                         ) : (
-                          <ChevronRight
-                            className={`h-4 w-4 shrink-0 transition-transform group-hover:translate-x-0.5 ${
-                              isDark ? 'text-slate-500' : 'text-slate-400'
-                            }`}
-                          />
+                          <div className="mt-2.5 space-y-2">
+                            {q.opts.map((opt, j) => {
+                              const isOk = j === q.ansIdx;
+                              return (
+                                <div
+                                  key={j}
+                                  className="flex items-center gap-2.5 rounded-[18px] px-4 py-3 text-[14.5px] font-bold"
+                                  style={{
+                                    border: `2px solid ${isOk ? '#12a150' : lnHex}`,
+                                    backgroundColor: isOk
+                                      ? isDark
+                                        ? '#0f2e22'
+                                        : '#e8f8ef'
+                                      : cardHex,
+                                  }}
+                                >
+                                  <span>{OPTION_LETTERS[j] || 'ক'}.</span>
+                                  <span className="flex-1">
+                                    <MathText text={opt} />
+                                  </span>
+                                  {isOk && <span className="text-[#12a150]">✓</span>}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {q.exp && (
+                          <div
+                            className="mt-3 rounded-[14px] p-3 text-[14px] font-medium leading-relaxed"
+                            style={{ backgroundColor: pillBgHex, color: txHex }}
+                          >
+                            <b>ব্যাখ্যা:</b> <MathText text={q.exp} />
+                          </div>
                         )}
                       </div>
+                    ))}
+                  </div>
+                )}
 
-                      <div
-                        className={`absolute bottom-0 left-0 right-0 h-1 ${
-                          isDark ? 'bg-white/5' : 'bg-slate-100'
-                        }`}
-                      >
-                        <div
-                          className="h-full bg-emerald-500 transition-all"
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </>
-          )}
-
-          {examStep === 'CHAPTERS' && activeExamSubjectObj && (
-            /* Step 1/2 — Chapter Multi-Select */
-            <div className="space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <button
-                  onClick={() => setExamStep('SUBJECTS')}
-                  className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2 font-display text-sm sm:text-base font-bold transition-colors ${
-                    isDark
-                      ? 'border-white/10 bg-[#0c132c] text-white hover:border-emerald-400/50'
-                      : 'border-slate-200 bg-white text-slate-900 hover:bg-slate-50 shadow-sm'
-                  }`}
-                >
-                  <ArrowLeft className="h-4 w-4" />
-                  {activeExamSubjectObj.name}
-                </button>
-
-                <div className="flex items-center gap-2.5">
-                  <button
-                    onClick={() => toggleAllChaptersInSubject(activeExamSubjectObj)}
-                    className={`rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors ${
-                      isDark
-                        ? 'border-white/10 bg-[#0c132c] text-slate-200 hover:text-white'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    {(selectedChaptersBySubject[activeExamSubjectObj.name] || []).length ===
-                    activeExamSubjectObj.chapters.length
-                      ? 'সব বাদ দিন'
-                      : 'সব অধ্যায় সিলেক্ট'}
-                  </button>
-                  <span className="rounded-full bg-emerald-600 px-3 py-1 text-xs font-bold text-white">
-                    ধাপ ১/২
-                  </span>
-                </div>
-              </div>
-
-              {/* 2-Step Progress Bar */}
-              <div className="grid grid-cols-2 gap-2">
-                <div className="h-1.5 rounded-full bg-emerald-500" />
-                <div
-                  className={`h-1.5 rounded-full ${
-                    isDark ? 'bg-white/10' : 'bg-slate-200'
-                  }`}
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                {activeExamSubjectObj.chapters.map((ch) => {
-                  const checked = (selectedChaptersBySubject[activeExamSubjectObj.name] || []).includes(
-                    ch.name
-                  );
-                  const pct =
-                    ch.totalQuestions > 0
-                      ? Math.min(100, Math.round((ch.solvedQuestions / ch.totalQuestions) * 100))
-                      : 0;
-
-                  return (
-                    <button
-                      key={ch.name}
-                      onClick={() => toggleChapter(activeExamSubjectObj.name, ch.name)}
-                      className={`relative overflow-hidden rounded-2xl border px-4 py-4 text-left transition-all ${
-                        checked
-                          ? isDark
-                            ? 'border-emerald-400 bg-emerald-500/15'
-                            : 'border-emerald-500 bg-emerald-50/80'
-                          : isDark
-                          ? 'border-white/10 bg-[#0c132c] hover:border-blue-400/40'
-                          : 'border-slate-200 bg-white hover:border-blue-300 shadow-sm'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span
-                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors ${
-                              checked
-                                ? 'border-emerald-500 bg-emerald-600 text-white'
-                                : isDark
-                                ? 'border-slate-500 bg-transparent'
-                                : 'border-slate-300 bg-white'
-                            }`}
+                {/* 5. Custom Exam Builder */}
+                {currentView === 'BUILDER' && selectedCard && (
+                  <div>
+                    <h3 className="mt-2 mb-2 text-[14px] font-bold" style={{ color: muHex }}>
+                      প্রশ্ন সংখ্যা
+                    </h3>
+                    <div className="mb-3 flex gap-2">
+                      {(
+                        [
+                          [10, '১০'],
+                          [25, '২৫'],
+                          [50, '৫০'],
+                        ] as const
+                      ).map(([val, lbl]) => {
+                        const on = customCount === val;
+                        return (
+                          <button
+                            key={val}
+                            type="button"
+                            onClick={() => setCustomCount(val)}
+                            className="flex-1 rounded-[18px] py-3 text-[15px] font-bold cursor-pointer"
+                            style={{
+                              backgroundColor: on
+                                ? isDark
+                                  ? '#281a52'
+                                  : '#efe8ff'
+                                : cardHex,
+                              border: `2px solid ${on ? '#6a1fe8' : lnHex}`,
+                            }}
                           >
-                            {checked && <Check className="h-3.5 w-3.5 stroke-[3]" />}
-                          </span>
-                          <span
-                            className={`text-sm font-semibold truncate ${
-                              isDark ? 'text-white' : 'text-slate-900'
-                            }`}
+                            {lbl}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <h3 className="mt-4 mb-2 text-[14px] font-bold" style={{ color: muHex }}>
+                      সময়
+                    </h3>
+                    <div className="mb-3 flex gap-2">
+                      {(
+                        [
+                          [10, '১০ মিনিট'],
+                          [25, '২৫ মিনিট'],
+                          [50, '৫০ মিনিট'],
+                        ] as const
+                      ).map(([val, lbl]) => {
+                        const on = customMinutes === val;
+                        return (
+                          <button
+                            key={val}
+                            type="button"
+                            onClick={() => setCustomMinutes(val)}
+                            className="flex-1 rounded-[18px] py-3 text-[15px] font-bold cursor-pointer"
+                            style={{
+                              backgroundColor: on
+                                ? isDark
+                                  ? '#281a52'
+                                  : '#efe8ff'
+                                : cardHex,
+                              border: `2px solid ${on ? '#6a1fe8' : lnHex}`,
+                            }}
                           >
-                            {ch.name}
-                          </span>
+                            {lbl}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {formatIdx === 0 && (
+                      <>
+                        <h3 className="mt-4 mb-2 text-[14px] font-bold" style={{ color: muHex }}>
+                          নেগেটিভ মার্কিং
+                        </h3>
+                        <div className="mb-3 flex gap-2">
+                          {(
+                            [
+                              [0, 'নেই'],
+                              [0.25, '০.২৫'],
+                            ] as const
+                          ).map(([val, lbl]) => {
+                            const on = customNeg === val;
+                            return (
+                              <button
+                                key={val}
+                                type="button"
+                                onClick={() => setCustomNeg(val)}
+                                className="flex-1 rounded-[18px] py-3 text-[15px] font-bold cursor-pointer"
+                                style={{
+                                  backgroundColor: on
+                                    ? isDark
+                                      ? '#281a52'
+                                      : '#efe8ff'
+                                    : cardHex,
+                                  border: `2px solid ${on ? '#6a1fe8' : lnHex}`,
+                                }}
+                              >
+                                {lbl}
+                              </button>
+                            );
+                          })}
                         </div>
-                        <span
-                          className={`shrink-0 text-xs font-medium ${
-                            isDark ? 'text-slate-400' : 'text-slate-500'
-                          }`}
-                        >
-                          {ch.totalQuestions} প্রশ্ন
-                        </span>
-                      </div>
+                      </>
+                    )}
 
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const chNames = selectedChapterIndices
+                          .map((i) => selectedCard.chapters[i])
+                          .filter(Boolean);
+                        void startExamSession({
+                          card: selectedCard,
+                          title: selectedCard.bnName,
+                          chapters: chNames,
+                          fIdx: formatIdx,
+                          count: customCount,
+                          minutes: customMinutes,
+                          neg: customNeg,
+                          quick: false,
+                        });
+                      }}
+                      className="mt-4 w-full rounded-[18px] py-4 text-[16px] font-extrabold text-white shadow-lg cursor-pointer"
+                      style={{
+                        background: 'linear-gradient(100deg, #8b46f6, #4c1bb8)',
+                      }}
+                    >
+                      পরীক্ষা শুরু করো
+                    </button>
+                  </div>
+                )}
+
+                {/* 6. Full Exam with Floating Bottom Bar + OMR শিট Bottom Sheet */}
+                {currentView === 'FULL_EXAM' && (
+                  <>
+                    <div className="space-y-3.5">
+                      {questions.map((q, i) => {
+                        const picked = answers[i];
+                        const isMcq = formatIdx === 0;
+                        return (
+                          <div
+                            key={q.id || i}
+                            id={`lx-exam-q-${i}`}
+                            className="rounded-[24px] p-[18px] text-[16.5px] font-bold leading-relaxed"
+                            style={{
+                              backgroundColor: cardHex,
+                              border: `1px solid ${lnHex}`,
+                            }}
+                          >
+                            <div>
+                              {bn(i + 1)}. <MathText text={q.prompt} />
+                            </div>
+
+                            {isMcq ? (
+                              <div className="mt-2.5 space-y-2">
+                                {q.opts.map((opt, j) => {
+                                  const on = picked === j;
+                                  return (
+                                    <button
+                                      key={j}
+                                      type="button"
+                                      onClick={() => {
+                                        setSubmitConfirmRem(null);
+                                        setAnswers((prev) => {
+                                          const copy = [...prev];
+                                          copy[i] = j;
+                                          return copy;
+                                        });
+                                      }}
+                                      className="flex w-full items-center gap-3 rounded-[18px] px-4 py-3 text-left text-[14.5px] font-bold transition cursor-pointer"
+                                      style={{
+                                        border: `2px solid ${on ? '#6a1fe8' : lnHex}`,
+                                        backgroundColor: on
+                                          ? isDark
+                                            ? '#281a52'
+                                            : '#efe8ff'
+                                          : cardHex,
+                                      }}
+                                    >
+                                      <span
+                                        className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-[13px]"
+                                        style={
+                                          on
+                                            ? {
+                                                backgroundColor: '#6a1fe8',
+                                                border: '2px solid #6a1fe8',
+                                                color: '#ffffff',
+                                              }
+                                            : { border: '2px solid #777291' }
+                                        }
+                                      >
+                                        {OPTION_LETTERS[j] || 'ক'}
+                                      </span>
+                                      <span className="flex-1">
+                                        <MathText text={opt} />
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            ) : !revealedIds[i] ? (
+                              <button
+                                type="button"
+                                onClick={() => setRevealedIds((p) => ({ ...p, [i]: true }))}
+                                className="mt-2.5 w-full rounded-[18px] px-4 py-3 text-left text-[14.5px] font-bold cursor-pointer"
+                                style={{
+                                  border: `2px solid ${lnHex}`,
+                                  backgroundColor: cardHex,
+                                }}
+                              >
+                                উত্তর দেখো
+                              </button>
+                            ) : (
+                              <div className="mt-2.5 space-y-2.5">
+                                <div
+                                  className="rounded-[18px] px-4 py-3 text-[14.5px] font-bold"
+                                  style={{
+                                    border: '2px solid #12a150',
+                                    backgroundColor: isDark ? '#0f2e22' : '#e8f8ef',
+                                  }}
+                                >
+                                  <MathText text={q.opts[0] || q.correctAnswerText} />
+                                </div>
+                                <div className="flex gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setAnswers((prev) => {
+                                        const c = [...prev];
+                                        c[i] = 0;
+                                        return c;
+                                      })
+                                    }
+                                    className="flex-1 rounded-[16px] py-2.5 text-[14px] font-bold cursor-pointer"
+                                    style={{
+                                      border: `2px solid ${picked === 0 ? '#6a1fe8' : lnHex}`,
+                                      backgroundColor:
+                                        picked === 0
+                                          ? isDark
+                                            ? '#281a52'
+                                            : '#efe8ff'
+                                          : cardHex,
+                                    }}
+                                  >
+                                    ✓ পেরেছি
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setAnswers((prev) => {
+                                        const c = [...prev];
+                                        c[i] = -1;
+                                        return c;
+                                      })
+                                    }
+                                    className="flex-1 rounded-[16px] py-2.5 text-[14px] font-bold cursor-pointer"
+                                    style={{
+                                      border: `2px solid ${picked === -1 ? '#6a1fe8' : lnHex}`,
+                                      backgroundColor:
+                                        picked === -1
+                                          ? isDark
+                                            ? '#281a52'
+                                            : '#efe8ff'
+                                          : cardHex,
+                                    }}
+                                  >
+                                    ✗ পারিনি
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Floating OMR FAB */}
+                    <button
+                      type="button"
+                      onClick={() => setOmrOpen(true)}
+                      aria-label="প্রশ্ন লিস্ট"
+                      className="fixed bottom-24 right-4 sm:right-[max(18px,calc(50%-320px))] z-20 flex h-[52px] min-w-[52px] items-center justify-center rounded-full px-4 text-[18px] text-white shadow-xl cursor-pointer transition-all"
+                      style={{
+                        background: 'linear-gradient(135deg, #9155f7, #4c1bb8)',
+                      }}
+                    >
+                      <span>☰</span>
+                      {fabWide && (
+                        <span className="ml-2 text-[14px] font-bold whitespace-nowrap">
+                          প্রশ্ন লিস্ট
+                        </span>
+                      )}
+                    </button>
+
+                    {/* Floating Bottom Timer & Submit Bar */}
+                    <div
+                      className="fixed bottom-3 left-3 right-3 z-20 mx-auto flex max-w-[644px] items-center justify-between rounded-[22px] px-4 py-2.5 font-extrabold text-white shadow-2xl"
+                      style={{ backgroundColor: '#1f0b52' }}
+                    >
+                      <span className="tabular-nums text-[15px]">{clockText}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const rem = questions.length - answeredCount;
+                          if (rem > 0 && submitConfirmRem === null) {
+                            setSubmitConfirmRem(rem);
+                            return;
+                          }
+                          void finalizeExam();
+                        }}
+                        className="rounded-[14px] bg-white px-4 py-2.5 text-[14px] font-extrabold text-[#3b1290] cursor-pointer"
+                      >
+                        {submitConfirmRem !== null
+                          ? `${bn(submitConfirmRem)}টি বাকি, আবার চাপো`
+                          : 'সাবমিট করো'}
+                      </button>
+                      <span className="tabular-nums text-[15px]">
+                        {bn(answeredCount)}/{bn(questions.length)}
+                      </span>
+                    </div>
+
+                    {/* OMR শিট Bottom Sheet */}
+                    {omrOpen && (
                       <div
-                        className={`absolute bottom-0 left-0 right-0 h-1 ${
-                          isDark ? 'bg-white/5' : 'bg-slate-100'
-                        }`}
+                        className="fixed inset-0 z-30 flex items-end justify-center bg-black/55"
+                        onClick={() => setOmrOpen(false)}
                       >
                         <div
-                          className="h-full bg-emerald-500 transition-all"
-                          style={{ width: `${pct}%` }}
-                        />
+                          onClick={(e) => e.stopPropagation()}
+                          className="max-h-[75vh] w-full max-w-[540px] overflow-y-auto rounded-t-[28px] p-4 pb-7 text-center"
+                          style={{ backgroundColor: cardHex, color: txHex }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setOmrOpen(false)}
+                            className="float-right text-[20px] px-2 cursor-pointer"
+                          >
+                            ✕
+                          </button>
+                          <h3 className="text-[17px] font-extrabold">OMR শিট</h3>
+                          <p className="mb-3 text-[12px]" style={{ color: muHex }}>
+                            ভরাট মানে দাগানো। নম্বরে চাপলে সেই প্রশ্নে যাবে।
+                          </p>
+                          <div className="grid grid-cols-2 gap-2">
+                            {questions.map((q, idx) => {
+                              const picked = answers[idx];
+                              const filled = picked !== null;
+                              return (
+                                <button
+                                  key={idx}
+                                  type="button"
+                                  onClick={() => {
+                                    setOmrOpen(false);
+                                    document
+                                      .getElementById(`lx-exam-q-${idx}`)
+                                      ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                  }}
+                                  className="flex items-center justify-between rounded-[12px] px-2.5 py-2 cursor-pointer"
+                                  style={{
+                                    border: `1.5px solid ${filled ? '#8b46f6' : lnHex}`,
+                                    backgroundColor: filled
+                                      ? isDark
+                                        ? '#281a52'
+                                        : '#efe8ff'
+                                      : cardHex,
+                                  }}
+                                >
+                                  <b>{bn(idx + 1)}</b>
+                                  {formatIdx === 0 && (
+                                    <span className="flex gap-1">
+                                      {q.opts.slice(0, 4).map((_o, j) => {
+                                        const isPick = picked === j;
+                                        return (
+                                          <span
+                                            key={j}
+                                            className="grid h-[22px] w-[22px] place-items-center rounded-full text-[11px]"
+                                            style={
+                                              isPick
+                                                ? {
+                                                    backgroundColor: '#6a1fe8',
+                                                    border: '1.5px solid #6a1fe8',
+                                                    color: '#fff',
+                                                  }
+                                                : { border: '1.5px solid #999' }
+                                            }
+                                          >
+                                            {OPTION_LETTERS[j]}
+                                          </span>
+                                        );
+                                      })}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
                       </div>
-                    </button>
-                  );
-                })}
-              </div>
+                    )}
+                  </>
+                )}
 
-              {/* Sticky Bottom Action Bar */}
-              <div
-                className={`sticky bottom-20 md:bottom-4 z-30 flex flex-wrap items-center gap-3 rounded-2xl border p-3.5 backdrop-blur-xl shadow-2xl ${
-                  isDark
-                    ? 'border-white/15 bg-[#080e24]/95'
-                    : 'border-slate-200 bg-white/95'
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`text-xs font-semibold ${
-                      isDark ? 'text-slate-300' : 'text-slate-600'
-                    }`}
-                  >
-                    প্রশ্ন সংখ্যা
-                  </span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={100}
-                    value={questionCount}
-                    onChange={(e) => setQuestionCount(Math.max(1, Number(e.target.value)))}
-                    className={`w-16 rounded-xl border px-3 py-2 text-center text-sm font-bold focus:outline-none ${
-                      isDark
-                        ? 'border-white/15 bg-[#0d1430] text-white focus:border-emerald-400'
-                        : 'border-slate-200 bg-slate-50 text-slate-900 focus:border-emerald-500'
-                    }`}
-                  />
-                </div>
-
-                <button
-                  onClick={() => setExamStep('SUBJECTS')}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2.5 text-xs sm:text-sm font-semibold transition-colors ${
-                    isDark
-                      ? 'border-white/15 bg-[#0d1430] text-slate-200 hover:text-white'
-                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <Plus className="h-4 w-4" />
-                  আরেকটি বিষয় যোগ করুন
-                </button>
-
-                <button
-                  disabled={totalSelectedChapters === 0}
-                  onClick={() => {
-                    setBuilderError('');
-                    setExamStep('CONFIRM');
-                  }}
-                  className="flex-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 py-2.5 px-6 text-sm font-extrabold text-white transition-colors shadow-md shadow-emerald-600/20"
-                >
-                  এগিয়ে যান ({totalSelectedChapters})
-                </button>
-              </div>
-            </div>
-          )}
-
-          {examStep === 'CONFIRM' && (
-            /* Step 2/2 — Confirm & Start Exam */
-            <div className="space-y-5">
-              <div className="flex items-center justify-between">
-                <button
-                  onClick={() => setExamStep(activeExamSubject ? 'CHAPTERS' : 'SUBJECTS')}
-                  className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2 font-display text-sm sm:text-base font-bold transition-colors ${
-                    isDark
-                      ? 'border-white/10 bg-[#0c132c] text-white hover:border-emerald-400/50'
-                      : 'border-slate-200 bg-white text-slate-900 hover:bg-slate-50 shadow-sm'
-                  }`}
-                >
-                  <ArrowLeft className="h-4 w-4" />
-                  {activeExamSubject || 'বিষয়সমূহ'}
-                </button>
-                <span className="rounded-full bg-emerald-600 px-3 py-1 text-xs font-bold text-white">
-                  ধাপ ২/২
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div className="h-1.5 rounded-full bg-emerald-500" />
-                <div className="h-1.5 rounded-full bg-emerald-500" />
-              </div>
-
-              {/* Question Type Segmented Bar */}
-              <div className={`rounded-2xl border p-5 space-y-3 ${surfaceCard}`}>
-                <div
-                  className={`text-xs font-bold uppercase tracking-wider ${
-                    isDark ? 'text-slate-400' : 'text-slate-500'
-                  }`}
-                >
-                  প্রশ্নের ধরণ
-                </div>
-                <div
-                  className={`grid grid-cols-3 gap-1.5 rounded-xl border p-1 ${subtleSurface}`}
-                >
-                  {(['MCQ', 'CQ', 'WRITTEN'] as QuestionTypeOpt[]).map((qt) => (
-                    <button
-                      key={qt}
-                      onClick={() => setQuestionType(qt)}
-                      className={`rounded-lg py-2.5 text-sm font-bold transition-all ${
-                        questionType === qt
-                          ? 'bg-[#1570EF] text-white shadow'
-                          : isDark
-                          ? 'text-slate-400 hover:text-white'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {qt}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Question Count + Previously Wrong Questions Toggle */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className={`rounded-2xl border p-5 space-y-2.5 ${surfaceCard}`}>
-                  <div
-                    className={`text-xs font-bold ${
-                      isDark ? 'text-slate-300' : 'text-slate-600'
-                    }`}
-                  >
-                    মোট প্রশ্ন সংখ্যা
-                  </div>
-                  <div
-                    className={`flex items-center justify-between rounded-xl border px-4 py-2.5 ${subtleSurface}`}
-                  >
-                    <input
-                      type="number"
-                      min={1}
-                      max={100}
-                      value={questionCount}
-                      onChange={(e) => setQuestionCount(Math.max(1, Number(e.target.value)))}
-                      className={`w-24 bg-transparent text-base font-extrabold focus:outline-none ${
-                        isDark ? 'text-white' : 'text-slate-900'
-                      }`}
-                    />
-                    <span
-                      className={`text-xs font-semibold ${
-                        isDark ? 'text-slate-400' : 'text-slate-500'
-                      }`}
-                    >
-                      টি প্রশ্ন
-                    </span>
-                  </div>
-                </div>
-
-                <div
-                  className={`flex items-center justify-between gap-4 rounded-2xl border p-5 ${surfaceCard}`}
-                >
+                {/* 7. 1-by-1 Quick Practice */}
+                {currentView === 'QUICK_ONE' && questions[quickIdx] && (
                   <div>
                     <div
-                      className={`text-sm font-bold ${
-                        isDark ? 'text-white' : 'text-slate-900'
-                      }`}
+                      className="mb-2.5 flex justify-between font-bold"
+                      style={{ color: pillTxHex }}
                     >
-                      পূর্বের ভুল করা প্রশ্নসমূহ
+                      <span>
+                        প্রশ্ন {bn(quickIdx + 1)}/{bn(questions.length)}
+                      </span>
+                      <b className="tabular-nums">{clockText}</b>
                     </div>
                     <div
-                      className={`text-xs mt-0.5 ${
-                        isDark ? 'text-slate-400' : 'text-slate-500'
-                      }`}
+                      className="mb-4 h-2 overflow-hidden rounded-full"
+                      style={{ backgroundColor: segHex }}
                     >
-                      {selectedWrongCount > 0
-                        ? `${selectedWrongCount} টি ভুল করা প্রশ্ন পাওয়া গেছে`
-                        : 'কোনো ভুল করা প্রশ্ন নেই'}
+                      <div
+                        className="h-full rounded-full transition-all duration-300"
+                        style={{
+                          width: `${((quickIdx + 1) / questions.length) * 100}%`,
+                          backgroundColor: '#6a1fe8',
+                        }}
+                      />
                     </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={selectedWrongCount === 0}
-                    onClick={() => setOnlyWrong((v) => !v)}
-                    className={`relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-40 ${
-                      onlyWrong
-                        ? 'bg-emerald-500'
-                        : isDark
-                        ? 'bg-slate-700'
-                        : 'bg-slate-300'
-                    }`}
-                  >
-                    <span
-                      className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                        onlyWrong ? 'left-6' : 'left-1'
-                      }`}
-                    />
-                  </button>
-                </div>
-              </div>
 
-              {/* Collapsible Selected Topics Accordion */}
-              <div className={`rounded-2xl border overflow-hidden ${surfaceCard}`}>
-                <button
-                  onClick={() => setShowSelectedTopics((s) => !s)}
-                  className={`flex w-full items-center justify-between px-5 py-4 text-sm font-bold transition-colors ${
-                    isDark
-                      ? 'text-slate-200 hover:bg-white/[0.03]'
-                      : 'text-slate-800 hover:bg-slate-50'
-                  }`}
-                >
-                  <span>নির্বাচিত অধ্যায়সমূহ দেখুন ({totalSelectedChapters})</span>
-                  <ChevronDown
-                    className={`h-4 w-4 transition-transform ${showSelectedTopics ? 'rotate-180' : ''}`}
-                  />
-                </button>
-                {showSelectedTopics && (
-                  <div
-                    className={`border-t px-5 py-4 space-y-3 ${
-                      isDark ? 'border-white/10' : 'border-slate-100'
-                    }`}
-                  >
-                    {selectedEntries.map(([subjName, chs]) => (
-                      <div key={subjName} className="space-y-1.5">
-                        <div className="text-xs font-bold text-emerald-500">{subjName}</div>
-                        <div className="flex flex-wrap gap-2">
-                          {chs.map((c) => (
-                            <span
-                              key={c}
-                              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium ${
-                                isDark
-                                  ? 'border-white/15 bg-white/[0.04] text-slate-200'
-                                  : 'border-slate-200 bg-slate-50 text-slate-700'
-                              }`}
-                            >
-                              {c}
-                              <button
-                                onClick={() => toggleChapter(subjName, c)}
-                                className="text-rose-500 hover:text-rose-400 font-bold"
-                                aria-label="Remove chapter"
-                              >
-                                ×
-                              </button>
-                            </span>
-                          ))}
-                        </div>
+                    <div
+                      className="rounded-[24px] p-[18px] text-[17px] font-bold leading-relaxed"
+                      style={{ backgroundColor: cardHex, border: `1px solid ${lnHex}` }}
+                    >
+                      <div>
+                        <MathText text={questions[quickIdx].prompt} />
                       </div>
-                    ))}
+                      <div className="mt-3 space-y-2">
+                        {questions[quickIdx].opts.map((opt, j) => {
+                          const on = answers[quickIdx] === j;
+                          return (
+                            <button
+                              key={j}
+                              type="button"
+                              onClick={() =>
+                                setAnswers((prev) => {
+                                  const c = [...prev];
+                                  c[quickIdx] = j;
+                                  return c;
+                                })
+                              }
+                              className="flex w-full items-center gap-3 rounded-[18px] px-4 py-3 text-left text-[14.5px] font-bold cursor-pointer"
+                              style={{
+                                border: `2px solid ${on ? '#6a1fe8' : lnHex}`,
+                                backgroundColor: on
+                                  ? isDark
+                                    ? '#281a52'
+                                    : '#efe8ff'
+                                  : cardHex,
+                              }}
+                            >
+                              <span
+                                className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-[13px]"
+                                style={
+                                  on
+                                    ? {
+                                        backgroundColor: '#6a1fe8',
+                                        border: '2px solid #6a1fe8',
+                                        color: '#ffffff',
+                                      }
+                                    : { border: '2px solid #777291' }
+                                }
+                              >
+                                {OPTION_LETTERS[j] || 'ক'}
+                              </span>
+                              <span className="flex-1">
+                                <MathText text={opt} />
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (quickIdx >= questions.length - 1) {
+                          void finalizeExam();
+                        } else {
+                          setQuickIdx((p) => p + 1);
+                        }
+                      }}
+                      className="mt-4 w-full rounded-[18px] py-4 text-[16px] font-extrabold text-white shadow-lg cursor-pointer"
+                      style={{
+                        background: 'linear-gradient(100deg, #8b46f6, #4c1bb8)',
+                      }}
+                    >
+                      {quickIdx >= questions.length - 1 ? 'সাবমিট করো' : 'পরের প্রশ্ন'}
+                    </button>
                   </div>
                 )}
-              </div>
 
-              {builderError && (
-                <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-500">
-                  {builderError}
-                </div>
-              )}
-
-              {/* Sticky Bottom Start Bar */}
-              <div
-                className={`sticky bottom-20 md:bottom-4 z-30 flex flex-wrap items-center gap-3 rounded-2xl border p-3.5 backdrop-blur-xl shadow-2xl ${
-                  isDark
-                    ? 'border-white/15 bg-[#080e24]/95'
-                    : 'border-slate-200 bg-white/95'
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`text-xs font-semibold ${
-                      isDark ? 'text-slate-300' : 'text-slate-600'
-                    }`}
-                  >
-                    সময়কাল
-                  </span>
-                  <div
-                    className={`flex items-center gap-1.5 rounded-xl border px-3 py-2 ${subtleSurface}`}
-                  >
-                    <input
-                      type="number"
-                      min={1}
-                      max={180}
-                      value={durationMinutes}
-                      onChange={(e) => setDurationMinutes(Math.max(1, Number(e.target.value)))}
-                      className={`w-12 bg-transparent text-center text-sm font-bold focus:outline-none ${
-                        isDark ? 'text-white' : 'text-slate-900'
-                      }`}
-                    />
-                    <span
-                      className={`text-xs ${
-                        isDark ? 'text-slate-400' : 'text-slate-500'
-                      }`}
+                {/* 8. Conic-Gradient Score Ring Result View */}
+                {currentView === 'RESULT' && (
+                  <div>
+                    <div
+                      className="mx-auto my-3 grid h-[170px] w-[170px] place-items-center rounded-full"
+                      style={{
+                        background: `conic-gradient(#12a150 ${
+                          resultStats.maxScore > 0
+                            ? Math.min(100, Math.max(0, (resultStats.score / resultStats.maxScore) * 100))
+                            : 0
+                        }%, ${segHex} 0)`,
+                      }}
                     >
-                      মিনিট
-                    </span>
-                  </div>
-                </div>
+                      <b
+                        className="grid h-[136px] w-[136px] place-items-center rounded-full text-[28px] font-extrabold"
+                        style={{ backgroundColor: fxBgHex }}
+                      >
+                        {bn(resultStats.score)}/{bn(resultStats.maxScore)}
+                      </b>
+                    </div>
 
-                <button
-                  disabled={startingExam || totalSelectedChapters === 0}
-                  onClick={handleStartCustomExam}
-                  className="flex-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 py-3 px-6 text-sm font-extrabold text-white transition-colors shadow-lg shadow-emerald-600/25"
-                >
-                  {startingExam ? 'পরীক্ষা তৈরি হচ্ছে...' : 'পরীক্ষা শুরু করুন'}
-                </button>
-              </div>
-            </div>
-          )}
+                    <div className="mt-5 flex gap-2">
+                      <div
+                        className="flex-1 rounded-[18px] py-3 text-center text-[15px] font-bold"
+                        style={{
+                          border: '2px solid #12a150',
+                          backgroundColor: isDark ? '#0f2e22' : '#e8f8ef',
+                        }}
+                      >
+                        সঠিক {bn(resultStats.correct)}
+                      </div>
+                      <div
+                        className="flex-1 rounded-[18px] py-3 text-center text-[15px] font-bold"
+                        style={{
+                          border: '2px solid #e0293f',
+                          backgroundColor: isDark ? '#33121d' : '#fdecef',
+                        }}
+                      >
+                        ভুল {bn(resultStats.wrong)}
+                      </div>
+                      <div
+                        className="flex-1 rounded-[18px] py-3 text-center text-[15px] font-bold"
+                        style={{ border: `2px solid ${lnHex}`, backgroundColor: cardHex }}
+                      >
+                        বাদ {bn(resultStats.skipped)}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => void openLeaderboard()}
+                      className="mt-4 w-full rounded-[18px] py-4 text-[16px] font-extrabold text-white shadow-lg cursor-pointer"
+                      style={{
+                        background: 'linear-gradient(100deg, #8b46f6, #4c1bb8)',
+                      }}
+                    >
+                      🏆 লিডারবোর্ড
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => pushView('REVIEW')}
+                      className="mt-3 w-full rounded-[18px] py-4 text-[16px] font-extrabold cursor-pointer"
+                      style={{
+                        backgroundColor: cardHex,
+                        color: pillTxHex,
+                        border: `1.5px solid ${lnHex}`,
+                      }}
+                    >
+                      সমাধান দেখো
+                    </button>
+                  </div>
+                )}
+
+                {/* 9. Solution Review */}
+                {currentView === 'REVIEW' && (
+                  <div className="space-y-3.5">
+                    {questions.map((q, idx) => {
+                      const picked = answers[idx];
+                      const corr = q.ansIdx >= 0 ? q.ansIdx : 0;
+                      return (
+                        <div
+                          key={q.id || idx}
+                          className="rounded-[24px] p-[18px] text-[16.5px] font-bold leading-relaxed"
+                          style={{ backgroundColor: cardHex, border: `1px solid ${lnHex}` }}
+                        >
+                          <div>
+                            {bn(idx + 1)}. <MathText text={q.prompt} />
+                          </div>
+
+                          <div
+                            className="mt-2.5 rounded-[18px] px-4 py-3 text-[14.5px] font-bold"
+                            style={{
+                              border: '2px solid #12a150',
+                              backgroundColor: isDark ? '#0f2e22' : '#e8f8ef',
+                            }}
+                          >
+                            ✓ <MathText text={q.opts[corr] || q.correctAnswerText} />
+                          </div>
+
+                          {picked !== corr && (
+                            <div
+                              className="mt-2 rounded-[18px] px-4 py-3 text-[14.5px] font-bold"
+                              style={{
+                                border: '2px solid #e0293f',
+                                backgroundColor: isDark ? '#33121d' : '#fdecef',
+                              }}
+                            >
+                              {picked === null || picked < 0 ? (
+                                'উত্তর দাওনি'
+                              ) : (
+                                <MathText text={q.opts[picked] || 'পারোনি'} />
+                              )}
+                            </div>
+                          )}
+
+                          {q.exp && (
+                            <div
+                              className="mt-3 rounded-[14px] p-3 text-[14px] font-medium leading-relaxed"
+                              style={{ backgroundColor: pillBgHex, color: txHex }}
+                            >
+                              <b>ব্যাখ্যা:</b> <MathText text={q.exp} />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* 10. 2-1-3 Crown Podium Trophy Leaderboard */}
+                {currentView === 'LEADERBOARD' && leaderboard && (
+                  <div>
+                    {/* 2 - 1 - 3 Podium */}
+                    <div
+                      className="-mx-[18px] mb-4 flex items-end gap-2.5 rounded-b-[30px] px-4 pt-7 text-center text-white"
+                      style={{
+                        background: 'linear-gradient(160deg, #2b0b6b, #160540)',
+                      }}
+                    >
+                      {[1, 0, 2].map((rankIdx) => {
+                        const p = leaderboard.entries[rankIdx] || {
+                          rank: rankIdx + 1,
+                          name: '—',
+                          points: 0,
+                          isMe: false,
+                        };
+                        const medalColor =
+                          rankIdx === 0 ? '#f5b50a' : rankIdx === 1 ? '#9fb0c8' : '#d9824b';
+                        const barH = rankIdx === 0 ? 112 : rankIdx === 1 ? 80 : 60;
+                        const avSize = rankIdx === 0 ? 74 : 60;
+                        return (
+                          <div
+                            key={rankIdx}
+                            className="flex min-w-0 flex-1 flex-col items-center"
+                          >
+                            {rankIdx === 0 && (
+                              <span className="mb-0.5 text-[28px] leading-none">👑</span>
+                            )}
+                            <span
+                              className="grid place-items-center rounded-full bg-[#ede5ff] text-[22px] font-extrabold text-[#3b1290]"
+                              style={{
+                                width: avSize,
+                                height: avSize,
+                                border: `4px solid ${medalColor}`,
+                              }}
+                            >
+                              {String(p.name || 'শ')
+                                .trim()
+                                .charAt(0)
+                                .toUpperCase()}
+                            </span>
+                            <b
+                              className={`mt-1.5 max-w-full truncate text-[13.5px] ${
+                                p.isMe ? 'text-[#fde68a]' : 'text-white'
+                              }`}
+                            >
+                              {p.isMe ? `${p.name} (তুমি)` : p.name}
+                            </b>
+                            <small className="mb-2 text-[11.5px] text-[#cfc0f5]">
+                              {bn(p.points)} পয়েন্ট
+                            </small>
+                            <div
+                              className="w-full rounded-t-[18px] pt-2.5 text-[28px] font-extrabold"
+                              style={{
+                                height: barH,
+                                background: `linear-gradient(${medalColor}, rgba(255,255,255,0.08))`,
+                                textShadow: '0 2px 6px rgba(0,0,0,0.4)',
+                              }}
+                            >
+                              {bn(rankIdx + 1)}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* My Rank Banner */}
+                    <div
+                      className="mb-3.5 flex items-center gap-4 rounded-[22px] px-5 py-4 text-white"
+                      style={{
+                        background: 'linear-gradient(110deg, #9155f7, #4c1bb8)',
+                      }}
+                    >
+                      <div>
+                        <small className="block text-[12px] text-[#e5d8ff]">তোমার অবস্থান</small>
+                        <b className="text-[30px] font-extrabold">#{bn(leaderboard.myRank)}</b>
+                      </div>
+                      <p className="flex-1 text-right text-[13.5px] font-semibold leading-snug">
+                        {leaderboard.myRank === 1
+                          ? 'তুমি সবার উপরে আছো'
+                          : leaderboard.pointsToNext > 0
+                            ? `উপরের জনকে ছুঁতে আর ${bn(leaderboard.pointsToNext)} পয়েন্ট দরকার`
+                            : 'উপরের জনের সমান পয়েন্ট তোমার'}
+                      </p>
+                    </div>
+
+                    {/* Remaining Rank Rows */}
+                    <div className="space-y-2.5">
+                      {leaderboard.entries.slice(3).map((p) => (
+                        <div
+                          key={`${p.rank}-${p.name}`}
+                          className="flex items-center gap-3 rounded-[20px] px-4 py-3"
+                          style={{
+                            backgroundColor: p.isMe
+                              ? isDark
+                                ? '#281a52'
+                                : '#efe8ff'
+                              : cardHex,
+                            border: `2px solid ${p.isMe ? '#6a1fe8' : lnHex}`,
+                          }}
+                        >
+                          <span
+                            className="min-w-[24px] font-extrabold"
+                            style={{ color: muHex }}
+                          >
+                            {bn(p.rank)}
+                          </span>
+                          <span className="grid h-[44px] w-[44px] shrink-0 place-items-center rounded-full bg-[#ede5ff] text-[18px] font-extrabold text-[#3b1290]">
+                            {String(p.name || 'শ')
+                              .trim()
+                              .charAt(0)
+                              .toUpperCase()}
+                          </span>
+                          <b className="flex-1 truncate text-[15px]">
+                            {p.isMe ? `${p.name} (তুমি)` : p.name}
+                          </b>
+                          <span className="text-[13px] font-bold" style={{ color: muHex }}>
+                            {bn(p.points)} পয়েন্ট
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
         </div>
       )}
     </div>

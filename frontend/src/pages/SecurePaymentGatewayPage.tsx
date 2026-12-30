@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, Check, CheckCircle2, Copy, Play } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+import { usePlatformConfig } from '../lib/platformConfig';
 
 interface GatewayCourseDetail {
   id: string;
@@ -70,6 +71,7 @@ export const SecurePaymentGatewayPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { paymentGateways: publicGateways } = usePlatformConfig();
 
   const methodParam = (searchParams.get('method') || 'BKASH').toUpperCase();
   const gatewayMethod: 'BKASH' | 'NAGAD' = methodParam === 'NAGAD' ? 'NAGAD' : 'BKASH';
@@ -175,8 +177,8 @@ export const SecurePaymentGatewayPage: React.FC = () => {
   const dialCode = isBkash ? '*247#' : '*167#';
   const brandUpper = isBkash ? 'BKASH' : 'NAGAD';
   const receiverNumber = isBkash
-    ? wallet?.paymentGateways.bkashNumber || '01560052209'
-    : wallet?.paymentGateways.nagadNumber || '01771416086';
+    ? wallet?.paymentGateways.bkashNumber || publicGateways.bkashNumber || '01560052209'
+    : wallet?.paymentGateways.nagadNumber || publicGateways.nagadNumber || '01771416086';
 
   const handleCopyReceiver = async () => {
     try {

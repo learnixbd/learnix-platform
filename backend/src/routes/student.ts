@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { prisma } from '../lib/prisma';
 import { requireAuth, AuthRequest } from '../middleware/auth';
-import { ensureUserReferralCode, REFERRAL_REWARD_TK } from './wallet';
+import { ensureUserReferralCode, getPaymentGatewayNumbers } from './wallet';
+import { getPlatformConfig } from '../lib/platformConfig';
 
 const router = Router();
 
@@ -153,18 +154,29 @@ router.get('/dashboard', requireAuth, async (req: AuthRequest, res, next) => {
         })),
     ];
 
+    const [platformCfg, gatewayNums, referralSum] = await Promise.all([
+      getPlatformConfig(),
+      getPaymentGatewayNumbers(),
+      prisma.referralHardwareClaim.aggregate({
+        where: { referrerUserId: userId },
+        _sum: { rewardCents: true },
+      }),
+    ]);
+    const totalReferralEarnedTk = Math.floor((referralSum._sum.rewardCents || 0) / 100);
+
     return res.json({
       wallet: {
         balanceCents: userRow.walletBalanceCents,
         balanceTk: Math.floor(userRow.walletBalanceCents / 100),
         referralCode: userRow.referralCode || referralCode,
-        referralRewardTk: REFERRAL_REWARD_TK,
+        referralRewardTk: platformCfg.referralRewardTk,
+        referralEnabled: platformCfg.referralEnabled,
         totalReferrals: referralCount,
-        totalReferralEarnedTk: referralCount * REFERRAL_REWARD_TK,
+        totalReferralEarnedTk,
         hasClaimedReferral: Boolean(userRow.referredById),
         verifiedPhone: userRow.verifiedPhoneNorm || null,
-        bkashNumber: process.env.BKASH_MERCHANT_NUMBER || '01700-000000',
-        nagadNumber: process.env.NAGAD_MERCHANT_NUMBER || '01800-000000',
+        bkashNumber: gatewayNums.bkashNumber,
+        nagadNumber: gatewayNums.nagadNumber,
       },
       stats: {
         enrolledCourses: enrollments.length,

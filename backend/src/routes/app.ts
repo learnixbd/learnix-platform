@@ -5,6 +5,8 @@ import path from 'path';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { prisma } from '../lib/prisma';
 import { env } from '../config/env';
+import { getPlatformConfig } from '../lib/platformConfig';
+import { getPaymentGatewayNumbers } from './wallet';
 import {
   cleanupOldApkReleases,
   findLatestApkObjectKey,
@@ -42,9 +44,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 51;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.50';
+const LATEST_DEFAULT_VERSION_CODE = 52;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.51';
 const LATEST_DEFAULT_SIZE_MB = 8.08;
+
+const DEFAULT_V1_0_51_NOTES = [
+  '- Synced new Learnix brand wordmark, royal-purple Lix Onboarding & 1:1 Exam Hub with Leaderboard and OMR across Web & App',
+  '- Full Admin control over Course teachers, Main Price & Discount Price, exams, questions, notes, coupons, students & platform features',
+  '- Smoother performance and instant theme synchronization',
+].join('\n');
 
 const DEFAULT_V1_0_50_NOTES = [
   '- Updated Home header with custom Learnix brand wordmark and 1:1 Exam Hub with live OMR sheet & Trophy Leaderboard',
@@ -845,6 +853,32 @@ router.get('/community', async (_req: Request, res: Response, next: NextFunction
     const config = await getCommunityLinksConfig();
     res.setHeader('Cache-Control', 'no-store');
     res.json(config);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/platform-config', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const [config, community, paymentGateways] = await Promise.all([
+      getPlatformConfig(),
+      getCommunityLinksConfig(),
+      getPaymentGatewayNumbers(),
+    ]);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      config,
+      community,
+      paymentGateways: {
+        ...paymentGateways,
+        paymentsEnabled: config.paymentsEnabled,
+        bkashEnabled: config.bkashEnabled,
+        nagadEnabled: config.nagadEnabled,
+        walletEnabled: config.walletEnabled,
+        checkoutTimerEnabled: config.checkoutTimerEnabled,
+        checkoutOfferHours: config.checkoutOfferHours,
+      },
+    });
   } catch (err) {
     next(err);
   }

@@ -94,6 +94,14 @@ public final class Models {
         public String icon;
     }
 
+    public static class CourseTeacher {
+        public String id;
+        public String slug;
+        public String name;
+        public String subtitle;
+        public String avatarUrl;
+    }
+
     public static class CourseCard {
         public String id;
         public String slug;
@@ -103,6 +111,7 @@ public final class Models {
         public String coverUrl;
         public String instructorName;
         public String instructorTitle;
+        public List<CourseTeacher> teachers;
         public String className;
         public String batchName;
         public String level;
@@ -166,6 +175,9 @@ public final class Models {
         public String coverUrl;
         public String instructorName;
         public String instructorTitle;
+        public String instructorAvatar;
+        public String instructorBio;
+        public List<CourseTeacher> teachers;
         public String className;
         public String batchName;
         public String level;
@@ -279,6 +291,12 @@ public final class Models {
     public static class WalletGateways {
         public String bkashNumber;
         public String nagadNumber;
+        public Boolean paymentsEnabled;
+        public Boolean bkashEnabled;
+        public Boolean nagadEnabled;
+        public Boolean walletEnabled;
+        public Boolean checkoutTimerEnabled;
+        public Integer checkoutOfferHours;
     }
 
     public static class WalletReferralItem {
@@ -307,6 +325,7 @@ public final class Models {
         public int balanceTk;
         public String referralCode;
         public int referralRewardTk;
+        public Boolean referralEnabled;
         public int totalReferrals;
         public int totalReferralEarnedTk;
         public boolean hasClaimedReferral;
@@ -321,6 +340,7 @@ public final class Models {
         public int balanceTk;
         public String referralCode;
         public int referralRewardTk;
+        public Boolean referralEnabled;
         public int totalReferrals;
         public int totalReferralEarnedTk;
         public boolean hasClaimedReferral;
@@ -766,6 +786,40 @@ public final class Models {
     public static class CommunityJoinedResponse {
         public boolean ok;
         public boolean communityJoined;
+    }
+
+    public static class PlatformConfig {
+        public boolean paymentsEnabled = true;
+        public boolean bkashEnabled = true;
+        public boolean nagadEnabled = true;
+        public boolean walletEnabled = true;
+        public boolean checkoutTimerEnabled = true;
+        public int checkoutOfferHours = 192;
+        public boolean referralEnabled = true;
+        public int referralRewardTk = 5;
+        public boolean announcementEnabled = false;
+        public String announcementTitle;
+        public String announcementSubtitle;
+        public String announcementCtaLabel;
+        public String announcementCtaUrl;
+        public String announcementAccent;
+        public boolean heroCarouselEnabled = true;
+        public int heroAutoSlideSec = 6;
+        public boolean creatorsRowEnabled = true;
+        public boolean teachersRowEnabled = true;
+        public boolean continueLearningEnabled = true;
+        public boolean recentlyAddedEnabled = true;
+        public List<String> batchFilterPills;
+        public String supportWhatsappUrl;
+        public String supportTelegramUrl;
+        public String supportEmail;
+        public String footerDisclaimer;
+        public String copyrightText;
+    }
+
+    public static class PlatformConfigResponse {
+        public PlatformConfig config;
+        public WalletGateways paymentGateways;
     }
 
     public static int resolvePaidCents(int paidPriceCents, int priceCents, Integer originalCents) {

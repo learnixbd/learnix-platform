@@ -52,6 +52,82 @@ import {
 
 const router = Router();
 
+export interface CourseTeacherInfo {
+  id: string;
+  name: string;
+  title: string;
+  avatarUrl: string | null;
+  bio: string | null;
+  slug: string;
+}
+
+function resolveCourseTeachers(
+  course: {
+    id: string;
+    title: string;
+    subtitle: string;
+    description?: string;
+    instructorName: string;
+    instructorTitle: string;
+    instructorAvatar?: string | null;
+    instructorBio?: string | null;
+    categoryId?: string;
+    category?: { id?: string; name: string; slug: string };
+  },
+  teacherEntries?: ParsedCreatorProfile[]
+): CourseTeacherInfo[] {
+  const matched: CourseTeacherInfo[] = [];
+  const seenNames = new Set<string>();
+
+  if (Array.isArray(teacherEntries)) {
+    for (const t of teacherEntries) {
+      if (t.isActive === false) continue;
+      const explicit = Array.isArray(t.courseIds) && t.courseIds.includes(course.id);
+      if (explicit || doesCourseBelongToTeacher(t, course as never)) {
+        const key = t.name.trim().toLowerCase();
+        if (!seenNames.has(key)) {
+          seenNames.add(key);
+          matched.push({
+            id: t.id,
+            name: t.name,
+            title: t.subtitle || 'Instructor',
+            avatarUrl: t.avatarUrl ? toEdgeCachedMediaUrl(t.avatarUrl) : null,
+            bio: t.bio || null,
+            slug: t.slug,
+          });
+        }
+      }
+    }
+  }
+
+  const leadName = (course.instructorName || '').trim();
+  if (
+    leadName &&
+    leadName.toLowerCase() !== 'learnix academic team' &&
+    !seenNames.has(leadName.toLowerCase())
+  ) {
+    matched.unshift({
+      id: `lead-${course.id}`,
+      name: leadName,
+      title: course.instructorTitle || 'Senior Instructor',
+      avatarUrl: course.instructorAvatar ? toEdgeCachedMediaUrl(course.instructorAvatar) : null,
+      bio: course.instructorBio || null,
+      slug: '',
+    });
+  } else if (matched.length === 0) {
+    matched.push({
+      id: `lead-${course.id}`,
+      name: leadName || 'Learnix Academic Team',
+      title: course.instructorTitle || 'Senior Instructor',
+      avatarUrl: course.instructorAvatar ? toEdgeCachedMediaUrl(course.instructorAvatar) : null,
+      bio: course.instructorBio || null,
+      slug: '',
+    });
+  }
+
+  return matched;
+}
+
 function formatCourseCard(
   course: {
     id: string;
@@ -62,6 +138,8 @@ function formatCourseCard(
     coverUrl: string;
     instructorName: string;
     instructorTitle: string;
+    instructorAvatar?: string | null;
+    instructorBio?: string | null;
     className?: string | null;
     batchName?: string | null;
     level: string;
@@ -81,7 +159,8 @@ function formatCourseCard(
   enrollmentMap?: Map<
     string,
     { progressPercent: number; completedLessons: number; state: EffectiveEnrollmentState }
-  >
+  >,
+  teacherEntries?: ParsedCreatorProfile[]
 ) {
   const totalLessons = course.chapters.reduce((sum, ch) => sum + ch.lessons.length, 0);
   const demoLessons = course.chapters.reduce(
@@ -94,6 +173,7 @@ function formatCourseCard(
   const discountPercent = resolveDiscountPercent(paidPriceCents, originalCents);
   const enrollmentCount = course._count?.enrollments ?? 0;
   const enrollmentTier: EnrollmentTier | null = enrollment ? enrollment.state.effectiveTier : null;
+  const teachers = resolveCourseTeachers(course, teacherEntries);
 
   return {
     id: course.id,
@@ -102,18 +182,20 @@ function formatCourseCard(
     subtitle: course.subtitle,
     thumbnailUrl: toEdgeCachedMediaUrl(course.thumbnailUrl),
     coverUrl: toEdgeCachedMediaUrl(course.coverUrl),
-    instructorName: course.instructorName,
+    instructorName: teachers.map((t) => t.name).join(', ') || course.instructorName,
     instructorTitle: course.instructorTitle,
+    instructorAvatar: course.instructorAvatar ? toEdgeCachedMediaUrl(course.instructorAvatar) : teachers[0]?.avatarUrl || null,
+    teachers,
     className: course.className || null,
     batchName: course.batchName || null,
     level: course.level,
     priceCents: paidPriceCents,
     paidPriceCents,
-    allowFreeEnrollment: false,
+    allowFreeEnrollment: paidPriceCents === 0,
     originalCents,
     discountPercent,
     enrollmentCount,
-    isPremium: true,
+    isPremium: paidPriceCents > 0,
     isFeatured: course.isFeatured,
     isPopular: course.isPopular,
     totalDurationSec: course.totalDurationSec,
@@ -284,12 +366,12 @@ router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
       continueLearning = courses
         .filter((c) => enrollmentMap.has(c.id))
         .map((c) => ({
-          ...formatCourseCard(c, enrollmentMap),
+          ...formatCourseCard(c, enrollmentMap, directory.teachers),
           lastLessonId: lastLessonByCourse.get(c.id),
         }));
     }
 
-    const allFormatted = courses.map((c) => formatCourseCard(c, enrollmentMap));
+    const allFormatted = courses.map((c) => formatCourseCard(c, enrollmentMap, directory.teachers));
     const formatted =
       batch && batch.toLowerCase() !== 'all'
         ? allFormatted.filter((c) => matchesBatchFilter(c, batch))
@@ -439,7 +521,9 @@ router.get('/', optionalAuth, async (req: AuthRequest, res, next) => {
       }
     }
 
-    let result = sortedCourses.map((c) => formatCourseCard(c, enrollmentMap));
+    let result = sortedCourses.map((c) =>
+      formatCourseCard(c, enrollmentMap, baseCatalog.data.directory.teachers)
+    );
 
     if (enrolledOnly) {
       result = result.filter((c) => c.isEnrolled);
@@ -505,7 +589,7 @@ router.get('/creators', optionalAuth, async (req: AuthRequest, res, next) => {
     const cached = await getOrComputeCatalogCache('creators:directory-v1', 60_000, async () => {
       const base = await loadCachedPublishedCatalog();
       const { directory, categories, courses } = base.data;
-      const formatted = courses.map((c) => formatCourseCard(c));
+      const formatted = courses.map((c) => formatCourseCard(c, undefined, directory.teachers));
 
       const creatorProfiles: ParsedCreatorProfile[] = [...directory.creators];
       const coveredCatIds = new Set(
@@ -622,7 +706,7 @@ router.get('/creators/:creatorSlug', optionalAuth, async (req: AuthRequest, res,
       if (a.isFeatured !== b.isFeatured) return a.isFeatured ? -1 : 1;
       return b.createdAt.getTime() - a.createdAt.getTime();
     });
-    const formatted = sortedRaw.map((c) => formatCourseCard(c, enrollmentMap));
+    const formatted = sortedRaw.map((c) => formatCourseCard(c, enrollmentMap, directory.teachers));
 
     const normalizedSlugKey = normalizeCreatorPlatformKey(rawSlug, null);
 
@@ -1302,6 +1386,8 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
       }
     }
 
+    const directory = await getAllCreatorDirectoryEntries(false);
+    const teachers = resolveCourseTeachers(course, directory.teachers);
     const totalLessons = course.chapters.reduce((sum, ch) => sum + ch.lessons.length, 0);
     const paidPriceCents = resolvePaidPriceCents(course);
     const resolvedOrigCents = resolveOriginalPriceCents(course, paidPriceCents);
@@ -1317,10 +1403,13 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
         description: course.description,
         thumbnailUrl: toEdgeCachedMediaUrl(course.thumbnailUrl),
         coverUrl: toEdgeCachedMediaUrl(course.coverUrl),
-        instructorName: course.instructorName,
+        instructorName: teachers.map((t) => t.name).join(', ') || course.instructorName,
         instructorTitle: course.instructorTitle,
-        instructorAvatar: course.instructorAvatar ? toEdgeCachedMediaUrl(course.instructorAvatar) : null,
-        instructorBio: course.instructorBio,
+        instructorAvatar: course.instructorAvatar
+          ? toEdgeCachedMediaUrl(course.instructorAvatar)
+          : teachers[0]?.avatarUrl || null,
+        instructorBio: course.instructorBio || teachers[0]?.bio || null,
+        teachers,
         category: course.category,
         className: course.className || null,
         batchName: course.batchName || null,
@@ -1328,10 +1417,12 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
         language: course.language,
         priceCents: paidPriceCents,
         paidPriceCents,
-        allowFreeEnrollment: false,
+        allowFreeEnrollment: paidPriceCents === 0,
         originalCents: resolvedOrigCents,
+        rawOriginalCents: course.originalCents,
+        rawPriceCents: course.priceCents,
         discountPercent,
-        isPremium: true,
+        isPremium: paidPriceCents > 0,
         totalDurationSec: course.totalDurationSec,
         totalLessons,
         enrollmentCount: course._count.enrollments,

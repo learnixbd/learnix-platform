@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { collectHardwareFingerprint } from '../lib/hardwareFingerprint';
+import { usePlatformConfig } from '../lib/platformConfig';
 
 export interface WalletSummaryData {
   balanceCents: number;
@@ -81,10 +82,12 @@ export const WalletProfileQuickCard: React.FC<{
   onToast?: (msg: string) => void;
 }> = ({ isDark, lang, onOpenWallet }) => {
   const isBn = lang === 'bn';
+  const { config: platformCfg } = usePlatformConfig();
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+    <div className={`grid grid-cols-1 ${platformCfg.referralEnabled ? 'sm:grid-cols-2' : ''} gap-3`}>
       {/* 1. Clean Premium Refer Card (No Taka shown on outer card) */}
+      {platformCfg.referralEnabled && (
       <button
         type="button"
         onClick={() => onOpenWallet('refer')}
@@ -126,6 +129,7 @@ export const WalletProfileQuickCard: React.FC<{
           <ChevronRight className="h-3.5 w-3.5" />
         </span>
       </button>
+      )}
 
       {/* 2. Clean Premium Balance Card (No Taka shown on outer card, No Add Money) */}
       <button

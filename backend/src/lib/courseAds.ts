@@ -11,7 +11,11 @@ export const FREE_TRIAL_DURATION_MS = 0;
 export function resolvePaidPriceCents(course: {
   priceCents: number;
   originalCents?: number | null;
+  isPremium?: boolean;
 }): number {
+  if (course.isPremium === false && course.priceCents === 0) {
+    return 0;
+  }
   if (typeof course.priceCents === 'number' && course.priceCents > 0) {
     return course.priceCents;
   }
@@ -22,15 +26,18 @@ export function resolvePaidPriceCents(course: {
 }
 
 export function resolveOriginalPriceCents(
-  course: { priceCents: number; originalCents?: number | null },
+  course: { priceCents: number; originalCents?: number | null; isPremium?: boolean },
   paidPriceCents?: number
 ): number {
   const realPaid =
-    typeof paidPriceCents === 'number' && paidPriceCents > 0
+    typeof paidPriceCents === 'number' && paidPriceCents >= 0
       ? paidPriceCents
       : resolvePaidPriceCents(course);
-  if (typeof course.originalCents === 'number' && course.originalCents > realPaid) {
-    return course.originalCents;
+  if (typeof course.originalCents === 'number' && course.originalCents > 0) {
+    return Math.max(course.originalCents, realPaid);
+  }
+  if (realPaid <= 0) {
+    return 0;
   }
   const computed = Math.ceil((realPaid * 1.65) / 5000) * 5000;
   return Math.max(realPaid + 10000, computed);

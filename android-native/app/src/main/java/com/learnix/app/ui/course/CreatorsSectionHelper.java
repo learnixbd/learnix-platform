@@ -38,8 +38,18 @@ import java.util.List;
  */
 public final class CreatorsSectionHelper {
     private static Models.CreatorsDirectoryResponse cachedDirectory = null;
+    private static boolean showCreatorsRow = true;
+    private static boolean showTeachersRow = true;
 
     private CreatorsSectionHelper() {}
+
+    public static void applyPlatformVisibility(Context context, LinearLayout targetContainer, boolean creatorsOn, boolean teachersOn) {
+        showCreatorsRow = creatorsOn;
+        showTeachersRow = teachersOn;
+        if (context != null && targetContainer != null) {
+            renderRows(context, targetContainer, cachedDirectory != null ? cachedDirectory : buildFallbackDirectory());
+        }
+    }
 
     public static void populateInto(Context context, LinearLayout targetContainer) {
         if (context == null || targetContainer == null) return;
@@ -69,10 +79,10 @@ public final class CreatorsSectionHelper {
         container.removeAllViews();
         if (dir == null) return;
 
-        if (dir.creators != null && !dir.creators.isEmpty()) {
+        if (showCreatorsRow && dir.creators != null && !dir.creators.isEmpty()) {
             addFigureCardRowSection(ctx, container, "Creators", dir.creators, false);
         }
-        if (dir.teachers != null && !dir.teachers.isEmpty()) {
+        if (showTeachersRow && dir.teachers != null && !dir.teachers.isEmpty()) {
             addFigureCardRowSection(ctx, container, "Teachers", dir.teachers, true);
         }
     }

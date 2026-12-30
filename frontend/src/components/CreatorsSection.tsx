@@ -8,6 +8,7 @@ import {
 } from '../lib/edgeCache';
 import { useAuth } from '../context/AuthContext';
 import { useLearnixTheme } from '../lib/theme';
+import { usePlatformConfig } from '../lib/platformConfig';
 import { HoverScrollRow } from './HoverScrollRow';
 
 export interface CreatorProfileSummary {
@@ -429,15 +430,18 @@ export const CreatorsSection: React.FC = () => {
   }, []);
 
   const userScope = user?.id || 'guest';
+  const { config: platformCfg } = usePlatformConfig();
+  const showCreators = platformCfg.creatorsRowEnabled && creators.length > 0;
+  const showTeachers = platformCfg.teachersRowEnabled && teachers.length > 0;
 
-  if (creators.length === 0 && teachers.length === 0) {
+  if (!showCreators && !showTeachers) {
     return null;
   }
 
   return (
     <div className="space-y-8 pt-3">
       {/* Creators Row */}
-      {creators.length > 0 && (
+      {showCreators && (
         <section className="space-y-4">
           <h2
             className={`font-display text-xl sm:text-2xl font-bold ${
@@ -494,7 +498,7 @@ export const CreatorsSection: React.FC = () => {
       )}
 
       {/* Teachers Row */}
-      {teachers.length > 0 && (
+      {showTeachers && (
         <section className="space-y-4">
           <h2
             className={`font-display text-xl sm:text-2xl font-bold ${

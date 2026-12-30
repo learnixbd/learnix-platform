@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { v4 as uuidv4 } from 'uuid';
 import { prisma } from '../lib/prisma';
 import { isPaidActiveEnrollment, resolvePaidPriceCents } from '../lib/courseAds';
+import { getPlatformConfig } from '../lib/platformConfig';
 import { normalizeBangladeshPhone } from './wallet';
 import { requireAuth, AuthRequest } from '../middleware/auth';
 
@@ -158,6 +159,34 @@ router.post('/checkout', requireAuth, async (req: AuthRequest, res, next) => {
     }
 
     const calc = await evaluateCouponForCourse(userId, body.courseId, body.couponCode);
+    const platformCfg = await getPlatformConfig();
+
+    if (calc.finalCents > 0) {
+      if (!platformCfg.paymentsEnabled) {
+        return res.status(403).json({
+          code: 'PAYMENTS_DISABLED',
+          error: 'কোর্স পেমেন্ট বর্তমানে সাময়িকভাবে বন্ধ রয়েছে। কিছুক্ষণ পর আবার চেষ্টা করো।',
+        });
+      }
+      if ((body.useWalletBalance || body.paymentMethod === 'WALLET') && !platformCfg.walletEnabled) {
+        return res.status(403).json({
+          code: 'WALLET_PAYMENT_DISABLED',
+          error: 'প্রোফাইল ব্যালেন্স পেমেন্ট বর্তমানে বন্ধ রয়েছে। অন্য পেমেন্ট মেথড বেছে নাও।',
+        });
+      }
+      if (body.paymentMethod === 'BKASH' && !platformCfg.bkashEnabled) {
+        return res.status(403).json({
+          code: 'BKASH_PAYMENT_DISABLED',
+          error: 'bKash পেমেন্ট বর্তমানে বন্ধ রয়েছে। অন্য পেমেন্ট মেথড বেছে নাও।',
+        });
+      }
+      if (body.paymentMethod === 'NAGAD' && !platformCfg.nagadEnabled) {
+        return res.status(403).json({
+          code: 'NAGAD_PAYMENT_DISABLED',
+          error: 'Nagad পেমেন্ট বর্তমানে বন্ধ রয়েছে। অন্য পেমেন্ট মেথড বেছে নাও।',
+        });
+      }
+    }
 
     const result = await prisma.$transaction(async (tx) => {
       const freshUser = await tx.user.findUniqueOrThrow({

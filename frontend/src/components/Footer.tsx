@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { useLearnixTheme } from '../lib/theme';
+import { usePlatformConfig } from '../lib/platformConfig';
 
 const FOOTER_LINKS: Array<{ to: string; label: string }> = [
   { to: '/help', label: 'Help' },
@@ -13,6 +14,7 @@ const FOOTER_LINKS: Array<{ to: string; label: string }> = [
 
 export const Footer: React.FC = () => {
   const [theme] = useLearnixTheme();
+  const { config } = usePlatformConfig();
   const isDark = theme === 'dark';
 
   return (
@@ -38,17 +40,18 @@ export const Footer: React.FC = () => {
           ))}
         </nav>
 
-        <p
-          className={`mt-4 max-w-2xl text-xs sm:text-[13px] leading-relaxed ${
-            isDark ? 'text-slate-400' : 'text-slate-600'
-          }`}
-        >
-          Learnix hosts and owns none of the videos or notes. They all come from external providers.
-          We only put them in order. If something here is yours, we take it down when you ask.
-        </p>
+        {config.footerDisclaimer && (
+          <p
+            className={`mt-4 max-w-2xl text-xs sm:text-[13px] leading-relaxed ${
+              isDark ? 'text-slate-400' : 'text-slate-600'
+            }`}
+          >
+            {config.footerDisclaimer}
+          </p>
+        )}
 
         <p className={`mt-4 text-xs sm:text-[13px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-          &copy; 2026 Learnix
+          {config.copyrightText || '© 2026 Learnix'}
         </p>
       </div>
     </footer>

@@ -332,6 +332,7 @@ public class CourseDetailActivity extends AppCompatActivity {
 
     private int resolveCoursePaidPriceCents() {
         if (course == null) return 49900;
+        if (!course.isPremium && course.priceCents == 0 && course.paidPriceCents == 0) return 0;
         if (course.paidPriceCents > 0) return course.paidPriceCents;
         if (course.priceCents > 0) return course.priceCents;
         if (course.originalCents != null && course.originalCents > 0) return course.originalCents;
@@ -1324,8 +1325,23 @@ public class CourseDetailActivity extends AppCompatActivity {
         if (tvUnenrolledCollapsedTitle != null) {
             tvUnenrolledCollapsedTitle.setText(course.title != null ? course.title : "Course");
         }
-        tvDetailInstructor.setText("By " + course.instructorName
-                + (course.instructorTitle != null ? " · " + course.instructorTitle : ""));
+        if (course.teachers != null && !course.teachers.isEmpty()) {
+            List<String> names = new ArrayList<>();
+            for (Models.CourseTeacher t : course.teachers) {
+                if (t != null && t.name != null && !t.name.trim().isEmpty()) {
+                    names.add(t.name.trim());
+                }
+            }
+            if (!names.isEmpty()) {
+                tvDetailInstructor.setText("By " + TextUtils.join(", ", names));
+            } else {
+                tvDetailInstructor.setText("By " + course.instructorName
+                        + (course.instructorTitle != null ? " · " + course.instructorTitle : ""));
+            }
+        } else {
+            tvDetailInstructor.setText("By " + course.instructorName
+                    + (course.instructorTitle != null ? " · " + course.instructorTitle : ""));
+        }
 
         StringBuilder meta = new StringBuilder();
         if (course.className != null && !course.className.isEmpty()) {

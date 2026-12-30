@@ -18,6 +18,7 @@ import { HoverScrollRow } from '../components/HoverScrollRow';
 import { COURSE_BATCH_PILLS } from './CoursesPage';
 import { useAuth } from '../context/AuthContext';
 import { useLearnixTheme } from '../lib/theme';
+import { usePlatformConfig } from '../lib/platformConfig';
 
 interface PlatformSection {
   slug: string;
@@ -125,6 +126,7 @@ function getColorfulBatchStyle(batchLabel: string): { bg: string; text: string }
 export const HomePage: React.FC = () => {
   const { user } = useAuth();
   const [theme] = useLearnixTheme();
+  const { config: platformCfg } = usePlatformConfig();
   const isDark = theme === 'dark';
   const userScope = user?.id || 'guest';
   const [searchParams, setSearchParams] = useSearchParams();
@@ -226,14 +228,15 @@ export const HomePage: React.FC = () => {
   pushHeroGroup(home?.recentlyAdded, 'Recently Added');
   pushHeroGroup(home?.featured, 'Featured Original');
 
-  // Auto-rotate hero carousel every 9s matching the active dot progress bar fill
+  // Auto-rotate hero carousel using Admin-configured interval
+  const heroSlideMs = Math.max(3, platformCfg.heroAutoSlideSec || 6) * 1000;
   useEffect(() => {
-    if (heroCourses.length <= 1) return;
+    if (!platformCfg.heroCarouselEnabled || heroCourses.length <= 1) return;
     const timer = window.setTimeout(() => {
       setHeroIndex((i) => (i + 1) % heroCourses.length);
-    }, 9000);
+    }, heroSlideMs);
     return () => window.clearTimeout(timer);
-  }, [heroCourses.length, heroIndex]);
+  }, [platformCfg.heroCarouselEnabled, heroCourses.length, heroIndex, heroSlideMs]);
 
   // Fetch flat search grid only when search/category/tier filter is active (batch filters the serial platform rows directly!)
   const isFiltering = Boolean(activeCategory || activeTier || activeQuery);
@@ -309,7 +312,7 @@ export const HomePage: React.FC = () => {
   return (
     <div className="pb-20">
       {/* 1:1 CourseFlix Hero Banner: 44px cover-fill blur, 1.88 masked cover-front, 0.7s flow-in copy & 100% pinned Open course button */}
-      {heroCourse && !isFiltering && (
+      {platformCfg.heroCarouselEnabled && heroCourse && !isFiltering && (
         <section
           id="learnix-home-hero"
           aria-label="Featured courses"
@@ -567,7 +570,13 @@ export const HomePage: React.FC = () => {
           </h2>
         </div>
         <div className="no-scrollbar flex items-center gap-2.5 overflow-x-auto pb-1">
-          {COURSE_BATCH_PILLS.map((pill) => {
+          {(platformCfg.batchFilterPills && platformCfg.batchFilterPills.length > 0
+            ? platformCfg.batchFilterPills.map((lbl) => ({
+                key: lbl.toLowerCase() === 'all' ? '' : lbl,
+                label: lbl,
+              }))
+            : COURSE_BATCH_PILLS
+          ).map((pill) => {
             const active = activeBatch === pill.key;
             return (
               <button
@@ -633,17 +642,19 @@ export const HomePage: React.FC = () => {
         const catalogHome = batchHome || home;
         return (
         <div className={`space-y-12 transition-opacity duration-150 ${batchLoading ? 'opacity-60' : 'opacity-100'}`}>
-          <CourseRow
-            title={activeBatch ? `Recently Added · ${activeBatch}` : 'Recently Added'}
-            subtitle={
-              activeBatch
-                ? `Latest published courses for ${activeBatch}`
-                : 'Freshly published courses and updated modules'
-            }
-            courses={catalogHome.recentlyAdded}
-            showWhenEmpty={Boolean(activeBatch)}
-            smallTitle
-          />
+          {platformCfg.recentlyAddedEnabled && (
+            <CourseRow
+              title={activeBatch ? `Recently Added · ${activeBatch}` : 'Recently Added'}
+              subtitle={
+                activeBatch
+                  ? `Latest published courses for ${activeBatch}`
+                  : 'Freshly published courses and updated modules'
+              }
+              courses={catalogHome.recentlyAdded}
+              showWhenEmpty={Boolean(activeBatch)}
+              smallTitle
+            />
+          )}
 
           {(catalogHome.platformSections && catalogHome.platformSections.length > 0
             ? catalogHome.platformSections
@@ -701,11 +712,13 @@ export const HomePage: React.FC = () => {
             />
           ))}
 
-          <CourseRow
-            title="Continue Learning"
-            subtitle="Pick up right where you left off with synced playback positions"
-            courses={catalogHome.continueLearning}
-          />
+          {platformCfg.continueLearningEnabled && (
+            <CourseRow
+              title="Continue Learning"
+              subtitle="Pick up right where you left off with synced playback positions"
+              courses={catalogHome.continueLearning}
+            />
+          )}
 
           <CourseRow
             title="Recommended For You"

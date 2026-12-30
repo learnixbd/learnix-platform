@@ -1,8 +1,8 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import brandIconUrl from '../assets/learnix-brand-v27.png';
-import wordmarkDarkUrl from '../assets/learnix-wordmark-dark-v27.png';
-import wordmarkWhiteUrl from '../assets/learnix-wordmark-white-v27.png';
+import wordmarkLightThemeUrl from '../assets/learnix-wordmark-light-v51.png';
+import wordmarkDarkThemeUrl from '../assets/learnix-wordmark-dark-v51.png';
 
 interface LearnixLogoProps {
   size?: number;
@@ -11,7 +11,7 @@ interface LearnixLogoProps {
 }
 
 /**
- * Rounded Learnix brand symbol card (Vite content-hashed asset so browsers & CDN never serve stale cache).
+ * Rounded Learnix brand symbol card.
  */
 export const LearnixLogo: React.FC<LearnixLogoProps> = ({
   size = 40,
@@ -65,17 +65,17 @@ interface LearnixWordmarkProps {
 }
 
 /**
- * Custom Learnix geometric brand wordmark extracted directly from the official brand artwork.
+ * Official Learnix custom brand wordmark with integrated purple emblem (1:1 matched with App Home header).
  */
 export const LearnixWordmark: React.FC<LearnixWordmarkProps> = ({
-  height = 20,
+  height = 30,
   isDark = false,
   className = '',
 }) => {
   return (
     <img
-      src={isDark ? wordmarkWhiteUrl : wordmarkDarkUrl}
-      alt="learnix"
+      src={isDark ? wordmarkDarkThemeUrl : wordmarkLightThemeUrl}
+      alt="Learnix"
       draggable={false}
       style={{ height, width: 'auto' }}
       className={`block object-contain select-none ${className}`}
