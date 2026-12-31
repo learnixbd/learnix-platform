@@ -331,14 +331,30 @@ async function executeLessonAuthorizationCore(
         streamType = 'HLS';
       }
 
-      const useVirtualMultiBitrateHls =
+      let probedMp4Meta: Awaited<ReturnType<typeof probeSourceMetadata>> | null = null;
+      if (
         streamType === 'MP4' &&
         Boolean(sourceTarget) &&
         !sourceTarget.toLowerCase().endsWith('.m3u8') &&
-        isFfmpegAvailable();
+        isFfmpegAvailable()
+      ) {
+        probedMp4Meta = await probeSourceMetadata({
+          lessonId: lesson.id,
+          sourceMode,
+          sourceTarget,
+          knownDurationSec: lesson.durationSec || 0,
+          qualitiesJson: asset?.qualitiesJson,
+        }).catch(() => null);
+      }
+
+      const useVirtualMultiBitrateHls = Boolean(probedMp4Meta?.playableByFfmpeg);
       if (useVirtualMultiBitrateHls) {
         streamType = 'HLS';
       }
+      const effectiveLessonDurationSec =
+        lesson.durationSec && lesson.durationSec > 0
+          ? lesson.durationSec
+          : probedMp4Meta?.durationSec || 0;
 
       const courseThumb = lesson.chapter.course.thumbnailUrl
         ? toEdgeCachedMediaUrl(lesson.chapter.course.thumbnailUrl)
@@ -382,7 +398,7 @@ async function executeLessonAuthorizationCore(
         sourceMode,
         sourceTarget,
         mimeType: asset?.mimeType || 'video/mp4',
-        durationSec: lesson.durationSec || 0,
+        durationSec: effectiveLessonDurationSec,
         fileSizeBytes: Number(asset?.fileSizeBytes || 0),
         ttlSeconds: bsaTtlSec,
         swPublicKeyObj,
@@ -686,6 +702,10 @@ async function executeLessonAuthorizationCore(
           return ['Auto', ...(tiers.length > 0 ? tiers : [720, 480, 360, 144]).map((t) => `${t}p`)];
         };
 
+        if (probedMp4Meta?.playableByFfmpeg && probedMp4Meta.maxTier >= 144) {
+          return buildLadderUpTo(probedMp4Meta.maxTier);
+        }
+
         try {
           const raw = JSON.parse(asset?.qualitiesJson || '[]');
           if (Array.isArray(raw) && raw.length > 0) {
@@ -731,7 +751,7 @@ async function executeLessonAuthorizationCore(
           id: lesson.id,
           title: lesson.title,
           description: lesson.description,
-          durationSec: lesson.durationSec,
+          durationSec: effectiveLessonDurationSec,
           isDemo: lesson.isDemo,
           allowDownload: Boolean(isCleanHardwareApp && hasFullCourseAccess && lesson.allowDownload),
           courseId: lesson.chapter.course.id,
@@ -1141,8 +1161,9 @@ router.get('/bsa/m/:hash', bsaChunkRateLimiter, antiBotStreamGuard, async (req, 
     }
     res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
     return res.send(rewritten);
-  } catch {
-    return res.status(403).json({ error: 'Manifest authorization failed' });
+  } catch (err) {
+    console.error('[BSA Manifest Error]', err);
+    return res.status(502).json({ error: 'Stream manifest temporarily unavailable' });
   }
 });
 
@@ -1314,8 +1335,12 @@ router.get('/bsa/c/:hash', bsaChunkRateLimiter, antiBotStreamGuard, async (req, 
     if (!upstream.body) return res.end();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     return Readable.fromWeb(upstream.body as any).pipe(res);
-  } catch {
-    return res.status(403).json({ error: 'Chunk authorization failed' });
+  } catch (err) {
+    console.error('[BSA Chunk Error]', err);
+    if (!res.headersSent) {
+      return res.status(502).json({ error: 'Media segment temporarily unavailable' });
+    }
+    return res.end();
   }
 });
 
@@ -1712,8 +1737,12 @@ export async function handleEncryptedVideoTelemetry(req: Request, res: Response)
     }
 
     return res.status(403).end();
-  } catch {
-    return res.status(403).end();
+  } catch (err) {
+    console.error('[Web Enclave Telemetry Error]', err);
+    if (!res.headersSent) {
+      return res.status(502).end();
+    }
+    return res.end();
   }
 }
 
@@ -2207,7 +2236,7 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
           qualitiesJson: asset.qualitiesJson,
         });
 
-        if (requestedHeight < meta.maxTier) {
+        if (meta.playableByFfmpeg && requestedHeight < meta.maxTier) {
           const cachedRendition = await findCachedR2Rendition(access.lesson.id, requestedHeight);
           const dlTicket = issueBsaTicket({
             userId: req.user.sub,

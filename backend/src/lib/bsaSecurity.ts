@@ -878,7 +878,7 @@ export function validateBsaTicketForRequest(
   }
   ticket.windowCount += 1;
   ticket.chunkRequests += 1;
-  const maxWindowRequests = ticket.allowOfflineBulk ? 4500 : 55;
+  const maxWindowRequests = ticket.allowOfflineBulk ? 4500 : 180;
   if (ticket.windowCount > maxWindowRequests) {
     permanentlyBurnTicket(ticket);
     return { ok: false, status: 403, reason: 'Abnormal segment download velocity detected. Session revoked.' };
@@ -986,11 +986,11 @@ export function recordAndEnforceWebHlsSegment(ticket: BsaTicket): { ok: boolean;
     ledger.hlsWindow30sCount = 0;
   }
   ledger.hlsWindow30sCount += 1;
-  if (ledger.hlsWindow30sCount > 60) {
-    triggerTicketViewerPenaltyLock(ticket);
+  if (ledger.hlsWindow30sCount > 180) {
+    permanentlyBurnTicket(ticket);
     return {
       ok: false,
-      reason: 'Cross-session HLS segment scraping velocity exceeded — locked for 15 minutes',
+      reason: 'Cross-session HLS segment scraping velocity exceeded — session revoked',
     };
   }
   return { ok: true };
@@ -1357,9 +1357,9 @@ export function validateLxp1TelemetryRequest(
     }
     ticket.windowCount += 1;
     ticket.chunkRequests += 1;
-    const maxWindow = ticket.streamType === 'MP4' ? 24 : 50;
+    const maxWindow = ticket.streamType === 'MP4' ? 45 : 160;
     if (ticket.windowCount > maxWindow) {
-      triggerTicketViewerPenaltyLock(ticket);
+      permanentlyBurnTicket(ticket);
       return { ok: false, status: 403, reason: 'Abnormal stream download velocity — session permanently revoked' };
     }
   }
@@ -1426,9 +1426,18 @@ export function createLxp1ResponseCipher(
   };
 }
 
+const VHLS_OPAQUE_ORIGIN = 'https://vhls.learnix.internal/';
+const vhlsOpaqueAesKey = crypto
+  .createHash('sha256')
+  .update(`vhls-opaque-v1:${env.videoSigningSecret}`, 'utf8')
+  .digest();
+
 /**
  * Registers an upstream manifest/segment/key URL under an opaque hash bound to a BSA ticket.
- * The real URL or R2 key is NEVER exposed to the client.
+ * - For virtual multi-quality HLS (`https://vhls.learnix.internal/<lessonId>/<fileName>`), issues a
+ *   stateless AES-256-GCM sealed handle (`v1_<base64url>`) so 3-hour multi-variant playlists
+ *   consume ZERO `opaqueResources` Map RAM and never suffer eviction.
+ * - The real URL or R2 key is NEVER exposed to the client.
  */
 export function registerOpaqueResource(
   ticketId: string,
@@ -1437,11 +1446,38 @@ export function registerOpaqueResource(
   ttlMs = 7200_000,
   r2ObjectKey?: string
 ): string {
-  if (opaqueResources.size > 25_000) {
+  const expiresAt = Date.now() + ttlMs;
+  if (!r2ObjectKey && targetUrl.startsWith(VHLS_OPAQUE_ORIGIN)) {
+    const rest = targetUrl.slice(VHLS_OPAQUE_ORIGIN.length);
+    const slashIdx = rest.indexOf('/');
+    const fileName = slashIdx >= 0 ? rest.slice(slashIdx + 1) : '';
+    if (fileName && fileName.length <= 48 && !fileName.includes('/')) {
+      const kindCode = kind === 'MANIFEST' ? 'M' : kind === 'KEY' ? 'K' : 'C';
+      const expSec36 = Math.ceil(expiresAt / 1000).toString(36);
+      const plain = Buffer.from(`${ticketId}|${kindCode}|${expSec36}|${fileName}`, 'utf8');
+      const iv = crypto.randomBytes(12);
+      const cipher = crypto.createCipheriv('aes-256-gcm', vhlsOpaqueAesKey, iv, {
+        authTagLength: 12,
+      });
+      const enc = Buffer.concat([cipher.update(plain), cipher.final()]);
+      const tag = cipher.getAuthTag();
+      return `v1_${Buffer.concat([iv, tag, enc]).toString('base64url')}`;
+    }
+  }
+
+  if (opaqueResources.size > 15_000) {
     const now = Date.now();
     for (const [k, v] of opaqueResources.entries()) {
       if (v.expiresAt < now) {
         opaqueResources.delete(k);
+      }
+    }
+    if (opaqueResources.size > 15_000) {
+      let toEvict = opaqueResources.size - 12_000;
+      for (const k of opaqueResources.keys()) {
+        opaqueResources.delete(k);
+        toEvict -= 1;
+        if (toEvict <= 0) break;
       }
     }
   }
@@ -1457,12 +1493,44 @@ export function registerOpaqueResource(
     targetUrl,
     r2ObjectKey,
     kind,
-    expiresAt: Date.now() + ttlMs,
+    expiresAt,
   });
   return hash;
 }
 
 export function resolveOpaqueResource(hash: string): OpaqueResourceEntry | null {
+  if (hash.startsWith('v1_')) {
+    try {
+      const raw = Buffer.from(hash.slice(3), 'base64url');
+      if (raw.length < 28) return null;
+      const iv = raw.subarray(0, 12);
+      const tag = raw.subarray(12, 24);
+      const enc = raw.subarray(24);
+      const decipher = crypto.createDecipheriv('aes-256-gcm', vhlsOpaqueAesKey, iv, {
+        authTagLength: 12,
+      });
+      decipher.setAuthTag(tag);
+      const plain = Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
+      const parts = plain.split('|');
+      if (parts.length !== 4) return null;
+      const [ticketId, kindCode, expSec36, fileName] = parts;
+      const expiresAt = parseInt(expSec36, 36) * 1000;
+      if (!Number.isFinite(expiresAt) || expiresAt < Date.now()) return null;
+      const ticket = bsaTicketsById.get(ticketId);
+      if (!ticket || ticket.revoked) return null;
+      const kind: 'MANIFEST' | 'CHUNK' | 'KEY' =
+        kindCode === 'M' ? 'MANIFEST' : kindCode === 'K' ? 'KEY' : 'CHUNK';
+      return {
+        ticketId,
+        targetUrl: `${VHLS_OPAQUE_ORIGIN}${encodeURIComponent(ticket.lessonId)}/${fileName}`,
+        kind,
+        expiresAt,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   const entry = opaqueResources.get(hash);
   if (!entry) return null;
   if (entry.expiresAt < Date.now()) {

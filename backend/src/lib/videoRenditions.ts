@@ -1,7 +1,10 @@
 import { spawn } from 'child_process';
+import crypto from 'crypto';
 import fs from 'fs';
+import http from 'http';
 import os from 'os';
 import path from 'path';
+import { Readable } from 'stream';
 import { Request, Response } from 'express';
 import ffmpegStatic from 'ffmpeg-static';
 import { prisma } from './prisma';
@@ -14,7 +17,7 @@ import {
 
 export const VIRTUAL_HLS_ORIGIN = 'https://vhls.learnix.internal';
 export const VIRTUAL_QDL_ORIGIN = 'https://vqdl.learnix.internal';
-const SEG_DURATION_SEC = 8;
+const SEG_DURATION_SEC = 6;
 
 const FFMPEG_BIN: string | null = (() => {
   if (typeof ffmpegStatic === 'string' && ffmpegStatic && fs.existsSync(ffmpegStatic)) {
@@ -30,6 +33,171 @@ const FFMPEG_BIN: string | null = (() => {
 
 export function isFfmpegAvailable(): boolean {
   return Boolean(FFMPEG_BIN);
+}
+
+// ============================================================================
+// Internal 127.0.0.1 Loopback HTTP Byte-Range Proxy for Static Linux FFmpeg
+// ============================================================================
+// Linux `ffmpeg-static` (John Van Sickle static glibc build) lacks DNS resolution
+// in containers without `nscd` ("A limitation of statically linking glibc is the
+// loss of DNS resolution") and uses static GnuTLS CA paths.
+// Routing remote HTTPS URLs through a numeric `http://127.0.0.1:<port>/src/<token>.mp4`
+// loopback range proxy lets Node.js handle DNS + OpenSSL 3 TLS + Cloudflare R2 SNI +
+// connection pooling while preserving full HTTP `206 Partial Content` MP4 seeking!
+
+interface LoopbackSourceEntry {
+  targetUrl: string;
+  expiresAt: number;
+}
+
+const loopbackSources = new Map<string, LoopbackSourceEntry>();
+let loopbackServerPort = 0;
+let loopbackServerInitPromise: Promise<number> | null = null;
+
+function pruneLoopbackSources(): void {
+  const now = Date.now();
+  for (const [token, entry] of loopbackSources.entries()) {
+    if (entry.expiresAt < now) {
+      loopbackSources.delete(token);
+    }
+  }
+}
+
+function ensureLoopbackProxyServer(): Promise<number> {
+  if (loopbackServerPort > 0) {
+    return Promise.resolve(loopbackServerPort);
+  }
+  if (loopbackServerInitPromise) {
+    return loopbackServerInitPromise;
+  }
+
+  loopbackServerInitPromise = new Promise<number>((resolve, reject) => {
+    const srv = http.createServer(async (req, res) => {
+      try {
+        const rawUrl = req.url || '';
+        const match = /^\/src\/([a-f0-9]{24,64})(?:\.[a-z0-9]+)?$/i.exec(rawUrl.split('?')[0]);
+        if (!match) {
+          res.writeHead(404);
+          res.end();
+          return;
+        }
+
+        const entry = loopbackSources.get(match[1]);
+        if (!entry || entry.expiresAt < Date.now()) {
+          loopbackSources.delete(match[1]);
+          res.writeHead(404);
+          res.end();
+          return;
+        }
+
+        const ac = new AbortController();
+        const abortUpstream = () => {
+          if (!ac.signal.aborted) {
+            ac.abort();
+          }
+        };
+        req.on('aborted', abortUpstream);
+        res.on('close', () => {
+          if (!res.writableEnded) {
+            abortUpstream();
+          }
+        });
+
+        const headers: Record<string, string> = {
+          'User-Agent': 'Learnix-Loopback-RangeProxy/1.0',
+        };
+        if (typeof req.headers.range === 'string' && req.headers.range) {
+          headers.Range = req.headers.range;
+        }
+
+        const method = req.method === 'HEAD' ? 'HEAD' : 'GET';
+        const upstream = await fetch(entry.targetUrl, {
+          method,
+          headers,
+          signal: ac.signal,
+        });
+
+        const outHeaders: Record<string, string> = {
+          'Accept-Ranges': upstream.headers.get('accept-ranges') || 'bytes',
+          Connection: 'keep-alive',
+        };
+        const ct = upstream.headers.get('content-type');
+        if (ct) outHeaders['Content-Type'] = ct;
+        const cl = upstream.headers.get('content-length');
+        if (cl) outHeaders['Content-Length'] = cl;
+        const cr = upstream.headers.get('content-range');
+        if (cr) outHeaders['Content-Range'] = cr;
+
+        res.writeHead(upstream.status, outHeaders);
+        if (method === 'HEAD' || !upstream.body) {
+          res.end();
+          return;
+        }
+
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const nodeStream = Readable.fromWeb(upstream.body as any);
+        nodeStream.on('error', () => {
+          if (!res.destroyed) {
+            res.destroy();
+          }
+        });
+        res.on('error', () => {
+          abortUpstream();
+        });
+        nodeStream.pipe(res);
+      } catch {
+        if (!res.headersSent) {
+          res.writeHead(502);
+        }
+        if (!res.writableEnded) {
+          res.end();
+        }
+      }
+    });
+
+    srv.on('error', (err) => {
+      loopbackServerInitPromise = null;
+      reject(err);
+    });
+
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      if (addr && typeof addr === 'object' && addr.port > 0) {
+        loopbackServerPort = addr.port;
+        srv.unref();
+        resolve(loopbackServerPort);
+      } else {
+        loopbackServerInitPromise = null;
+        reject(new Error('Failed to bind loopback range proxy'));
+      }
+    });
+  });
+
+  return loopbackServerInitPromise;
+}
+
+async function toFfmpegAccessibleInput(
+  rawInput: string,
+  ttlMs = 120_000
+): Promise<{ ffmpegInput: string; cleanup: () => void }> {
+  if (!/^https?:\/\//i.test(rawInput) || rawInput.startsWith('http://127.0.0.1:')) {
+    return { ffmpegInput: rawInput, cleanup: () => {} };
+  }
+  if (loopbackSources.size > 512) {
+    pruneLoopbackSources();
+  }
+  const port = await ensureLoopbackProxyServer();
+  const token = crypto.randomBytes(20).toString('hex');
+  loopbackSources.set(token, {
+    targetUrl: rawInput,
+    expiresAt: Date.now() + ttlMs,
+  });
+  return {
+    ffmpegInput: `http://127.0.0.1:${port}/src/${token}.mp4`,
+    cleanup: () => {
+      loopbackSources.delete(token);
+    },
+  };
 }
 
 export interface QualityTierSpec {
@@ -162,11 +330,12 @@ export function estimateTierFileSizeBytes(params: {
   );
 }
 
-interface ProbedVideoMeta {
+export interface ProbedVideoMeta {
   width: number;
   height: number;
   maxTier: number;
   durationSec: number;
+  playableByFfmpeg: boolean;
   probedAtMs: number;
 }
 
@@ -178,7 +347,7 @@ const QDL_TMP_DIR = path.join(os.tmpdir(), 'learnix-vqdl-tmp');
 fs.mkdirSync(CACHE_DIR, { recursive: true });
 fs.mkdirSync(QDL_TMP_DIR, { recursive: true });
 
-const MAX_SEGMENT_DISK_CACHE_BYTES = 280 * 1024 * 1024; // 280 MB strict disk cap, 0 RAM retention
+const MAX_SEGMENT_DISK_CACHE_BYTES = 240 * 1024 * 1024; // 240 MB strict disk cap, 0 RAM retention
 let lastCachePruneMs = 0;
 
 function pruneSegmentDiskCacheIfNeeded(): void {
@@ -219,8 +388,8 @@ function pruneSegmentDiskCacheIfNeeded(): void {
     .catch(() => {});
 }
 
-// Concurrency semaphore so FFmpeg workers never spike Render RAM or CPU
-const MAX_CONCURRENT_SEGMENT_JOBS = 3;
+// Concurrency semaphore tuned for 512 MB / 0.5-1 vCPU containers (`-tune zerolatency` keeps each worker ~40 MB)
+const MAX_CONCURRENT_SEGMENT_JOBS = 2;
 let activeSegmentJobs = 0;
 const segmentWaitQueue: Array<() => void> = [];
 
@@ -243,7 +412,7 @@ function releaseSegmentSlot(): void {
   if (next) next();
 }
 
-const MAX_CONCURRENT_DOWNLOAD_JOBS = 2;
+const MAX_CONCURRENT_DOWNLOAD_JOBS = 1;
 let activeDownloadJobs = 0;
 const downloadWaitQueue: Array<() => void> = [];
 
@@ -307,8 +476,11 @@ export async function probeSourceMetadata(params: {
   qualitiesJson?: string | null;
 }): Promise<ProbedVideoMeta> {
   const cached = probeCache.get(params.lessonId);
-  if (cached && Date.now() - cached.probedAtMs < 6 * 3600_000) {
-    return cached;
+  if (cached) {
+    const maxAgeMs = cached.playableByFfmpeg ? 6 * 3600_000 : 20_000;
+    if (Date.now() - cached.probedAtMs < maxAgeMs) {
+      return cached;
+    }
   }
 
   const inflight = probeInFlight.get(params.lessonId);
@@ -333,6 +505,7 @@ export async function probeSourceMetadata(params: {
     let width = fallbackMaxTier >= 1080 ? 1920 : fallbackMaxTier >= 720 ? 1280 : 854;
     let height = fallbackMaxTier;
     let durationSec = Math.max(0, Math.floor(Number(params.knownDurationSec) || 0));
+    let playableByFfmpeg = false;
 
     if (FFMPEG_BIN) {
       const inputPath = await resolveSourceInputForTicket({
@@ -340,70 +513,85 @@ export async function probeSourceMetadata(params: {
         sourceTarget: params.sourceTarget,
       });
       if (inputPath) {
-        const probed = await new Promise<{ w: number; h: number; dur: number }>((resolve) => {
-          const args: string[] = ['-hide_banner', '-nostdin'];
-          if (/^https?:\/\//i.test(inputPath)) {
-            args.push('-rw_timeout', '8000000');
+        const proxyWrap = await toFfmpegAccessibleInput(inputPath, 45_000).catch(() => ({
+          ffmpegInput: inputPath,
+          cleanup: () => {},
+        }));
+        try {
+          const probed = await new Promise<{ w: number; h: number; dur: number; errSample: string }>(
+            (resolve) => {
+              const args: string[] = ['-hide_banner', '-nostdin'];
+              if (/^https?:\/\//i.test(proxyWrap.ffmpegInput)) {
+                args.push('-rw_timeout', '8000000');
+              }
+              args.push('-i', proxyWrap.ffmpegInput);
+
+              const proc = spawn(FFMPEG_BIN, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+              let stderr = '';
+              const killTimer = setTimeout(() => {
+                try {
+                  proc.kill('SIGKILL');
+                } catch {
+                  // ignore
+                }
+              }, 8500);
+
+              proc.stderr.on('data', (chunk: Buffer) => {
+                if (stderr.length < 24_000) {
+                  stderr += chunk.toString('utf8');
+                }
+              });
+
+              proc.on('close', () => {
+                clearTimeout(killTimer);
+                let dur = 0;
+                const durMatch = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(stderr);
+                if (durMatch) {
+                  dur = Math.ceil(
+                    parseInt(durMatch[1], 10) * 3600 +
+                      parseInt(durMatch[2], 10) * 60 +
+                      parseFloat(durMatch[3])
+                  );
+                }
+                let w = 0;
+                let h = 0;
+                const resMatch = /Stream\s+#\d+:\d+.*Video:.*?\b(\d{2,5})x(\d{2,5})\b/.exec(stderr);
+                if (resMatch) {
+                  w = parseInt(resMatch[1], 10) || 0;
+                  h = parseInt(resMatch[2], 10) || 0;
+                }
+                resolve({ w, h, dur, errSample: stderr.slice(-400) });
+              });
+
+              proc.on('error', (err) => {
+                clearTimeout(killTimer);
+                resolve({ w: 0, h: 0, dur: 0, errSample: err.message });
+              });
+            }
+          );
+
+          if (probed.w > 0 && probed.h > 0) {
+            width = probed.w;
+            height = probed.h;
+            playableByFfmpeg = true;
+          } else {
+            console.warn(
+              `[VideoProbe] FFmpeg probe did not detect video stream for lesson ${params.lessonId}: ${probed.errSample.replace(/\s+/g, ' ').trim()}`
+            );
           }
-          args.push('-i', inputPath);
-
-          const proc = spawn(FFMPEG_BIN, args, { stdio: ['ignore', 'ignore', 'pipe'] });
-          let stderr = '';
-          const killTimer = setTimeout(() => {
-            try {
-              proc.kill('SIGKILL');
-            } catch {
-              // ignore
+          if (probed.dur > 0) {
+            durationSec = probed.dur;
+            if (!params.knownDurationSec || params.knownDurationSec <= 0) {
+              void prisma.lesson
+                .update({
+                  where: { id: params.lessonId },
+                  data: { durationSec: probed.dur },
+                })
+                .catch(() => {});
             }
-          }, 8500);
-
-          proc.stderr.on('data', (chunk: Buffer) => {
-            if (stderr.length < 24_000) {
-              stderr += chunk.toString('utf8');
-            }
-          });
-
-          proc.on('close', () => {
-            clearTimeout(killTimer);
-            let dur = 0;
-            const durMatch = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(stderr);
-            if (durMatch) {
-              dur = Math.ceil(
-                parseInt(durMatch[1], 10) * 3600 +
-                  parseInt(durMatch[2], 10) * 60 +
-                  parseFloat(durMatch[3])
-              );
-            }
-            let w = 0;
-            let h = 0;
-            const resMatch = /Stream\s+#\d+:\d+.*Video:.*?\b(\d{3,5})x(\d{3,5})\b/.exec(stderr);
-            if (resMatch) {
-              w = parseInt(resMatch[1], 10) || 0;
-              h = parseInt(resMatch[2], 10) || 0;
-            }
-            resolve({ w, h, dur });
-          });
-
-          proc.on('error', () => {
-            clearTimeout(killTimer);
-            resolve({ w: 0, h: 0, dur: 0 });
-          });
-        });
-
-        if (probed.w > 0 && probed.h > 0) {
-          width = probed.w;
-          height = probed.h;
-        }
-        if (probed.dur > 0) {
-          durationSec = probed.dur;
-          if (!params.knownDurationSec || params.knownDurationSec <= 0) {
-            void prisma.lesson
-              .update({
-                where: { id: params.lessonId },
-                data: { durationSec: probed.dur },
-              })
-              .catch(() => {});
           }
+        } finally {
+          proxyWrap.cleanup();
         }
       }
     }
@@ -414,6 +602,7 @@ export async function probeSourceMetadata(params: {
       height,
       maxTier,
       durationSec: durationSec > 0 ? durationSec : 1800,
+      playableByFfmpeg,
       probedAtMs: Date.now(),
     };
     probeCache.set(params.lessonId, meta);
@@ -455,11 +644,21 @@ export async function buildVirtualHlsManifest(
       : 16 / 9;
 
   const activeTiers = STANDARD_QUALITY_SPECS.filter((s) => s.height <= meta.maxTier);
-  const tiers = activeTiers.length > 0 ? activeTiers : [STANDARD_QUALITY_SPECS[STANDARD_QUALITY_SPECS.length - 1]];
+  const rawTiers =
+    activeTiers.length > 0 ? [...activeTiers] : [STANDARD_QUALITY_SPECS[STANDARD_QUALITY_SPECS.length - 1]];
+
+  // Order fast-start balanced tier (480p or 720p) first in master.m3u8 so first-frame time-to-play is <500ms,
+  // while both Android and Web UI menus sort all tiers descending (Auto, 1080p, 720p, 480p, 360p, 144p).
+  const preferredStartIdx = rawTiers.findIndex((t) => t.height === 480);
+  const fallbackStartIdx = preferredStartIdx >= 0 ? preferredStartIdx : rawTiers.findIndex((t) => t.height === 720);
+  const orderedTiers: QualityTierSpec[] =
+    fallbackStartIdx > 0
+      ? [rawTiers[fallbackStartIdx], ...rawTiers.filter((_, idx) => idx !== fallbackStartIdx)]
+      : rawTiers;
 
   if (fileName === 'master.m3u8') {
     const lines: string[] = ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-INDEPENDENT-SEGMENTS'];
-    for (const tier of tiers) {
+    for (const tier of orderedTiers) {
       const shortSide = Math.max(144, Math.floor(tier.height / 2) * 2);
       const longSide = Math.max(shortSide, Math.floor(Math.round(shortSide * aspect) / 2) * 2);
       const resW = portrait ? shortSide : longSide;
@@ -525,7 +724,7 @@ export async function getOrTranscodeVirtualHlsSegment(
   }
 
   const safeLesson = lessonId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48);
-  const cacheKey = `${safeLesson}_${tierHeight}p_${segIndex}`;
+  const cacheKey = `${safeLesson}_${tierHeight}p_s6_${segIndex}`;
   const outPath = path.join(CACHE_DIR, `${cacheKey}.ts`);
 
   try {
@@ -547,8 +746,9 @@ export async function getOrTranscodeVirtualHlsSegment(
   const job = (async (): Promise<string> => {
     await acquireSegmentSlot();
     const partPath = `${outPath}.${process.pid}.${Date.now()}.part`;
+    let cleanupProxy: (() => void) | null = null;
     try {
-      const [meta, inputPath] = await Promise.all([
+      const [meta, rawInputPath] = await Promise.all([
         probeSourceMetadata({
           lessonId,
           sourceMode: ticket.sourceMode,
@@ -557,9 +757,13 @@ export async function getOrTranscodeVirtualHlsSegment(
         }),
         resolveSourceInputForTicket(ticket),
       ]);
-      if (!inputPath) {
+      if (!rawInputPath) {
         throw new Error('Upstream video source unavailable');
       }
+
+      const proxyWrap = await toFfmpegAccessibleInput(rawInputPath, 90_000);
+      cleanupProxy = proxyWrap.cleanup;
+      const inputPath = proxyWrap.ffmpegInput;
 
       const startSec = segIndex * SEG_DURATION_SEC;
       const durSec = Math.max(0.5, Math.min(SEG_DURATION_SEC, Math.max(1, meta.durationSec - startSec)));
@@ -570,9 +774,9 @@ export async function getOrTranscodeVirtualHlsSegment(
         ? `scale=${evenTier}:-2:flags=fast_bilinear`
         : `scale=-2:${evenTier}:flags=fast_bilinear`;
 
-      const args: string[] = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-threads', '1'];
+      const args: string[] = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-threads', '2'];
       if (/^https?:\/\//i.test(inputPath)) {
-        args.push('-rw_timeout', '15000000', '-reconnect', '1', '-reconnect_streamed', '1');
+        args.push('-rw_timeout', '15000000');
       }
       args.push(
         '-ss',
@@ -591,6 +795,8 @@ export async function getOrTranscodeVirtualHlsSegment(
         'libx264',
         '-preset',
         'ultrafast',
+        '-tune',
+        'zerolatency',
         '-profile:v',
         'main',
         '-pix_fmt',
@@ -649,7 +855,7 @@ export async function getOrTranscodeVirtualHlsSegment(
         proc.on('close', (code) => {
           clearTimeout(timeout);
           if (code === 0) resolve();
-          else reject(new Error(`FFmpeg segment exited with ${code}: ${errLog.slice(0, 300)}`));
+          else reject(new Error(`FFmpeg segment exited with ${code}: ${errLog.slice(0, 400)}`));
         });
       });
 
@@ -661,6 +867,7 @@ export async function getOrTranscodeVirtualHlsSegment(
       pruneSegmentDiskCacheIfNeeded();
       return outPath;
     } finally {
+      if (cleanupProxy) cleanupProxy();
       releaseSegmentSlot();
       void fs.promises.unlink(partPath).catch(() => {});
     }
@@ -727,7 +934,7 @@ export async function streamAndCacheQualityDownloadMp4(
   const tierMatch = /^(\d+)p\.mp4$/i.exec(parts[1] || '');
   const tierHeight = tierMatch ? parseInt(tierMatch[1], 10) : 360;
 
-  // Fast-path: if another student finished caching this rendition into R2 in the meantime, redirect/pipe from R2
+  // Fast-path: if another student finished caching this rendition into R2 in the meantime, pipe from R2
   const cachedR2 = await findCachedR2Rendition(lessonId, tierHeight);
   if (cachedR2) {
     const signedUrl = await createPresignedPlaybackUrl(cachedR2.objectKey, 7200);
@@ -744,7 +951,6 @@ export async function streamAndCacheQualityDownloadMp4(
         if (cl) res.setHeader('Content-Length', cl);
         if (cr) res.setHeader('Content-Range', cr);
         if (upstream.body) {
-          const { Readable } = await import('stream');
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           Readable.fromWeb(upstream.body as any).pipe(res);
           return;
@@ -755,7 +961,12 @@ export async function streamAndCacheQualityDownloadMp4(
 
   await acquireDownloadSlot();
   let slotReleased = false;
+  let cleanupProxy: (() => void) | null = null;
   const releaseOnce = () => {
+    if (cleanupProxy) {
+      cleanupProxy();
+      cleanupProxy = null;
+    }
     if (!slotReleased) {
       slotReleased = true;
       releaseDownloadSlot();
@@ -771,7 +982,7 @@ export async function streamAndCacheQualityDownloadMp4(
   let teeStream: fs.WriteStream | null = null;
 
   try {
-    const [meta, inputPath] = await Promise.all([
+    const [meta, rawInputPath] = await Promise.all([
       probeSourceMetadata({
         lessonId,
         sourceMode: ticket.sourceMode,
@@ -781,11 +992,15 @@ export async function streamAndCacheQualityDownloadMp4(
       resolveSourceInputForTicket(ticket),
     ]);
 
-    if (!inputPath) {
+    if (!rawInputPath) {
       releaseOnce();
       res.status(502).json({ error: 'Upstream video source unavailable' });
       return;
     }
+
+    const proxyWrap = await toFfmpegAccessibleInput(rawInputPath, 7200_000);
+    cleanupProxy = proxyWrap.cleanup;
+    const inputPath = proxyWrap.ffmpegInput;
 
     const spec = getTierSpecForHeight(tierHeight);
     const portrait = meta.height > meta.width && meta.width > 0;
@@ -796,7 +1011,7 @@ export async function streamAndCacheQualityDownloadMp4(
 
     const args: string[] = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-threads', '2'];
     if (/^https?:\/\//i.test(inputPath)) {
-      args.push('-rw_timeout', '20000000', '-reconnect', '1', '-reconnect_streamed', '1');
+      args.push('-rw_timeout', '25000000');
     }
     args.push(
       '-i',
@@ -811,6 +1026,8 @@ export async function streamAndCacheQualityDownloadMp4(
       'libx264',
       '-preset',
       'ultrafast',
+      '-tune',
+      'zerolatency',
       '-profile:v',
       'main',
       '-pix_fmt',
