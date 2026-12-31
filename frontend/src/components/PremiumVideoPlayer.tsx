@@ -175,6 +175,8 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
   const sourceMaxTierRef = useRef(0);
   const activeQualityRef = useRef(-1);
   const latestBandwidthBpsRef = useRef(estimateInitialAbrBandwidthBps());
+  const bufferingTimerRef = useRef<number | null>(null);
+  const lastPlaybackTimeRef = useRef(0);
   const lastTapRef = useRef<{ time: number; side: 'left' | 'right'; count: number }>({
     time: 0,
     side: 'left',
@@ -207,6 +209,25 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
   const [seekFeedback, setSeekFeedback] = useState<{ side: 'left' | 'right'; seconds: number } | null>(null);
   const [securityLocked, setSecurityLocked] = useState<string | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
+
+  const clearBufferingNow = useCallback(() => {
+    if (bufferingTimerRef.current !== null) {
+      window.clearTimeout(bufferingTimerRef.current);
+      bufferingTimerRef.current = null;
+    }
+    setBuffering(false);
+  }, []);
+
+  const scheduleBufferingSpinner = useCallback(() => {
+    if (bufferingTimerRef.current !== null) return;
+    bufferingTimerRef.current = window.setTimeout(() => {
+      bufferingTimerRef.current = null;
+      const v = videoRef.current;
+      if (v && !v.paused && !v.ended) {
+        setBuffering(true);
+      }
+    }, 260);
+  }, []);
 
   const scheduleHideControls = useCallback(() => {
     setShowControls(true);
@@ -339,9 +360,20 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
                     const loaded =
                       data instanceof ArrayBuffer ? data.byteLength : new Blob([data]).size;
                     const now = performance.now();
-                    const elapsedMs = Math.max(2, now - startTime);
-                    const firstByteTime = startTime + Math.min(20, elapsedMs * 0.15);
-                    const bwEstimate = loaded > 0 ? Math.round((loaded * 8 * 1000) / elapsedMs) : 0;
+                    const elapsedMs = Math.max(25, now - startTime);
+                    const firstByteTime = startTime + Math.min(90, elapsedMs * 0.22);
+                    const transferMs = Math.max(20, now - firstByteTime);
+                    const rawBw = loaded > 0 ? Math.round((loaded * 8 * 1000) / transferMs) : 0;
+                    // Smooth out sub-140ms server disk-cache hits so ABR steps up gradually like YouTube without ping-pong
+                    const bwEstimate =
+                      context.responseType === 'arraybuffer' && elapsedMs < 140
+                        ? Math.min(rawBw, Math.max(1_450_000, latestBandwidthBpsRef.current * 1.45))
+                        : Math.min(rawBw, 9_500_000);
+                    if (context.responseType === 'arraybuffer' && bwEstimate > 0) {
+                      latestBandwidthBpsRef.current = Math.round(
+                        latestBandwidthBpsRef.current * 0.65 + bwEstimate * 0.35
+                      );
+                    }
                     callbacks.onSuccess(
                       { url: context.url, data },
                       {
@@ -376,17 +408,21 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
               testBandwidth: true,
               capLevelToPlayerSize: false,
               abrEwmaDefaultEstimate: estimateInitialAbrBandwidthBps(),
-              abrEwmaFastVoD: 2.0,
-              abrEwmaSlowVoD: 6.0,
-              abrBandWidthFactor: 0.9,
-              abrBandWidthUpFactor: 0.82,
-              maxBufferLength: 32,
-              maxMaxBufferLength: 60,
-              backBufferLength: 35,
-              maxBufferHole: 0.4,
-              nudgeMaxRetry: 5,
-              fragLoadingMaxRetry: 4,
-              fragLoadingRetryDelay: 500,
+              abrEwmaFastVoD: 3.5,
+              abrEwmaSlowVoD: 9.0,
+              abrBandWidthFactor: 0.88,
+              abrBandWidthUpFactor: 0.68,
+              maxStarvationDelay: 4,
+              maxLoadingDelay: 4,
+              maxBufferLength: 38,
+              maxMaxBufferLength: 75,
+              backBufferLength: 30,
+              maxBufferHole: 0.25,
+              maxFragLookUpTolerance: 0.15,
+              nudgeOffset: 0.1,
+              nudgeMaxRetry: 8,
+              fragLoadingMaxRetry: 5,
+              fragLoadingRetryDelay: 450,
               manifestLoadingMaxRetry: 4,
               levelLoadingMaxRetry: 4,
               loader: EnclavePortLoader as unknown as typeof Hls.DefaultConfig.loader,
@@ -613,9 +649,20 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
                     const loaded =
                       data instanceof ArrayBuffer ? data.byteLength : new Blob([data]).size;
                     const now = performance.now();
-                    const elapsedMs = Math.max(2, now - startTime);
-                    const firstByteTime = startTime + Math.min(20, elapsedMs * 0.15);
-                    const bwEstimate = loaded > 0 ? Math.round((loaded * 8 * 1000) / elapsedMs) : 0;
+                    const elapsedMs = Math.max(25, now - startTime);
+                    const firstByteTime = startTime + Math.min(90, elapsedMs * 0.22);
+                    const transferMs = Math.max(20, now - firstByteTime);
+                    const rawBw = loaded > 0 ? Math.round((loaded * 8 * 1000) / transferMs) : 0;
+                    // Smooth out sub-140ms server disk-cache hits so ABR steps up gradually like YouTube without ping-pong
+                    const bwEstimate =
+                      context.responseType === 'arraybuffer' && elapsedMs < 140
+                        ? Math.min(rawBw, Math.max(1_450_000, latestBandwidthBpsRef.current * 1.45))
+                        : Math.min(rawBw, 9_500_000);
+                    if (context.responseType === 'arraybuffer' && bwEstimate > 0) {
+                      latestBandwidthBpsRef.current = Math.round(
+                        latestBandwidthBpsRef.current * 0.65 + bwEstimate * 0.35
+                      );
+                    }
                     callbacks.onSuccess(
                       { url: targetUrl, data },
                       {
@@ -651,17 +698,21 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
             testBandwidth: true,
             capLevelToPlayerSize: false,
             abrEwmaDefaultEstimate: estimateInitialAbrBandwidthBps(),
-            abrEwmaFastVoD: 2.0,
-            abrEwmaSlowVoD: 6.0,
-            abrBandWidthFactor: 0.9,
-            abrBandWidthUpFactor: 0.82,
+            abrEwmaFastVoD: 3.5,
+            abrEwmaSlowVoD: 9.0,
+            abrBandWidthFactor: 0.88,
+            abrBandWidthUpFactor: 0.68,
+            maxStarvationDelay: 4,
+            maxLoadingDelay: 4,
             maxBufferLength: 45,
             maxMaxBufferLength: 90,
-            backBufferLength: 45,
-            maxBufferHole: 0.4,
-            nudgeMaxRetry: 5,
+            backBufferLength: 40,
+            maxBufferHole: 0.25,
+            maxFragLookUpTolerance: 0.15,
+            nudgeOffset: 0.1,
+            nudgeMaxRetry: 8,
             fragLoadingMaxRetry: 6,
-            fragLoadingRetryDelay: 500,
+            fragLoadingRetryDelay: 450,
             manifestLoadingMaxRetry: 5,
             levelLoadingMaxRetry: 5,
             ...(isCdnEdge
@@ -948,12 +999,29 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
     activeQualityRef.current = levelIndex;
     if (hlsRef.current && !isSingleTrackStreamRef.current) {
       if (levelIndex === -1) {
-        hlsRef.current.currentLevel = -1;
-        hlsRef.current.nextLevel = -1;
+        // Re-enable smooth YouTube ABR without flushing existing playout buffer
         hlsRef.current.loadLevel = -1;
+        hlsRef.current.nextLevel = -1;
       } else {
-        hlsRef.current.nextLevel = levelIndex;
-        hlsRef.current.currentLevel = levelIndex;
+        const v = videoRef.current;
+        let forwardBufSec = 0;
+        if (v && v.buffered.length > 0) {
+          for (let i = 0; i < v.buffered.length; i++) {
+            const s = v.buffered.start(i);
+            const e = v.buffered.end(i);
+            if (v.currentTime >= s - 0.5 && v.currentTime <= e) {
+              forwardBufSec = Math.max(0, e - v.currentTime);
+              break;
+            }
+          }
+        }
+        if (!v || v.paused || forwardBufSec < 1.5) {
+          hlsRef.current.currentLevel = levelIndex;
+        } else {
+          // Seamless YouTube-style switch: keep playing current buffered seconds with ZERO pause while loading next segment at chosen quality
+          hlsRef.current.loadLevel = levelIndex;
+          hlsRef.current.nextLevel = levelIndex;
+        }
       }
     } else if (isSingleTrackStreamRef.current) {
       if (levelIndex === -1) {
@@ -1048,11 +1116,13 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
         className="h-full w-full object-contain"
         onPlay={() => {
           setPlaying(true);
-          setBuffering(false);
+          clearBufferingNow();
           scheduleHideControls();
         }}
+        onCanPlay={clearBufferingNow}
         onPause={() => {
           setPlaying(false);
+          clearBufferingNow();
           setShowControls(true);
           if (videoRef.current && onProgressSync) {
             onProgressSync(
@@ -1063,9 +1133,9 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
             );
           }
         }}
-        onWaiting={() => setBuffering(true)}
+        onWaiting={scheduleBufferingSpinner}
         onPlaying={() => {
-          setBuffering(false);
+          clearBufferingNow();
           if (!initialSyncFiredRef.current && videoRef.current && onProgressSync) {
             initialSyncFiredRef.current = true;
             onProgressSync(
@@ -1079,6 +1149,10 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
         onTimeUpdate={() => {
           const v = videoRef.current;
           if (!v) return;
+          if (!v.paused && Math.abs(v.currentTime - lastPlaybackTimeRef.current) > 0.05) {
+            clearBufferingNow();
+          }
+          lastPlaybackTimeRef.current = v.currentTime;
           setCurrentTime(v.currentTime);
           setDuration(v.duration || 0);
           if (v.buffered.length > 0 && v.duration > 0) {

@@ -208,6 +208,7 @@ export interface QualityTierSpec {
   videoMaxKbps: number;
   audioKbps: number;
   crf: number;
+  fps: number;
   relativeWeight: number;
 }
 
@@ -215,51 +216,56 @@ export const STANDARD_QUALITY_SPECS: readonly QualityTierSpec[] = [
   {
     height: 1080,
     label: '1080p',
-    bandwidthBps: 2_350_000,
-    videoTargetKbps: 2050,
-    videoMaxKbps: 2350,
+    bandwidthBps: 2_050_000,
+    videoTargetKbps: 1680,
+    videoMaxKbps: 1920,
     audioKbps: 128,
-    crf: 23,
+    crf: 25,
+    fps: 24,
     relativeWeight: 1.0,
   },
   {
     height: 720,
     label: '720p',
-    bandwidthBps: 1_280_000,
-    videoTargetKbps: 1080,
-    videoMaxKbps: 1280,
+    bandwidthBps: 1_180_000,
+    videoTargetKbps: 920,
+    videoMaxKbps: 1080,
     audioKbps: 96,
-    crf: 25,
+    crf: 26,
+    fps: 24,
     relativeWeight: 0.56,
   },
   {
     height: 480,
     label: '480p',
-    bandwidthBps: 760_000,
-    videoTargetKbps: 620,
-    videoMaxKbps: 760,
+    bandwidthBps: 720_000,
+    videoTargetKbps: 540,
+    videoMaxKbps: 650,
     audioKbps: 80,
     crf: 27,
+    fps: 24,
     relativeWeight: 0.35,
   },
   {
     height: 360,
     label: '360p',
-    bandwidthBps: 440_000,
-    videoTargetKbps: 340,
-    videoMaxKbps: 430,
+    bandwidthBps: 420_000,
+    videoTargetKbps: 300,
+    videoMaxKbps: 370,
     audioKbps: 64,
     crf: 28,
+    fps: 24,
     relativeWeight: 0.21,
   },
   {
     height: 144,
     label: '144p',
-    bandwidthBps: 205_000,
-    videoTargetKbps: 145,
-    videoMaxKbps: 195,
+    bandwidthBps: 195_000,
+    videoTargetKbps: 130,
+    videoMaxKbps: 165,
     audioKbps: 48,
     crf: 31,
+    fps: 20,
     relativeWeight: 0.105,
   },
 ] as const;
@@ -388,27 +394,33 @@ function pruneSegmentDiskCacheIfNeeded(): void {
     .catch(() => {});
 }
 
-// Concurrency semaphore tuned for 512 MB / 0.5-1 vCPU containers (`-tune zerolatency` keeps each worker ~40 MB)
+// Priority concurrency semaphore: real viewer requests jump ahead of background lookahead prefetches
 const MAX_CONCURRENT_SEGMENT_JOBS = 2;
 let activeSegmentJobs = 0;
-const segmentWaitQueue: Array<() => void> = [];
+const highPrioritySegmentQueue: Array<() => void> = [];
+const lowPrioritySegmentQueue: Array<() => void> = [];
 
-function acquireSegmentSlot(): Promise<void> {
+function acquireSegmentSlot(highPriority = true): Promise<void> {
   if (activeSegmentJobs < MAX_CONCURRENT_SEGMENT_JOBS) {
     activeSegmentJobs += 1;
     return Promise.resolve();
   }
   return new Promise((resolve) => {
-    segmentWaitQueue.push(() => {
+    const waiter = () => {
       activeSegmentJobs += 1;
       resolve();
-    });
+    };
+    if (highPriority) {
+      highPrioritySegmentQueue.push(waiter);
+    } else {
+      lowPrioritySegmentQueue.push(waiter);
+    }
   });
 }
 
 function releaseSegmentSlot(): void {
   activeSegmentJobs = Math.max(0, activeSegmentJobs - 1);
-  const next = segmentWaitQueue.shift();
+  const next = highPrioritySegmentQueue.shift() || lowPrioritySegmentQueue.shift();
   if (next) next();
 }
 
@@ -451,6 +463,11 @@ export function makeVirtualDownloadUrl(lessonId: string, height: number): string
   return `${VIRTUAL_QDL_ORIGIN}/${encodeURIComponent(lessonId)}/${height}p.mp4`;
 }
 
+const cachedLessonFfmpegInputs = new Map<
+  string,
+  { ffmpegInput: string; expiresAt: number }
+>();
+
 export async function resolveSourceInputForTicket(ticket: {
   sourceMode: 'R2' | 'LOCAL' | 'EXTERNAL_HLS';
   sourceTarget: string;
@@ -466,6 +483,28 @@ export async function resolveSourceInputForTicket(ticket: {
     return ticket.sourceTarget;
   }
   return null;
+}
+
+async function getReusableFfmpegInputForTicket(ticket: {
+  lessonId: string;
+  sourceMode: 'R2' | 'LOCAL' | 'EXTERNAL_HLS';
+  sourceTarget: string;
+}): Promise<string | null> {
+  const cacheKey = `${ticket.lessonId}:${ticket.sourceMode}:${ticket.sourceTarget}`;
+  const now = Date.now();
+  const hit = cachedLessonFfmpegInputs.get(cacheKey);
+  if (hit && hit.expiresAt - now > 120_000) {
+    return hit.ffmpegInput;
+  }
+  const rawInput = await resolveSourceInputForTicket(ticket);
+  if (!rawInput) return null;
+  const ttlMs = 35 * 60_000;
+  const wrapped = await toFfmpegAccessibleInput(rawInput, ttlMs);
+  cachedLessonFfmpegInputs.set(cacheKey, {
+    ffmpegInput: wrapped.ffmpegInput,
+    expiresAt: now + ttlMs,
+  });
+  return wrapped.ffmpegInput;
 }
 
 export async function probeSourceMetadata(params: {
@@ -666,7 +705,7 @@ export async function buildVirtualHlsManifest(
       lines.push(
         `#EXT-X-STREAM-INF:BANDWIDTH=${tier.bandwidthBps},AVERAGE-BANDWIDTH=${
           (tier.videoTargetKbps + tier.audioKbps) * 1000
-        },RESOLUTION=${resW}x${resH},CODECS="avc1.4d401f,mp4a.40.2",NAME="${tier.label}"`
+        },RESOLUTION=${resW}x${resH},CODECS="avc1.42e01f,mp4a.40.2",NAME="${tier.label}"`
       );
       lines.push(`variant_${tier.height}.m3u8`);
     }
@@ -700,6 +739,32 @@ export async function buildVirtualHlsManifest(
 
 const inFlightSegments = new Map<string, Promise<string>>();
 
+function scheduleLookaheadPrefetch(
+  lessonId: string,
+  tierHeight: number,
+  nextSegIndex: number,
+  maxSegCount: number,
+  ticket: {
+    lessonId: string;
+    sourceMode: 'R2' | 'LOCAL' | 'EXTERNAL_HLS';
+    sourceTarget: string;
+    durationSec: number;
+  }
+): void {
+  if (nextSegIndex < 0 || nextSegIndex >= maxSegCount) return;
+  if (lowPrioritySegmentQueue.length > 4) return;
+
+  const nextUrl = `${VIRTUAL_HLS_ORIGIN}/${encodeURIComponent(lessonId)}/seg_${tierHeight}_${nextSegIndex}.ts`;
+  void getOrTranscodeVirtualHlsSegment(nextUrl, ticket, true)
+    .then((resPath) => {
+      if (resPath && nextSegIndex + 1 < maxSegCount && highPrioritySegmentQueue.length === 0) {
+        const secondUrl = `${VIRTUAL_HLS_ORIGIN}/${encodeURIComponent(lessonId)}/seg_${tierHeight}_${nextSegIndex + 1}.ts`;
+        void getOrTranscodeVirtualHlsSegment(secondUrl, ticket, true).catch(() => {});
+      }
+    })
+    .catch(() => {});
+}
+
 export async function getOrTranscodeVirtualHlsSegment(
   virtualUrl: string,
   ticket: {
@@ -707,7 +772,8 @@ export async function getOrTranscodeVirtualHlsSegment(
     sourceMode: 'R2' | 'LOCAL' | 'EXTERNAL_HLS';
     sourceTarget: string;
     durationSec: number;
-  }
+  },
+  isPrefetch = false
 ): Promise<string | null> {
   if (!FFMPEG_BIN) return null;
   const parsed = new URL(virtualUrl);
@@ -724,7 +790,7 @@ export async function getOrTranscodeVirtualHlsSegment(
   }
 
   const safeLesson = lessonId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48);
-  const cacheKey = `${safeLesson}_${tierHeight}p_s6_${segIndex}`;
+  const cacheKey = `${safeLesson}_${tierHeight}p_s6v2_${segIndex}`;
   const outPath = path.join(CACHE_DIR, `${cacheKey}.ts`);
 
   try {
@@ -732,6 +798,11 @@ export async function getOrTranscodeVirtualHlsSegment(
     if (st.isFile() && st.size > 188) {
       const nowDate = new Date();
       void fs.promises.utimes(outPath, nowDate, nowDate).catch(() => {});
+      if (!isPrefetch) {
+        const approxTotal = Math.max(1, ticket.durationSec || 1800);
+        const maxSegCount = Math.max(1, Math.ceil(approxTotal / SEG_DURATION_SEC));
+        scheduleLookaheadPrefetch(lessonId, tierHeight, segIndex + 1, maxSegCount, ticket);
+      }
       return outPath;
     }
   } catch {
@@ -740,39 +811,61 @@ export async function getOrTranscodeVirtualHlsSegment(
 
   const existingJob = inFlightSegments.get(cacheKey);
   if (existingJob) {
+    if (!isPrefetch) {
+      return existingJob.then((p) => {
+        const approxTotal = Math.max(1, ticket.durationSec || 1800);
+        const maxSegCount = Math.max(1, Math.ceil(approxTotal / SEG_DURATION_SEC));
+        scheduleLookaheadPrefetch(lessonId, tierHeight, segIndex + 1, maxSegCount, ticket);
+        return p;
+      });
+    }
     return existingJob;
   }
 
   const job = (async (): Promise<string> => {
-    await acquireSegmentSlot();
+    await acquireSegmentSlot(!isPrefetch);
     const partPath = `${outPath}.${process.pid}.${Date.now()}.part`;
-    let cleanupProxy: (() => void) | null = null;
     try {
-      const [meta, rawInputPath] = await Promise.all([
+      // Re-check disk cache in case a parallel worker just completed it while waiting in queue
+      try {
+        const stCached = await fs.promises.stat(outPath);
+        if (stCached.isFile() && stCached.size > 188) {
+          return outPath;
+        }
+      } catch {
+        // continue to transcode
+      }
+
+      const [meta, inputPath] = await Promise.all([
         probeSourceMetadata({
           lessonId,
           sourceMode: ticket.sourceMode,
           sourceTarget: ticket.sourceTarget,
           knownDurationSec: ticket.durationSec,
         }),
-        resolveSourceInputForTicket(ticket),
+        getReusableFfmpegInputForTicket(ticket),
       ]);
-      if (!rawInputPath) {
+      if (!inputPath) {
         throw new Error('Upstream video source unavailable');
       }
 
-      const proxyWrap = await toFfmpegAccessibleInput(rawInputPath, 90_000);
-      cleanupProxy = proxyWrap.cleanup;
-      const inputPath = proxyWrap.ffmpegInput;
-
       const startSec = segIndex * SEG_DURATION_SEC;
-      const durSec = Math.max(0.5, Math.min(SEG_DURATION_SEC, Math.max(1, meta.durationSec - startSec)));
+      const durSec = Math.max(0.5, Math.min(SEG_DURATION_SEC, Math.max(0.5, meta.durationSec - startSec)));
+      const endSec = startSec + durSec;
+      // Pre-seek 0.5s before startSec with `-copyts` so preceding VFR slide/board frames are always decoded,
+      // then `fps=start_time=startSec` + `trim`/`atrim` + `-mpegts_copyts 1` lock A/V PTS to 0.0ms cumulative drift!
+      const preSeekSec = Math.max(0, startSec - 0.5);
+
       const spec = getTierSpecForHeight(tierHeight);
       const portrait = meta.height > meta.width && meta.width > 0;
       const evenTier = Math.max(144, Math.floor(spec.height / 2) * 2);
-      const scaleFilter = portrait
+      const targetFps = spec.fps;
+      const gopFrames = targetFps * 2;
+      const scaleExpr = portrait
         ? `scale=${evenTier}:-2:flags=fast_bilinear`
         : `scale=-2:${evenTier}:flags=fast_bilinear`;
+      const videoFilter = `fps=fps=${targetFps}:start_time=${startSec.toFixed(3)},trim=start=${startSec.toFixed(3)}:end=${endSec.toFixed(3)},${scaleExpr}`;
+      const audioFilter = `atrim=start=${startSec.toFixed(3)}:end=${endSec.toFixed(3)},aresample=async=1`;
 
       const args: string[] = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-threads', '2'];
       if (/^https?:\/\//i.test(inputPath)) {
@@ -780,17 +873,20 @@ export async function getOrTranscodeVirtualHlsSegment(
       }
       args.push(
         '-ss',
-        startSec.toFixed(3),
+        preSeekSec.toFixed(3),
+        '-copyts',
         '-i',
         inputPath,
-        '-t',
-        durSec.toFixed(3),
+        '-to',
+        endSec.toFixed(3),
         '-map',
         '0:v:0',
         '-map',
         '0:a:0?',
         '-vf',
-        scaleFilter,
+        videoFilter,
+        '-af',
+        audioFilter,
         '-c:v',
         'libx264',
         '-preset',
@@ -798,7 +894,7 @@ export async function getOrTranscodeVirtualHlsSegment(
         '-tune',
         'zerolatency',
         '-profile:v',
-        'main',
+        'baseline',
         '-pix_fmt',
         'yuv420p',
         '-crf',
@@ -808,9 +904,9 @@ export async function getOrTranscodeVirtualHlsSegment(
         '-bufsize',
         `${spec.videoMaxKbps * 2}k`,
         '-g',
-        '48',
+        String(gopFrames),
         '-keyint_min',
-        '48',
+        String(gopFrames),
         '-sc_threshold',
         '0',
         '-c:a',
@@ -820,13 +916,9 @@ export async function getOrTranscodeVirtualHlsSegment(
         '-ac',
         '2',
         '-ar',
-        '44100',
-        '-muxdelay',
-        '0',
-        '-muxpreload',
-        '0',
-        '-output_ts_offset',
-        startSec.toFixed(3),
+        '48000',
+        '-mpegts_copyts',
+        '1',
         '-f',
         'mpegts',
         '-y',
@@ -865,9 +957,13 @@ export async function getOrTranscodeVirtualHlsSegment(
       }
       await fs.promises.rename(partPath, outPath);
       pruneSegmentDiskCacheIfNeeded();
+
+      if (!isPrefetch) {
+        const maxSegCount = Math.max(1, Math.ceil(Math.max(1, meta.durationSec) / SEG_DURATION_SEC));
+        scheduleLookaheadPrefetch(lessonId, tierHeight, segIndex + 1, maxSegCount, ticket);
+      }
       return outPath;
     } finally {
-      if (cleanupProxy) cleanupProxy();
       releaseSegmentSlot();
       void fs.promises.unlink(partPath).catch(() => {});
     }
@@ -1005,9 +1101,10 @@ export async function streamAndCacheQualityDownloadMp4(
     const spec = getTierSpecForHeight(tierHeight);
     const portrait = meta.height > meta.width && meta.width > 0;
     const evenTier = Math.max(144, Math.floor(spec.height / 2) * 2);
-    const scaleFilter = portrait
+    const scaleExpr = portrait
       ? `scale=${evenTier}:-2:flags=fast_bilinear`
       : `scale=-2:${evenTier}:flags=fast_bilinear`;
+    const dlVideoFilter = `fps=${spec.fps},${scaleExpr}`;
 
     const args: string[] = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-threads', '2'];
     if (/^https?:\/\//i.test(inputPath)) {
@@ -1021,7 +1118,9 @@ export async function streamAndCacheQualityDownloadMp4(
       '-map',
       '0:a:0?',
       '-vf',
-      scaleFilter,
+      dlVideoFilter,
+      '-af',
+      'aresample=async=1:first_pts=0',
       '-c:v',
       'libx264',
       '-preset',
@@ -1029,7 +1128,7 @@ export async function streamAndCacheQualityDownloadMp4(
       '-tune',
       'zerolatency',
       '-profile:v',
-      'main',
+      'baseline',
       '-pix_fmt',
       'yuv420p',
       '-crf',
@@ -1039,7 +1138,7 @@ export async function streamAndCacheQualityDownloadMp4(
       '-bufsize',
       `${spec.videoMaxKbps * 2}k`,
       '-g',
-      '60',
+      String(spec.fps * 2),
       '-c:a',
       'aac',
       '-b:a',
@@ -1047,7 +1146,7 @@ export async function streamAndCacheQualityDownloadMp4(
       '-ac',
       '2',
       '-ar',
-      '44100',
+      '48000',
       '-movflags',
       '+frag_keyframe+empty_moov+default_base_moof',
       '-f',
