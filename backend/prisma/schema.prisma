@@ -219,31 +219,33 @@ model Chapter {
 }
 
 model Lesson {
-  id            String       @id @default(cuid())
-  chapterId     String
-  chapter       Chapter      @relation(fields: [chapterId], references: [id], onDelete: Cascade)
-  title         String
-  description   String?
-  topic         String?
-  lectureNumber Int          @default(1)
-  thumbnailUrl  String?
-  sortOrder     Int          @default(0)
-  durationSec   Int          @default(0)
-  isDemo        Boolean      @default(false)
-  isPublished   Boolean      @default(true)
-  allowDownload Boolean      @default(true)
-  viewCount     Int          @default(0)
-  resourcesJson String       @default("[]") // JSON array of PDFs / notes
-  videoAsset    VideoAsset?
-  progress      PlaybackProgress[]
-  downloads     OfflineDownload[]
-  accessLogs    VideoAccessLog[]
-  likes         LessonLike[]
-  comments      LessonComment[]
-  createdAt     DateTime     @default(now())
-  updatedAt     DateTime     @updatedAt
+  id               String       @id @default(cuid())
+  chapterId        String
+  chapter          Chapter      @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  teacherProfileId String?
+  title            String
+  description      String?
+  topic            String?
+  lectureNumber    Int          @default(1)
+  thumbnailUrl     String?
+  sortOrder        Int          @default(0)
+  durationSec      Int          @default(0)
+  isDemo           Boolean      @default(false)
+  isPublished      Boolean      @default(true)
+  allowDownload    Boolean      @default(true)
+  viewCount        Int          @default(0)
+  resourcesJson    String       @default("[]") // JSON array of PDFs / notes
+  videoAsset       VideoAsset?
+  progress         PlaybackProgress[]
+  downloads        OfflineDownload[]
+  accessLogs       VideoAccessLog[]
+  likes            LessonLike[]
+  comments         LessonComment[]
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
 
   @@index([chapterId, sortOrder])
+  @@index([teacherProfileId])
 }
 
 model LessonLike {

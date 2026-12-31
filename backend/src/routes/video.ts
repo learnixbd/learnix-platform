@@ -147,6 +147,7 @@ async function checkLessonAccess(lessonId: string, user?: { sub: string; role: s
                         lectureNumber: true,
                         sortOrder: true,
                         topic: true,
+                        teacherProfileId: true,
                       },
                     },
                   },
@@ -484,6 +485,7 @@ async function executeLessonAuthorizationCore(
         commentsCount,
         latestCommentRow,
         cachedNotesWrap,
+        lessonTeacherRow,
       ] = await Promise.all([
         resolveUpstreamPromise,
         req.user
@@ -523,6 +525,11 @@ async function executeLessonAuthorizationCore(
             orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
           })
         ),
+        lesson.teacherProfileId
+          ? prisma.creatorProfile.findFirst({
+              where: { id: lesson.teacherProfileId, kind: 'TEACHER' },
+            })
+          : Promise.resolve(null),
       ]);
 
       const rawCourseNotes = cachedNotesWrap.data;
@@ -732,6 +739,18 @@ async function executeLessonAuthorizationCore(
           courseTitle: lesson.chapter.course.title,
           chapterId: lesson.chapter.id,
           chapterTitle: lesson.chapter.title,
+          teacherProfileId: lessonTeacherRow?.id || null,
+          teacher: lessonTeacherRow
+            ? {
+                id: lessonTeacherRow.id,
+                name: lessonTeacherRow.name,
+                title: lessonTeacherRow.subtitle || 'Instructor',
+                avatarUrl: lessonTeacherRow.avatarUrl
+                  ? toEdgeCachedMediaUrl(lessonTeacherRow.avatarUrl)
+                  : null,
+                slug: lessonTeacherRow.slug,
+              }
+            : null,
           thumbnailUrl: lesson.thumbnailUrl
             ? toEdgeCachedMediaUrl(lesson.thumbnailUrl)
             : courseThumb,

@@ -72,17 +72,35 @@ function resolveCourseTeachers(
     instructorAvatar?: string | null;
     instructorBio?: string | null;
     categoryId?: string;
-    category?: { id?: string; name: string; slug: string };
+    category?: { id?: string; name: string; slug: string; icon?: string | null };
+    chapters?: Array<{ lessons: Array<{ teacherProfileId?: string | null }> }>;
+    subjects?: Array<{ chapters: Array<{ lessons: Array<{ teacherProfileId?: string | null }> }> }>;
   },
   teacherEntries?: ParsedCreatorProfile[]
 ): CourseTeacherInfo[] {
   const matched: CourseTeacherInfo[] = [];
   const seenNames = new Set<string>();
+  const lessonTeacherIds = new Set<string>();
+
+  for (const ch of course.chapters || []) {
+    for (const l of ch.lessons || []) {
+      if (l.teacherProfileId) lessonTeacherIds.add(l.teacherProfileId);
+    }
+  }
+  for (const sub of course.subjects || []) {
+    for (const ch of sub.chapters || []) {
+      for (const l of ch.lessons || []) {
+        if (l.teacherProfileId) lessonTeacherIds.add(l.teacherProfileId);
+      }
+    }
+  }
 
   if (Array.isArray(teacherEntries)) {
     for (const t of teacherEntries) {
       if (t.isActive === false) continue;
-      const explicit = Array.isArray(t.courseIds) && t.courseIds.includes(course.id);
+      const explicit =
+        lessonTeacherIds.has(t.id) ||
+        (Array.isArray(t.courseIds) && t.courseIds.includes(course.id));
       if (explicit || doesCourseBelongToTeacher(course, t)) {
         const key = t.name.trim().toLowerCase();
         if (!seenNames.has(key)) {
@@ -101,27 +119,37 @@ function resolveCourseTeachers(
   }
 
   const leadName = (course.instructorName || '').trim();
+  const catName = (course.category?.name || '').trim();
   if (
+    matched.length === 0 &&
     leadName &&
     leadName.toLowerCase() !== 'learnix academic team' &&
     !seenNames.has(leadName.toLowerCase())
   ) {
-    matched.unshift({
+    matched.push({
       id: `lead-${course.id}`,
       name: leadName,
-      title: course.instructorTitle || 'Senior Instructor',
-      avatarUrl: course.instructorAvatar ? toEdgeCachedMediaUrl(course.instructorAvatar) : null,
+      title: course.instructorTitle || 'Creator Platform',
+      avatarUrl: course.instructorAvatar
+        ? toEdgeCachedMediaUrl(course.instructorAvatar)
+        : course.category?.icon
+          ? toEdgeCachedMediaUrl(course.category.icon)
+          : null,
       bio: course.instructorBio || null,
-      slug: '',
+      slug: course.category?.slug || '',
     });
   } else if (matched.length === 0) {
     matched.push({
       id: `lead-${course.id}`,
-      name: leadName || 'Learnix Academic Team',
-      title: course.instructorTitle || 'Senior Instructor',
-      avatarUrl: course.instructorAvatar ? toEdgeCachedMediaUrl(course.instructorAvatar) : null,
+      name: catName || leadName || 'Learnix',
+      title: course.instructorTitle || 'Creator Platform',
+      avatarUrl: course.category?.icon
+        ? toEdgeCachedMediaUrl(course.category.icon)
+        : course.instructorAvatar
+          ? toEdgeCachedMediaUrl(course.instructorAvatar)
+          : null,
       bio: course.instructorBio || null,
-      slug: '',
+      slug: course.category?.slug || '',
     });
   }
 
@@ -153,7 +181,7 @@ function formatCourseCard(
     ratingCount: number;
     tagsJson: string;
     category: { id: string; name: string; slug: string; icon: string | null };
-    chapters: Array<{ lessons: Array<{ id: string; isDemo: boolean }> }>;
+    chapters: Array<{ lessons: Array<{ id: string; isDemo: boolean; teacherProfileId?: string | null }> }>;
     _count?: { enrollments?: number };
   },
   enrollmentMap?: Map<
@@ -300,7 +328,9 @@ async function loadCachedPublishedCatalog() {
         where: { isPublished: true },
         include: {
           category: true,
-          chapters: { select: { lessons: { select: { id: true, isDemo: true } } } },
+          chapters: {
+            select: { lessons: { select: { id: true, isDemo: true, teacherProfileId: true } } },
+          },
           _count: { select: { enrollments: true } },
         },
         orderBy: { createdAt: 'desc' },
@@ -1418,6 +1448,20 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
     }
 
     const directory = await getAllCreatorDirectoryEntries(false);
+    const teacherById = new Map(directory.teachers.map((t) => [t.id, t]));
+    const resolveLessonTeacher = (teacherProfileId?: string | null): CourseTeacherInfo | null => {
+      if (!teacherProfileId) return null;
+      const t = teacherById.get(teacherProfileId);
+      if (!t) return null;
+      return {
+        id: t.id,
+        name: t.name,
+        title: t.subtitle || 'Instructor',
+        avatarUrl: t.avatarUrl ? toEdgeCachedMediaUrl(t.avatarUrl) : null,
+        bio: t.bio || null,
+        slug: t.slug,
+      };
+    };
     const teachers = resolveCourseTeachers(course, directory.teachers);
     const totalLessons = course.chapters.reduce((sum, ch) => sum + ch.lessons.length, 0);
     const paidPriceCents = resolvePaidPriceCents(course);
@@ -1481,6 +1525,8 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
                 title: l.title,
                 description: l.description,
                 topic: l.topic || null,
+                teacherProfileId: l.teacherProfileId || null,
+                teacher: resolveLessonTeacher(l.teacherProfileId),
                 lectureNumber: l.lectureNumber,
                 thumbnailUrl: l.thumbnailUrl ? toEdgeCachedMediaUrl(l.thumbnailUrl) : null,
                 durationSec: l.durationSec,
@@ -1529,6 +1575,8 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res, next) => {
               title: l.title,
               description: l.description,
               topic: l.topic || null,
+              teacherProfileId: l.teacherProfileId || null,
+              teacher: resolveLessonTeacher(l.teacherProfileId),
               lectureNumber: l.lectureNumber,
               thumbnailUrl: l.thumbnailUrl || null,
               durationSec: l.durationSec,

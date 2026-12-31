@@ -99,6 +99,163 @@ router.use((req, res, next) => {
   next();
 });
 
+async function resolveCreatorAndCategoryForCourse(opts: {
+  creatorProfileId?: string | null;
+  categoryId?: string | null;
+}): Promise<{
+  categoryId: string;
+  creator: {
+    id: string;
+    name: string;
+    slug: string;
+    subtitle: string | null;
+    bio: string | null;
+    avatarUrl: string | null;
+  } | null;
+}> {
+  await ensureCreatorDirectoryInitialized();
+
+  let creatorRow =
+    opts.creatorProfileId && opts.creatorProfileId.trim()
+      ? await prisma.creatorProfile.findFirst({
+          where: { id: opts.creatorProfileId.trim(), kind: 'CREATOR' },
+        })
+      : null;
+
+  if (!creatorRow && opts.categoryId && opts.categoryId.trim()) {
+    creatorRow = await prisma.creatorProfile.findFirst({
+      where: { categoryId: opts.categoryId.trim(), kind: 'CREATOR' },
+      orderBy: { sortOrder: 'asc' },
+    });
+  }
+
+  if (creatorRow) {
+    let catId = creatorRow.categoryId || '';
+    let existingCat = catId ? await prisma.category.findUnique({ where: { id: catId } }) : null;
+    if (!existingCat) {
+      existingCat = await prisma.category.findFirst({
+        where: {
+          OR: [
+            { slug: creatorRow.slug },
+            { name: { equals: creatorRow.name, mode: 'insensitive' } },
+          ],
+        },
+      });
+    }
+    if (!existingCat) {
+      const catCount = await prisma.category.count();
+      const baseCatSlug = slugifyCreator(creatorRow.slug || creatorRow.name);
+      const slugTaken = await prisma.category.findUnique({ where: { slug: baseCatSlug } });
+      existingCat = await prisma.category.create({
+        data: {
+          name: creatorRow.name,
+          slug: slugTaken ? `${baseCatSlug}-${Date.now().toString(36).slice(-4)}` : baseCatSlug,
+          icon: creatorRow.avatarUrl || null,
+          description: creatorRow.subtitle || `Courses published under ${creatorRow.name}`,
+          sortOrder: catCount + 1,
+        },
+      });
+    }
+    catId = existingCat.id;
+    if (creatorRow.categoryId !== catId) {
+      await prisma.creatorProfile.update({
+        where: { id: creatorRow.id },
+        data: { categoryId: catId },
+      });
+    }
+    return {
+      categoryId: catId,
+      creator: {
+        id: creatorRow.id,
+        name: creatorRow.name,
+        slug: creatorRow.slug,
+        subtitle: creatorRow.subtitle,
+        bio: creatorRow.bio,
+        avatarUrl: creatorRow.avatarUrl,
+      },
+    };
+  }
+
+  let fallbackCatId = opts.categoryId?.trim() || '';
+  if (fallbackCatId) {
+    const exists = await prisma.category.findUnique({ where: { id: fallbackCatId } });
+    if (!exists) fallbackCatId = '';
+  }
+  if (!fallbackCatId) {
+    const firstCreator = await prisma.creatorProfile.findFirst({
+      where: { kind: 'CREATOR', isActive: true },
+      orderBy: { sortOrder: 'asc' },
+    });
+    if (firstCreator) {
+      return resolveCreatorAndCategoryForCourse({ creatorProfileId: firstCreator.id });
+    }
+    let defaultCat = await prisma.category.findFirst({ orderBy: { sortOrder: 'asc' } });
+    if (!defaultCat) {
+      defaultCat = await prisma.category.create({
+        data: { name: 'Academic', slug: 'academic', description: 'Academic & Batch Courses' },
+      });
+    }
+    fallbackCatId = defaultCat.id;
+  }
+
+  return { categoryId: fallbackCatId, creator: null };
+}
+
+async function ensureTeacherLinkedToCourse(
+  courseId: string,
+  teacherProfileId?: string | null
+): Promise<void> {
+  const cleanTeacherId = (teacherProfileId || '').trim();
+  if (cleanTeacherId) {
+    const teacher = await prisma.creatorProfile.findFirst({
+      where: { id: cleanTeacherId, kind: 'TEACHER' },
+    });
+    if (teacher) {
+      let ids: string[] = [];
+      try {
+        const parsed = JSON.parse(teacher.courseIdsJson || '[]');
+        if (Array.isArray(parsed)) ids = parsed.map(String);
+      } catch {
+        ids = [];
+      }
+      if (!ids.includes(courseId)) {
+        await prisma.creatorProfile.update({
+          where: { id: teacher.id },
+          data: { courseIdsJson: JSON.stringify(Array.from(new Set([...ids, courseId]))) },
+        });
+      }
+    }
+  }
+
+  // Re-aggregate distinct teachers taught across lessons in this course so course summary stays accurate
+  const lessonRows = await prisma.lesson.findMany({
+    where: { chapter: { courseId }, teacherProfileId: { not: null } },
+    select: { teacherProfileId: true },
+  });
+  const lessonTeacherIds = Array.from(
+    new Set(lessonRows.map((r) => r.teacherProfileId).filter((v): v is string => Boolean(v)))
+  );
+  if (lessonTeacherIds.length > 0) {
+    const teachers = await prisma.creatorProfile.findMany({
+      where: { id: { in: lessonTeacherIds }, kind: 'TEACHER' },
+      orderBy: { sortOrder: 'asc' },
+    });
+    if (teachers.length > 0) {
+      await prisma.course.update({
+        where: { id: courseId },
+        data: {
+          instructorName: teachers.map((t) => t.name).join(', '),
+          instructorTitle: teachers[0].subtitle || 'Instructor',
+          instructorAvatar: teachers[0].avatarUrl || null,
+          instructorBio: teachers[0].bio || null,
+        },
+      });
+    }
+  }
+
+  await syncCreatorDirectorySnapshotAndPurgeCache();
+}
+
 async function syncCourseDirectoryBindings(
   courseId: string,
   teacherIds?: string[],
@@ -336,16 +493,30 @@ router.get('/courses', async (_req, res, next) => {
     });
 
     const directory = await getAllCreatorDirectoryEntries(true);
+    const teacherById = new Map(directory.teachers.map((t) => [t.id, t]));
 
     const enrichedCourses = courses.map((course) => {
       let totalLessons = 0;
       let uploadedVideos = 0;
       let totalVideoBytes = 0;
       const seenLessonIds = new Set<string>();
+      const lessonTeacherIdSet = new Set<string>();
 
-      const countLessons = (lessons: Array<{ id: string; videoAsset?: { fileSizeBytes?: number | null } | null }>) => {
-        for (const l of lessons) {
-          if (seenLessonIds.has(l.id)) continue;
+      const decorateLesson = <
+        T extends {
+          id: string;
+          teacherProfileId?: string | null;
+          videoAsset?: {
+            processingStatus: string;
+            storageProvider: string;
+            r2ObjectKey: string;
+            fileSizeBytes?: number | null;
+          } | null;
+        },
+      >(
+        l: T
+      ) => {
+        if (!seenLessonIds.has(l.id)) {
           seenLessonIds.add(l.id);
           totalLessons += 1;
           if (l.videoAsset) {
@@ -353,15 +524,41 @@ router.get('/courses', async (_req, res, next) => {
             totalVideoBytes += l.videoAsset.fileSizeBytes || 0;
           }
         }
+        const tId = l.teacherProfileId || null;
+        const tEntry = tId ? teacherById.get(tId) || null : null;
+        if (tEntry) {
+          lessonTeacherIdSet.add(tEntry.id);
+        }
+        return {
+          ...l,
+          teacherProfileId: tEntry ? tEntry.id : null,
+          teacher: tEntry
+            ? {
+                id: tEntry.id,
+                slug: tEntry.slug,
+                name: tEntry.name,
+                subtitle: tEntry.subtitle,
+                avatarUrl: tEntry.avatarUrl,
+              }
+            : null,
+        };
       };
 
-      for (const s of course.subjects) {
-        for (const ch of s.chapters) countLessons(ch.lessons);
-      }
-      for (const ch of course.chapters) countLessons(ch.lessons);
+      const decoratedSubjects = course.subjects.map((s) => ({
+        ...s,
+        chapters: s.chapters.map((ch) => ({
+          ...ch,
+          lessons: ch.lessons.map(decorateLesson),
+        })),
+      }));
+      const decoratedChapters = course.chapters.map((ch) => ({
+        ...ch,
+        lessons: ch.lessons.map(decorateLesson),
+      }));
 
       const matchedTeachers = directory.teachers.filter(
         (t) =>
+          lessonTeacherIdSet.has(t.id) ||
           (Array.isArray(t.courseIds) && t.courseIds.includes(course.id)) ||
           doesCourseBelongToTeacher(course, t)
       );
@@ -396,9 +593,22 @@ router.get('/courses', async (_req, res, next) => {
 
       return {
         ...course,
+        subjects: decoratedSubjects,
+        chapters: decoratedChapters,
         teacherIds,
         teachers,
         creatorProfileId: matchedCreator?.id || null,
+        creator: matchedCreator
+          ? {
+              id: matchedCreator.id,
+              slug: matchedCreator.slug,
+              name: matchedCreator.name,
+              subtitle: matchedCreator.subtitle,
+              avatarUrl: matchedCreator.avatarUrl,
+              badgeBg: matchedCreator.badgeBg,
+              accentColor: matchedCreator.accentColor,
+            }
+          : null,
         features,
         tags,
         stats: {
@@ -443,8 +653,8 @@ router.post('/courses', async (req, res, next) => {
         batchName: z.string().max(80).optional(),
         thumbnailUrl: mediaUrlSchema.optional(),
         coverUrl: mediaUrlSchema.optional(),
-        instructorName: z.string().min(2).default('Learnix Academic Team'),
-        instructorTitle: z.string().default('Senior Instructor'),
+        instructorName: z.string().max(240).optional(),
+        instructorTitle: z.string().max(160).optional(),
         instructorAvatar: mediaUrlSchema.nullable().optional(),
         instructorBio: z.string().max(2000).nullable().optional(),
         teacherIds: z.array(z.string().min(1)).optional(),
@@ -466,16 +676,11 @@ router.post('/courses', async (req, res, next) => {
       })
       .parse(req.body);
 
-    let categoryId = data.categoryId?.trim() || '';
-    if (!categoryId) {
-      let defaultCat = await prisma.category.findFirst({ orderBy: { sortOrder: 'asc' } });
-      if (!defaultCat) {
-        defaultCat = await prisma.category.create({
-          data: { name: 'Academic', slug: 'academic', description: 'Academic & Batch Courses' },
-        });
-      }
-      categoryId = defaultCat.id;
-    }
+    const resolvedCreator = await resolveCreatorAndCategoryForCourse({
+      creatorProfileId: data.creatorProfileId,
+      categoryId: data.categoryId,
+    });
+    const categoryId = resolvedCreator.categoryId;
 
     const baseSlug =
       (data.slug?.trim() || data.title)
@@ -508,10 +713,16 @@ router.post('/courses', async (req, res, next) => {
           ];
     const cleanTags = (data.tags || []).map((t) => t.trim()).filter(Boolean);
 
-    let leadName = data.instructorName.trim();
-    let leadTitle = data.instructorTitle.trim();
-    let leadAvatar = data.instructorAvatar || null;
-    let leadBio = data.instructorBio?.trim() || null;
+    let leadName =
+      (data.instructorName || '').trim() ||
+      resolvedCreator.creator?.name ||
+      'Learnix Academic Team';
+    let leadTitle =
+      (data.instructorTitle || '').trim() ||
+      resolvedCreator.creator?.subtitle ||
+      'Creator Platform';
+    let leadAvatar = data.instructorAvatar || resolvedCreator.creator?.avatarUrl || null;
+    let leadBio = data.instructorBio?.trim() || resolvedCreator.creator?.bio || null;
 
     if (data.teacherIds && data.teacherIds.length > 0) {
       const selectedTeachers = await prisma.creatorProfile.findMany({
@@ -521,8 +732,8 @@ router.post('/courses', async (req, res, next) => {
       if (selectedTeachers.length > 0) {
         leadName = selectedTeachers.map((t) => t.name).join(', ');
         leadTitle = selectedTeachers[0].subtitle || leadTitle;
-        leadAvatar = leadAvatar || selectedTeachers[0].avatarUrl || null;
-        leadBio = leadBio || selectedTeachers[0].bio || null;
+        leadAvatar = selectedTeachers[0].avatarUrl || leadAvatar;
+        leadBio = selectedTeachers[0].bio || leadBio;
       }
     }
 
@@ -568,7 +779,11 @@ router.post('/courses', async (req, res, next) => {
       include: { category: true, subjects: { orderBy: { sortOrder: 'asc' } } },
     });
 
-    await syncCourseDirectoryBindings(course.id, data.teacherIds, data.creatorProfileId);
+    await syncCourseDirectoryBindings(
+      course.id,
+      data.teacherIds,
+      resolvedCreator.creator?.id ?? data.creatorProfileId
+    );
 
     return res.status(201).json({ course });
   } catch (err) {
@@ -615,6 +830,33 @@ router.patch('/courses/:courseId', async (req, res, next) => {
     const { teacherIds, creatorProfileId, features, tags, ...rest } = data;
     const updatePayload: Record<string, unknown> = { ...rest };
 
+    let effectiveCreatorId = creatorProfileId;
+    if (creatorProfileId !== undefined || rest.categoryId !== undefined) {
+      const resolvedCreator = await resolveCreatorAndCategoryForCourse({
+        creatorProfileId,
+        categoryId: rest.categoryId,
+      });
+      updatePayload.categoryId = resolvedCreator.categoryId;
+      effectiveCreatorId = resolvedCreator.creator?.id ?? creatorProfileId ?? null;
+
+      // If no specific teachers are bound on lessons yet and no explicit instructorName was passed, reflect Creator branding
+      if (!rest.instructorName && resolvedCreator.creator) {
+        const lessonTeachersCount = await prisma.lesson.count({
+          where: { chapter: { courseId }, teacherProfileId: { not: null } },
+        });
+        if (lessonTeachersCount === 0 && (!teacherIds || teacherIds.length === 0)) {
+          updatePayload.instructorName = resolvedCreator.creator.name;
+          updatePayload.instructorTitle = resolvedCreator.creator.subtitle || 'Creator Platform';
+          if (rest.instructorAvatar === undefined) {
+            updatePayload.instructorAvatar = resolvedCreator.creator.avatarUrl || null;
+          }
+          if (rest.instructorBio === undefined) {
+            updatePayload.instructorBio = resolvedCreator.creator.bio || null;
+          }
+        }
+      }
+    }
+
     if (features !== undefined) {
       updatePayload.featuresJson = JSON.stringify(
         features.map((f) => f.trim()).filter(Boolean)
@@ -645,7 +887,7 @@ router.patch('/courses/:courseId', async (req, res, next) => {
       data: updatePayload,
     });
 
-    await syncCourseDirectoryBindings(courseId, teacherIds, creatorProfileId);
+    await syncCourseDirectoryBindings(courseId, teacherIds, effectiveCreatorId);
 
     return res.json({ course });
   } catch (err) {
@@ -896,6 +1138,7 @@ router.post('/chapters/:chapterId/lessons', async (req, res, next) => {
         title: z.string().min(2).max(160),
         description: z.string().optional(),
         topic: z.string().max(160).optional(),
+        teacherProfileId: z.string().nullable().optional(),
         lectureNumber: z.number().int().min(1).default(1),
         thumbnailUrl: mediaUrlSchema.nullable().optional(),
         durationSec: z.number().int().min(0).default(600),
@@ -906,10 +1149,16 @@ router.post('/chapters/:chapterId/lessons', async (req, res, next) => {
       .parse(req.body);
 
     const chapterId = String(req.params.chapterId);
+    const chRow = await prisma.chapter.findUnique({
+      where: { id: chapterId },
+      select: { courseId: true },
+    });
+    const cleanTeacherId = data.teacherProfileId?.trim() || null;
     const count = await prisma.lesson.count({ where: { chapterId } });
     const lesson = await prisma.lesson.create({
       data: {
         chapterId,
+        teacherProfileId: cleanTeacherId,
         title: data.title.trim(),
         description: data.description?.trim(),
         topic: data.topic?.trim() || null,
@@ -933,6 +1182,9 @@ router.post('/chapters/:chapterId/lessons', async (req, res, next) => {
       },
       include: { videoAsset: true },
     });
+    if (chRow?.courseId && cleanTeacherId) {
+      await ensureTeacherLinkedToCourse(chRow.courseId, cleanTeacherId);
+    }
     return res.status(201).json({ lesson });
   } catch (err) {
     next(err);
@@ -950,6 +1202,7 @@ router.post('/videos/publish', async (req, res, next) => {
         chapterId: z.string().nullable().optional(),
         newChapterTitle: z.string().max(160).optional(),
         lessonId: z.string().nullable().optional(),
+        teacherProfileId: z.string().nullable().optional(),
         title: z.string().min(2).max(180),
         description: z.string().max(2000).optional(),
         topic: z.string().max(160).optional(),
@@ -1034,12 +1287,15 @@ router.post('/videos/publish', async (req, res, next) => {
     const verification = await verifyObjectExists(data.objectKey);
     const provider = isR2Configured ? 'R2' : 'LOCAL';
 
+    const cleanTeacherId =
+      data.teacherProfileId !== undefined ? data.teacherProfileId?.trim() || null : undefined;
     let lesson;
     if (data.lessonId) {
       lesson = await prisma.lesson.update({
         where: { id: data.lessonId },
         data: {
           chapterId,
+          ...(cleanTeacherId !== undefined ? { teacherProfileId: cleanTeacherId } : {}),
           title: data.title.trim(),
           description: data.description?.trim() || null,
           topic: data.topic?.trim() || null,
@@ -1054,6 +1310,7 @@ router.post('/videos/publish', async (req, res, next) => {
       lesson = await prisma.lesson.create({
         data: {
           chapterId,
+          teacherProfileId: cleanTeacherId ?? null,
           title: data.title.trim(),
           description: data.description?.trim() || null,
           topic: data.topic?.trim() || null,
@@ -1064,6 +1321,10 @@ router.post('/videos/publish', async (req, res, next) => {
           sortOrder: lessonCount + 1,
         },
       });
+    }
+
+    if (cleanTeacherId) {
+      await ensureTeacherLinkedToCourse(course.id, cleanTeacherId);
     }
 
     const asset = await prisma.videoAsset.upsert({
@@ -1142,6 +1403,7 @@ router.post('/videos/import-link', async (req, res, next) => {
         chapterId: z.string().nullable().optional(),
         newChapterTitle: z.string().max(160).optional(),
         lessonId: z.string().nullable().optional(),
+        teacherProfileId: z.string().nullable().optional(),
         title: z.string().max(180).optional(),
         description: z.string().max(2000).optional(),
         topic: z.string().max(160).optional(),
@@ -1270,12 +1532,15 @@ router.post('/videos/import-link', async (req, res, next) => {
       mimeType = stored.contentType;
     }
 
+    const cleanLinkTeacherId =
+      data.teacherProfileId !== undefined ? data.teacherProfileId?.trim() || null : undefined;
     let lesson;
     if (data.lessonId) {
       lesson = await prisma.lesson.update({
         where: { id: data.lessonId },
         data: {
           chapterId,
+          ...(cleanLinkTeacherId !== undefined ? { teacherProfileId: cleanLinkTeacherId } : {}),
           title: resolvedTitle,
           description: data.description?.trim() || null,
           topic: data.topic?.trim() || null,
@@ -1290,6 +1555,7 @@ router.post('/videos/import-link', async (req, res, next) => {
       lesson = await prisma.lesson.create({
         data: {
           chapterId,
+          teacherProfileId: cleanLinkTeacherId ?? null,
           title: resolvedTitle,
           description: data.description?.trim() || null,
           topic: data.topic?.trim() || null,
@@ -1300,6 +1566,10 @@ router.post('/videos/import-link', async (req, res, next) => {
           sortOrder: lessonCount + 1,
         },
       });
+    }
+
+    if (cleanLinkTeacherId) {
+      await ensureTeacherLinkedToCourse(course.id, cleanLinkTeacherId);
     }
 
     const asset = await prisma.videoAsset.upsert({
@@ -1404,6 +1674,7 @@ router.patch('/lessons/:lessonId', async (req, res, next) => {
         title: z.string().min(1).max(180).optional(),
         description: z.string().max(2000).nullable().optional(),
         topic: z.string().max(160).nullable().optional(),
+        teacherProfileId: z.string().nullable().optional(),
         lectureNumber: z.number().int().min(1).optional(),
         sortOrder: z.number().int().min(0).optional(),
         durationSec: z.number().int().min(0).optional(),
@@ -1421,6 +1692,9 @@ router.patch('/lessons/:lessonId', async (req, res, next) => {
         ...(data.title !== undefined ? { title: data.title.trim() } : {}),
         ...(data.description !== undefined ? { description: data.description?.trim() || null } : {}),
         ...(data.topic !== undefined ? { topic: data.topic?.trim() || null } : {}),
+        ...(data.teacherProfileId !== undefined
+          ? { teacherProfileId: data.teacherProfileId?.trim() || null }
+          : {}),
         ...(data.lectureNumber !== undefined ? { lectureNumber: data.lectureNumber } : {}),
         ...(data.sortOrder !== undefined ? { sortOrder: data.sortOrder } : {}),
         ...(data.durationSec !== undefined ? { durationSec: data.durationSec } : {}),
@@ -1430,8 +1704,11 @@ router.patch('/lessons/:lessonId', async (req, res, next) => {
         ...(data.isPublished !== undefined ? { isPublished: data.isPublished } : {}),
         ...(data.allowDownload !== undefined ? { allowDownload: data.allowDownload } : {}),
       },
-      include: { videoAsset: true },
+      include: { videoAsset: true, chapter: { select: { courseId: true } } },
     });
+    if (data.teacherProfileId !== undefined && lesson.chapter?.courseId) {
+      await ensureTeacherLinkedToCourse(lesson.chapter.courseId, lesson.teacherProfileId);
+    }
     return res.json({ lesson });
   } catch (err) {
     next(err);
@@ -2726,7 +3003,7 @@ router.get('/creators-directory', async (_req, res, next) => {
       prisma.course.findMany({
         include: {
           category: true,
-          chapters: { select: { lessons: { select: { id: true } } } },
+          chapters: { select: { lessons: { select: { id: true, teacherProfileId: true } } } },
         },
         orderBy: { createdAt: 'desc' },
       }),
@@ -2739,6 +3016,13 @@ router.get('/creators-directory', async (_req, res, next) => {
       subtitle: c.subtitle,
       instructorName: c.instructorName,
       instructorTitle: c.instructorTitle,
+      lessonTeacherIds: Array.from(
+        new Set(
+          c.chapters
+            .flatMap((ch) => ch.lessons.map((l) => l.teacherProfileId))
+            .filter((v): v is string => Boolean(v))
+        )
+      ),
       tags: (() => {
         try {
           return JSON.parse(c.tagsJson || '[]');
@@ -2754,7 +3038,7 @@ router.get('/creators-directory', async (_req, res, next) => {
       const matched = attrCourses.filter((c) =>
         entry.kind === 'CREATOR'
           ? doesCourseBelongToCreator(c, entry)
-          : doesCourseBelongToTeacher(c, entry)
+          : c.lessonTeacherIds.includes(entry.id) || doesCourseBelongToTeacher(c, entry)
       );
       return {
         ...entry,

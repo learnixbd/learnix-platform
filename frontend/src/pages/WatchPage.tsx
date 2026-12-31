@@ -72,6 +72,14 @@ interface AuthPlaybackResponse {
     courseTitle: string;
     chapterId?: string;
     chapterTitle: string;
+    teacherProfileId?: string | null;
+    teacher?: {
+      id: string;
+      name: string;
+      title: string;
+      avatarUrl: string | null;
+      slug: string;
+    } | null;
     thumbnailUrl?: string | null;
     createdAt?: string;
     viewCount?: number;
@@ -547,6 +555,29 @@ export const WatchPage: React.FC = () => {
           </h1>
 
           <div className="text-[12.5px] text-slate-400 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            {data.lesson.teacher && (
+              <Link
+                to={
+                  data.lesson.teacher.slug
+                    ? `/creators/${data.lesson.teacher.slug}`
+                    : `/courses/${data.lesson.courseSlug}`
+                }
+                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-bold transition ${
+                  isDark
+                    ? 'bg-white/10 text-slate-100 hover:bg-white/15'
+                    : 'bg-slate-100 text-slate-800 hover:bg-slate-200/80'
+                }`}
+              >
+                {data.lesson.teacher.avatarUrl && (
+                  <img
+                    src={resolveApiUrl(data.lesson.teacher.avatarUrl)}
+                    alt={data.lesson.teacher.name}
+                    className="h-4 w-4 rounded-full object-cover"
+                  />
+                )}
+                <span>{data.lesson.teacher.name}</span>
+              </Link>
+            )}
             <span>{formatCompactCount(viewCount)} views</span>
             <span>{formatCompactCount(likesCount)} likes</span>
             <span>{formatRelativeTime(data.lesson.createdAt)}</span>

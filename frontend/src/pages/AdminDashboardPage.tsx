@@ -92,6 +92,14 @@ interface AdminLesson {
   title: string;
   description?: string | null;
   topic?: string | null;
+  teacherProfileId?: string | null;
+  teacher?: {
+    id: string;
+    slug?: string;
+    name: string;
+    subtitle?: string | null;
+    avatarUrl?: string | null;
+  } | null;
   lectureNumber?: number;
   sortOrder?: number;
   durationSec?: number;
@@ -158,6 +166,15 @@ interface AdminCourse {
   teacherIds?: string[];
   teachers?: Array<{ id: string; slug?: string; name: string; subtitle?: string | null; avatarUrl?: string | null }>;
   creatorProfileId?: string | null;
+  creator?: {
+    id: string;
+    slug: string;
+    name: string;
+    subtitle?: string | null;
+    avatarUrl?: string | null;
+    badgeBg?: string;
+    accentColor?: string;
+  } | null;
   features?: string[];
   tags?: string[];
   categoryId?: string;
@@ -476,7 +493,7 @@ export const AdminDashboardPage: React.FC = () => {
     isActive: true,
   });
 
-  // New Course Form
+  // New Course Form (assigned directly under an existing Creator)
   const [newCourse, setNewCourse] = useState({
     title: '',
     slug: '',
@@ -485,9 +502,7 @@ export const AdminDashboardPage: React.FC = () => {
     subtitle: '',
     description: '',
     thumbnailUrl: 'https://images.unsplash.com/photo-1555949963-aa79dcee981c?auto=format&fit=crop&w=900&q=80',
-    instructorName: 'Learnix Academic Team',
-    instructorTitle: 'Senior Instructor',
-    teacherIds: [] as string[],
+    creatorProfileId: '',
     categoryId: '',
     originalDollars: '1000',
     priceDollars: '499',
@@ -530,14 +545,9 @@ export const AdminDashboardPage: React.FC = () => {
     batchName: '',
     originalDollars: '',
     priceDollars: '0',
+    creatorProfileId: '',
     categoryId: '',
-    instructorName: '',
-    instructorTitle: '',
-    instructorAvatar: '',
-    instructorBio: '',
-    teacherIds: [] as string[],
     featuresText: '',
-    level: 'Intermediate' as 'Beginner' | 'Intermediate' | 'Advanced',
     description: '',
     thumbnailUrl: '',
     coverUrl: '',
@@ -607,6 +617,7 @@ export const AdminDashboardPage: React.FC = () => {
   const [editLessonForm, setEditLessonForm] = useState({
     title: '',
     topic: '',
+    teacherProfileId: '',
     lectureNumber: 1,
     durationSec: 0,
     description: '',
@@ -621,6 +632,7 @@ export const AdminDashboardPage: React.FC = () => {
   const [selectedChapterId, setSelectedChapterId] = useState('');
   const [newUploadChapterTitle, setNewUploadChapterTitle] = useState('');
   const [replaceLessonId, setReplaceLessonId] = useState<string | null>(null);
+  const [videoTeacherId, setVideoTeacherId] = useState('');
   const [videoTopic, setVideoTopic] = useState('');
   const [videoLectureNumber, setVideoLectureNumber] = useState(1);
   const [videoDurationSec, setVideoDurationSec] = useState(0);
@@ -822,9 +834,18 @@ export const AdminDashboardPage: React.FC = () => {
       setCoupons(cp.coupons);
       setStudents(st.students);
       if (dir) {
-        setCreatorEntries(dir.creators || []);
-        setTeacherEntries(dir.teachers || []);
+        const loadedCreators = dir.creators || [];
+        const loadedTeachers = dir.teachers || [];
+        setCreatorEntries(loadedCreators);
+        setTeacherEntries(loadedTeachers);
         if (dir.edgeCache) setEdgeCacheStats(dir.edgeCache);
+        if (loadedCreators[0] && !newCourse.creatorProfileId) {
+          setNewCourse((prev) => ({
+            ...prev,
+            creatorProfileId: prev.creatorProfileId || loadedCreators[0].id,
+            categoryId: loadedCreators[0].categoryId || prev.categoryId,
+          }));
+        }
       }
       if (exList?.exams) {
         setAdminExams(exList.exams);
@@ -1227,6 +1248,7 @@ export const AdminDashboardPage: React.FC = () => {
             !selectedChapterId || selectedChapterId === '__new__'
               ? newUploadChapterTitle.trim()
               : undefined,
+          teacherProfileId: videoTeacherId || null,
           topic: videoTopic.trim() || undefined,
           lectureNumber: videoLectureNumber,
           title: videoTitle.trim() || undefined,
@@ -1546,9 +1568,7 @@ export const AdminDashboardPage: React.FC = () => {
             newCourse.description ||
             `${newCourse.title} — ${newCourse.className} (${newCourse.batchName})`,
           thumbnailUrl: newCourse.thumbnailUrl,
-          instructorName: newCourse.instructorName,
-          instructorTitle: newCourse.instructorTitle,
-          teacherIds: newCourse.teacherIds,
+          creatorProfileId: newCourse.creatorProfileId || null,
           categoryId: newCourse.categoryId || undefined,
           priceCents,
           originalCents,
@@ -1566,7 +1586,6 @@ export const AdminDashboardPage: React.FC = () => {
         slug: '',
         subtitle: '',
         description: '',
-        teacherIds: [],
       }));
       setShowCreateCourse(false);
       setFeedback('Course created and published.');
@@ -1754,7 +1773,6 @@ export const AdminDashboardPage: React.FC = () => {
 
   const startEditCourse = (c: AdminCourse) => {
     setEditingCourseId(c.id);
-    const lvl = c.level === 'Beginner' || c.level === 'Advanced' ? c.level : 'Intermediate';
     const discountTk = Math.round((c.priceCents || 0) / 100);
     const mainTk =
       c.originalCents && c.originalCents > 0
@@ -1762,6 +1780,12 @@ export const AdminDashboardPage: React.FC = () => {
         : discountTk > 0
           ? Math.max(discountTk + 100, Math.ceil((discountTk * 1.65) / 50) * 50)
           : 0;
+    const matchedCreator =
+      (c.creatorProfileId && creatorEntries.find((cr) => cr.id === c.creatorProfileId)) ||
+      creatorEntries.find(
+        (cr) => cr.categoryId && cr.categoryId === (c.categoryId || c.category?.id)
+      ) ||
+      null;
     setEditCourseForm({
       title: c.title,
       subtitle: c.subtitle || '',
@@ -1769,14 +1793,9 @@ export const AdminDashboardPage: React.FC = () => {
       batchName: c.batchName || '',
       originalDollars: mainTk > 0 ? String(mainTk) : '',
       priceDollars: String(discountTk),
-      categoryId: c.categoryId || c.category?.id || '',
-      instructorName: c.instructorName || 'Learnix Academic Team',
-      instructorTitle: c.instructorTitle || 'Senior Instructor',
-      instructorAvatar: c.instructorAvatar || '',
-      instructorBio: c.instructorBio || '',
-      teacherIds: Array.isArray(c.teacherIds) ? [...c.teacherIds] : [],
+      creatorProfileId: matchedCreator?.id || c.creatorProfileId || '',
+      categoryId: matchedCreator?.categoryId || c.categoryId || c.category?.id || '',
       featuresText: Array.isArray(c.features) ? c.features.join('\n') : '',
-      level: lvl,
       description: c.description || '',
       thumbnailUrl: c.thumbnailUrl || '',
       coverUrl: c.coverUrl || c.thumbnailUrl || '',
@@ -1797,14 +1816,11 @@ export const AdminDashboardPage: React.FC = () => {
           : null;
       const thumb = editCourseForm.thumbnailUrl.trim();
       const cover = editCourseForm.coverUrl.trim() || thumb;
-      const matchedTeacher = teacherEntries.find(
-        (t) => t.name.toLowerCase() === editCourseForm.instructorName.trim().toLowerCase()
-      );
       const features = editCourseForm.featuresText
         .split('\n')
         .map((s) => s.trim())
         .filter(Boolean);
-      const avatarVal = editCourseForm.instructorAvatar.trim() || matchedTeacher?.avatarUrl || null;
+      const selectedCreator = creatorEntries.find((cr) => cr.id === editCourseForm.creatorProfileId);
       await apiFetch(`/admin/courses/${courseId}`, {
         method: 'PATCH',
         body: JSON.stringify({
@@ -1814,14 +1830,9 @@ export const AdminDashboardPage: React.FC = () => {
           batchName: editCourseForm.batchName.trim() || null,
           priceCents,
           originalCents,
-          categoryId: editCourseForm.categoryId || undefined,
-          instructorName: editCourseForm.instructorName.trim() || undefined,
-          instructorTitle: editCourseForm.instructorTitle.trim() || undefined,
-          instructorAvatar: avatarVal,
-          instructorBio: editCourseForm.instructorBio.trim() || null,
-          teacherIds: editCourseForm.teacherIds,
+          creatorProfileId: editCourseForm.creatorProfileId || null,
+          categoryId: selectedCreator?.categoryId || editCourseForm.categoryId || undefined,
           features,
-          level: editCourseForm.level,
           isPremium: priceCents > 0 ? true : editCourseForm.isPremium,
           isFeatured: editCourseForm.isFeatured,
           isPopular: editCourseForm.isPopular,
@@ -1834,7 +1845,7 @@ export const AdminDashboardPage: React.FC = () => {
       invalidateClientEdgeCache();
       resetCreatorsMemoryCache();
       setEditingCourseId(null);
-      setFeedback('Course teachers, main & discount prices, and details updated.');
+      setFeedback('Course creator, pricing, and details updated.');
       await loadAdminData();
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : 'Failed to update course');
@@ -1924,6 +1935,7 @@ export const AdminDashboardPage: React.FC = () => {
     setEditLessonForm({
       title: l.title,
       topic: l.topic || '',
+      teacherProfileId: l.teacherProfileId || l.teacher?.id || '',
       lectureNumber: l.lectureNumber || 1,
       durationSec: l.durationSec || 0,
       description: l.description || '',
@@ -1939,6 +1951,7 @@ export const AdminDashboardPage: React.FC = () => {
         body: JSON.stringify({
           title: editLessonForm.title.trim(),
           topic: editLessonForm.topic.trim() || null,
+          teacherProfileId: editLessonForm.teacherProfileId || null,
           lectureNumber: Math.max(1, Number(editLessonForm.lectureNumber) || 1),
           durationSec: Math.max(0, Number(editLessonForm.durationSec) || 0),
           description: editLessonForm.description.trim() || null,
@@ -1946,8 +1959,10 @@ export const AdminDashboardPage: React.FC = () => {
           isDemo: editLessonForm.isDemo,
         }),
       });
+      invalidateClientEdgeCache();
+      resetCreatorsMemoryCache();
       setEditingLessonId(null);
-      setFeedback('Lecture updated.');
+      setFeedback('Lecture details & teacher updated.');
       await loadAdminData();
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : 'Failed to update lecture');
@@ -2407,6 +2422,7 @@ export const AdminDashboardPage: React.FC = () => {
             chapterId: resolvedChapterId,
             newChapterTitle: !resolvedChapterId ? newUploadChapterTitle.trim() : undefined,
             lessonId: isFirst ? replaceLessonId : null,
+            teacherProfileId: videoTeacherId || null,
             title: itemTitle,
             description: isFirst ? videoDescription.trim() || undefined : undefined,
             topic: videoTopic.trim() || undefined,
@@ -2795,8 +2811,17 @@ export const AdminDashboardPage: React.FC = () => {
     return courses.filter((c) => {
       if (courseStatusFilter === 'published' && !c.isPublished) return false;
       if (courseStatusFilter === 'draft' && c.isPublished) return false;
-      if (courseCategoryFilter !== 'ALL' && (c.categoryId || c.category?.id) !== courseCategoryFilter) {
-        return false;
+      if (courseCategoryFilter !== 'ALL') {
+        const filterCreator = creatorEntries.find((cr) => cr.id === courseCategoryFilter);
+        if (filterCreator) {
+          const matchesCreator =
+            c.creatorProfileId === filterCreator.id ||
+            (filterCreator.categoryId &&
+              (c.categoryId || c.category?.id) === filterCreator.categoryId);
+          if (!matchesCreator) return false;
+        } else if ((c.categoryId || c.category?.id) !== courseCategoryFilter) {
+          return false;
+        }
       }
       if (!q) return true;
       return (
@@ -3570,12 +3595,18 @@ export const AdminDashboardPage: React.FC = () => {
                           onChange={(e) => setCourseCategoryFilter(e.target.value)}
                           className={`rounded-xl border px-3 py-2 text-xs font-semibold outline-none ${inputClass}`}
                         >
-                          <option value="ALL">All Platforms</option>
-                          {categories.map((cat) => (
-                            <option key={cat.id} value={cat.id}>
-                              {cat.name}
-                            </option>
-                          ))}
+                          <option value="ALL">All Creators</option>
+                          {creatorEntries.length > 0
+                            ? creatorEntries.map((cr) => (
+                                <option key={cr.id} value={cr.id}>
+                                  {cr.name}
+                                </option>
+                              ))
+                            : categories.map((cat) => (
+                                <option key={cat.id} value={cat.id}>
+                                  {cat.name}
+                                </option>
+                              ))}
                         </select>
 
                         <div
@@ -3641,7 +3672,7 @@ export const AdminDashboardPage: React.FC = () => {
                                 Create New Course
                               </h2>
                               <p className={`text-xs mt-0.5 ${mutedText}`}>
-                                Choose creator platform, teacher, academic batch, thumbnail, and subjects.
+                                Select an existing Creator, academic batch, pricing, thumbnail, and subjects.
                               </p>
                             </div>
                             <button
@@ -3705,51 +3736,83 @@ export const AdminDashboardPage: React.FC = () => {
                                 />
                               </div>
 
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                <div>
-                                  <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
-                                    Creator Platform
+                              <div className="space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <label className={`block text-xs font-semibold ${labelText}`}>
+                                    Select Creator ({creatorEntries.length} available)
                                   </label>
-                                  <select
-                                    value={newCourse.categoryId}
-                                    onChange={(e) => setNewCourse({ ...newCourse, categoryId: e.target.value })}
-                                    className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none transition-colors ${inputClass}`}
-                                  >
-                                    {categories.map((cat) => (
-                                      <option key={cat.id} value={cat.id}>
-                                        {cat.name}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </div>
-
-                                <div>
-                                  <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
-                                    Lead Teacher / Instructor
-                                  </label>
-                                  <input
-                                    list="learnix-teachers-datalist"
-                                    placeholder="Select or type teacher name"
-                                    value={newCourse.instructorName}
-                                    onChange={(e) => {
-                                      const val = e.target.value;
-                                      const matched = teacherEntries.find(
-                                        (t) => t.name.toLowerCase() === val.trim().toLowerCase()
-                                      );
-                                      setNewCourse((p) => ({
-                                        ...p,
-                                        instructorName: val,
-                                        instructorTitle: matched?.subtitle || p.instructorTitle,
-                                      }));
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDirectoryKind('CREATOR');
+                                      setShowCreateProfile(true);
+                                      setTab('creators');
                                     }}
-                                    className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none transition-colors ${inputClass}`}
-                                  />
-                                  <datalist id="learnix-teachers-datalist">
-                                    {teacherEntries.map((t) => (
-                                      <option key={t.id} value={t.name} />
-                                    ))}
-                                  </datalist>
+                                    className="text-[11px] font-semibold text-[#1570EF] hover:underline cursor-pointer"
+                                  >
+                                    + Add / Manage Creators
+                                  </button>
                                 </div>
+                                <select
+                                  value={newCourse.creatorProfileId}
+                                  onChange={(e) => {
+                                    const crId = e.target.value;
+                                    const found = creatorEntries.find((cr) => cr.id === crId);
+                                    setNewCourse({
+                                      ...newCourse,
+                                      creatorProfileId: crId,
+                                      categoryId: found?.categoryId || '',
+                                    });
+                                  }}
+                                  className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none transition-colors ${inputClass}`}
+                                >
+                                  {creatorEntries.length === 0 && (
+                                    <option value="">-- Add a Creator first --</option>
+                                  )}
+                                  {creatorEntries.map((cr) => (
+                                    <option key={cr.id} value={cr.id}>
+                                      {cr.name}
+                                      {cr.subtitle ? ` — ${cr.subtitle}` : ''}
+                                    </option>
+                                  ))}
+                                </select>
+
+                                {creatorEntries.length > 0 && (
+                                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                    {creatorEntries.map((cr) => {
+                                      const picked = newCourse.creatorProfileId === cr.id;
+                                      return (
+                                        <button
+                                          key={cr.id}
+                                          type="button"
+                                          onClick={() =>
+                                            setNewCourse((p) => ({
+                                              ...p,
+                                              creatorProfileId: cr.id,
+                                              categoryId: cr.categoryId || '',
+                                            }))
+                                          }
+                                          style={picked ? { color: '#FFFFFF' } : undefined}
+                                          className={`inline-flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                                            picked ? 'bg-[#1570EF] text-white shadow-sm' : `border ${secondaryBtn}`
+                                          }`}
+                                        >
+                                          <CreatorAvatarGraphic
+                                            slug={cr.slug}
+                                            name={cr.name}
+                                            kind="CREATOR"
+                                            avatarUrl={cr.avatarUrl}
+                                            badgeBg={cr.badgeBg}
+                                            accentColor={cr.accentColor}
+                                            sizeClass="h-5 w-5"
+                                          />
+                                          <span>{cr.name}</span>
+                                          {picked && <Check className="h-3 w-3" />}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
                               </div>
 
                               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -3818,49 +3881,6 @@ export const AdminDashboardPage: React.FC = () => {
                                   />
                                 </div>
                               </div>
-
-                              {teacherEntries.length > 0 && (
-                                <div>
-                                  <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
-                                    Course Teachers (Select 1 or more)
-                                  </label>
-                                  <div className="flex flex-wrap gap-1.5">
-                                    {teacherEntries.map((t) => {
-                                      const picked = newCourse.teacherIds.includes(t.id);
-                                      return (
-                                        <button
-                                          key={t.id}
-                                          type="button"
-                                          onClick={() =>
-                                            setNewCourse((p) => {
-                                              const nextIds = picked
-                                                ? p.teacherIds.filter((id) => id !== t.id)
-                                                : [...p.teacherIds, t.id];
-                                              return {
-                                                ...p,
-                                                teacherIds: nextIds,
-                                                instructorName:
-                                                  !picked && (!p.instructorName || p.instructorName === 'Learnix Academic Team')
-                                                    ? t.name
-                                                    : p.instructorName,
-                                                instructorTitle:
-                                                  !picked && t.subtitle ? t.subtitle : p.instructorTitle,
-                                              };
-                                            })
-                                          }
-                                          style={picked ? { color: '#FFFFFF' } : undefined}
-                                          className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                                            picked ? 'bg-[#1570EF] text-white' : `border ${secondaryBtn}`
-                                          }`}
-                                        >
-                                          <span>{t.name}</span>
-                                          {picked && <Check className="h-3 w-3" />}
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              )}
 
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div>
@@ -4122,7 +4142,7 @@ export const AdminDashboardPage: React.FC = () => {
                                             : 'bg-slate-100 text-slate-700 border border-slate-200'
                                         }`}
                                       >
-                                        {c.category?.name || 'General'}
+                                        {c.creator?.name || c.category?.name || 'General'}
                                       </span>
                                       {c.className && (
                                         <span
@@ -4326,25 +4346,6 @@ export const AdminDashboardPage: React.FC = () => {
 
                                     <div>
                                       <label className={`block text-[11px] font-semibold mb-1 ${labelText}`}>
-                                        Creator Platform
-                                      </label>
-                                      <select
-                                        value={editCourseForm.categoryId}
-                                        onChange={(e) =>
-                                          setEditCourseForm((p) => ({ ...p, categoryId: e.target.value }))
-                                        }
-                                        className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
-                                      >
-                                        {categories.map((cat) => (
-                                          <option key={cat.id} value={cat.id}>
-                                            {cat.name}
-                                          </option>
-                                        ))}
-                                      </select>
-                                    </div>
-
-                                    <div>
-                                      <label className={`block text-[11px] font-semibold mb-1 ${labelText}`}>
                                         Class
                                       </label>
                                       <input
@@ -4368,124 +4369,86 @@ export const AdminDashboardPage: React.FC = () => {
                                         className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
                                       />
                                     </div>
-
-                                    <div>
-                                      <label className={`block text-[11px] font-semibold mb-1 ${labelText}`}>
-                                        Teacher / Instructor Name
-                                      </label>
-                                      <input
-                                        list="learnix-teachers-datalist"
-                                        value={editCourseForm.instructorName}
-                                        onChange={(e) => {
-                                          const val = e.target.value;
-                                          const matched = teacherEntries.find(
-                                            (t) => t.name.toLowerCase() === val.trim().toLowerCase()
-                                          );
-                                          setEditCourseForm((p) => ({
-                                            ...p,
-                                            instructorName: val,
-                                            instructorTitle: matched?.subtitle || p.instructorTitle,
-                                          }));
-                                        }}
-                                        className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
-                                      />
-                                    </div>
-
-                                    <div>
-                                      <label className={`block text-[11px] font-semibold mb-1 ${labelText}`}>
-                                        Instructor Title
-                                      </label>
-                                      <input
-                                        value={editCourseForm.instructorTitle}
-                                        onChange={(e) =>
-                                          setEditCourseForm((p) => ({ ...p, instructorTitle: e.target.value }))
-                                        }
-                                        className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
-                                      />
-                                    </div>
-
-                                    <div>
-                                      <label className={`block text-[11px] font-semibold mb-1 ${labelText}`}>
-                                        Instructor Avatar URL
-                                      </label>
-                                      <input
-                                        placeholder="https://... (optional)"
-                                        value={editCourseForm.instructorAvatar}
-                                        onChange={(e) =>
-                                          setEditCourseForm((p) => ({ ...p, instructorAvatar: e.target.value }))
-                                        }
-                                        className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
-                                      />
-                                    </div>
-
-                                    <div>
-                                      <label className={`block text-[11px] font-semibold mb-1 ${labelText}`}>
-                                        Instructor Bio
-                                      </label>
-                                      <input
-                                        placeholder="Short faculty bio..."
-                                        value={editCourseForm.instructorBio}
-                                        onChange={(e) =>
-                                          setEditCourseForm((p) => ({ ...p, instructorBio: e.target.value }))
-                                        }
-                                        className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
-                                      />
-                                    </div>
-
-                                    <div>
-                                      <label className={`block text-[11px] font-semibold mb-1 ${labelText}`}>
-                                        Level
-                                      </label>
-                                      <select
-                                        value={editCourseForm.level}
-                                        onChange={(e) =>
-                                          setEditCourseForm((p) => ({
-                                            ...p,
-                                            level: e.target.value as 'Beginner' | 'Intermediate' | 'Advanced',
-                                          }))
-                                        }
-                                        className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
-                                      >
-                                        <option value="Beginner">Beginner</option>
-                                        <option value="Intermediate">Intermediate</option>
-                                        <option value="Advanced">Advanced</option>
-                                      </select>
-                                    </div>
                                   </div>
 
-                                  {teacherEntries.length > 0 && (
-                                    <div>
-                                      <label className={`block text-[11px] font-semibold mb-1.5 ${labelText}`}>
-                                        Course Teachers (Assign multiple teachers to this course)
+                                  <div className="space-y-2">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <label className={`block text-[11px] font-semibold ${labelText}`}>
+                                        Select Creator ({creatorEntries.length} available)
                                       </label>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setDirectoryKind('CREATOR');
+                                          setShowCreateProfile(true);
+                                          setTab('creators');
+                                        }}
+                                        className="text-[11px] font-semibold text-[#1570EF] hover:underline cursor-pointer"
+                                      >
+                                        + Add / Manage Creators
+                                      </button>
+                                    </div>
+                                    <select
+                                      value={editCourseForm.creatorProfileId}
+                                      onChange={(e) => {
+                                        const crId = e.target.value;
+                                        const found = creatorEntries.find((cr) => cr.id === crId);
+                                        setEditCourseForm((p) => ({
+                                          ...p,
+                                          creatorProfileId: crId,
+                                          categoryId: found?.categoryId || p.categoryId,
+                                        }));
+                                      }}
+                                      className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${inputClass}`}
+                                    >
+                                      {creatorEntries.length === 0 && (
+                                        <option value="">-- Add a Creator first --</option>
+                                      )}
+                                      {creatorEntries.map((cr) => (
+                                        <option key={cr.id} value={cr.id}>
+                                          {cr.name}
+                                          {cr.subtitle ? ` — ${cr.subtitle}` : ''}
+                                        </option>
+                                      ))}
+                                    </select>
+
+                                    {creatorEntries.length > 0 && (
                                       <div className="flex flex-wrap gap-1.5">
-                                        {teacherEntries.map((t) => {
-                                          const picked = editCourseForm.teacherIds.includes(t.id);
+                                        {creatorEntries.map((cr) => {
+                                          const picked = editCourseForm.creatorProfileId === cr.id;
                                           return (
                                             <button
-                                              key={t.id}
+                                              key={cr.id}
                                               type="button"
                                               onClick={() =>
                                                 setEditCourseForm((p) => ({
                                                   ...p,
-                                                  teacherIds: picked
-                                                    ? p.teacherIds.filter((id) => id !== t.id)
-                                                    : [...p.teacherIds, t.id],
+                                                  creatorProfileId: cr.id,
+                                                  categoryId: cr.categoryId || p.categoryId,
                                                 }))
                                               }
                                               style={picked ? { color: '#FFFFFF' } : undefined}
-                                              className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
-                                                picked ? 'bg-[#1570EF] text-white' : `border ${secondaryBtn}`
+                                              className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                                                picked ? 'bg-[#1570EF] text-white shadow-sm' : `border ${secondaryBtn}`
                                               }`}
                                             >
-                                              <span>{t.name}</span>
+                                              <CreatorAvatarGraphic
+                                                slug={cr.slug}
+                                                name={cr.name}
+                                                kind="CREATOR"
+                                                avatarUrl={cr.avatarUrl}
+                                                badgeBg={cr.badgeBg}
+                                                accentColor={cr.accentColor}
+                                                sizeClass="h-5 w-5"
+                                              />
+                                              <span>{cr.name}</span>
                                               {picked && <Check className="h-3 w-3" />}
                                             </button>
                                           );
                                         })}
                                       </div>
-                                    </div>
-                                  )}
+                                    )}
+                                  </div>
 
                                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                                     <div className="space-y-2">
@@ -5081,16 +5044,36 @@ export const AdminDashboardPage: React.FC = () => {
                                                                   <div className={`font-semibold truncate ${headingText}`}>
                                                                     {l.title}
                                                                   </div>
-                                                                  {(l.topic || l.durationSec) && (
-                                                                    <div className={`text-[11px] truncate ${mutedText}`}>
-                                                                      {[
-                                                                        l.topic,
-                                                                        l.durationSec
-                                                                          ? formatDurationShort(l.durationSec)
-                                                                          : '',
-                                                                      ]
-                                                                        .filter(Boolean)
-                                                                        .join(' · ')}
+                                                                  {(l.teacher || l.topic || l.durationSec) && (
+                                                                    <div className={`text-[11px] flex flex-wrap items-center gap-1.5 truncate ${mutedText}`}>
+                                                                      {l.teacher && (
+                                                                        <span
+                                                                          className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                                                                            isDark
+                                                                              ? 'bg-indigo-500/15 text-indigo-300'
+                                                                              : 'bg-indigo-50 text-indigo-700'
+                                                                          }`}
+                                                                        >
+                                                                          {l.teacher.avatarUrl && (
+                                                                            <img
+                                                                              src={resolveApiUrl(l.teacher.avatarUrl)}
+                                                                              alt={l.teacher.name}
+                                                                              className="h-3.5 w-3.5 rounded-full object-cover"
+                                                                            />
+                                                                          )}
+                                                                          <span>{l.teacher.name}</span>
+                                                                        </span>
+                                                                      )}
+                                                                      <span>
+                                                                        {[
+                                                                          l.topic,
+                                                                          l.durationSec
+                                                                            ? formatDurationShort(l.durationSec)
+                                                                            : '',
+                                                                        ]
+                                                                          .filter(Boolean)
+                                                                          .join(' · ')}
+                                                                      </span>
                                                                     </div>
                                                                   )}
                                                                 </div>
@@ -5142,6 +5125,7 @@ export const AdminDashboardPage: React.FC = () => {
                                                                     setSelectedChapterId(ch.id);
                                                                     setVideoTitle(l.title);
                                                                     setVideoTopic(l.topic || '');
+                                                                    setVideoTeacherId(l.teacherProfileId || l.teacher?.id || '');
                                                                     setVideoLectureNumber(l.lectureNumber || lIdx + 1);
                                                                     setVideoDurationSec(l.durationSec || 0);
                                                                     setVideoDescription(l.description || '');
@@ -5236,7 +5220,7 @@ export const AdminDashboardPage: React.FC = () => {
                                                                   />
                                                                 </div>
 
-                                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                                                                   <input
                                                                     placeholder="Topic"
                                                                     value={editLessonForm.topic}
@@ -5248,6 +5232,24 @@ export const AdminDashboardPage: React.FC = () => {
                                                                     }
                                                                     className={`rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
                                                                   />
+                                                                  <select
+                                                                    value={editLessonForm.teacherProfileId}
+                                                                    onChange={(e) =>
+                                                                      setEditLessonForm((p) => ({
+                                                                        ...p,
+                                                                        teacherProfileId: e.target.value,
+                                                                      }))
+                                                                    }
+                                                                    className={`rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                                                  >
+                                                                    <option value="">-- Select Existing Teacher --</option>
+                                                                    {teacherEntries.map((t) => (
+                                                                      <option key={t.id} value={t.id}>
+                                                                        {t.name}
+                                                                        {t.subtitle ? ` (${t.subtitle})` : ''}
+                                                                      </option>
+                                                                    ))}
+                                                                  </select>
                                                                   <input
                                                                     type="number"
                                                                     min={0}
@@ -5265,6 +5267,47 @@ export const AdminDashboardPage: React.FC = () => {
                                                                     className={`rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
                                                                   />
                                                                 </div>
+
+                                                                {teacherEntries.length > 0 && (
+                                                                  <div className="flex flex-wrap items-center gap-1.5">
+                                                                    <span className={`text-[10px] font-semibold pr-1 ${mutedText}`}>
+                                                                      Teacher:
+                                                                    </span>
+                                                                    {teacherEntries.map((t) => {
+                                                                      const picked = editLessonForm.teacherProfileId === t.id;
+                                                                      return (
+                                                                        <button
+                                                                          key={t.id}
+                                                                          type="button"
+                                                                          onClick={() =>
+                                                                            setEditLessonForm((p) => ({
+                                                                              ...p,
+                                                                              teacherProfileId: picked ? '' : t.id,
+                                                                            }))
+                                                                          }
+                                                                          style={picked ? { color: '#FFFFFF' } : undefined}
+                                                                          className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                                                                            picked
+                                                                              ? 'bg-[#1570EF] text-white'
+                                                                              : `border ${secondaryBtn}`
+                                                                          }`}
+                                                                        >
+                                                                          <CreatorAvatarGraphic
+                                                                            slug={t.slug}
+                                                                            name={t.name}
+                                                                            kind="TEACHER"
+                                                                            avatarUrl={t.avatarUrl}
+                                                                            badgeBg={t.badgeBg}
+                                                                            accentColor={t.accentColor}
+                                                                            sizeClass="h-4 w-4"
+                                                                          />
+                                                                          <span>{t.name}</span>
+                                                                          {picked && <Check className="h-3 w-3" />}
+                                                                        </button>
+                                                                      );
+                                                                    })}
+                                                                  </div>
+                                                                )}
 
                                                                 <textarea
                                                                   rows={2}
@@ -7063,6 +7106,69 @@ export const AdminDashboardPage: React.FC = () => {
                               onChange={(e) => setVideoTitle(e.target.value)}
                               className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none ${inputClass}`}
                             />
+                          </div>
+
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <label className={`block text-xs font-semibold ${labelText}`}>
+                                Select Existing Teacher ({teacherEntries.length} available)
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDirectoryKind('TEACHER');
+                                  setShowCreateProfile(true);
+                                  setTab('creators');
+                                }}
+                                className="text-[11px] font-semibold text-[#1570EF] hover:underline cursor-pointer"
+                              >
+                                + Add / Manage Teachers
+                              </button>
+                            </div>
+                            <select
+                              value={videoTeacherId}
+                              onChange={(e) => setVideoTeacherId(e.target.value)}
+                              className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm outline-none ${inputClass}`}
+                            >
+                              <option value="">-- Select Teacher for this Video --</option>
+                              {teacherEntries.map((t) => (
+                                <option key={t.id} value={t.id}>
+                                  {t.name}
+                                  {t.subtitle ? ` — ${t.subtitle}` : ''}
+                                </option>
+                              ))}
+                            </select>
+
+                            {teacherEntries.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                {teacherEntries.map((t) => {
+                                  const picked = videoTeacherId === t.id;
+                                  return (
+                                    <button
+                                      key={t.id}
+                                      type="button"
+                                      onClick={() => setVideoTeacherId((prev) => (prev === t.id ? '' : t.id))}
+                                      style={picked ? { color: '#FFFFFF' } : undefined}
+                                      className={`inline-flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                                        picked ? 'bg-[#1570EF] text-white shadow-sm' : `border ${secondaryBtn}`
+                                      }`}
+                                    >
+                                      <CreatorAvatarGraphic
+                                        slug={t.slug}
+                                        name={t.name}
+                                        kind="TEACHER"
+                                        avatarUrl={t.avatarUrl}
+                                        badgeBg={t.badgeBg}
+                                        accentColor={t.accentColor}
+                                        sizeClass="h-5 w-5"
+                                      />
+                                      <span>{t.name}</span>
+                                      {picked && <Check className="h-3 w-3" />}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
                           </div>
 
                           <div>
