@@ -800,7 +800,7 @@ public final class Models {
         public boolean checkoutTimerEnabled = true;
         public int checkoutOfferHours = 192;
         public boolean referralEnabled = true;
-        public int referralRewardTk = 5;
+        public int referralRewardTk = 30;
         public boolean announcementEnabled = false;
         public String announcementTitle;
         public String announcementSubtitle;

@@ -967,16 +967,27 @@ router.post('/videos/publish', async (req, res, next) => {
       })
       .parse(req.body);
 
-    const normalizeTierLabel = (w: number, h: number): string | null => {
-      if (!h || h <= 0) return null;
+    const buildQualityLadderFromDimensions = (w: number, h: number): string[] => {
+      const standard = [1080, 720, 480, 360, 144];
+      if (!h || h <= 0) {
+        return ['Auto', ...standard.map((t) => `${t}p`)];
+      }
       const shortEdge = w > 0 && h > 0 ? Math.min(w, h) : h;
-      if (shortEdge >= 120 && shortEdge <= 180) return '144p';
-      if (shortEdge > 180 && shortEdge <= 270) return '240p';
-      if (shortEdge > 270 && shortEdge <= 400) return '360p';
-      if (shortEdge > 400 && shortEdge <= 560) return '480p';
-      if (shortEdge >= 640 && shortEdge <= 820) return '720p';
-      if (shortEdge >= 960 && shortEdge <= 1160) return '1080p';
-      return `${shortEdge}p`;
+      let maxTier = shortEdge;
+      if (shortEdge >= 120 && shortEdge <= 180) maxTier = 144;
+      else if (shortEdge > 180 && shortEdge <= 270) maxTier = 240;
+      else if (shortEdge > 270 && shortEdge <= 400) maxTier = 360;
+      else if (shortEdge > 400 && shortEdge <= 560) maxTier = 480;
+      else if (shortEdge >= 640 && shortEdge <= 820) maxTier = 720;
+      else if (shortEdge >= 960 && shortEdge <= 1160) maxTier = 1080;
+
+      const tiers = standard.filter((t) => t <= maxTier);
+      if (maxTier >= 120 && !tiers.includes(maxTier)) {
+        tiers.push(maxTier);
+        tiers.sort((a, b) => b - a);
+      }
+      if (tiers.length === 0) tiers.push(144);
+      return ['Auto', ...tiers.map((t) => `${t}p`)];
     };
 
     const resolvedQualities: string[] | null = (() => {
@@ -985,11 +996,10 @@ router.post('/videos/publish', async (req, res, next) => {
         return uniq;
       }
       if (data.sourceHeight && data.sourceHeight > 0 && !data.hlsManifestKey) {
-        const lbl = normalizeTierLabel(data.sourceWidth || 0, data.sourceHeight);
-        if (lbl) return ['Auto', lbl];
+        return buildQualityLadderFromDimensions(data.sourceWidth || 0, data.sourceHeight);
       }
       if (!data.hlsManifestKey && !data.objectKey.toLowerCase().endsWith('.m3u8')) {
-        return ['Auto'];
+        return ['Auto', '1080p', '720p', '480p', '360p', '144p'];
       }
       return null;
     })();
@@ -1183,7 +1193,7 @@ router.post('/videos/import-link', async (req, res, next) => {
     let fileSizeBytes = 0;
     let mimeType = 'video/mp4';
 
-    let importedQualities: string[] = ['Auto'];
+    let importedQualities: string[] = ['Auto', '1080p', '720p', '480p', '360p', '144p'];
     if (meta.isHls || /\.m3u8(\?|$)/i.test(streamTargetUrl)) {
       storageProvider = 'EXTERNAL_HLS';
       hlsManifestKey = streamTargetUrl;
@@ -1655,7 +1665,9 @@ router.post('/lessons/:lessonId/hls-asset', async (req, res, next) => {
           .min(5)
           .max(400)
           .refine((k) => k.endsWith('.m3u8'), 'hlsManifestKey must end with .m3u8'),
-        qualities: z.array(z.string()).default(['Auto', '1080p', '720p', '480p', '360p']),
+        qualities: z
+          .array(z.string())
+          .default(['Auto', '1080p', '720p', '480p', '360p', '144p']),
         fileSizeBytes: z.number().int().min(0).default(0),
         durationSec: z.number().int().min(0).optional(),
       })
@@ -1837,16 +1849,27 @@ router.post('/lessons/:lessonId/attach-video', async (req, res, next) => {
       })
       .parse(req.body);
 
-    const normalizeTierLabel = (w: number, h: number): string | null => {
-      if (!h || h <= 0) return null;
+    const buildQualityLadderFromDimensions = (w: number, h: number): string[] => {
+      const standard = [1080, 720, 480, 360, 144];
+      if (!h || h <= 0) {
+        return ['Auto', ...standard.map((t) => `${t}p`)];
+      }
       const shortEdge = w > 0 && h > 0 ? Math.min(w, h) : h;
-      if (shortEdge >= 120 && shortEdge <= 180) return '144p';
-      if (shortEdge > 180 && shortEdge <= 270) return '240p';
-      if (shortEdge > 270 && shortEdge <= 400) return '360p';
-      if (shortEdge > 400 && shortEdge <= 560) return '480p';
-      if (shortEdge >= 640 && shortEdge <= 820) return '720p';
-      if (shortEdge >= 960 && shortEdge <= 1160) return '1080p';
-      return `${shortEdge}p`;
+      let maxTier = shortEdge;
+      if (shortEdge >= 120 && shortEdge <= 180) maxTier = 144;
+      else if (shortEdge > 180 && shortEdge <= 270) maxTier = 240;
+      else if (shortEdge > 270 && shortEdge <= 400) maxTier = 360;
+      else if (shortEdge > 400 && shortEdge <= 560) maxTier = 480;
+      else if (shortEdge >= 640 && shortEdge <= 820) maxTier = 720;
+      else if (shortEdge >= 960 && shortEdge <= 1160) maxTier = 1080;
+
+      const tiers = standard.filter((t) => t <= maxTier);
+      if (maxTier >= 120 && !tiers.includes(maxTier)) {
+        tiers.push(maxTier);
+        tiers.sort((a, b) => b - a);
+      }
+      if (tiers.length === 0) tiers.push(144);
+      return ['Auto', ...tiers.map((t) => `${t}p`)];
     };
 
     const resolvedQualities: string[] | null = (() => {
@@ -1855,11 +1878,10 @@ router.post('/lessons/:lessonId/attach-video', async (req, res, next) => {
         return uniq;
       }
       if (data.sourceHeight && data.sourceHeight > 0 && !data.hlsManifestKey) {
-        const lbl = normalizeTierLabel(data.sourceWidth || 0, data.sourceHeight);
-        if (lbl) return ['Auto', lbl];
+        return buildQualityLadderFromDimensions(data.sourceWidth || 0, data.sourceHeight);
       }
       if (!data.hlsManifestKey && !data.objectKey.toLowerCase().endsWith('.m3u8')) {
-        return ['Auto'];
+        return ['Auto', '1080p', '720p', '480p', '360p', '144p'];
       }
       return null;
     })();
@@ -1876,6 +1898,7 @@ router.post('/lessons/:lessonId/attach-video', async (req, res, next) => {
         hlsManifestKey: data.hlsManifestKey || null,
         mimeType: data.mimeType,
         fileSizeBytes: verification.size || data.fileSizeBytes,
+        ...(resolvedQualities ? { qualitiesJson: JSON.stringify(resolvedQualities) } : {}),
         processingStatus: 'READY',
         processingError: null,
       },
@@ -1887,6 +1910,7 @@ router.post('/lessons/:lessonId/attach-video', async (req, res, next) => {
         encryptionKeyHex: crypto.randomBytes(16).toString('hex'),
         mimeType: data.mimeType,
         fileSizeBytes: verification.size || data.fileSizeBytes,
+        ...(resolvedQualities ? { qualitiesJson: JSON.stringify(resolvedQualities) } : {}),
         processingStatus: 'READY',
       },
     });

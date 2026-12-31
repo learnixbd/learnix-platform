@@ -61,14 +61,14 @@ const LEGAL_PAGES: Record<LegalPageSlug, LegalPageDoc> = {
         ],
         bullets: [
           'Direct Course Checkout: Enroll in any course using bKash, Nagad, or your Learnix Wallet balance with instant promotional coupon support.',
-          'Refer & Earn Wallet: Invite classmates with your referral code to earn ৳50 wallet credit per verified device signup and apply it directly toward courses.',
+          'Refer & Earn Wallet: Invite classmates with your referral code to earn ৳30 wallet credit per verified device signup and apply it directly toward courses.',
           'Full Academic Access: Enrolled courses unlock every HD lecture, downloadable Android offline vault video, lecture note, and model exam.',
         ],
       },
       {
         heading: '3. Video Playback, Quality & Offline Downloads',
         paragraphs: [
-          'Our adaptive HLS video player automatically adjusts between 360p, 480p, 720p, and 1080p based on your internet speed, with manual quality lock, 0.25x–4x speed control, and double-tap 10-second seek.',
+          'Our adaptive video player automatically adjusts between 144p, 360p, 480p, 720p, and 1080p based on your internet speed, with manual quality lock, 0.25x–4x speed control, and double-tap 10-second seek.',
           'Offline video downloads are available exclusively inside the official Learnix Android app so you can save lectures in the background and watch without mobile data or Wi-Fi.',
         ],
       },

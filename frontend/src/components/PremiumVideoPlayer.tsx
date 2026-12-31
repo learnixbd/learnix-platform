@@ -72,6 +72,8 @@ function fmtTime(sec: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
+const STANDARD_TIERS_DESC = [1080, 720, 480, 360, 144] as const;
+
 function normalizeStandardTierHeight(width: number, height: number): number {
   if (!height || height <= 0) return 0;
   const shortEdge = width > 0 && height > 0 ? Math.min(width, height) : height;
@@ -82,6 +84,45 @@ function normalizeStandardTierHeight(width: number, height: number): number {
   if (shortEdge >= 640 && shortEdge <= 820) return 720;
   if (shortEdge >= 960 && shortEdge <= 1160) return 1080;
   return shortEdge;
+}
+
+function chooseOptimalTierForBandwidth(bps: number, ceilingTier: number): number {
+  const cap = ceilingTier >= 120 ? ceilingTier : 1080;
+  let desired: number;
+  if (!bps || bps <= 0) desired = Math.min(cap, 720);
+  else if (bps < 320_000) desired = 144;
+  else if (bps < 750_000) desired = 360;
+  else if (bps < 1_500_000) desired = 480;
+  else if (bps < 3_100_000) desired = 720;
+  else desired = 1080;
+  return Math.min(cap, desired);
+}
+
+function buildStandardQualityOptions(
+  width: number,
+  height: number
+): { maxTier: number; options: Array<{ index: number; label: string; height: number }> } {
+  const detected = normalizeStandardTierHeight(width, height);
+  const maxTier = detected >= 120 ? detected : 720;
+  const tiers: number[] = [];
+  if (maxTier > 1080) tiers.push(maxTier);
+  for (const t of STANDARD_TIERS_DESC) {
+    if (t <= maxTier && !tiers.includes(t)) {
+      tiers.push(t);
+    }
+  }
+  if (!tiers.includes(maxTier)) {
+    tiers.push(maxTier);
+    tiers.sort((a, b) => b - a);
+  }
+  if (tiers.length === 0) tiers.push(144);
+  return {
+    maxTier,
+    options: [
+      { index: -1, label: 'Auto', height: 0 },
+      ...tiers.map((t) => ({ index: t, label: `${t}p`, height: t })),
+    ],
+  };
 }
 
 function estimateInitialAbrBandwidthBps(): number {
@@ -130,6 +171,10 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
   const singleTapTimerRef = useRef<number | null>(null);
   const seekClearTimerRef = useRef<number | null>(null);
   const initialSyncFiredRef = useRef(false);
+  const isSingleTrackStreamRef = useRef(false);
+  const sourceMaxTierRef = useRef(0);
+  const activeQualityRef = useRef(-1);
+  const latestBandwidthBpsRef = useRef(estimateInitialAbrBandwidthBps());
   const lastTapRef = useRef<{ time: number; side: 'left' | 'right'; count: number }>({
     time: 0,
     side: 'left',
@@ -157,6 +202,7 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
     { index: -1, label: 'Auto', height: 0 },
   ]);
   const [activeQuality, setActiveQuality] = useState(-1);
+  activeQualityRef.current = activeQuality;
   const [autoResolutionLabel, setAutoResolutionLabel] = useState<string>('');
   const [seekFeedback, setSeekFeedback] = useState<{ side: 'left' | 'right'; seconds: number } | null>(null);
   const [securityLocked, setSecurityLocked] = useState<string | null>(null);
@@ -232,6 +278,9 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
     setStreamError(null);
     setNextCountdown(null);
     initialSyncFiredRef.current = false;
+    isSingleTrackStreamRef.current = false;
+    sourceMaxTierRef.current = 0;
+    latestBandwidthBpsRef.current = estimateInitialAbrBandwidthBps();
     setQualities([{ index: -1, label: 'Auto', height: 0 }]);
     setActiveQuality(-1);
     setAutoResolutionLabel('');
@@ -367,7 +416,24 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
                   seenHeights.add(lvl.height);
                   return true;
                 });
-              setQualities([{ index: -1, label: 'Auto', height: 0 }, ...parsedLevels]);
+              if (parsedLevels.length >= 2) {
+                isSingleTrackStreamRef.current = false;
+                setQualities([{ index: -1, label: 'Auto', height: 0 }, ...parsedLevels]);
+              } else {
+                const singleLvl = data.levels[0];
+                const built = buildStandardQualityOptions(
+                  singleLvl?.width || 1280,
+                  singleLvl?.height || 720
+                );
+                isSingleTrackStreamRef.current = true;
+                sourceMaxTierRef.current = built.maxTier;
+                setQualities(built.options);
+                const startTier = chooseOptimalTierForBandwidth(
+                  latestBandwidthBpsRef.current,
+                  built.maxTier
+                );
+                setAutoResolutionLabel(`${startTier}p`);
+              }
               setActiveQuality(-1);
               if (resumePositionSec > 2) {
                 video.currentTime = resumePositionSec;
@@ -411,19 +477,33 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
             initialFileSize: mounted.fileSize,
             resumePositionSec,
             playbackRate,
-            onMetadataReady: (vh) => {
+            onMetadataReady: (vh, vw) => {
               if (cancelled) return;
               if (vh > 0) {
-                const tierH = normalizeStandardTierHeight(video.videoWidth || 0, vh) || vh;
-                const hLabel = `${tierH}p`;
-                setAutoResolutionLabel(hLabel);
-                setQualities([
-                  { index: -1, label: 'Auto', height: 0 },
-                  { index: 0, label: hLabel, height: tierH },
-                ]);
+                const built = buildStandardQualityOptions(vw || video.videoWidth || 0, vh);
+                isSingleTrackStreamRef.current = true;
+                sourceMaxTierRef.current = built.maxTier;
+                setQualities(built.options);
+                const startTier = chooseOptimalTierForBandwidth(
+                  latestBandwidthBpsRef.current,
+                  built.maxTier
+                );
+                setAutoResolutionLabel(`${startTier}p`);
+                mp4MseRef.current?.setTargetTierHeight(startTier);
               }
               setBuffering(false);
               video.play().catch(() => {});
+            },
+            onBandwidthSample: (bps) => {
+              if (cancelled || bps <= 0) return;
+              latestBandwidthBpsRef.current = bps;
+              if (isSingleTrackStreamRef.current && sourceMaxTierRef.current >= 120) {
+                const nextAutoTier = chooseOptimalTierForBandwidth(bps, sourceMaxTierRef.current);
+                setAutoResolutionLabel(`${nextAutoTier}p`);
+                if (activeQualityRef.current === -1) {
+                  mp4MseRef.current?.setTargetTierHeight(nextAutoTier);
+                }
+              }
             },
             onFatalError: (msg) => {
               if (!cancelled) {
@@ -620,7 +700,24 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
                 seenHeights.add(lvl.height);
                 return true;
               });
-            setQualities([{ index: -1, label: 'Auto', height: 0 }, ...parsedLevels]);
+            if (parsedLevels.length >= 2) {
+              isSingleTrackStreamRef.current = false;
+              setQualities([{ index: -1, label: 'Auto', height: 0 }, ...parsedLevels]);
+            } else {
+              const singleLvl = data.levels[0];
+              const built = buildStandardQualityOptions(
+                singleLvl?.width || 1280,
+                singleLvl?.height || 720
+              );
+              isSingleTrackStreamRef.current = true;
+              sourceMaxTierRef.current = built.maxTier;
+              setQualities(built.options);
+              const startTier = chooseOptimalTierForBandwidth(
+                latestBandwidthBpsRef.current,
+                built.maxTier
+              );
+              setAutoResolutionLabel(`${startTier}p`);
+            }
             setActiveQuality(-1);
             if (resumePositionSec > 2) {
               video.currentTime = resumePositionSec;
@@ -659,15 +756,15 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
           video.load();
           video.onloadedmetadata = () => {
             if (video.videoHeight > 0) {
-              const tierH =
-                normalizeStandardTierHeight(video.videoWidth || 0, video.videoHeight) ||
-                video.videoHeight;
-              const hLabel = `${tierH}p`;
-              setAutoResolutionLabel(hLabel);
-              setQualities([
-                { index: -1, label: 'Auto', height: 0 },
-                { index: 0, label: hLabel, height: tierH },
-              ]);
+              const built = buildStandardQualityOptions(video.videoWidth || 0, video.videoHeight);
+              isSingleTrackStreamRef.current = true;
+              sourceMaxTierRef.current = built.maxTier;
+              setQualities(built.options);
+              const startTier = chooseOptimalTierForBandwidth(
+                latestBandwidthBpsRef.current,
+                built.maxTier
+              );
+              setAutoResolutionLabel(`${startTier}p`);
             }
             if (resumePositionSec > 2) video.currentTime = resumePositionSec;
             video.playbackRate = playbackRate;
@@ -848,7 +945,8 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
 
   const handleQualityChange = (levelIndex: number) => {
     setActiveQuality(levelIndex);
-    if (hlsRef.current) {
+    activeQualityRef.current = levelIndex;
+    if (hlsRef.current && !isSingleTrackStreamRef.current) {
       if (levelIndex === -1) {
         hlsRef.current.currentLevel = -1;
         hlsRef.current.nextLevel = -1;
@@ -856,6 +954,17 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
       } else {
         hlsRef.current.nextLevel = levelIndex;
         hlsRef.current.currentLevel = levelIndex;
+      }
+    } else if (isSingleTrackStreamRef.current) {
+      if (levelIndex === -1) {
+        const autoTier = chooseOptimalTierForBandwidth(
+          latestBandwidthBpsRef.current,
+          sourceMaxTierRef.current || 720
+        );
+        setAutoResolutionLabel(`${autoTier}p`);
+        mp4MseRef.current?.setTargetTierHeight(autoTier);
+      } else {
+        mp4MseRef.current?.setTargetTierHeight(levelIndex);
       }
     }
     setSettingsMenu('none');

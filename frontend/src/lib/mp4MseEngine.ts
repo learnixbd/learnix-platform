@@ -39,11 +39,13 @@ export interface Mp4MseEngineOptions {
   initialFileSize?: number;
   resumePositionSec?: number;
   playbackRate?: number;
-  onMetadataReady?: (videoHeight: number) => void;
+  onMetadataReady?: (videoHeight: number, videoWidth: number) => void;
+  onBandwidthSample?: (bps: number) => void;
   onFatalError?: (message: string) => void;
 }
 
 export interface Mp4MseEngineHandle {
+  setTargetTierHeight: (tierHeight: number) => void;
   destroy: () => void;
 }
 
@@ -105,6 +107,7 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
     resumePositionSec = 0,
     playbackRate = 1,
     onMetadataReady,
+    onBandwidthSample,
     onFatalError,
   } = opts;
 
@@ -114,10 +117,12 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
     !nativeRevokeObjectURL
   ) {
     onFatalError?.('Protected MSE playback is not supported in this browser.');
-    return { destroy: () => {} };
+    return { setTargetTierHeight: () => {}, destroy: () => {} };
   }
 
   let destroyed = false;
+  let targetTierHeight = 720;
+  let ewmaBandwidthBps = 0;
   let moovReady = false;
   let jumpedForMoov = false;
   let pumping = false;
@@ -315,7 +320,14 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
   async function pumpStream(): Promise<void> {
     if (destroyed || pumping || eofReached || mediaSource.readyState !== 'open') return;
 
-    if (moovReady && getBufferedAheadSec(video) >= MAX_FORWARD_BUFFER_SEC) {
+    const maxForwardHorizonSec =
+      targetTierHeight > 0 && targetTierHeight <= 360
+        ? 14
+        : targetTierHeight <= 480
+          ? 20
+          : MAX_FORWARD_BUFFER_SEC;
+
+    if (moovReady && getBufferedAheadSec(video) >= maxForwardHorizonSec) {
       return;
     }
 
@@ -338,18 +350,26 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
     pumping = true;
     const myEpoch = seekEpoch;
     const reqStart = nextReadOffset;
+    const steadyChunkBytes =
+      targetTierHeight > 0 && targetTierHeight <= 360
+        ? 512 * 1024
+        : targetTierHeight <= 480
+          ? 1024 * 1024
+          : CHUNK_BYTES;
     const activeChunkSize = !moovReady
       ? INITIAL_PROBE_BYTES
       : !firstSegmentEmitted
-        ? FIRST_MEDIA_CHUNK_BYTES
-        : CHUNK_BYTES;
+        ? Math.min(FIRST_MEDIA_CHUNK_BYTES, steadyChunkBytes)
+        : steadyChunkBytes;
     const reqEnd =
       totalSize > 0
         ? Math.min(totalSize - 1, reqStart + activeChunkSize - 1)
         : reqStart + activeChunkSize - 1;
 
     try {
+      const fetchStartMs = performance.now();
       const res = await fetchEnclaveMp4Chunk(mountId, reqStart, reqEnd);
+      const elapsedMs = Math.max(2, performance.now() - fetchStartMs);
       if (destroyed || myEpoch !== seekEpoch) {
         pumping = false;
         return;
@@ -371,6 +391,12 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
 
       const actualStart = typeof res.start === 'number' ? res.start : reqStart;
       const byteLen = res.buffer.byteLength;
+      if (byteLen >= 32 * 1024) {
+        const sampleBps = (byteLen * 8 * 1000) / elapsedMs;
+        ewmaBandwidthBps =
+          ewmaBandwidthBps > 0 ? ewmaBandwidthBps * 0.65 + sampleBps * 0.35 : sampleBps;
+        onBandwidthSample?.(Math.round(ewmaBandwidthBps));
+      }
 
       if (byteLen === 0) {
         eofReached = true;
@@ -451,7 +477,7 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
     if (destroyed || metadataNotified) return;
     metadataNotified = true;
     video.playbackRate = playbackRate;
-    onMetadataReady?.(video.videoHeight || 0);
+    onMetadataReady?.(video.videoHeight || 0, video.videoWidth || 0);
   };
 
   const onTimeUpdate = () => {
@@ -501,6 +527,14 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
   video.addEventListener('seeking', onSeeking);
 
   return {
+    setTargetTierHeight(tierHeight: number) {
+      if (tierHeight > 0) {
+        targetTierHeight = tierHeight;
+        if (!destroyed && moovReady) {
+          void pumpStream();
+        }
+      }
+    },
     destroy() {
       if (destroyed) return;
       destroyed = true;

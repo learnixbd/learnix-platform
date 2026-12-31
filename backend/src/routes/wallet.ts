@@ -242,7 +242,7 @@ router.get('/summary', requireAuth, async (req: AuthRequest, res, next) => {
 /**
  * POST /api/wallet/referral/claim
  * Strict Hardware-Level + Separate Phone + Separate Account ID Anti-Fraud Referral Engine:
- * - Rewards +50 TK to referrer ONLY when:
+ * - Rewards +30 TK (or Admin-configured referralRewardTk) to referrer ONLY when:
  *   1. Referrer code belongs to a different active user (no self-referral, no circular referral).
  *   2. Current user ID has NEVER claimed a referral before.
  *   3. Normalized 11-digit BD phone number is unique across all users & never used in any referral before.

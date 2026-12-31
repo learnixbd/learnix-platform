@@ -25,6 +25,7 @@ import android.util.TypedValue;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.DecelerateInterpolator;
@@ -136,6 +137,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
     private static final int SETTINGS_MAIN = 1;
     private static final int SETTINGS_QUALITY = 2;
     private static final int SETTINGS_SPEED = 3;
+    private static final int[] STANDARD_TIERS_DESC = {1080, 720, 480, 360, 144};
 
     private static volatile DefaultBandwidthMeter sSharedBandwidthMeter;
 
@@ -192,6 +194,55 @@ public class VideoPlayerActivity extends AppCompatActivity {
         if (shortEdge >= 640 && shortEdge <= 820) return 720;
         if (shortEdge >= 960 && shortEdge <= 1160) return 1080;
         return shortEdge;
+    }
+
+    private static int chooseOptimalTierForBitrate(long bitrateBps, int ceilingTier) {
+        int cap = ceilingTier >= 120 ? ceilingTier : 1080;
+        int desired;
+        if (bitrateBps <= 0) {
+            desired = Math.min(cap, 720);
+        } else if (bitrateBps < 320_000L) {
+            desired = 144;
+        } else if (bitrateBps < 750_000L) {
+            desired = 360;
+        } else if (bitrateBps < 1_500_000L) {
+            desired = 480;
+        } else if (bitrateBps < 3_100_000L) {
+            desired = 720;
+        } else {
+            desired = 1080;
+        }
+        return Math.min(cap, desired);
+    }
+
+    private static List<QualityOption> buildStandardLadderUpTo(int nativeW, int nativeH, int maxTier) {
+        int cap = maxTier >= 120 ? maxTier : 720;
+        Set<Integer> tiers = new LinkedHashSet<>();
+        if (cap > 1080) {
+            tiers.add(cap);
+        }
+        for (int t : STANDARD_TIERS_DESC) {
+            if (t <= cap) {
+                tiers.add(t);
+            }
+        }
+        if (!tiers.contains(cap)) {
+            List<Integer> tmp = new ArrayList<>(tiers);
+            tmp.add(cap);
+            Collections.sort(tmp, Collections.reverseOrder());
+            tiers.clear();
+            tiers.addAll(tmp);
+        }
+        if (tiers.isEmpty()) {
+            tiers.add(144);
+        }
+        double aspect = (nativeW > 0 && nativeH > 0) ? ((double) nativeW / (double) nativeH) : (16.0 / 9.0);
+        List<QualityOption> list = new ArrayList<>();
+        for (int t : tiers) {
+            int estW = Math.max(160, ((int) Math.round(t * aspect) / 2) * 2);
+            list.add(new QualityOption(estW, t, t, t + "p", null, -1));
+        }
+        return list;
     }
 
     private static final class QualityOption {
@@ -256,6 +307,13 @@ public class VideoPlayerActivity extends AppCompatActivity {
     private boolean isUserSeeking = false;
     private int selectedQualityHeight = -1; // -1 = Auto
     private int activeAutoHeight = 0;
+    private int sourceNativeWidth = 0;
+    private int sourceNativeHeight = 0;
+    private int sourceMaxTierHeight = 0;
+    private int offlineMaxTierCap = 0;
+    private boolean isMultiTrackStream = false;
+    private int appliedSurfaceScaleHeight = 0;
+    private long lastAbrSampleTimeMs = 0L;
     private boolean initialProgressSynced = false;
     private int currentSettingsMode = SETTINGS_NONE;
     private final List<QualityOption> availableQualities = new ArrayList<>();
@@ -834,28 +892,43 @@ public class VideoPlayerActivity extends AppCompatActivity {
         for (QualityOption q : availableQualities) {
             if (q.height >= 120) heights.add(q.height);
         }
-        // Only fall back to server-declared qualities if live player tracks have not loaded yet
+        // Pre-STATE_READY fallback: use server-declared quality ladder or full standard ladder
         if (heights.isEmpty() && serverDeclaredQualities != null) {
+            int maxServerH = 0;
             for (String s : serverDeclaredQualities) {
                 if (s == null) continue;
                 String digits = s.replaceAll("[^0-9]", "");
                 if (!digits.isEmpty()) {
                     try {
-                        int h = Integer.parseInt(digits);
-                        if (h >= 120) heights.add(normalizeStandardTierHeight(0, h));
+                        int h = normalizeStandardTierHeight(0, Integer.parseInt(digits));
+                        if (h >= 120) {
+                            heights.add(h);
+                            if (h > maxServerH) maxServerH = h;
+                        }
                     } catch (Exception ignored) {}
+                }
+            }
+            if (heights.size() == 1 && maxServerH >= 240) {
+                for (int t : STANDARD_TIERS_DESC) {
+                    if (t <= maxServerH) heights.add(t);
                 }
             }
         }
         if (heights.isEmpty()) {
-            int fallbackH = activeAutoHeight >= 120 ? activeAutoHeight : 720;
-            heights.add(fallbackH);
+            int cap = sourceMaxTierHeight >= 120
+                    ? sourceMaxTierHeight
+                    : (activeAutoHeight >= 120 ? activeAutoHeight : 1080);
+            for (int t : STANDARD_TIERS_DESC) {
+                if (t <= cap) heights.add(t);
+            }
         }
 
         List<Integer> sorted = new ArrayList<>(heights);
         Collections.sort(sorted, Collections.reverseOrder());
+        int topHeight = sorted.isEmpty() ? 1080 : sorted.get(0);
+        double topWeight = tierBitrateWeight(topHeight);
 
-        // Estimate realistic sizes per quality tier using durationSec & base asset bytes
+        // Estimate realistic sizes per quality tier normalized to the video's actual maximum resolution
         int dur = currentDurationSec > 0
                 ? currentDurationSec
                 : (player != null && player.getDuration() > 0 ? (int) (player.getDuration() / 1000L) : 900);
@@ -866,41 +939,42 @@ public class VideoPlayerActivity extends AppCompatActivity {
             String badge;
             String desc;
             long kbps;
-            double ratio;
             if (h >= 1080) {
                 badge = "Full HD";
                 desc = "Crisp board & formula clarity";
                 kbps = 2100L;
-                ratio = 1.0;
             } else if (h >= 720) {
                 badge = "HD";
                 desc = "Recommended · Balanced clarity";
                 kbps = 1150L;
-                ratio = 0.58;
             } else if (h >= 480) {
                 badge = "Standard";
                 desc = "Fast download for mobile data";
                 kbps = 680L;
-                ratio = 0.36;
             } else if (h >= 300) {
                 badge = "Saver";
                 desc = "Low storage & mobile data usage";
                 kbps = 380L;
-                ratio = 0.22;
             } else {
                 badge = "Ultra Saver";
                 desc = "Minimum data for very slow networks";
                 kbps = 175L;
-                ratio = 0.11;
             }
+            double relRatio = Math.min(1.0, tierBitrateWeight(h) / Math.max(0.11, topWeight));
             long estBytes = currentFileSizeBytes > 1024 * 1024
-                    ? (sorted.size() == 1
-                        ? currentFileSizeBytes
-                        : Math.max(1024L * 1024L, (long) (currentFileSizeBytes * ratio)))
+                    ? Math.max(1024L * 1024L, (long) (currentFileSizeBytes * relRatio))
                     : Math.max(1024L * 1024L, (dur * kbps * 1000L) / 8L);
             choices.add(new DownloadQualityChoice(qLabel, badge, desc, estBytes));
         }
         return choices;
+    }
+
+    private static double tierBitrateWeight(int height) {
+        if (height >= 1080) return 1.00;
+        if (height >= 720) return 0.58;
+        if (height >= 480) return 0.36;
+        if (height >= 300) return 0.22;
+        return 0.11;
     }
 
     private void showDownloadQualitySheet() {
@@ -1536,6 +1610,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
     private void updatePlaybackUi() {
         if (player == null) return;
         updatePlayPauseIcons();
+        evaluateSingleTrackAutoAbrIfNeeded(false);
         if (isUserSeeking) return;
 
         long dur = Math.max(0, player.getDuration());
@@ -1568,19 +1643,127 @@ public class VideoPlayerActivity extends AppCompatActivity {
         return String.format(Locale.US, "%d:%02d", m, s);
     }
 
+    private void applySurfaceResolutionForTier(int targetTierH) {
+        if (playerView == null) return;
+        View surface = playerView.getVideoSurfaceView();
+        if (!(surface instanceof SurfaceView)) return;
+        SurfaceView sv = (SurfaceView) surface;
+
+        // Multi-track HLS switches network renditions natively; full-resolution tier uses native layout buffer
+        if (isMultiTrackStream
+                || targetTierH <= 0
+                || sourceMaxTierHeight <= 0
+                || targetTierH >= sourceMaxTierHeight
+                || sourceNativeWidth <= 0
+                || sourceNativeHeight <= 0) {
+            if (appliedSurfaceScaleHeight != 0) {
+                appliedSurfaceScaleHeight = 0;
+                sv.getHolder().setSizeFromLayout();
+            }
+            return;
+        }
+
+        if (appliedSurfaceScaleHeight == targetTierH) {
+            return;
+        }
+
+        boolean portrait = sourceNativeHeight > sourceNativeWidth;
+        double ratio = (double) Math.max(sourceNativeWidth, sourceNativeHeight)
+                / (double) Math.max(1, Math.min(sourceNativeWidth, sourceNativeHeight));
+        int shortSide = Math.max(144, (targetTierH / 2) * 2);
+        int longSide = Math.max(shortSide, (((int) Math.round(shortSide * ratio)) / 2) * 2);
+        int targetW = portrait ? shortSide : longSide;
+        int targetH = portrait ? longSide : shortSide;
+
+        appliedSurfaceScaleHeight = targetTierH;
+        sv.getHolder().setFixedSize(targetW, targetH);
+    }
+
+    private void evaluateSingleTrackAutoAbrIfNeeded(boolean forceImmediate) {
+        if (isMultiTrackStream || sourceMaxTierHeight < 120) return;
+        if (offlineFileName != null) {
+            activeAutoHeight = sourceMaxTierHeight;
+            if (selectedQualityHeight <= 0) {
+                applySurfaceResolutionForTier(sourceMaxTierHeight);
+            }
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (!forceImmediate && (now - lastAbrSampleTimeMs) < 2_500L) {
+            return;
+        }
+        lastAbrSampleTimeMs = now;
+
+        long bwBps = getOrCreateBandwidthMeter(this).getBitrateEstimate();
+        int candidate = chooseOptimalTierForBitrate(bwBps, sourceMaxTierHeight);
+
+        // Match to closest available tier in availableQualities (<= sourceMaxTierHeight)
+        int matched = sourceMaxTierHeight;
+        for (QualityOption q : availableQualities) {
+            if (q.height <= candidate) {
+                matched = q.height;
+                break;
+            }
+            matched = q.height;
+        }
+
+        if (matched > 0 && matched != activeAutoHeight) {
+            activeAutoHeight = matched;
+            if (selectedQualityHeight <= 0) {
+                applySurfaceResolutionForTier(activeAutoHeight);
+                if (currentSettingsMode == SETTINGS_MAIN || currentSettingsMode == SETTINGS_QUALITY) {
+                    renderSettingsGlassMenuContent(currentSettingsMode);
+                }
+            }
+        } else if (selectedQualityHeight <= 0) {
+            applySurfaceResolutionForTier(activeAutoHeight);
+        }
+    }
+
+    private void seedQualitiesFromServerHint() {
+        if (serverDeclaredQualities == null || serverDeclaredQualities.isEmpty()) return;
+        int maxH = 0;
+        Set<Integer> parsed = new LinkedHashSet<>();
+        for (String s : serverDeclaredQualities) {
+            if (s == null) continue;
+            String digits = s.replaceAll("[^0-9]", "");
+            if (!digits.isEmpty()) {
+                try {
+                    int h = normalizeStandardTierHeight(0, Integer.parseInt(digits));
+                    if (h >= 120) {
+                        parsed.add(h);
+                        if (h > maxH) maxH = h;
+                    }
+                } catch (Exception ignored) {}
+            }
+        }
+        if (maxH >= 120 && availableQualities.isEmpty()) {
+            availableQualities.addAll(buildStandardLadderUpTo(1280, 720, maxH));
+            long bw = getOrCreateBandwidthMeter(this).getBitrateEstimate();
+            activeAutoHeight = chooseOptimalTierForBitrate(bw, maxH);
+        }
+    }
+
     private void extractAvailableQualities() {
         if (player == null) return;
         Map<Integer, QualityOption> byTierHeight = new LinkedHashMap<>();
+        int maxTrackW = 0;
+        int maxTrackH = 0;
+        int selectedTrackTier = 0;
+
         Tracks tracks = player.getCurrentTracks();
         for (Tracks.Group group : tracks.getGroups()) {
             if (group.getType() != C.TRACK_TYPE_VIDEO) continue;
             for (int i = 0; i < group.length; i++) {
                 if (!group.isTrackSupported(i)) continue;
                 Format f = group.getTrackFormat(i);
+                if (f.height > maxTrackH) {
+                    maxTrackH = f.height;
+                    maxTrackW = f.width;
+                }
                 int tierH = normalizeStandardTierHeight(f.width, f.height);
                 if (tierH >= 120) {
                     QualityOption existing = byTierHeight.get(tierH);
-                    // If multiple variants share the same resolution tier, prefer the higher-bitrate track for manual lock
                     if (existing == null || f.bitrate > group.getTrackFormat(existing.trackIndex).bitrate) {
                         byTierHeight.put(
                                 tierH,
@@ -1588,21 +1771,58 @@ public class VideoPlayerActivity extends AppCompatActivity {
                         );
                     }
                     if (group.isTrackSelected(i)) {
-                        activeAutoHeight = tierH;
+                        selectedTrackTier = tierH;
                     }
                 }
             }
         }
-        if (byTierHeight.isEmpty() && activeAutoHeight >= 120) {
-            byTierHeight.put(
-                    activeAutoHeight,
-                    new QualityOption(0, activeAutoHeight, activeAutoHeight, activeAutoHeight + "p", null, 0)
-            );
+
+        if (maxTrackH > 0) {
+            sourceNativeWidth = maxTrackW > 0 ? maxTrackW : sourceNativeWidth;
+            sourceNativeHeight = maxTrackH;
         }
-        List<QualityOption> sorted = new ArrayList<>(byTierHeight.values());
-        Collections.sort(sorted, (a, b) -> Integer.compare(b.height, a.height));
-        availableQualities.clear();
-        availableQualities.addAll(sorted);
+
+        // Case 1: Genuine multi-rendition HLS/DASH stream (>= 2 distinct video resolution tracks)
+        if (byTierHeight.size() >= 2) {
+            isMultiTrackStream = true;
+            if (selectedTrackTier > 0) {
+                activeAutoHeight = selectedTrackTier;
+            }
+            List<QualityOption> sorted = new ArrayList<>(byTierHeight.values());
+            Collections.sort(sorted, (a, b) -> Integer.compare(b.height, a.height));
+            sourceMaxTierHeight = sorted.get(0).height;
+            availableQualities.clear();
+            availableQualities.addAll(sorted);
+            applySurfaceResolutionForTier(0);
+            return;
+        }
+
+        // Case 2: Single-track MP4 / single-level HLS / offline vault file -> build full YouTube ladder <= actual source ceiling
+        isMultiTrackStream = false;
+        int detectedTier = 0;
+        if (!byTierHeight.isEmpty()) {
+            detectedTier = byTierHeight.keySet().iterator().next();
+        } else if (sourceNativeHeight > 0) {
+            detectedTier = normalizeStandardTierHeight(sourceNativeWidth, sourceNativeHeight);
+        }
+
+        if (detectedTier >= 120) {
+            if (offlineMaxTierCap >= 120 && detectedTier > offlineMaxTierCap) {
+                detectedTier = offlineMaxTierCap;
+            }
+            sourceMaxTierHeight = detectedTier;
+            List<QualityOption> ladder = buildStandardLadderUpTo(sourceNativeWidth, sourceNativeHeight, sourceMaxTierHeight);
+            availableQualities.clear();
+            availableQualities.addAll(ladder);
+
+            if (selectedQualityHeight > sourceMaxTierHeight) {
+                selectedQualityHeight = sourceMaxTierHeight;
+            }
+            evaluateSingleTrackAutoAbrIfNeeded(true);
+            if (selectedQualityHeight > 0) {
+                applySurfaceResolutionForTier(selectedQualityHeight);
+            }
+        }
     }
 
     private String getCurrentQualityDisplay() {
@@ -1778,6 +1998,11 @@ public class VideoPlayerActivity extends AppCompatActivity {
                                     .setForceHighestSupportedBitrate(false)
                     );
                 }
+                if (isMultiTrackStream) {
+                    applySurfaceResolutionForTier(0);
+                } else {
+                    evaluateSingleTrackAutoAbrIfNeeded(true);
+                }
                 hideSettingsGlassMenu(true);
             });
             if (autoSel) activePillHolder[0] = autoRow;
@@ -1796,16 +2021,19 @@ public class VideoPlayerActivity extends AppCompatActivity {
                         DefaultTrackSelector.Parameters.Builder pb = trackSelector.buildUponParameters()
                                 .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
                                 .clearVideoSizeConstraints();
-                        if (chosen.trackGroup != null) {
+                        if (isMultiTrackStream && chosen.trackGroup != null && chosen.trackIndex >= 0) {
                             pb.setOverrideForType(
                                     new TrackSelectionOverride(chosen.trackGroup.getMediaTrackGroup(), chosen.trackIndex)
                             );
+                            applySurfaceResolutionForTier(0);
                         } else {
-                            int targetRawH = chosen.rawHeight > 0 ? chosen.rawHeight : chosen.height;
-                            pb.setMaxVideoSize(chosen.width > 0 ? chosen.width : Integer.MAX_VALUE, targetRawH)
-                                    .setMinVideoSize(0, targetRawH);
+                            // Single-track MP4: never restrict TrackSelector (which could drop the single video track);
+                            // scale rendered hardware video surface buffer cleanly instead.
+                            applySurfaceResolutionForTier(chosen.height);
                         }
                         trackSelector.setParameters(pb);
+                    } else {
+                        applySurfaceResolutionForTier(chosen.height);
                     }
                     hideSettingsGlassMenu(true);
                 });
@@ -1951,6 +2179,12 @@ public class VideoPlayerActivity extends AppCompatActivity {
             String qPart = (storedEntry.qualityLabel != null && !storedEntry.qualityLabel.isEmpty())
                     ? storedEntry.qualityLabel
                     : "HD";
+            String qDigits = qPart.replaceAll("[^0-9]", "");
+            if (!qDigits.isEmpty()) {
+                try {
+                    offlineMaxTierCap = normalizeStandardTierHeight(0, Integer.parseInt(qDigits));
+                } catch (Exception ignored) {}
+            }
             String sizePart = OfflineDownloadService.formatBytes(storedEntry.fileSizeBytes);
             tvLessonStats.setText(currentCourseTitle + "  ·  " + qPart + "  ·  " + sizePart + "  ·  Offline");
         }
@@ -2096,6 +2330,14 @@ public class VideoPlayerActivity extends AppCompatActivity {
         availableQualities.clear();
         selectedQualityHeight = -1;
         activeAutoHeight = 0;
+        sourceNativeWidth = 0;
+        sourceNativeHeight = 0;
+        sourceMaxTierHeight = 0;
+        offlineMaxTierCap = 0;
+        isMultiTrackStream = false;
+        appliedSurfaceScaleHeight = 0;
+        lastAbrSampleTimeMs = 0L;
+        applySurfaceResolutionForTier(0);
         initialProgressSynced = false;
         tvError.setVisibility(View.GONE);
         loader.setVisibility(View.VISIBLE);
@@ -2162,6 +2404,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
                         serverDeclaredQualities = auth.playback.qualities != null
                                 ? auth.playback.qualities
                                 : new ArrayList<>();
+                        seedQualitiesFromServerHint();
 
                         prevLesson = auth.navigation != null ? auth.navigation.prevLesson : null;
                         nextLesson = auth.navigation != null ? auth.navigation.nextLesson : null;
@@ -2362,20 +2605,11 @@ public class VideoPlayerActivity extends AppCompatActivity {
             @Override
             public void onVideoSizeChanged(@NonNull VideoSize videoSize) {
                 if (videoSize.height > 0) {
-                    int tierH = normalizeStandardTierHeight(videoSize.width, videoSize.height);
-                    activeAutoHeight = tierH > 0 ? tierH : videoSize.height;
-                    if (availableQualities.isEmpty() && activeAutoHeight >= 120) {
-                        availableQualities.add(
-                                new QualityOption(
-                                        videoSize.width,
-                                        activeAutoHeight,
-                                        videoSize.height,
-                                        activeAutoHeight + "p",
-                                        null,
-                                        0
-                                )
-                        );
+                    if (sourceNativeHeight <= 0 || videoSize.height > sourceNativeHeight) {
+                        sourceNativeWidth = videoSize.width;
+                        sourceNativeHeight = videoSize.height;
                     }
+                    extractAvailableQualities();
                     if (currentSettingsMode == SETTINGS_MAIN || currentSettingsMode == SETTINGS_QUALITY) {
                         renderSettingsGlassMenuContent(currentSettingsMode);
                     }

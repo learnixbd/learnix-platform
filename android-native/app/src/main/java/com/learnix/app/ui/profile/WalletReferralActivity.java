@@ -85,6 +85,7 @@ public class WalletReferralActivity extends AppCompatActivity {
 
     // Refer mode views
     private TextView tvActiveReferCount;
+    private TextView tvActiveReferSubLabel;
     private TextView tvMyReferCodeBox;
     private LinearLayout sectionActiveReferList;
     private LinearLayout boxClaimRefer;
@@ -348,11 +349,11 @@ public class WalletReferralActivity extends AppCompatActivity {
         tvActiveReferCount.setTypeface(fontBnBold != null ? fontBnBold : Typeface.DEFAULT_BOLD);
         hero.addView(tvActiveReferCount);
 
-        TextView tvCountLbl = new TextView(this);
-        tvCountLbl.setText(bn ? "অ্যাক্টিভ রেফার" : "Active Referrals");
-        tvCountLbl.setTextColor(Color.parseColor("#D9CCFA"));
-        tvCountLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        hero.addView(tvCountLbl);
+        tvActiveReferSubLabel = new TextView(this);
+        tvActiveReferSubLabel.setText(bn ? "অ্যাক্টিভ রেফার · প্রতি রেফারে +৳৩০" : "Active Referrals · +৳30 per referral");
+        tvActiveReferSubLabel.setTextColor(Color.parseColor("#D9CCFA"));
+        tvActiveReferSubLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        hero.addView(tvActiveReferSubLabel);
 
         mainBody.addView(hero);
 
@@ -586,8 +587,14 @@ public class WalletReferralActivity extends AppCompatActivity {
 
     private void bindReferStudioSummary(boolean bn) {
         int totalRefs = Math.max(0, walletData.totalReferrals);
+        int rewardTk = walletData.referralRewardTk > 0 ? walletData.referralRewardTk : 30;
         if (tvActiveReferCount != null) {
             tvActiveReferCount.setText(bn ? toBn(totalRefs) : String.valueOf(totalRefs));
+        }
+        if (tvActiveReferSubLabel != null) {
+            tvActiveReferSubLabel.setText(bn
+                    ? ("অ্যাক্টিভ রেফার · প্রতি রেফারে +৳" + toBn(rewardTk))
+                    : ("Active Referrals · +৳" + rewardTk + " per referral"));
         }
         String code = walletData.referralCode != null && !walletData.referralCode.trim().isEmpty()
                 ? walletData.referralCode.trim()

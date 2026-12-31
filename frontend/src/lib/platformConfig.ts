@@ -73,7 +73,7 @@ export const DEFAULT_FRONTEND_PLATFORM_CONFIG: PlatformFeaturesConfig = {
   walletEnabled: true,
 
   referralEnabled: true,
-  referralRewardTk: 50,
+  referralRewardTk: 30,
 
   heroCarouselEnabled: true,
   heroAutoSlideSec: 6,

@@ -53,14 +53,14 @@ const COPY = {
     stat1Label: 'Classes & Batches',
     stat2Val: '1080p',
     stat2Label: 'Adaptive HD & Offline',
-    stat3Val: '৳50',
+    stat3Val: '৳30',
     stat3Label: 'Refer & Wallet Bonus',
     tutEyebrow: 'NATIVE EXPERIENCE',
     tutTitle: 'Engineered for Speed, Clarity & Offline Study',
     tutSub: 'Instant video startup, background encrypted vault downloads, and distraction-free live MCQ tests.',
     tutPlayTitle: 'Adaptive HD Streaming · Background Vault · Zero Buffer Lag',
     tutPlayDesc:
-      'Switch seamlessly between 360p–1080p, double-tap 10s seek, 0.25x–4x speed, and watch downloaded lectures anywhere without mobile data.',
+      'Switch seamlessly between 144p–1080p, double-tap 10s seek, 0.25x–4x speed, and watch downloaded lectures anywhere without mobile data.',
     tutAction: 'Browse Courses',
     featEyebrow: 'APP CAPABILITIES',
     featTitle: 'Everything Built Into Learnix',
@@ -73,7 +73,7 @@ const COPY = {
       },
       {
         title: 'Flagship HD Video Player',
-        desc: 'Adaptive 360p–1080p streaming, 0.25x–4x speed, glass settings menu, and double-tap 10s seek.',
+        desc: 'Adaptive 144p–1080p streaming, 0.25x–4x speed, glass settings menu, and double-tap 10s seek.',
         icon: Zap,
       },
       {
@@ -138,7 +138,7 @@ const COPY = {
     faqs: [
       {
         q: 'How do course enrollment and Refer & Earn work?',
-        a: 'Enroll in any course instantly using bKash, Nagad, or your Learnix Wallet balance (with coupon support). You also earn ৳50 wallet balance for every verified friend who joins through your referral code.',
+        a: 'Enroll in any course instantly using bKash, Nagad, or your Learnix Wallet balance (with coupon support). You also earn ৳30 wallet balance for every verified friend who joins through your referral code.',
       },
       {
         q: 'Which classes and batches are covered?',
@@ -171,14 +171,14 @@ const COPY = {
     stat1Label: 'শ্রেণি ও ব্যাচ',
     stat2Val: '1080p',
     stat2Label: 'HD ও অফলাইন ভল্ট',
-    stat3Val: '৳৫০',
+    stat3Val: '৳৩০',
     stat3Label: 'রেফার ওয়ালেট বোনাস',
     tutEyebrow: 'নেটিভ এক্সপেরিয়েন্স',
     tutTitle: 'সুপার ফাস্ট স্ট্রিমিং ও অফলাইন পড়াশোনা',
     tutSub: 'ইনস্ট্যান্ট ভিডিও স্টার্টআপ, ব্যাকগ্রাউন্ড ডাউনলোড এবং ঝামেলাহীন লাইভ MCQ পরীক্ষা।',
     tutPlayTitle: 'অ্যাডাপ্টিভ HD প্লেয়ার · ব্যাকগ্রাউন্ড অফলাইন ভল্ট · জিরো ল্যাগ',
     tutPlayDesc:
-      '360p–1080p কোয়ালিটি, ডাবল-ট্যাপ ১০ সেকেন্ড স্কিপ, 0.25x–4x স্পিড এবং ইন্টারনেট ছাড়াই ডাউনলোড করা ক্লাস দেখার সুবিধা।',
+      '144p–1080p কোয়ালিটি, ডাবল-ট্যাপ ১০ সেকেন্ড স্কিপ, 0.25x–4x স্পিড এবং ইন্টারনেট ছাড়াই ডাউনলোড করা ক্লাস দেখার সুবিধা।',
     tutAction: 'কোর্স দেখুন',
     featEyebrow: 'অ্যাপ ফিচার',
     featTitle: 'যা যা পাচ্ছেন Learnix অ্যাপে',
@@ -191,7 +191,7 @@ const COPY = {
       },
       {
         title: 'প্রিমিয়াম HD ভিডিও প্লেয়ার',
-        desc: 'অ্যাডাপ্টিভ 360p–1080p, 0.25x–4x স্পিড, গ্লাস সেটিংস মেনু ও ডাবল-ট্যাপ ১০ সেকেন্ড স্কিপ।',
+        desc: 'অ্যাডাপ্টিভ 144p–1080p, 0.25x–4x স্পিড, গ্লাস সেটিংস মেনু ও ডাবল-ট্যাপ ১০ সেকেন্ড স্কিপ।',
         icon: Zap,
       },
       {
@@ -256,7 +256,7 @@ const COPY = {
     faqs: [
       {
         q: 'কোর্স এনরোলমেন্ট ও রেফার বোনাস কীভাবে কাজ করে?',
-        a: 'bKash, Nagad অথবা প্রোফাইল ওয়ালেট ব্যালেন্স ও কুপন কোড ব্যবহার করে মুহূর্তেই যেকোনো কোর্সে এনরোল করা যায়। এছাড়া প্রতিটি সফল রেফারে ৫০ টাকা ওয়ালেট বোনাস যোগ হয়।',
+        a: 'bKash, Nagad অথবা প্রোফাইল ওয়ালেট ব্যালেন্স ও কুপন কোড ব্যবহার করে মুহূর্তেই যেকোনো কোর্সে এনরোল করা যায়। এছাড়া প্রতিটি সফল রেফারে ৩০ টাকা ওয়ালেট বোনাস যোগ হয়।',
       },
       {
         q: 'কোন কোন শ্রেণি ও ব্যাচের কোর্স আছে?',

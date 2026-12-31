@@ -45,9 +45,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 55;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.54';
+const LATEST_DEFAULT_VERSION_CODE = 56;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.55';
 const LATEST_DEFAULT_SIZE_MB = 8.15;
+
+const DEFAULT_V1_0_55_NOTES = [
+  '- Enabled full multi-quality selector (Auto + 144p, 360p, 480p, 720p, 1080p up to source resolution) across video playback and offline downloads',
+  '- Real-time network-speed adaptive Auto quality switching with smooth manual quality lock across App and Web',
+  '- Updated active referral reward to ৳30 per verified referral',
+].join('\n');
 
 const DEFAULT_V1_0_54_NOTES = [
   '- Continue Learning now shows only purchased courses after playing a video, ordered by your last played course',
@@ -609,7 +615,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_54_NOTES,
+        releaseNotes: DEFAULT_V1_0_55_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -645,7 +651,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_54_NOTES,
+                releaseNotes: DEFAULT_V1_0_55_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),

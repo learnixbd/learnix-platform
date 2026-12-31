@@ -519,7 +519,7 @@ export const WalletReferralSubView: React.FC<{
                 <span>{isBn ? 'প্রতি অ্যাক্টিভ রেফার' : 'Per Active Referral'}</span>
               </div>
               <p className="mt-1 font-display text-2xl sm:text-3xl font-extrabold tabular-nums text-white">
-                +৳{summary?.referralRewardTk ?? 50}
+                +৳{summary?.referralRewardTk ?? 30}
               </p>
             </div>
           </div>

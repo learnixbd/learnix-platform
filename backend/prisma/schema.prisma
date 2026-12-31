@@ -413,7 +413,7 @@ model ReferralHardwareClaim {
   boundDeviceKeyHash String   @unique
   platform           String   @default("WEB") // APK | WEB
   ipHash             String?
-  rewardCents        Int      @default(5000)  // 50 TK = 5000 cents
+  rewardCents        Int      @default(3000)  // 30 TK = 3000 cents
   createdAt          DateTime @default(now())
 
   @@index([referrerUserId])

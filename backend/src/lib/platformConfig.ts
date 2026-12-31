@@ -1,6 +1,7 @@
 import { prisma } from './prisma';
 
 export const PLATFORM_CONFIG_META_KEY = 'platform_features_config_v1';
+const REFERRAL_REWARD_V30_MIGRATION_KEY = 'referral_reward_v30_migrated';
 
 export interface PlatformFeaturesConfig {
   // 1. Top Announcement Banner (Web & App optional notice bar)
@@ -55,7 +56,7 @@ export const DEFAULT_PLATFORM_CONFIG: PlatformFeaturesConfig = {
   walletEnabled: true,
 
   referralEnabled: true,
-  referralRewardTk: 50,
+  referralRewardTk: 30,
 
   heroCarouselEnabled: true,
   heroAutoSlideSec: 6,
@@ -87,6 +88,7 @@ export const DEFAULT_PLATFORM_CONFIG: PlatformFeaturesConfig = {
 };
 
 let cachedConfig: { value: PlatformFeaturesConfig; expiresAt: number } | null = null;
+let v30MigrationChecked = false;
 
 function sanitizePlatformConfig(raw: Partial<PlatformFeaturesConfig> | null | undefined): PlatformFeaturesConfig {
   const src = raw && typeof raw === 'object' ? raw : {};
@@ -206,6 +208,34 @@ export async function getPlatformConfig(): Promise<PlatformFeaturesConfig> {
   }
 
   try {
+    if (!v30MigrationChecked) {
+      v30MigrationChecked = true;
+      const migRow = await prisma.systemMeta.findUnique({
+        where: { key: REFERRAL_REWARD_V30_MIGRATION_KEY },
+      });
+      if (!migRow) {
+        const existingRow = await prisma.systemMeta.findUnique({
+          where: { key: PLATFORM_CONFIG_META_KEY },
+        });
+        if (existingRow?.value) {
+          const parsedExisting = JSON.parse(existingRow.value) as Partial<PlatformFeaturesConfig>;
+          if (parsedExisting.referralRewardTk === 50 || parsedExisting.referralRewardTk === undefined) {
+            const migrated = sanitizePlatformConfig({ ...parsedExisting, referralRewardTk: 30 });
+            await prisma.systemMeta.upsert({
+              where: { key: PLATFORM_CONFIG_META_KEY },
+              update: { value: JSON.stringify(migrated) },
+              create: { key: PLATFORM_CONFIG_META_KEY, value: JSON.stringify(migrated) },
+            });
+          }
+        }
+        await prisma.systemMeta.upsert({
+          where: { key: REFERRAL_REWARD_V30_MIGRATION_KEY },
+          update: { value: '1' },
+          create: { key: REFERRAL_REWARD_V30_MIGRATION_KEY, value: '1' },
+        });
+      }
+    }
+
     const row = await prisma.systemMeta.findUnique({ where: { key: PLATFORM_CONFIG_META_KEY } });
     if (row?.value) {
       const parsed = JSON.parse(row.value) as Partial<PlatformFeaturesConfig>;

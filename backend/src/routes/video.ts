@@ -641,33 +641,51 @@ async function executeLessonAuthorizationCore(
       }
 
       const parsedQualities: string[] = (() => {
-        if (streamType === 'MP4') {
-          try {
-            const raw = JSON.parse(asset?.qualitiesJson || '[]');
-            if (Array.isArray(raw)) {
-              const strList = raw.map(String);
-              // Ignore legacy hardcoded 5-item placeholder on single-track MP4 files
-              const isLegacyPlaceholder =
-                strList.length === 5 &&
-                strList.includes('1080p') &&
-                strList.includes('720p') &&
-                strList.includes('480p') &&
-                strList.includes('360p');
-              if (!isLegacyPlaceholder && strList.length > 0) {
-                return strList;
-              }
-            }
-          } catch {
-            // ignore
+        const standard = [1080, 720, 480, 360, 144];
+        const buildLadderUpTo = (ceiling: number): string[] => {
+          const tiers = standard.filter((t) => t <= ceiling);
+          if (ceiling >= 120 && !tiers.includes(ceiling)) {
+            tiers.push(ceiling);
+            tiers.sort((a, b) => b - a);
           }
-          return ['Auto'];
-        }
+          return ['Auto', ...(tiers.length > 0 ? tiers : [720, 480, 360, 144]).map((t) => `${t}p`)];
+        };
+
         try {
-          const raw = JSON.parse(asset?.qualitiesJson || '["Auto"]');
-          return Array.isArray(raw) && raw.length > 0 ? raw.map(String) : ['Auto'];
+          const raw = JSON.parse(asset?.qualitiesJson || '[]');
+          if (Array.isArray(raw) && raw.length > 0) {
+            const strList = raw.map(String);
+            const heights = strList
+              .map((s) => Number(s.replace(/[^0-9]/g, '')))
+              .filter((n) => Number.isFinite(n) && n >= 120);
+
+            if (heights.length === 0) {
+              return buildLadderUpTo(1080);
+            }
+
+            const isOldFourTierDefault =
+              heights.length === 4 &&
+              heights.includes(1080) &&
+              heights.includes(720) &&
+              heights.includes(480) &&
+              heights.includes(360);
+
+            // Expand single-tier MP4 records (e.g. ["Auto","720p"]) or legacy 4-tier defaults to include full 144p..ceiling ladder
+            if (streamType === 'MP4' || heights.length === 1 || isOldFourTierDefault) {
+              return buildLadderUpTo(Math.max(...heights));
+            }
+
+            return Array.from(
+              new Set([
+                'Auto',
+                ...heights.sort((a, b) => b - a).map((h) => `${h}p`),
+              ])
+            );
+          }
         } catch {
-          return ['Auto'];
+          // fallback below
         }
+        return buildLadderUpTo(1080);
       })();
 
       return {
