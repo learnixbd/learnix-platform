@@ -79,6 +79,7 @@ const AppShell: React.FC = () => {
     location.pathname === '/auth' ||
     location.pathname === '/login' ||
     location.pathname === '/signup';
+  const isAdminPage = location.pathname.startsWith('/admin');
   const isJoinGatePage = location.pathname.startsWith('/join/');
   const isOnboardingPage = location.pathname === '/onboarding';
   const isPublicLegalPage =
@@ -174,9 +175,9 @@ const AppShell: React.FC = () => {
   }
 
   return (
-      <div className={`min-h-screen transition-colors ${isAuthPage || isJoinGatePage ? 'bg-[#0f0f0f] text-slate-100' : isDark && !isLightFullScreen ? 'bg-[#060918] text-slate-100' : isDark && isProfilePage ? 'bg-[#0B1120] text-[#F8FAFC]' : 'bg-white text-[#0F172A]'} ${!user || isAuthPage || isOnboardingPage || isJoinGatePage || isDownloadLandingPage ? '' : 'pb-24 md:pb-0'}`}>
-      {Boolean(user) && !isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && !isDownloadLandingPage && <AnnouncementBanner />}
-      {!isDistractionFreeExam && !isLightFullScreen && !isAuthPage && !isJoinGatePage && <Navbar />}
+      <div className={`min-h-screen transition-colors ${isAuthPage || isJoinGatePage ? 'bg-[#0f0f0f] text-slate-100' : isDark && !isLightFullScreen ? 'bg-[#060918] text-slate-100' : isDark && isProfilePage ? 'bg-[#0B1120] text-[#F8FAFC]' : 'bg-white text-[#0F172A]'} ${!user || isAuthPage || isOnboardingPage || isJoinGatePage || isDownloadLandingPage || isAdminPage ? '' : 'pb-24 md:pb-0'}`}>
+      {Boolean(user) && !isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && !isDownloadLandingPage && !isAdminPage && <AnnouncementBanner />}
+      {!isDistractionFreeExam && !isLightFullScreen && !isAuthPage && !isJoinGatePage && !isAdminPage && <Navbar />}
       <main>
         <Suspense fallback={<RouteFallback light={!isDark && !isAuthPage && !isJoinGatePage || isLightFullScreen} />}>
           <Routes>
@@ -214,9 +215,9 @@ const AppShell: React.FC = () => {
         </Suspense>
       </main>
       <CourseMorphReturnOverlay />
-      {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && !isDownloadLandingPage && <CommunityJoinModal />}
-      {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isLightFullScreen && !isJoinGatePage && <Footer />}
-      {Boolean(user) && !isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && !isDownloadLandingPage && <MobileBottomNav />}
+      {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && !isDownloadLandingPage && !isAdminPage && <CommunityJoinModal />}
+      {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isLightFullScreen && !isJoinGatePage && !isAdminPage && <Footer />}
+      {Boolean(user) && !isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && !isDownloadLandingPage && !isAdminPage && <MobileBottomNav />}
     </div>
   );
 };

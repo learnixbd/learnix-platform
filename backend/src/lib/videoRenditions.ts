@@ -397,10 +397,11 @@ function pruneSegmentDiskCacheIfNeeded(): void {
 // Priority concurrency semaphore: real viewer requests jump ahead of background lookahead prefetches
 const MAX_CONCURRENT_SEGMENT_JOBS = 2;
 let activeSegmentJobs = 0;
-const highPrioritySegmentQueue: Array<() => void> = [];
-const lowPrioritySegmentQueue: Array<() => void> = [];
+interface SegmentWaiter { key: string; run: () => void }
+const highPrioritySegmentQueue: SegmentWaiter[] = [];
+const lowPrioritySegmentQueue: SegmentWaiter[] = [];
 
-function acquireSegmentSlot(highPriority = true): Promise<void> {
+function acquireSegmentSlot(key: string, highPriority = true): Promise<void> {
   if (activeSegmentJobs < MAX_CONCURRENT_SEGMENT_JOBS) {
     activeSegmentJobs += 1;
     return Promise.resolve();
@@ -411,9 +412,9 @@ function acquireSegmentSlot(highPriority = true): Promise<void> {
       resolve();
     };
     if (highPriority) {
-      highPrioritySegmentQueue.push(waiter);
+      highPrioritySegmentQueue.push({ key, run: waiter });
     } else {
-      lowPrioritySegmentQueue.push(waiter);
+      lowPrioritySegmentQueue.push({ key, run: waiter });
     }
   });
 }
@@ -421,7 +422,12 @@ function acquireSegmentSlot(highPriority = true): Promise<void> {
 function releaseSegmentSlot(): void {
   activeSegmentJobs = Math.max(0, activeSegmentJobs - 1);
   const next = highPrioritySegmentQueue.shift() || lowPrioritySegmentQueue.shift();
-  if (next) next();
+  if (next) next.run();
+}
+
+function promoteSegmentJob(key: string): void {
+  const index = lowPrioritySegmentQueue.findIndex((waiter) => waiter.key === key);
+  if (index >= 0) highPrioritySegmentQueue.push(...lowPrioritySegmentQueue.splice(index, 1));
 }
 
 const MAX_CONCURRENT_DOWNLOAD_JOBS = 1;
@@ -593,11 +599,10 @@ export async function probeSourceMetadata(params: {
                 let dur = 0;
                 const durMatch = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(stderr);
                 if (durMatch) {
-                  dur = Math.ceil(
+                  dur =
                     parseInt(durMatch[1], 10) * 3600 +
                       parseInt(durMatch[2], 10) * 60 +
-                      parseFloat(durMatch[3])
-                  );
+                      parseFloat(durMatch[3]);
                 }
                 let w = 0;
                 let h = 0;
@@ -723,7 +728,8 @@ export async function buildVirtualHlsManifest(
   if (!varMatch) return null;
 
   const tierHeight = parseInt(varMatch[1], 10);
-  const totalSec = Math.max(1, meta.durationSec);
+  if (!rawTiers.some((tier) => tier.height === tierHeight)) return null;
+  const totalSec = Math.max(0.001, meta.durationSec);
   const segCount = Math.max(1, Math.ceil(totalSec / SEG_DURATION_SEC));
 
   const lines: string[] = [
@@ -736,7 +742,7 @@ export async function buildVirtualHlsManifest(
 
   for (let i = 0; i < segCount; i++) {
     const startSec = i * SEG_DURATION_SEC;
-    const dur = Math.max(0.5, Math.min(SEG_DURATION_SEC, totalSec - startSec));
+    const dur = Math.min(SEG_DURATION_SEC, totalSec - startSec);
     lines.push(`#EXTINF:${dur.toFixed(3)},`);
     lines.push(`seg_${tierHeight}_${i}.ts`);
   }
@@ -797,7 +803,9 @@ export async function getOrTranscodeVirtualHlsSegment(
   }
 
   const safeLesson = lessonId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48);
-  const cacheKey = `${safeLesson}_${tierHeight}p_s6v2_${segIndex}`;
+  const sourceVersion = crypto.createHash('sha256')
+    .update(`${ticket.sourceMode}:${ticket.sourceTarget}`).digest('hex').slice(0, 12);
+  const cacheKey = `${safeLesson}_${sourceVersion}_${tierHeight}p_s6v4_${segIndex}`;
   const outPath = path.join(CACHE_DIR, `${cacheKey}.ts`);
 
   try {
@@ -819,6 +827,9 @@ export async function getOrTranscodeVirtualHlsSegment(
   const existingJob = inFlightSegments.get(cacheKey);
   if (existingJob) {
     if (!isPrefetch) {
+      // A segment initially queued as lookahead is now needed for playback.
+      // Do not leave the viewer waiting behind other background transcodes.
+      promoteSegmentJob(cacheKey);
       return existingJob.then((p) => {
         const approxTotal = Math.max(1, ticket.durationSec || 1800);
         const maxSegCount = Math.max(1, Math.ceil(approxTotal / SEG_DURATION_SEC));
@@ -830,7 +841,7 @@ export async function getOrTranscodeVirtualHlsSegment(
   }
 
   const job = (async (): Promise<string> => {
-    await acquireSegmentSlot(!isPrefetch);
+    await acquireSegmentSlot(cacheKey, !isPrefetch);
     const partPath = `${outPath}.${process.pid}.${Date.now()}.part`;
     try {
       // Re-check disk cache in case a parallel worker just completed it while waiting in queue
@@ -857,10 +868,13 @@ export async function getOrTranscodeVirtualHlsSegment(
       }
 
       const startSec = segIndex * SEG_DURATION_SEC;
-      const durSec = Math.max(0.5, Math.min(SEG_DURATION_SEC, Math.max(0.5, meta.durationSec - startSec)));
+      if (startSec >= meta.durationSec || !STANDARD_QUALITY_SPECS.some(
+        (tier) => tier.height === tierHeight && tier.height <= meta.maxTier
+      )) throw new Error('Requested rendition segment is unavailable');
+      const durSec = Math.min(SEG_DURATION_SEC, meta.durationSec - startSec);
       const endSec = startSec + durSec;
-      // Pre-seek 0.5s before startSec with `-copyts` so preceding VFR slide/board frames are always decoded,
-      // then `fps=start_time=startSec` + `trim`/`atrim` + `-mpegts_copyts 1` lock A/V PTS to 0.0ms cumulative drift!
+      // Decode preceding VFR frames, then trim audio and video on the same
+      // absolute source timeline so changing rendition preserves their offset.
       const preSeekSec = Math.max(0, startSec - 0.5);
 
       const spec = getTierSpecForHeight(tierHeight);
@@ -926,6 +940,15 @@ export async function getOrTranscodeVirtualHlsSegment(
         '48000',
         '-mpegts_copyts',
         '1',
+        // AAC adds one 1024-sample priming frame. Use the same mux offset for
+        // EVERY segment instead of letting segment zero alone shift its PTS to
+        // avoid negative audio timestamps (which misaligns subsequent levels).
+        '-avoid_negative_ts',
+        'disabled',
+        '-output_ts_offset',
+        (1024 / 48000).toFixed(6),
+        '-muxdelay',
+        '0',
         '-f',
         'mpegts',
         '-y',

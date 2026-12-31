@@ -25,7 +25,6 @@ import android.util.TypedValue;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
-import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.DecelerateInterpolator;
@@ -196,55 +195,6 @@ public class VideoPlayerActivity extends AppCompatActivity {
         return shortEdge;
     }
 
-    private static int chooseOptimalTierForBitrate(long bitrateBps, int ceilingTier) {
-        int cap = ceilingTier >= 120 ? ceilingTier : 1080;
-        int desired;
-        if (bitrateBps <= 0) {
-            desired = Math.min(cap, 720);
-        } else if (bitrateBps < 320_000L) {
-            desired = 144;
-        } else if (bitrateBps < 750_000L) {
-            desired = 360;
-        } else if (bitrateBps < 1_500_000L) {
-            desired = 480;
-        } else if (bitrateBps < 3_100_000L) {
-            desired = 720;
-        } else {
-            desired = 1080;
-        }
-        return Math.min(cap, desired);
-    }
-
-    private static List<QualityOption> buildStandardLadderUpTo(int nativeW, int nativeH, int maxTier) {
-        int cap = maxTier >= 120 ? maxTier : 720;
-        Set<Integer> tiers = new LinkedHashSet<>();
-        if (cap > 1080) {
-            tiers.add(cap);
-        }
-        for (int t : STANDARD_TIERS_DESC) {
-            if (t <= cap) {
-                tiers.add(t);
-            }
-        }
-        if (!tiers.contains(cap)) {
-            List<Integer> tmp = new ArrayList<>(tiers);
-            tmp.add(cap);
-            Collections.sort(tmp, Collections.reverseOrder());
-            tiers.clear();
-            tiers.addAll(tmp);
-        }
-        if (tiers.isEmpty()) {
-            tiers.add(144);
-        }
-        double aspect = (nativeW > 0 && nativeH > 0) ? ((double) nativeW / (double) nativeH) : (16.0 / 9.0);
-        List<QualityOption> list = new ArrayList<>();
-        for (int t : tiers) {
-            int estW = Math.max(160, ((int) Math.round(t * aspect) / 2) * 2);
-            list.add(new QualityOption(estW, t, t, t + "p", null, -1));
-        }
-        return list;
-    }
-
     private static final class QualityOption {
         final int width;
         final int height;      // normalized display tier height (e.g. 144, 360, 480, 720, 1080)
@@ -312,8 +262,6 @@ public class VideoPlayerActivity extends AppCompatActivity {
     private int sourceMaxTierHeight = 0;
     private int offlineMaxTierCap = 0;
     private boolean isMultiTrackStream = false;
-    private int appliedSurfaceScaleHeight = 0;
-    private long lastAbrSampleTimeMs = 0L;
     private boolean initialProgressSynced = false;
     private int currentSettingsMode = SETTINGS_NONE;
     private final List<QualityOption> availableQualities = new ArrayList<>();
@@ -364,6 +312,12 @@ public class VideoPlayerActivity extends AppCompatActivity {
     private FrameLayout flTeacherRing;
     private ImageView ivBrandLogo;
     private TextView tvTeacherDisplayName;
+    private String currentTeacherSlug;
+    private String boundTeacherIdentity;
+    private boolean lessonMetadataReady = false;
+    private boolean teacherRefreshInFlight = false;
+    private boolean activityResumed = false;
+    private int teacherRequestVersion = 0;
     private final List<Models.LessonCommentItem> inlineCommentsCache = new ArrayList<>();
 
     private Models.NavLesson prevLesson;
@@ -395,6 +349,15 @@ public class VideoPlayerActivity extends AppCompatActivity {
         public void run() {
             syncProgress(false);
             uiHandler.postDelayed(this, 12000);
+        }
+    };
+
+    private final Runnable teacherRefreshTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!activityResumed) return;
+            refreshLessonTeacher();
+            uiHandler.postDelayed(this, 30_000);
         }
     };
 
@@ -498,6 +461,14 @@ public class VideoPlayerActivity extends AppCompatActivity {
         View brandGroup = findViewById(R.id.brandIdentityGroup);
         if (brandGroup != null) {
             brandGroup.setOnClickListener(v -> {
+                if (currentTeacherSlug != null) {
+                    Intent teacher = new Intent(this, com.learnix.app.ui.course.CreatorCoursesActivity.class);
+                    teacher.putExtra("slug", currentTeacherSlug);
+                    teacher.putExtra("name", tvTeacherDisplayName.getText().toString());
+                    teacher.putExtra("kind", "TEACHER");
+                    startActivity(teacher);
+                    return;
+                }
                 if (currentCourseSlug != null && !currentCourseSlug.isEmpty()) {
                     Intent ci = new Intent(this, com.learnix.app.ui.course.CourseDetailActivity.class);
                     ci.putExtra("slug", currentCourseSlug);
@@ -1613,7 +1584,6 @@ public class VideoPlayerActivity extends AppCompatActivity {
     private void updatePlaybackUi() {
         if (player == null) return;
         updatePlayPauseIcons();
-        evaluateSingleTrackAutoAbrIfNeeded(false);
         if (isUserSeeking) return;
 
         long dur = Math.max(0, player.getDuration());
@@ -1646,105 +1616,20 @@ public class VideoPlayerActivity extends AppCompatActivity {
         return String.format(Locale.US, "%d:%02d", m, s);
     }
 
-    private void applySurfaceResolutionForTier(int targetTierH) {
-        if (playerView == null) return;
-        View surface = playerView.getVideoSurfaceView();
-        if (!(surface instanceof SurfaceView)) return;
-        SurfaceView sv = (SurfaceView) surface;
-
-        // Multi-track HLS switches network renditions natively; full-resolution tier uses native layout buffer
-        if (isMultiTrackStream
-                || targetTierH <= 0
-                || sourceMaxTierHeight <= 0
-                || targetTierH >= sourceMaxTierHeight
-                || sourceNativeWidth <= 0
-                || sourceNativeHeight <= 0) {
-            if (appliedSurfaceScaleHeight != 0) {
-                appliedSurfaceScaleHeight = 0;
-                sv.getHolder().setSizeFromLayout();
-            }
-            return;
+    private void applyQualitySelection(QualityOption quality) {
+        if (trackSelector == null) return;
+        DefaultTrackSelector.Parameters.Builder params = trackSelector.buildUponParameters()
+                .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                .clearVideoSizeConstraints()
+                .setForceHighestSupportedBitrate(false)
+                .setForceLowestBitrate(false);
+        if (quality != null && quality.trackGroup != null && quality.trackIndex >= 0) {
+            // A fixed track override stays fixed even when bandwidth changes.
+            // Media3 keeps the playing samples and switches at a segment boundary.
+            params.setOverrideForType(new TrackSelectionOverride(
+                    quality.trackGroup.getMediaTrackGroup(), quality.trackIndex));
         }
-
-        if (appliedSurfaceScaleHeight == targetTierH) {
-            return;
-        }
-
-        boolean portrait = sourceNativeHeight > sourceNativeWidth;
-        double ratio = (double) Math.max(sourceNativeWidth, sourceNativeHeight)
-                / (double) Math.max(1, Math.min(sourceNativeWidth, sourceNativeHeight));
-        int shortSide = Math.max(144, (targetTierH / 2) * 2);
-        int longSide = Math.max(shortSide, (((int) Math.round(shortSide * ratio)) / 2) * 2);
-        int targetW = portrait ? shortSide : longSide;
-        int targetH = portrait ? longSide : shortSide;
-
-        appliedSurfaceScaleHeight = targetTierH;
-        sv.getHolder().setFixedSize(targetW, targetH);
-    }
-
-    private void evaluateSingleTrackAutoAbrIfNeeded(boolean forceImmediate) {
-        if (isMultiTrackStream || sourceMaxTierHeight < 120) return;
-        if (offlineFileName != null) {
-            activeAutoHeight = sourceMaxTierHeight;
-            if (selectedQualityHeight <= 0) {
-                applySurfaceResolutionForTier(sourceMaxTierHeight);
-            }
-            return;
-        }
-        long now = System.currentTimeMillis();
-        if (!forceImmediate && (now - lastAbrSampleTimeMs) < 2_500L) {
-            return;
-        }
-        lastAbrSampleTimeMs = now;
-
-        long bwBps = getOrCreateBandwidthMeter(this).getBitrateEstimate();
-        int candidate = chooseOptimalTierForBitrate(bwBps, sourceMaxTierHeight);
-
-        // Match to closest available tier in availableQualities (<= sourceMaxTierHeight)
-        int matched = sourceMaxTierHeight;
-        for (QualityOption q : availableQualities) {
-            if (q.height <= candidate) {
-                matched = q.height;
-                break;
-            }
-            matched = q.height;
-        }
-
-        if (matched > 0 && matched != activeAutoHeight) {
-            activeAutoHeight = matched;
-            if (selectedQualityHeight <= 0) {
-                applySurfaceResolutionForTier(activeAutoHeight);
-                if (currentSettingsMode == SETTINGS_MAIN || currentSettingsMode == SETTINGS_QUALITY) {
-                    renderSettingsGlassMenuContent(currentSettingsMode);
-                }
-            }
-        } else if (selectedQualityHeight <= 0) {
-            applySurfaceResolutionForTier(activeAutoHeight);
-        }
-    }
-
-    private void seedQualitiesFromServerHint() {
-        if (serverDeclaredQualities == null || serverDeclaredQualities.isEmpty()) return;
-        int maxH = 0;
-        Set<Integer> parsed = new LinkedHashSet<>();
-        for (String s : serverDeclaredQualities) {
-            if (s == null) continue;
-            String digits = s.replaceAll("[^0-9]", "");
-            if (!digits.isEmpty()) {
-                try {
-                    int h = normalizeStandardTierHeight(0, Integer.parseInt(digits));
-                    if (h >= 120) {
-                        parsed.add(h);
-                        if (h > maxH) maxH = h;
-                    }
-                } catch (Exception ignored) {}
-            }
-        }
-        if (maxH >= 120 && availableQualities.isEmpty()) {
-            availableQualities.addAll(buildStandardLadderUpTo(1280, 720, maxH));
-            long bw = getOrCreateBandwidthMeter(this).getBitrateEstimate();
-            activeAutoHeight = chooseOptimalTierForBitrate(bw, maxH);
-        }
+        trackSelector.setParameters(params);
     }
 
     private void extractAvailableQualities() {
@@ -1767,7 +1652,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 int tierH = normalizeStandardTierHeight(f.width, f.height);
                 if (tierH >= 120) {
                     QualityOption existing = byTierHeight.get(tierH);
-                    if (existing == null || f.bitrate > group.getTrackFormat(existing.trackIndex).bitrate) {
+                    if (existing == null || f.bitrate > existing.trackGroup.getTrackFormat(existing.trackIndex).bitrate) {
                         byTierHeight.put(
                                 tierH,
                                 new QualityOption(f.width, tierH, f.height, tierH + "p", group, i)
@@ -1785,45 +1670,30 @@ public class VideoPlayerActivity extends AppCompatActivity {
             sourceNativeHeight = maxTrackH;
         }
 
-        // Case 1: Genuine multi-rendition HLS/DASH stream (>= 2 distinct video resolution tracks)
-        if (byTierHeight.size() >= 2) {
-            isMultiTrackStream = true;
-            if (selectedTrackTier > 0) {
-                activeAutoHeight = selectedTrackTier;
-            }
-            List<QualityOption> sorted = new ArrayList<>(byTierHeight.values());
-            Collections.sort(sorted, (a, b) -> Integer.compare(b.height, a.height));
-            sourceMaxTierHeight = sorted.get(0).height;
-            availableQualities.clear();
-            availableQualities.addAll(sorted);
-            applySurfaceResolutionForTier(0);
-            return;
+        if (byTierHeight.isEmpty()) return;
+        List<QualityOption> sorted = new ArrayList<>(byTierHeight.values());
+        Collections.sort(sorted, (a, b) -> Integer.compare(b.height, a.height));
+        isMultiTrackStream = sorted.size() >= 2;
+        sourceMaxTierHeight = sorted.get(0).height;
+        availableQualities.clear();
+        // A single MP4/offline track has only its encoded quality; never create
+        // synthetic options by shrinking the SurfaceView.
+        availableQualities.addAll(sorted);
+        Format currentFormat = player.getVideoFormat();
+        if (currentFormat != null) {
+            activeAutoHeight = normalizeStandardTierHeight(currentFormat.width, currentFormat.height);
+        } else if (selectedTrackTier > 0) {
+            activeAutoHeight = selectedTrackTier;
         }
-
-        // Case 2: Single-track MP4 / single-level HLS / offline vault file -> build full YouTube ladder <= actual source ceiling
-        isMultiTrackStream = false;
-        int detectedTier = 0;
-        if (!byTierHeight.isEmpty()) {
-            detectedTier = byTierHeight.keySet().iterator().next();
-        } else if (sourceNativeHeight > 0) {
-            detectedTier = normalizeStandardTierHeight(sourceNativeWidth, sourceNativeHeight);
-        }
-
-        if (detectedTier >= 120) {
-            if (offlineMaxTierCap >= 120 && detectedTier > offlineMaxTierCap) {
-                detectedTier = offlineMaxTierCap;
-            }
-            sourceMaxTierHeight = detectedTier;
-            List<QualityOption> ladder = buildStandardLadderUpTo(sourceNativeWidth, sourceNativeHeight, sourceMaxTierHeight);
-            availableQualities.clear();
-            availableQualities.addAll(ladder);
-
-            if (selectedQualityHeight > sourceMaxTierHeight) {
-                selectedQualityHeight = sourceMaxTierHeight;
-            }
-            evaluateSingleTrackAutoAbrIfNeeded(true);
-            if (selectedQualityHeight > 0) {
-                applySurfaceResolutionForTier(selectedQualityHeight);
+        if (selectedQualityHeight > 0 && trackSelector != null) {
+            for (QualityOption option : sorted) {
+                if (option.height != selectedQualityHeight) continue;
+                TrackSelectionOverride wanted = new TrackSelectionOverride(
+                        option.trackGroup.getMediaTrackGroup(), option.trackIndex);
+                if (!wanted.equals(trackSelector.getParameters().overrides.get(wanted.mediaTrackGroup))) {
+                    applyQualitySelection(option);
+                }
+                break;
             }
         }
     }
@@ -1993,19 +1863,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
             boolean autoSel = (selectedQualityHeight <= 0);
             View autoRow = buildGlassOptionPill(autoLabel, "Recommended", autoSel, () -> {
                 selectedQualityHeight = -1;
-                if (trackSelector != null) {
-                    trackSelector.setParameters(
-                            trackSelector.buildUponParameters()
-                                    .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
-                                    .clearVideoSizeConstraints()
-                                    .setForceHighestSupportedBitrate(false)
-                    );
-                }
-                if (isMultiTrackStream) {
-                    applySurfaceResolutionForTier(0);
-                } else {
-                    evaluateSingleTrackAutoAbrIfNeeded(true);
-                }
+                applyQualitySelection(null);
                 hideSettingsGlassMenu(true);
             });
             if (autoSel) activePillHolder[0] = autoRow;
@@ -2020,24 +1878,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
                         : (chosen.height <= 180 ? "Data saver" : null));
                 View qRow = buildGlassOptionPill(q.label, tierHint, sel, () -> {
                     selectedQualityHeight = chosen.height;
-                    if (trackSelector != null) {
-                        DefaultTrackSelector.Parameters.Builder pb = trackSelector.buildUponParameters()
-                                .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
-                                .clearVideoSizeConstraints();
-                        if (isMultiTrackStream && chosen.trackGroup != null && chosen.trackIndex >= 0) {
-                            pb.setOverrideForType(
-                                    new TrackSelectionOverride(chosen.trackGroup.getMediaTrackGroup(), chosen.trackIndex)
-                            );
-                            applySurfaceResolutionForTier(0);
-                        } else {
-                            // Single-track MP4: never restrict TrackSelector (which could drop the single video track);
-                            // scale rendered hardware video surface buffer cleanly instead.
-                            applySurfaceResolutionForTier(chosen.height);
-                        }
-                        trackSelector.setParameters(pb);
-                    } else {
-                        applySurfaceResolutionForTier(chosen.height);
-                    }
+                    applyQualitySelection(chosen);
                     hideSettingsGlassMenu(true);
                 });
                 if (sel) activePillHolder[0] = qRow;
@@ -2324,7 +2165,54 @@ public class VideoPlayerActivity extends AppCompatActivity {
         uiHandler.post(uiTickTask);
     }
 
+    private void bindLessonTeacher(Models.LessonTeacher teacher) {
+        String name = LessonTeacherPresentation.displayName(teacher, getString(R.string.lesson_instructor_fallback));
+        String avatar = LessonTeacherPresentation.avatarUrl(teacher);
+        currentTeacherSlug = LessonTeacherPresentation.slug(teacher);
+        String identity = name + "|" + avatar + "|" + currentTeacherSlug;
+        if (identity.equals(boundTeacherIdentity)) return;
+        boundTeacherIdentity = identity;
+        if (tvTeacherDisplayName != null) tvTeacherDisplayName.setText(name);
+        if (ivBrandLogo != null) {
+            Glide.with(this).clear(ivBrandLogo);
+            ivBrandLogo.setImageResource(R.drawable.ic_profile);
+            ivBrandLogo.setContentDescription(name);
+            if (avatar != null) {
+                Glide.with(this).load(ApiClient.resolveUrl(avatar)).circleCrop()
+                        .placeholder(R.drawable.ic_profile).error(R.drawable.ic_profile).into(ivBrandLogo);
+            }
+        }
+    }
+
+    private void refreshLessonTeacher() {
+        if (!activityResumed || !lessonMetadataReady || teacherRefreshInFlight
+                || offlineFileName != null || lessonId == null || isFinishing() || isDestroyed()) return;
+        final String requestedLesson = lessonId;
+        final int version = ++teacherRequestVersion;
+        teacherRefreshInFlight = true;
+        ApiClient.get("/video/lessons/" + Uri.encode(requestedLesson) + "/metadata",
+                Models.LessonMetadataResponse.class, new ApiClient.Callback<Models.LessonMetadataResponse>() {
+            @Override
+            public void onSuccess(Models.LessonMetadataResponse metadata) {
+                if (version != teacherRequestVersion || !requestedLesson.equals(lessonId)
+                        || isFinishing() || isDestroyed()) return;
+                teacherRefreshInFlight = false;
+                if (metadata != null && requestedLesson.equals(metadata.lessonId)) bindLessonTeacher(metadata.teacher);
+            }
+
+            @Override
+            public void onError(String message, int statusCode) {
+                if (version == teacherRequestVersion) teacherRefreshInFlight = false;
+                // A metadata refresh must not interrupt an otherwise healthy video.
+            }
+        });
+    }
+
     private void loadLesson(String targetLessonId, String fallbackTitle) {
+        lessonMetadataReady = false;
+        teacherRefreshInFlight = false;
+        teacherRequestVersion++;
+        bindLessonTeacher(null);
         this.lessonId = targetLessonId;
         this.isDescriptionExpanded = false;
         hideSettingsGlassMenu(false);
@@ -2338,9 +2226,6 @@ public class VideoPlayerActivity extends AppCompatActivity {
         sourceMaxTierHeight = 0;
         offlineMaxTierCap = 0;
         isMultiTrackStream = false;
-        appliedSurfaceScaleHeight = 0;
-        lastAbrSampleTimeMs = 0L;
-        applySurfaceResolutionForTier(0);
         initialProgressSynced = false;
         tvError.setVisibility(View.GONE);
         loader.setVisibility(View.VISIBLE);
@@ -2364,6 +2249,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 new ApiClient.Callback<Models.VideoAuthorizeResponse>() {
                     @Override
                     public void onSuccess(Models.VideoAuthorizeResponse auth) {
+                        if (!targetLessonId.equals(lessonId) || isFinishing() || isDestroyed()) return;
                         if (auth == null || auth.playback == null) {
                             showError("Unable to authorize video stream.");
                             return;
@@ -2376,16 +2262,8 @@ public class VideoPlayerActivity extends AppCompatActivity {
                             currentThumbnailUrl = auth.lesson.thumbnailUrl != null && !auth.lesson.thumbnailUrl.isEmpty()
                                     ? auth.lesson.thumbnailUrl
                                     : (auth.playlist != null ? auth.playlist.courseThumbnailUrl : null);
-                            if (tvTeacherDisplayName != null) {
-                                tvTeacherDisplayName.setText(currentCourseTitle);
-                            }
-                            if (ivBrandLogo != null && currentThumbnailUrl != null && !currentThumbnailUrl.isEmpty()) {
-                                Glide.with(VideoPlayerActivity.this)
-                                        .load(ApiClient.resolveUrl(currentThumbnailUrl))
-                                        .centerCrop()
-                                        .placeholder(R.drawable.ic_learnix_home_logo)
-                                        .into(ivBrandLogo);
-                            }
+                            bindLessonTeacher(auth.lesson.teacher);
+                            lessonMetadataReady = true;
                             currentLessonDesc = auth.lesson.description != null ? auth.lesson.description : "";
                             currentPostedAtIso = auth.lesson.createdAt;
                             currentDurationSec = auth.lesson.durationSec;
@@ -2407,7 +2285,6 @@ public class VideoPlayerActivity extends AppCompatActivity {
                         serverDeclaredQualities = auth.playback.qualities != null
                                 ? auth.playback.qualities
                                 : new ArrayList<>();
-                        seedQualitiesFromServerHint();
 
                         prevLesson = auth.navigation != null ? auth.navigation.prevLesson : null;
                         nextLesson = auth.navigation != null ? auth.navigation.nextLesson : null;
@@ -2511,17 +2388,17 @@ public class VideoPlayerActivity extends AppCompatActivity {
                 .setDataSourceFactory(dataSourceFactory);
 
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(15_000, 75_000, 450, 1_100)
+                .setBufferDurationsMs(30_000, 60_000, 1_000, 2_500)
                 .setBackBuffer(30_000, true)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
 
-        // YouTube-style ABR: fast 450ms startup at current network speed, ~3.2s automatic quality upgrade as bandwidth rises
+        // Reserve bandwidth and build a stable buffer before upgrading; downgrade earlier when it drains.
         AdaptiveTrackSelection.Factory adaptiveFactory = new AdaptiveTrackSelection.Factory(
-                3_200,
-                9_000,
-                2_000,
-                0.85f
+                12_000,
+                25_000,
+                15_000,
+                0.75f
         );
         trackSelector = new DefaultTrackSelector(this, adaptiveFactory);
         trackSelector.setParameters(
@@ -3073,10 +2950,17 @@ public class VideoPlayerActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         ForceUpdateManager.setCurrentActivity(this);
+        activityResumed = true;
+        uiHandler.removeCallbacks(teacherRefreshTask);
+        uiHandler.post(teacherRefreshTask);
     }
 
     @Override
     protected void onStop() {
+        activityResumed = false;
+        uiHandler.removeCallbacks(teacherRefreshTask);
+        teacherRequestVersion++;
+        teacherRefreshInFlight = false;
         OfflineDownloadService.removeObserver(downloadObserver);
         super.onStop();
         if (player != null) {

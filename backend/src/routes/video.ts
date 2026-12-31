@@ -1,3 +1,6 @@
+import { checkLessonAccess } from '../lib/lessonAccess';
+import { getLessonTeacherMetadata } from './lessonMetadata';
+import { serializeLessonTeacher } from '../lib/lessonTeacher';
 import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import fs from 'fs';
@@ -57,14 +60,13 @@ import {
   makeVirtualMasterUrl,
   parseRequestedQualityHeight,
   probeSourceMetadata,
+  STANDARD_QUALITY_SPECS,
   streamAndCacheQualityDownloadMp4,
 } from '../lib/videoRenditions';
 import { getOrComputeCatalogCache } from '../lib/edgeCache';
 import {
-  EffectiveEnrollmentState,
   EnrollmentTier,
   isPaidActiveEnrollment,
-  resolveEffectiveEnrollmentState,
   resolvePaidPriceCents,
 } from '../lib/courseAds';
 import {
@@ -123,117 +125,6 @@ function shouldCountNewLessonView(viewerKey: string, lessonId: string): boolean 
   return true;
 }
 
-async function checkLessonAccess(lessonId: string, user?: { sub: string; role: string }) {
-  const cachedTree = await getOrComputeCatalogCache(`video:lesson-tree:${lessonId}`, 45_000, () =>
-    prisma.lesson.findUnique({
-      where: { id: lessonId },
-      include: {
-        videoAsset: true,
-        chapter: {
-          include: {
-            course: {
-              include: {
-                chapters: {
-                  orderBy: { sortOrder: 'asc' },
-                  include: {
-                    lessons: {
-                      where: { isPublished: true },
-                      orderBy: { sortOrder: 'asc' },
-                      select: {
-                        id: true,
-                        title: true,
-                        durationSec: true,
-                        isDemo: true,
-                        thumbnailUrl: true,
-                        lectureNumber: true,
-                        sortOrder: true,
-                        topic: true,
-                        teacherProfileId: true,
-                      },
-                    },
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-    })
-  );
-  const lesson = cachedTree.data;
-
-  if (!lesson || !lesson.isPublished) {
-    return {
-      allowed: false,
-      status: 404,
-      reason: 'Lesson not found',
-      lesson: null,
-      enrollmentTier: null as EnrollmentTier | null,
-      effectiveEnrollment: null as EffectiveEnrollmentState | null,
-    };
-  }
-
-  const course = lesson.chapter.course;
-  if (user?.role === 'ADMIN') {
-    const adminState = resolveEffectiveEnrollmentState({ accessTier: 'PAID_AD_FREE' });
-    return {
-      allowed: true,
-      status: 200,
-      reason: 'ADMIN_ACCESS',
-      lesson,
-      enrollmentTier: 'PAID_AD_FREE' as EnrollmentTier,
-      effectiveEnrollment: adminState,
-    };
-  }
-
-  if (user) {
-    const enrollment = await prisma.enrollment.findUnique({
-      where: { userId_courseId: { userId: user.sub, courseId: course.id } },
-    });
-    if (isPaidActiveEnrollment(enrollment)) {
-      const eff = resolveEffectiveEnrollmentState(enrollment!);
-      return {
-        allowed: true,
-        status: 200,
-        reason: 'ENROLLED',
-        lesson,
-        enrollmentTier: eff.effectiveTier,
-        effectiveEnrollment: eff,
-      };
-    }
-  }
-
-  if (lesson.isDemo) {
-    return {
-      allowed: true,
-      status: 200,
-      reason: 'DEMO_PREVIEW',
-      lesson,
-      enrollmentTier: null as EnrollmentTier | null,
-      effectiveEnrollment: null as EffectiveEnrollmentState | null,
-    };
-  }
-
-  if (!user) {
-    return {
-      allowed: false,
-      status: 401,
-      reason: 'Please sign in and enroll in this course to unlock video lessons',
-      lesson,
-      enrollmentTier: null as EnrollmentTier | null,
-      effectiveEnrollment: null as EffectiveEnrollmentState | null,
-    };
-  }
-
-  return {
-    allowed: false,
-    status: 403,
-    reason: 'Please purchase this course to unlock video lessons',
-    lesson,
-    enrollmentTier: null as EnrollmentTier | null,
-    effectiveEnrollment: null as EffectiveEnrollmentState | null,
-  };
-}
 
 async function executeLessonAuthorizationCore(
   req: AuthRequest,
@@ -339,24 +230,24 @@ async function executeLessonAuthorizationCore(
         !sourceTarget.toLowerCase().endsWith('.m3u8') &&
         isFfmpegAvailable()
       ) {
-        // Read in-memory cached probe immediately (0ms) and warm uncached lessons asynchronously
-        // so video startup is NEVER delayed by an FFmpeg subprocess.
-        probedMp4Meta = getCachedProbedMetadata(lesson.id);
-        if (!probedMp4Meta) {
-          void probeSourceMetadata({
+        // Establish the real source ceiling and duration before issuing an HLS
+        // ticket. Otherwise an uncached MP4 would stay single-quality forever.
+        probedMp4Meta = getCachedProbedMetadata(lesson.id) ||
+          await probeSourceMetadata({
             lessonId: lesson.id,
             sourceMode,
             sourceTarget,
             knownDurationSec: lesson.durationSec || 0,
             qualitiesJson: asset?.qualitiesJson,
           }).catch(() => null);
-        }
       }
 
-      // Stream MP4 lessons directly as native MP4 byte-ranges from R2 (`CDN_EDGE` on Android,
-      // encrypted SW Enclave `mp4MseEngine` on Web) instead of on-the-fly 6s FFmpeg `.ts` chunks.
-      // This eliminates Render 0.5-vCPU transcoding stalls on quality changes and preserves 100% native MP4 A/V sync.
-      const useVirtualMultiBitrateHls = false;
+      // Real ABR needs separately encoded renditions. Rendering a smaller MP4
+      // surface does not lower its download bitrate. Prefer uploaded HLS above;
+      // existing MP4 lessons use the shared, cached segment transcoder.
+      const useVirtualMultiBitrateHls = streamType === 'MP4' &&
+        Boolean(probedMp4Meta?.playableByFfmpeg && probedMp4Meta.durationSec > 0);
+      if (useVirtualMultiBitrateHls) streamType = 'HLS';
       const effectiveLessonDurationSec =
         lesson.durationSec && lesson.durationSec > 0
           ? lesson.durationSec
@@ -698,6 +589,14 @@ async function executeLessonAuthorizationCore(
       }
 
       const parsedQualities: string[] = (() => {
+        if (useVirtualMultiBitrateHls && probedMp4Meta) {
+          return ['Auto', ...STANDARD_QUALITY_SPECS
+            .filter((tier) => tier.height <= probedMp4Meta.maxTier)
+            .map((tier) => tier.label)];
+        }
+        if (streamType === 'MP4') {
+          return ['Auto'];
+        }
         const standard = [1080, 720, 480, 360, 144];
         const buildLadderUpTo = (ceiling: number): string[] => {
           const tiers = standard.filter((t) => t <= ceiling);
@@ -732,7 +631,7 @@ async function executeLessonAuthorizationCore(
               heights.includes(360);
 
             // Expand single-tier MP4 records (e.g. ["Auto","720p"]) or legacy 4-tier defaults to include full 144p..ceiling ladder
-            if (useVirtualMultiBitrateHls || streamType === 'MP4' || heights.length === 1 || isOldFourTierDefault) {
+            if (useVirtualMultiBitrateHls || heights.length === 1 || isOldFourTierDefault) {
               return buildLadderUpTo(Math.max(...heights));
             }
 
@@ -766,17 +665,7 @@ async function executeLessonAuthorizationCore(
           chapterId: lesson.chapter.id,
           chapterTitle: lesson.chapter.title,
           teacherProfileId: lessonTeacherRow?.id || null,
-          teacher: lessonTeacherRow
-            ? {
-                id: lessonTeacherRow.id,
-                name: lessonTeacherRow.name,
-                title: lessonTeacherRow.subtitle || 'Instructor',
-                avatarUrl: lessonTeacherRow.avatarUrl
-                  ? toEdgeCachedMediaUrl(lessonTeacherRow.avatarUrl)
-                  : null,
-                slug: lessonTeacherRow.slug,
-              }
-            : null,
+          teacher: serializeLessonTeacher(lessonTeacherRow),
           thumbnailUrl: lesson.thumbnailUrl
             ? toEdgeCachedMediaUrl(lesson.thumbnailUrl)
             : courseThumb,
@@ -1894,6 +1783,9 @@ router.post('/lessons/:lessonId/progress', requireAuth, async (req: AuthRequest,
     next(err);
   }
 });
+
+// Refresh presentation metadata without issuing a playback ticket or resetting media.
+router.get('/lessons/:lessonId/metadata', optionalAuth, getLessonTeacherMetadata);
 
 /**
  * Toggle real Lesson Like / Unlike for authenticated students.

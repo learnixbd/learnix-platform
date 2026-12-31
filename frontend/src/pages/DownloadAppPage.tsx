@@ -490,7 +490,7 @@ export const DownloadAppPage: React.FC = () => {
   }, []);
 
   const apkUrl = resolveApiUrl(release?.apkDownloadUrl || '/app/download');
-  const versionName = release?.latestVersionName || '1.0.57';
+  const versionName = release?.latestVersionName || '1.0.58';
   const fileSizeLabel = release?.fileSizeMb ? `${release.fileSizeMb} MB` : '8.3 MB';
 
   return (

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import Hls from 'hls.js';
+import { createProtectedHlsLoader, createVodHlsConfig, selectHlsQuality } from '../lib/hlsPlayback';
 import {
   Play,
   Pause,
@@ -72,8 +73,6 @@ function fmtTime(sec: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-const STANDARD_TIERS_DESC = [1080, 720, 480, 360, 144] as const;
-
 function normalizeStandardTierHeight(width: number, height: number): number {
   if (!height || height <= 0) return 0;
   const shortEdge = width > 0 && height > 0 ? Math.min(width, height) : height;
@@ -84,45 +83,6 @@ function normalizeStandardTierHeight(width: number, height: number): number {
   if (shortEdge >= 640 && shortEdge <= 820) return 720;
   if (shortEdge >= 960 && shortEdge <= 1160) return 1080;
   return shortEdge;
-}
-
-function chooseOptimalTierForBandwidth(bps: number, ceilingTier: number): number {
-  const cap = ceilingTier >= 120 ? ceilingTier : 1080;
-  let desired: number;
-  if (!bps || bps <= 0) desired = Math.min(cap, 720);
-  else if (bps < 320_000) desired = 144;
-  else if (bps < 750_000) desired = 360;
-  else if (bps < 1_500_000) desired = 480;
-  else if (bps < 3_100_000) desired = 720;
-  else desired = 1080;
-  return Math.min(cap, desired);
-}
-
-function buildStandardQualityOptions(
-  width: number,
-  height: number
-): { maxTier: number; options: Array<{ index: number; label: string; height: number }> } {
-  const detected = normalizeStandardTierHeight(width, height);
-  const maxTier = detected >= 120 ? detected : 720;
-  const tiers: number[] = [];
-  if (maxTier > 1080) tiers.push(maxTier);
-  for (const t of STANDARD_TIERS_DESC) {
-    if (t <= maxTier && !tiers.includes(t)) {
-      tiers.push(t);
-    }
-  }
-  if (!tiers.includes(maxTier)) {
-    tiers.push(maxTier);
-    tiers.sort((a, b) => b - a);
-  }
-  if (tiers.length === 0) tiers.push(144);
-  return {
-    maxTier,
-    options: [
-      { index: -1, label: 'Auto', height: 0 },
-      ...tiers.map((t) => ({ index: t, label: `${t}p`, height: t })),
-    ],
-  };
 }
 
 function estimateInitialAbrBandwidthBps(): number {
@@ -171,10 +131,6 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
   const singleTapTimerRef = useRef<number | null>(null);
   const seekClearTimerRef = useRef<number | null>(null);
   const initialSyncFiredRef = useRef(false);
-  const isSingleTrackStreamRef = useRef(false);
-  const sourceMaxTierRef = useRef(0);
-  const activeQualityRef = useRef(-1);
-  const latestBandwidthBpsRef = useRef(estimateInitialAbrBandwidthBps());
   const bufferingTimerRef = useRef<number | null>(null);
   const lastPlaybackTimeRef = useRef(0);
   const lastTapRef = useRef<{ time: number; side: 'left' | 'right'; count: number }>({
@@ -204,7 +160,7 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
     { index: -1, label: 'Auto', height: 0 },
   ]);
   const [activeQuality, setActiveQuality] = useState(-1);
-  activeQualityRef.current = activeQuality;
+  const selectedHeightRef = useRef(-1);
   const [autoResolutionLabel, setAutoResolutionLabel] = useState<string>('');
   const [seekFeedback, setSeekFeedback] = useState<{ side: 'left' | 'right'; seconds: number } | null>(null);
   const [securityLocked, setSecurityLocked] = useState<string | null>(null);
@@ -299,9 +255,6 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
     setStreamError(null);
     setNextCountdown(null);
     initialSyncFiredRef.current = false;
-    isSingleTrackStreamRef.current = false;
-    sourceMaxTierRef.current = 0;
-    latestBandwidthBpsRef.current = estimateInitialAbrBandwidthBps();
     setQualities([{ index: -1, label: 'Auto', height: 0 }]);
     setActiveQuality(-1);
     setAutoResolutionLabel('');
@@ -314,6 +267,64 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
       mp4MseRef.current.destroy();
       mp4MseRef.current = null;
     }
+
+    const attachHls = (hls: Hls, source: string) => {
+      hlsRef.current = hls;
+      let networkRecoveries = 0;
+      let mediaRecoveries = 0;
+      hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
+        if (cancelled) return;
+        const seenHeights = new Set<number>();
+        const levels = data.levels.map((level, index) => {
+          const height = normalizeStandardTierHeight(level.width || 0, level.height || 0);
+          return { index, height, label: height ? `${height}p` : `Level ${index + 1}` };
+        }).sort((a, b) => b.height - a.height).filter((level) => {
+          if (!level.height) return true;
+          if (seenHeights.has(level.height)) return false;
+          seenHeights.add(level.height);
+          return true;
+        });
+        // Only advertise renditions that actually exist in the manifest.
+        setQualities([{ index: -1, label: 'Auto', height: 0 }, ...levels]);
+        const selected = levels.find((level) => level.height === selectedHeightRef.current);
+        if (selected) {
+          selectHlsQuality(hls, selected.index);
+          setActiveQuality(selected.index);
+        } else {
+          selectedHeightRef.current = -1;
+          setActiveQuality(-1);
+        }
+        video.playbackRate = playbackRate;
+        video.play().catch(() => {});
+      });
+      hls.on(Hls.Events.LEVEL_SWITCHED, (_evt, data) => {
+        if (cancelled) return;
+        const level = hls.levels[data.level];
+        const height = normalizeStandardTierHeight(level?.width || 0, level?.height || 0);
+        setAutoResolutionLabel(height ? `${height}p` : '');
+      });
+      hls.on(Hls.Events.FRAG_BUFFERED, () => {
+        networkRecoveries = 0;
+        mediaRecoveries = 0;
+        if (!cancelled) setStreamError(null);
+      });
+      hls.on(Hls.Events.ERROR, (_evt, data) => {
+        if (cancelled || !data.fatal) return;
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoveries < 4) {
+          const delayMs = Math.min(4000, 500 * ++networkRecoveries);
+          window.setTimeout(() => {
+            if (!cancelled && hlsRef.current === hls) hls.startLoad();
+          }, delayMs);
+        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries++ < 2) {
+          hls.recoverMediaError();
+        } else {
+          setBuffering(false);
+          setStreamError('Connection interrupted. Please check your network and retry.');
+        }
+      });
+      hls.attachMedia(video);
+      hls.loadSource(source);
+    };
 
     (async () => {
       try {
@@ -332,177 +343,27 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
             return;
           }
 
+          if (mounted.streamType === 'HLS' && !Hls.isSupported()) {
+            setBuffering(false);
+            setStreamError('Adaptive protected playback is unavailable in this browser. Please use a supported browser or the Learnix app.');
+            return;
+          }
+
           if (mounted.streamType === 'HLS' && Hls.isSupported()) {
-            const BaseLoader = Hls.DefaultConfig.loader;
-            class EnclavePortLoader extends BaseLoader {
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              load(context: any, _config: any, callbacks: any) {
-                const startTime = performance.now();
-                const rStart =
-                  typeof context.rangeStart === 'number' ? context.rangeStart : undefined;
-                const rEnd =
-                  typeof context.rangeEnd === 'number' ? context.rangeEnd - 1 : undefined;
-
-                fetchEnclaveHlsNode(activeMountId, String(context.url || 'lxe://root'), rStart, rEnd)
-                  .then((res) => {
-                    if (!res.ok) {
-                      callbacks.onError(
-                        { code: res.status || 403, text: res.error || `Stream error (${res.status})` },
-                        context,
-                        null
-                      );
-                      return;
-                    }
-                    const data: ArrayBuffer | string =
-                      context.responseType === 'arraybuffer'
-                        ? res.buffer || new ArrayBuffer(0)
-                        : res.text || '';
-                    const loaded =
-                      data instanceof ArrayBuffer ? data.byteLength : new Blob([data]).size;
-                    const now = performance.now();
-                    const elapsedMs = Math.max(25, now - startTime);
-                    const firstByteTime = startTime + Math.min(90, elapsedMs * 0.22);
-                    const transferMs = Math.max(20, now - firstByteTime);
-                    const rawBw = loaded > 0 ? Math.round((loaded * 8 * 1000) / transferMs) : 0;
-                    // Smooth out sub-140ms server disk-cache hits so ABR steps up gradually like YouTube without ping-pong
-                    const bwEstimate =
-                      context.responseType === 'arraybuffer' && elapsedMs < 140
-                        ? Math.min(rawBw, Math.max(1_450_000, latestBandwidthBpsRef.current * 1.45))
-                        : Math.min(rawBw, 9_500_000);
-                    if (context.responseType === 'arraybuffer' && bwEstimate > 0) {
-                      latestBandwidthBpsRef.current = Math.round(
-                        latestBandwidthBpsRef.current * 0.65 + bwEstimate * 0.35
-                      );
-                    }
-                    callbacks.onSuccess(
-                      { url: context.url, data },
-                      {
-                        aborted: false,
-                        loaded,
-                        total: loaded,
-                        chunkCount: 1,
-                        bwEstimate,
-                        loading: { start: startTime, first: firstByteTime, end: now },
-                        parsing: { start: now, end: now },
-                        buffering: { start: 0, first: 0, end: 0 },
-                      },
-                      context,
-                      null
-                    );
-                  })
-                  .catch((err) => {
-                    callbacks.onError(
-                      { code: 0, text: err instanceof Error ? err.message : 'Channel error' },
-                      context,
-                      null
-                    );
-                  });
-              }
-            }
-
-            const hls = new Hls({
-              enableWorker: false,
-              lowLatencyMode: false,
-              startLevel: -1,
-              startFragPrefetch: true,
-              testBandwidth: true,
-              capLevelToPlayerSize: false,
-              abrEwmaDefaultEstimate: estimateInitialAbrBandwidthBps(),
-              abrEwmaFastVoD: 3.5,
-              abrEwmaSlowVoD: 9.0,
-              abrBandWidthFactor: 0.88,
-              abrBandWidthUpFactor: 0.68,
-              maxStarvationDelay: 4,
-              maxLoadingDelay: 4,
-              maxBufferLength: 38,
-              maxMaxBufferLength: 75,
-              backBufferLength: 30,
-              maxBufferHole: 0.25,
-              maxFragLookUpTolerance: 0.15,
-              nudgeOffset: 0.1,
-              nudgeMaxRetry: 8,
-              fragLoadingMaxRetry: 5,
-              fragLoadingRetryDelay: 450,
-              manifestLoadingMaxRetry: 4,
-              levelLoadingMaxRetry: 4,
-              loader: EnclavePortLoader as unknown as typeof Hls.DefaultConfig.loader,
+            const EnclavePortLoader = createProtectedHlsLoader(async (context, signal) => {
+              const res = await fetchEnclaveHlsNode(
+                activeMountId, context.url || 'lxe://root', context.rangeStart,
+                typeof context.rangeEnd === 'number' ? context.rangeEnd - 1 : undefined,
+              );
+              if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+              if (!res.ok) throw Object.assign(new Error(res.error || `Stream error (${res.status})`), { code: res.status });
+              return { data: context.responseType === 'arraybuffer' ? res.buffer || new ArrayBuffer(0) : res.text || '' };
             });
-            hlsRef.current = hls;
-            hls.loadSource('lxe://root');
-            hls.attachMedia(video);
-
-            let networkRecoveries = 0;
-            hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
-              networkRecoveries = 0;
-              const seenHeights = new Set<number>();
-              const parsedLevels = data.levels
-                .map((lvl, idx) => {
-                  const tierH = normalizeStandardTierHeight(lvl.width || 0, lvl.height || 0);
-                  return {
-                    index: idx,
-                    height: tierH,
-                    bitrate: lvl.bitrate || 0,
-                    label: tierH > 0 ? `${tierH}p` : `Level ${idx + 1}`,
-                  };
-                })
-                .sort((a, b) => b.height - a.height || b.bitrate - a.bitrate)
-                .filter((lvl) => {
-                  if (lvl.height === 0) return true;
-                  if (seenHeights.has(lvl.height)) return false;
-                  seenHeights.add(lvl.height);
-                  return true;
-                });
-              if (parsedLevels.length >= 2) {
-                isSingleTrackStreamRef.current = false;
-                setQualities([{ index: -1, label: 'Auto', height: 0 }, ...parsedLevels]);
-              } else {
-                const singleLvl = data.levels[0];
-                const built = buildStandardQualityOptions(
-                  singleLvl?.width || 1280,
-                  singleLvl?.height || 720
-                );
-                isSingleTrackStreamRef.current = true;
-                sourceMaxTierRef.current = built.maxTier;
-                setQualities(built.options);
-                const startTier = chooseOptimalTierForBandwidth(
-                  latestBandwidthBpsRef.current,
-                  built.maxTier
-                );
-                setAutoResolutionLabel(`${startTier}p`);
-              }
-              setActiveQuality(-1);
-              if (resumePositionSec > 2) {
-                video.currentTime = resumePositionSec;
-              }
-              video.playbackRate = playbackRate;
-              setBuffering(false);
-              video.play().catch(() => {});
-            });
-
-            hls.on(Hls.Events.LEVEL_SWITCHED, (_evt, data) => {
-              const lvl = hls.levels[data.level];
-              if (lvl?.height) {
-                const tierH = normalizeStandardTierHeight(lvl.width || 0, lvl.height);
-                setAutoResolutionLabel(`${tierH || lvl.height}p`);
-              }
-            });
-
-            hls.on(Hls.Events.ERROR, (_evt, data) => {
-              if (data.fatal) {
-                if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoveries < 3) {
-                  networkRecoveries += 1;
-                  const delayMs = Math.min(3000, 500 * networkRecoveries);
-                  window.setTimeout(() => {
-                    if (!cancelled && hlsRef.current) hlsRef.current.startLoad();
-                  }, delayMs);
-                } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-                  hls.recoverMediaError();
-                } else {
-                  setBuffering(false);
-                  setStreamError('Protected stream interrupted. Please reload the page.');
-                }
-              }
-            });
+            attachHls(new Hls({
+              ...createVodHlsConfig(estimateInitialAbrBandwidthBps()),
+              startPosition: resumePositionSec > 2 ? resumePositionSec : -1,
+              loader: EnclavePortLoader,
+            }), 'lxe://root');
             return;
           }
 
@@ -515,31 +376,10 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
             playbackRate,
             onMetadataReady: (vh, vw) => {
               if (cancelled) return;
-              if (vh > 0) {
-                const built = buildStandardQualityOptions(vw || video.videoWidth || 0, vh);
-                isSingleTrackStreamRef.current = true;
-                sourceMaxTierRef.current = built.maxTier;
-                setQualities(built.options);
-                const startTier = chooseOptimalTierForBandwidth(
-                  latestBandwidthBpsRef.current,
-                  built.maxTier
-                );
-                setAutoResolutionLabel(`${startTier}p`);
-                mp4MseRef.current?.setTargetTierHeight(startTier);
-              }
+              const height = normalizeStandardTierHeight(vw, vh);
+              setAutoResolutionLabel(height ? `${height}p` : '');
               setBuffering(false);
               video.play().catch(() => {});
-            },
-            onBandwidthSample: (bps) => {
-              if (cancelled || bps <= 0) return;
-              latestBandwidthBpsRef.current = bps;
-              if (isSingleTrackStreamRef.current && sourceMaxTierRef.current >= 120) {
-                const nextAutoTier = chooseOptimalTierForBandwidth(bps, sourceMaxTierRef.current);
-                setAutoResolutionLabel(`${nextAutoTier}p`);
-                if (activeQualityRef.current === -1) {
-                  mp4MseRef.current?.setTargetTierHeight(nextAutoTier);
-                }
-              }
             },
             onFatalError: (msg) => {
               if (!cancelled) {
@@ -599,224 +439,43 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
         const isHls = resolvedStreamType === 'HLS';
 
         if (isHls && Hls.isSupported()) {
-          const BaseLoader = Hls.DefaultConfig.loader;
-          class BsaSecureLoader extends BaseLoader {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            load(context: any, config: any, callbacks: any) {
-              const targetUrl = resolveApiUrl(context.url);
-              const isManifestReq = context.responseType !== 'arraybuffer';
-              buildBsaProofHeaders('GET', targetUrl, proofSeed)
-                .then((proofHeaders) => {
-                  const reqNonce = proofHeaders['X-Learnix-Nonce'] || '';
-                  const hdrs: Record<string, string> = {
-                    ...proofHeaders,
-                    'X-Learnix-Seg-Drm': 'LXSEG1',
-                  };
-                  if (isManifestReq) hdrs['X-Learnix-Drm'] = 'LXDRM1';
-                  if (isNativeMobile()) hdrs['X-Learnix-Client'] = 'android-native';
-                  if (context.rangeStart !== undefined && context.rangeEnd !== undefined) {
-                    hdrs.Range = `bytes=${context.rangeStart}-${context.rangeEnd - 1}`;
-                  }
-                  const startTime = performance.now();
-                  return secureFetch(targetUrl, {
-                    method: 'GET',
-                    credentials: 'include',
-                    headers: hdrs,
-                  }).then(async (resp) => {
-                    if (!resp.ok) {
-                      callbacks.onError(
-                        { code: resp.status, text: `Stream error (${resp.status})` },
-                        context,
-                        resp
-                      );
-                      return;
-                    }
-                    let data: ArrayBuffer | string;
-                    if (context.responseType === 'arraybuffer') {
-                      const rawBuf = await resp.arrayBuffer();
-                      const segMode = resp.headers.get('x-lx-seg-mode');
-                      const segIv = resp.headers.get('x-lx-seg-iv');
-                      data =
-                        segMode === 'LXSEG1' && segIv
-                          ? await unsealLxSeg1Buffer(rawBuf, proofSeed, targetUrl, reqNonce, segIv)
-                          : rawBuf;
-                    } else {
-                      const rawText = await resp.text();
-                      data = rawText.startsWith('LXDRM1.')
-                        ? await unsealDrmEnvelope(rawText, proofSeed)
-                        : rawText;
-                    }
-                    const loaded =
-                      data instanceof ArrayBuffer ? data.byteLength : new Blob([data]).size;
-                    const now = performance.now();
-                    const elapsedMs = Math.max(25, now - startTime);
-                    const firstByteTime = startTime + Math.min(90, elapsedMs * 0.22);
-                    const transferMs = Math.max(20, now - firstByteTime);
-                    const rawBw = loaded > 0 ? Math.round((loaded * 8 * 1000) / transferMs) : 0;
-                    // Smooth out sub-140ms server disk-cache hits so ABR steps up gradually like YouTube without ping-pong
-                    const bwEstimate =
-                      context.responseType === 'arraybuffer' && elapsedMs < 140
-                        ? Math.min(rawBw, Math.max(1_450_000, latestBandwidthBpsRef.current * 1.45))
-                        : Math.min(rawBw, 9_500_000);
-                    if (context.responseType === 'arraybuffer' && bwEstimate > 0) {
-                      latestBandwidthBpsRef.current = Math.round(
-                        latestBandwidthBpsRef.current * 0.65 + bwEstimate * 0.35
-                      );
-                    }
-                    callbacks.onSuccess(
-                      { url: targetUrl, data },
-                      {
-                        aborted: false,
-                        loaded,
-                        total: loaded,
-                        chunkCount: 1,
-                        bwEstimate,
-                        loading: { start: startTime, first: firstByteTime, end: now },
-                        parsing: { start: now, end: now },
-                        buffering: { start: 0, first: 0, end: 0 },
-                      },
-                      context,
-                      resp
-                    );
-                  });
-                })
-                .catch((err) => {
-                  callbacks.onError(
-                    { code: 0, text: err instanceof Error ? err.message : 'Network error' },
-                    context,
-                    null
-                  );
-                });
+          const BsaSecureLoader = createProtectedHlsLoader(async (context, signal) => {
+            const targetUrl = resolveApiUrl(context.url);
+            const proofHeaders = await buildBsaProofHeaders('GET', targetUrl, proofSeed);
+            if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+            const reqNonce = proofHeaders['X-Learnix-Nonce'] || '';
+            const headers: Record<string, string> = { ...proofHeaders, 'X-Learnix-Seg-Drm': 'LXSEG1' };
+            if (context.responseType !== 'arraybuffer') headers['X-Learnix-Drm'] = 'LXDRM1';
+            if (isNativeMobile()) headers['X-Learnix-Client'] = 'android-native';
+            if (context.rangeStart !== undefined && context.rangeEnd !== undefined) {
+              headers.Range = `bytes=${context.rangeStart}-${context.rangeEnd - 1}`;
             }
-          }
-
-          const hls = new Hls({
-            enableWorker: true,
-            lowLatencyMode: false,
-            startLevel: -1,
-            startFragPrefetch: true,
-            testBandwidth: true,
-            capLevelToPlayerSize: false,
-            abrEwmaDefaultEstimate: estimateInitialAbrBandwidthBps(),
-            abrEwmaFastVoD: 3.5,
-            abrEwmaSlowVoD: 9.0,
-            abrBandWidthFactor: 0.88,
-            abrBandWidthUpFactor: 0.68,
-            maxStarvationDelay: 4,
-            maxLoadingDelay: 4,
-            maxBufferLength: 45,
-            maxMaxBufferLength: 90,
-            backBufferLength: 40,
-            maxBufferHole: 0.25,
-            maxFragLookUpTolerance: 0.15,
-            nudgeOffset: 0.1,
-            nudgeMaxRetry: 8,
-            fragLoadingMaxRetry: 6,
-            fragLoadingRetryDelay: 450,
-            manifestLoadingMaxRetry: 5,
-            levelLoadingMaxRetry: 5,
-            ...(isCdnEdge
-              ? {
-                  xhrSetup: (xhr: XMLHttpRequest) => {
-                    xhr.withCredentials = false;
-                  },
-                }
-              : {
-                  loader: BsaSecureLoader as unknown as typeof Hls.DefaultConfig.loader,
-                }),
-          });
-          hlsRef.current = hls;
-          hls.loadSource(gatewayUrl);
-          hls.attachMedia(video);
-
-          let networkRecoveries = 0;
-
-          hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
-            networkRecoveries = 0;
-            const seenHeights = new Set<number>();
-            const parsedLevels = data.levels
-              .map((lvl, idx) => {
-                const tierH = normalizeStandardTierHeight(lvl.width || 0, lvl.height || 0);
-                return {
-                  index: idx,
-                  height: tierH,
-                  bitrate: lvl.bitrate || 0,
-                  label: tierH > 0 ? `${tierH}p` : `Level ${idx + 1}`,
-                };
-              })
-              .sort((a, b) => b.height - a.height || b.bitrate - a.bitrate)
-              .filter((lvl) => {
-                if (lvl.height === 0) return true;
-                if (seenHeights.has(lvl.height)) return false;
-                seenHeights.add(lvl.height);
-                return true;
-              });
-            if (parsedLevels.length >= 2) {
-              isSingleTrackStreamRef.current = false;
-              setQualities([{ index: -1, label: 'Auto', height: 0 }, ...parsedLevels]);
+            const response = await secureFetch(targetUrl, { method: 'GET', credentials: 'include', headers, signal });
+            if (!response.ok) throw Object.assign(new Error(`Stream error (${response.status})`), { code: response.status });
+            let data: ArrayBuffer | string;
+            if (context.responseType === 'arraybuffer') {
+              const raw = await response.arrayBuffer();
+              const iv = response.headers.get('x-lx-seg-iv');
+              data = response.headers.get('x-lx-seg-mode') === 'LXSEG1' && iv
+                ? await unsealLxSeg1Buffer(raw, proofSeed, targetUrl, reqNonce, iv) : raw;
             } else {
-              const singleLvl = data.levels[0];
-              const built = buildStandardQualityOptions(
-                singleLvl?.width || 1280,
-                singleLvl?.height || 720
-              );
-              isSingleTrackStreamRef.current = true;
-              sourceMaxTierRef.current = built.maxTier;
-              setQualities(built.options);
-              const startTier = chooseOptimalTierForBandwidth(
-                latestBandwidthBpsRef.current,
-                built.maxTier
-              );
-              setAutoResolutionLabel(`${startTier}p`);
+              const raw = await response.text();
+              data = raw.startsWith('LXDRM1.') ? await unsealDrmEnvelope(raw, proofSeed) : raw;
             }
-            setActiveQuality(-1);
-            if (resumePositionSec > 2) {
-              video.currentTime = resumePositionSec;
-            }
-            video.playbackRate = playbackRate;
-            setBuffering(false);
+            return { data, url: targetUrl };
           });
-
-          hls.on(Hls.Events.LEVEL_SWITCHED, (_evt, data) => {
-            const lvl = hls.levels[data.level];
-            if (lvl?.height) {
-              const tierH = normalizeStandardTierHeight(lvl.width || 0, lvl.height);
-              setAutoResolutionLabel(`${tierH || lvl.height}p`);
-            }
-          });
-
-          hls.on(Hls.Events.ERROR, (_evt, data) => {
-            if (data.fatal) {
-              if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoveries < 5) {
-                networkRecoveries += 1;
-                const delayMs = Math.min(4000, 500 * networkRecoveries);
-                window.setTimeout(() => {
-                  if (!cancelled && hlsRef.current) hlsRef.current.startLoad();
-                }, delayMs);
-              } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-                hls.recoverMediaError();
-              } else {
-                setBuffering(false);
-                setStreamError('Connection interrupted. Please check your network and retry.');
-              }
-            }
-          });
+          attachHls(new Hls({
+            ...createVodHlsConfig(estimateInitialAbrBandwidthBps()),
+            startPosition: resumePositionSec > 2 ? resumePositionSec : -1,
+            ...(isCdnEdge ? { xhrSetup: (xhr: XMLHttpRequest) => { xhr.withCredentials = false; } } : { loader: BsaSecureLoader }),
+          }), gatewayUrl);
         } else if (isCdnEdge) {
           video.crossOrigin = 'anonymous';
           video.src = gatewayUrl;
           video.load();
           video.onloadedmetadata = () => {
-            if (video.videoHeight > 0) {
-              const built = buildStandardQualityOptions(video.videoWidth || 0, video.videoHeight);
-              isSingleTrackStreamRef.current = true;
-              sourceMaxTierRef.current = built.maxTier;
-              setQualities(built.options);
-              const startTier = chooseOptimalTierForBandwidth(
-                latestBandwidthBpsRef.current,
-                built.maxTier
-              );
-              setAutoResolutionLabel(`${startTier}p`);
-            }
+            const height = normalizeStandardTierHeight(video.videoWidth, video.videoHeight);
+            setAutoResolutionLabel(height ? `${height}p` : '');
             if (resumePositionSec > 2) video.currentTime = resumePositionSec;
             video.playbackRate = playbackRate;
             setBuffering(false);
@@ -841,6 +500,7 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
 
     return () => {
       cancelled = true;
+      video.onloadedmetadata = null;
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
@@ -995,46 +655,11 @@ export const PremiumVideoPlayer: React.FC<PremiumVideoPlayerProps> = ({
   };
 
   const handleQualityChange = (levelIndex: number) => {
+    const hls = hlsRef.current;
+    if (!hls || (levelIndex !== -1 && !hls.levels[levelIndex])) return;
+    selectedHeightRef.current = qualities.find((q) => q.index === levelIndex)?.height || -1;
     setActiveQuality(levelIndex);
-    activeQualityRef.current = levelIndex;
-    if (hlsRef.current && !isSingleTrackStreamRef.current) {
-      if (levelIndex === -1) {
-        // Re-enable smooth YouTube ABR without flushing existing playout buffer
-        hlsRef.current.loadLevel = -1;
-        hlsRef.current.nextLevel = -1;
-      } else {
-        const v = videoRef.current;
-        let forwardBufSec = 0;
-        if (v && v.buffered.length > 0) {
-          for (let i = 0; i < v.buffered.length; i++) {
-            const s = v.buffered.start(i);
-            const e = v.buffered.end(i);
-            if (v.currentTime >= s - 0.5 && v.currentTime <= e) {
-              forwardBufSec = Math.max(0, e - v.currentTime);
-              break;
-            }
-          }
-        }
-        if (!v || v.paused || forwardBufSec < 1.5) {
-          hlsRef.current.currentLevel = levelIndex;
-        } else {
-          // Seamless YouTube-style switch: keep playing current buffered seconds with ZERO pause while loading next segment at chosen quality
-          hlsRef.current.loadLevel = levelIndex;
-          hlsRef.current.nextLevel = levelIndex;
-        }
-      }
-    } else if (isSingleTrackStreamRef.current) {
-      if (levelIndex === -1) {
-        const autoTier = chooseOptimalTierForBandwidth(
-          latestBandwidthBpsRef.current,
-          sourceMaxTierRef.current || 720
-        );
-        setAutoResolutionLabel(`${autoTier}p`);
-        mp4MseRef.current?.setTargetTierHeight(autoTier);
-      } else {
-        mp4MseRef.current?.setTargetTierHeight(levelIndex);
-      }
-    }
+    selectHlsQuality(hls, levelIndex);
     setSettingsMenu('none');
     scheduleHideControls();
   };

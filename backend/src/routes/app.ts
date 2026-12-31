@@ -9,7 +9,6 @@ import { isNativeAndroidClient } from '../lib/bsaSecurity';
 import { getPlatformConfig } from '../lib/platformConfig';
 import { getPaymentGatewayNumbers } from './wallet';
 import {
-  cleanupOldApkReleases,
   findLatestApkObjectKey,
   getAllActivePoolIds,
   getBucketNameForPool,
@@ -45,14 +44,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 58;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.57';
-const LATEST_DEFAULT_SIZE_MB = 8.58;
+const LATEST_DEFAULT_VERSION_CODE = 59;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.58';
+const LATEST_DEFAULT_SIZE_MB = 8.31;
 
-const DEFAULT_V1_0_57_NOTES = [
-  '- Seamless single-device switching: signing in on a new device automatically logs out the previous session without locking',
-  '- True multi-bitrate video streaming & accurate per-quality offline download sizes across 144p, 360p, 480p, 720p, and 1080p',
-  '- Ultra-fast preloaded Community Join screen with direct WhatsApp/Telegram app launch, 5-second join verification, and saved onboarding progress',
+const DEFAULT_V1_0_58_NOTES = [
+  '- Teacher assignments and profile photos now sync correctly across Android and web video players',
+  '- Teacher metadata refreshes during playback without restarting the video',
+  '- Refined automatic video quality adaptation with a persistent manual quality selection',
+  '- Redesigned responsive admin workspace with a premium overview, navigation, and light/dark themes',
 ].join('\n');
 
 const DEFAULT_V1_0_56_NOTES = [
@@ -481,7 +481,7 @@ export async function loadAndCacheActiveApkBinary(
           };
           touchApkBufferTtl();
 
-          // Ensure Cloudflare R2 pool also has this exact release object & old releases are pruned
+          // Sync this exact signed release to R2 while retaining previous APKs for rollback.
           void (async () => {
             try {
               const existingKey = await findLatestApkObjectKey(preferredKey);
@@ -494,7 +494,6 @@ export async function loadAndCacheActiveApkBinary(
                   contentType: 'application/vnd.android.package-archive',
                   cacheControl: 'no-cache',
                 });
-                await cleanupOldApkReleases(uploaded.objectKey);
                 console.log(`[Learnix R2 Auto-Sync] Synced ${uploaded.objectKey} to Cloudflare R2`);
               }
             } catch (syncErr) {
@@ -627,7 +626,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_57_NOTES,
+        releaseNotes: DEFAULT_V1_0_58_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -663,7 +662,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_57_NOTES,
+                releaseNotes: DEFAULT_V1_0_58_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),

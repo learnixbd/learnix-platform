@@ -281,6 +281,43 @@ export const WatchPage: React.FC = () => {
     };
   }, [lessonId, reloadNonce]);
 
+  // Presentation updates never replace stream credentials, the player, or its timeline.
+  useEffect(() => {
+    if (!lessonId || loading || data?.lesson.id !== lessonId) return;
+    let active = true;
+    let inFlight = false;
+    const refreshTeacher = async () => {
+      if (!active || inFlight || document.visibilityState !== 'visible') return;
+      inFlight = true;
+      try {
+        const metadata = await apiFetch<{
+          lessonId: string;
+          teacherProfileId: string | null;
+          teacher: AuthPlaybackResponse['lesson']['teacher'];
+        }>('/video/lessons/' + lessonId + '/metadata', { cache: 'no-store' });
+        if (!active || metadata.lessonId !== lessonId) return;
+        setData((current) => current?.lesson.id === lessonId ? {
+          ...current,
+          lesson: { ...current.lesson, teacherProfileId: metadata.teacherProfileId, teacher: metadata.teacher },
+        } : current);
+      } catch {
+        // Keep playing through a temporary metadata/network failure.
+      } finally {
+        inFlight = false;
+      }
+    };
+    const timer = window.setInterval(() => { void refreshTeacher(); }, 30_000);
+    const onFocus = () => { void refreshTeacher(); };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, [lessonId, loading, data?.lesson.id, user?.id]);
+
   const handleProgressSync = useCallback(
     async (positionSec: number, durationSec: number, rate: number, completed?: boolean) => {
       if (!user || !lessonId) return;
@@ -514,6 +551,7 @@ export const WatchPage: React.FC = () => {
           {/* 1. Video Player */}
           <div className="sm:rounded-2xl 2xl:rounded-3xl overflow-hidden shadow-lg">
         <PremiumVideoPlayer
+          key={data.lesson.id}
           bsaHash={data.playback.bsaHash}
           proofSeed={data.playback.proofSeed}
           enclaveMountId={enclaveMountId}

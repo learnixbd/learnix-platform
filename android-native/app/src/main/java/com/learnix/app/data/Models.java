@@ -434,6 +434,20 @@ public final class Models {
         public boolean canDelete;
     }
 
+    public static class LessonTeacher {
+        public String id;
+        public String name;
+        public String title;
+        public String avatarUrl;
+        public String slug;
+    }
+
+    public static class LessonMetadataResponse {
+        public String lessonId;
+        public String teacherProfileId;
+        public LessonTeacher teacher;
+    }
+
     public static class AuthorizedLesson {
         public String id;
         public String title;
@@ -444,6 +458,8 @@ public final class Models {
         public String courseId;
         public String courseSlug;
         public String courseTitle;
+        public String teacherProfileId;
+        public LessonTeacher teacher;
         public String chapterTitle;
         public String thumbnailUrl;
         public String createdAt;

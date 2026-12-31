@@ -1,5 +1,22 @@
 # Learnix Production Video Streaming CDN Architecture
 
+## Playback quality behavior
+
+Web and native Android start in **Auto**. The streaming engine chooses an encoded rendition using measured download throughput and available playback buffer. Selecting a resolution fixes that track during the current playback session until the viewer selects Auto or opens another lesson. Web switches after the playing fragment; Android uses a fixed Media3 video track override. Neither operation restarts the video or changes playback speed.
+
+Uploaded multi-rendition HLS is preferred. Existing MP4 lessons use cached server-side HLS transcoding when FFmpeg can read their metadata. Menus show actual manifest tracks; a source with only one encoded track cannot save bandwidth by shrinking its display surface. Without a usable transcoder, MP4 playback remains at its source quality.
+
+Cold transcoding consumes server CPU and can delay startup or a newly requested rendition. For predictable playback under load, prepare and register the multi-rendition HLS asset using the upload workflow below. Fixed high quality still requires enough network throughput; Auto provides the best protection against rebuffering.
+
+Playback regression checks:
+
+```bash
+npm --prefix frontend run test:video
+npm --prefix backend run test:video
+```
+
+The backend check generates a local test pattern and test tone, then verifies real rendition availability, segment cache reuse, short final segments, and A/V timestamps across quality changes. It does not download external media or update database records.
+
 ## 1. End-to-End Request Flow (Zero-Proxy Edge Caching)
 
 ```

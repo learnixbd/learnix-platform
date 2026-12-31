@@ -54,6 +54,8 @@ import { invalidateClientEdgeCache } from '../lib/edgeCache';
 import { useAuth } from '../context/AuthContext';
 import { useLearnixTheme } from '../lib/theme';
 import { AdminCommunitySettingsCard } from '../components/CommunityJoinModal';
+import { AdminWorkspace } from '../components/AdminWorkspace';
+import { AdminOverview } from '../components/AdminOverview';
 import { AdminPlatformFeaturesTab } from '../components/AdminPlatformFeaturesTab';
 import { CreatorAvatarGraphic, resetCreatorsMemoryCache } from '../components/CreatorsSection';
 
@@ -316,7 +318,7 @@ type AdminTabId =
   | 'app-updates';
 
 const ACCENT_SWATCHES = [
-  '#1570EF',
+  '#7757D5',
   '#0284C7',
   '#059669',
   '#E11D48',
@@ -392,7 +394,7 @@ const SwitchToggle: React.FC<{
       ? 'bg-emerald-500'
       : accent === 'rose'
         ? 'bg-rose-500'
-        : 'bg-[#1570EF]';
+        : 'bg-[#7757D5]';
 
   return (
     <button
@@ -474,7 +476,7 @@ export const AdminDashboardPage: React.FC = () => {
     bio: '',
     avatarUrl: '',
     badgeBg: '#FFFFFF',
-    accentColor: '#1570EF',
+    accentColor: '#7757D5',
     keywordsText: '',
     courseIds: [] as string[],
     showOnHome: true,
@@ -486,7 +488,7 @@ export const AdminDashboardPage: React.FC = () => {
     bio: '',
     avatarUrl: '',
     badgeBg: '#FFFFFF',
-    accentColor: '#1570EF',
+    accentColor: '#7757D5',
     keywordsText: '',
     courseIds: [] as string[],
     showOnHome: true,
@@ -1311,7 +1313,7 @@ export const AdminDashboardPage: React.FC = () => {
       bio: '',
       avatarUrl: '',
       badgeBg: kind === 'CREATOR' ? '#FFFFFF' : '#E2E8F0',
-      accentColor: kind === 'CREATOR' ? '#1570EF' : '#1E3A8A',
+      accentColor: kind === 'CREATOR' ? '#7757D5' : '#1E3A8A',
       keywordsText: '',
       courseIds: [],
       showOnHome: kind === 'CREATOR',
@@ -1447,7 +1449,7 @@ export const AdminDashboardPage: React.FC = () => {
       bio: entry.bio || '',
       avatarUrl: entry.avatarUrl || '',
       badgeBg: entry.badgeBg || (entry.kind === 'CREATOR' ? '#FFFFFF' : '#E2E8F0'),
-      accentColor: entry.accentColor || '#1570EF',
+      accentColor: entry.accentColor || '#7757D5',
       keywordsText: (entry.keywords || []).join(', '),
       courseIds: entry.courseIds || [],
       showOnHome: entry.showOnHome,
@@ -2874,7 +2876,7 @@ export const AdminDashboardPage: React.FC = () => {
   // Cohesive Flagship Dark & Light Theme Tokens
   const pageBg = isDark ? 'bg-[#060A13] text-slate-100' : 'bg-[#F5F8FC] text-slate-900';
   const cardSurface = isDark
-    ? 'bg-[#0C1221] border-white/[0.08] shadow-[0_14px_38px_rgba(0,0,0,0.45)]'
+    ? 'bg-[#1b2032] border-white/[0.08] shadow-[0_14px_38px_rgba(0,0,0,0.45)]'
     : 'bg-white border-slate-200/90 shadow-[0_1px_3px_rgba(15,23,42,0.03),0_10px_28px_rgba(15,23,42,0.04)]';
   const subtleSurface = isDark
     ? 'bg-[#080D18] border-white/[0.07]'
@@ -2883,8 +2885,8 @@ export const AdminDashboardPage: React.FC = () => {
     ? 'bg-[#10182B] border-white/[0.08]'
     : 'bg-white border-slate-200/85';
   const inputClass = isDark
-    ? 'bg-[#080D18] border-white/[0.11] text-slate-100 placeholder-slate-500 focus:border-[#1570EF]'
-    : 'bg-slate-50/80 border-slate-200 text-slate-900 placeholder-slate-400 focus:bg-white focus:border-[#1570EF]';
+    ? 'bg-[#080D18] border-white/[0.11] text-slate-100 placeholder-slate-500 focus:border-[#7757D5]'
+    : 'bg-slate-50/80 border-slate-200 text-slate-900 placeholder-slate-400 focus:bg-white focus:border-[#7757D5]';
   const headingText = isDark ? 'text-slate-100' : 'text-slate-900';
   const bodyText = isDark ? 'text-slate-300' : 'text-slate-600';
   const mutedText = isDark ? 'text-slate-400' : 'text-slate-500';
@@ -2978,137 +2980,21 @@ export const AdminDashboardPage: React.FC = () => {
   ];
 
   return (
-    <div
-      style={{ colorScheme: isDark ? 'dark' : 'light' }}
-      className={`min-h-[calc(100vh-4rem)] transition-colors ${pageBg}`}
-    >
-      <div className="lx-wide-shell py-6 sm:py-8 pb-24 space-y-6">
-        {/* Top Admin Header with Accent Top Strip & Edge Cache Controls */}
-        <div className={`relative overflow-hidden rounded-2xl border ${cardSurface}`}>
-          <div className="h-1 w-full bg-gradient-to-r from-[#1570EF] via-indigo-500 to-emerald-500" />
-          <div className="px-5 py-4 sm:px-6 sm:py-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5">
-              <div
-                style={{ color: '#FFFFFF' }}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#1570EF] to-indigo-600 shadow-sm"
-              >
-                <LayoutDashboard className="h-5 w-5" />
-              </div>
-              <div>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h1
-                    className={`font-display text-xl sm:text-2xl font-extrabold tracking-tight ${headingText}`}
-                  >
-                    Admin Panel
-                  </h1>
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
-                      isDark
-                        ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300'
-                        : 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                    }`}
-                  >
-                    <Zap className="h-3 w-3" />
-                    <span>Edge Cache Active</span>
-                  </span>
-                </div>
-                <p className={`text-xs sm:text-[13px] mt-0.5 ${mutedText}`}>
-                  Manage courses, creators, teachers, lectures, exams, students, and app updates.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handlePurgeEdgeCache}
-                disabled={purgingCache}
-                title="Refresh storefront edge cache immediately"
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${secondaryBtn}`}
-              >
-                <Zap className={`h-3.5 w-3.5 text-amber-500 ${purgingCache ? 'animate-pulse' : ''}`} />
-                <span>{purgingCache ? 'Purging...' : 'Refresh Cache'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => loadAdminData(true)}
-                disabled={isRefreshing}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${secondaryBtn}`}
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-                <span>Sync</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setTab('creators');
-                  setShowCreateProfile(true);
-                }}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${secondaryBtn}`}
-              >
-                <Sparkles className="h-3.5 w-3.5 text-[#1570EF]" />
-                <span>Creators &amp; Teachers</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setTab('r2-upload')}
-                style={{ color: '#FFFFFF' }}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#1570EF] hover:bg-[#175CD3] px-4 py-2 text-xs font-semibold text-white shadow-sm transition-colors cursor-pointer"
-              >
-                <UploadCloud className="h-3.5 w-3.5" />
-                <span>Upload Video</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Mobile & Tablet Horizontal Segmented Tab Bar */}
-        <div className="lg:hidden">
-          <div
-            className={`no-scrollbar flex items-center gap-1.5 overflow-x-auto rounded-2xl border p-1.5 ${cardSurface}`}
-          >
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const active = tab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setTab(item.id)}
-                  style={active ? { color: '#FFFFFF' } : undefined}
-                  className={`shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all cursor-pointer ${
-                    active
-                      ? 'bg-[#1570EF] text-white shadow-sm'
-                      : isDark
-                        ? 'text-slate-300 hover:bg-white/[0.05]'
-                        : 'text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span>{item.label}</span>
-                  {typeof item.count === 'number' && (
-                    <span
-                      style={active ? { color: '#FFFFFF' } : undefined}
-                      className={`ml-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
-                        active
-                          ? 'bg-white/20'
-                          : isDark
-                            ? 'bg-white/[0.08] text-slate-300'
-                            : 'bg-slate-200/80 text-slate-700'
-                      }`}
-                    >
-                      {item.count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
+    <>
+      <AdminWorkspace
+        activeTab={tab}
+        onTabChange={setTab}
+        navItems={navItems}
+        isDark={isDark}
+        userName={user?.fullName || 'Admin'}
+        refreshing={isRefreshing}
+        onRefresh={() => { void loadAdminData(true); }}
+        onUpload={() => setTab('r2-upload')}
+        onCreateCourse={() => { setTab('courses'); setShowCreateCourse(true); }}
+        onPurgeCache={handlePurgeEdgeCache}
+        purgingCache={purgingCache}
+        storage={storageUsage}
+      >
         {/* Feedback Toast Banner */}
         <AnimatePresence>
           {feedback && (
@@ -3142,193 +3028,6 @@ export const AdminDashboardPage: React.FC = () => {
           )}
         </AnimatePresence>
 
-        {/* Main Workspace: Desktop Sticky Left Sidebar + Right Content Area */}
-        <div className="lg:grid lg:grid-cols-[252px_minmax(0,1fr)] lg:gap-6 items-start">
-          {/* Desktop Categorized Sidebar Navigation */}
-          <aside className={`hidden lg:block sticky top-20 rounded-2xl border p-3.5 space-y-4 ${cardSurface}`}>
-            {(['workspace', 'growth'] as const).map((groupKey) => (
-              <div key={groupKey} className="space-y-1">
-                <div className={`px-3 pb-1 text-[10px] font-bold uppercase tracking-wider ${mutedText}`}>
-                  {groupKey === 'workspace' ? 'Catalog & Media' : 'Assessment & Operations'}
-                </div>
-                {navItems
-                  .filter((i) => i.group === groupKey)
-                  .map((item) => {
-                    const Icon = item.icon;
-                    const active = tab === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => setTab(item.id)}
-                        style={active ? { color: '#FFFFFF' } : undefined}
-                        className={`w-full flex items-center justify-between rounded-xl px-3 py-2.5 text-[13px] font-semibold transition-all cursor-pointer ${
-                          active
-                            ? 'bg-[#1570EF] text-white shadow-sm'
-                            : isDark
-                              ? 'text-slate-300 hover:bg-white/[0.05] hover:text-slate-100'
-                              : 'text-slate-600 hover:bg-slate-100/90 hover:text-slate-900'
-                        }`}
-                      >
-                        <span className="flex items-center gap-2.5 min-w-0">
-                          <Icon className="h-4 w-4 shrink-0" />
-                          <span className="truncate">{item.label}</span>
-                        </span>
-                        {typeof item.count === 'number' && (
-                          <span
-                            style={active ? { color: '#FFFFFF' } : undefined}
-                            className={`rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums ${
-                              active
-                                ? 'bg-white/20'
-                                : isDark
-                                  ? 'bg-white/[0.07] text-slate-300'
-                                  : 'bg-slate-100 text-slate-600'
-                            }`}
-                          >
-                            {item.count}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-              </div>
-            ))}
-
-            {/* Sidebar Storage & Cache Health Mini-Card */}
-            <div className={`rounded-xl border p-3.5 space-y-2.5 ${subtleSurface}`}>
-              <div className="flex items-center justify-between">
-                <span className={`text-[11px] font-bold uppercase tracking-wider ${mutedText}`}>
-                  System Status
-                </span>
-                <span className="h-2 w-2 rounded-full bg-emerald-500" />
-              </div>
-
-              {storageUsage && (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className={mutedText}>Storage Used</span>
-                    <span className={`font-bold tabular-nums ${headingText}`}>
-                      {storageUsage.usedGb.toFixed(2)} / {storageUsage.limitGb.toFixed(1)} GB
-                    </span>
-                  </div>
-                  <div
-                    className={`h-1.5 w-full rounded-full overflow-hidden ${
-                      isDark ? 'bg-slate-800' : 'bg-slate-200'
-                    }`}
-                  >
-                    <div
-                      className="h-full rounded-full bg-gradient-to-r from-[#1570EF] to-emerald-500"
-                      style={{ width: `${Math.min(100, storageUsage.usedPercent)}%` }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              <div className="space-y-1 pt-1 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className={mutedText}>Creators / Teachers</span>
-                  <span className={`font-bold tabular-nums ${headingText}`}>
-                    {creatorEntries.length} / {teacherEntries.length}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className={mutedText}>App Release</span>
-                  <span className={`font-bold tabular-nums ${headingText}`}>
-                    v{appRelease.latestVersionName}
-                  </span>
-                </div>
-                {edgeCacheStats && (
-                  <div className="flex items-center justify-between">
-                    <span className={mutedText}>Edge Revision</span>
-                    <span className={`font-bold tabular-nums ${headingText}`}>
-                      #{edgeCacheStats.revision}
-                    </span>
-                  </div>
-                )}
-              </div>
-            </div>
-          </aside>
-
-          {/* Right Dynamic Tab Content */}
-          <div className="min-w-0 space-y-6">
-            {/* Top KPI Metric Cards Row */}
-            <div className="grid grid-cols-2 xl:grid-cols-4 gap-3.5 sm:gap-4">
-              {[
-                {
-                  label: 'Total Revenue',
-                  val: formatPrice(analytics.metrics.totalRevenueCents),
-                  sub: `${analytics.metrics.totalTransactions} paid orders`,
-                  icon: DollarSign,
-                  targetTab: 'analytics' as AdminTabId,
-                  accentBar: 'from-emerald-500 to-teal-400',
-                  iconBox: isDark
-                    ? 'bg-emerald-500/12 border-emerald-500/25 text-emerald-400'
-                    : 'bg-emerald-50 border-emerald-200/80 text-emerald-600',
-                },
-                {
-                  label: 'Students',
-                  val: analytics.metrics.totalStudents,
-                  sub: `${students.filter((s) => s.deviceLock?.locked).length} active sessions`,
-                  icon: Users,
-                  targetTab: 'students' as AdminTabId,
-                  accentBar: 'from-[#1570EF] to-sky-400',
-                  iconBox: isDark
-                    ? 'bg-sky-500/12 border-sky-500/25 text-sky-400'
-                    : 'bg-sky-50 border-sky-200/80 text-[#1570EF]',
-                },
-                {
-                  label: 'Courses',
-                  val: analytics.metrics.totalCourses,
-                  sub: `${creatorEntries.length} platforms · ${teacherEntries.length} teachers`,
-                  icon: BookOpen,
-                  targetTab: 'courses' as AdminTabId,
-                  accentBar: 'from-indigo-500 to-violet-500',
-                  iconBox: isDark
-                    ? 'bg-indigo-500/12 border-indigo-500/25 text-indigo-400'
-                    : 'bg-indigo-50 border-indigo-200/80 text-indigo-600',
-                },
-                {
-                  label: 'Enrollments',
-                  val: analytics.metrics.totalEnrollments,
-                  sub: `${adminExams.length || analytics.metrics.totalExams} published exams`,
-                  icon: FileCheck2,
-                  targetTab: 'exams' as AdminTabId,
-                  accentBar: 'from-amber-500 to-orange-400',
-                  iconBox: isDark
-                    ? 'bg-amber-500/12 border-amber-500/25 text-amber-400'
-                    : 'bg-amber-50 border-amber-200/80 text-amber-600',
-                },
-              ].map((m) => {
-                const Icon = m.icon;
-                return (
-                  <button
-                    key={m.label}
-                    type="button"
-                    onClick={() => setTab(m.targetTab)}
-                    className={`group relative overflow-hidden text-left rounded-2xl border p-4 sm:p-5 transition-all hover:-translate-y-0.5 cursor-pointer ${cardSurface}`}
-                  >
-                    <div
-                      className={`absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r opacity-75 group-hover:opacity-100 transition-opacity ${m.accentBar}`}
-                    />
-                    <div className="flex items-start justify-between gap-2">
-                      <span className={`text-xs font-semibold ${mutedText}`}>{m.label}</span>
-                      <span
-                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${m.iconBox}`}
-                      >
-                        <Icon className="h-4 w-4" />
-                      </span>
-                    </div>
-                    <div
-                      className={`font-display text-xl sm:text-2xl font-extrabold mt-2 tabular-nums ${headingText}`}
-                    >
-                      {m.val}
-                    </div>
-                    <div className={`text-[11px] mt-1 truncate ${mutedText}`}>{m.sub}</div>
-                  </button>
-                );
-              })}
-            </div>
-
             <AnimatePresence mode="wait">
               <motion.div
                 key={tab}
@@ -3337,237 +3036,17 @@ export const AdminDashboardPage: React.FC = () => {
                 exit={{ opacity: 0, y: -4 }}
                 transition={{ duration: 0.16, ease: 'easeOut' }}
               >
-                {/* TAB 1: OVERVIEW */}
                 {tab === 'analytics' && (
-                  <div className="space-y-5">
-                    {/* Creator Platforms & Teachers Quick Strip */}
-                    <div className={`rounded-2xl border p-5 sm:p-6 space-y-4 ${cardSurface}`}>
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex items-center gap-2.5">
-                          <div
-                            className={`flex h-9 w-9 items-center justify-center rounded-xl border ${
-                              isDark
-                                ? 'bg-sky-500/10 border-sky-500/25 text-sky-400'
-                                : 'bg-sky-50 border-sky-200/80 text-[#1570EF]'
-                            }`}
-                          >
-                            <Sparkles className="h-4 w-4" />
-                          </div>
-                          <div>
-                            <h2 className={`font-display text-base font-bold ${headingText}`}>
-                              Creator Platforms &amp; Faculty
-                            </h2>
-                            <p className={`text-xs ${mutedText}`}>
-                              Live course distribution across your platforms and teachers
-                            </p>
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => setTab('creators')}
-                          className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${secondaryBtn}`}
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                          <span>Manage Creators &amp; Teachers</span>
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-                        {creatorEntries.slice(0, 8).map((cp) => (
-                          <button
-                            key={cp.id}
-                            type="button"
-                            onClick={() => {
-                              setDirectoryKind('CREATOR');
-                              setTab('creators');
-                            }}
-                            className={`group flex items-center gap-3 rounded-xl border p-3 text-left transition-colors cursor-pointer ${subtleSurface}`}
-                          >
-                            <CreatorAvatarGraphic
-                              slug={cp.slug}
-                              name={cp.name}
-                              kind="CREATOR"
-                              avatarUrl={cp.avatarUrl}
-                              badgeBg={cp.badgeBg}
-                              accentColor={cp.accentColor}
-                              sizeClass="h-10 w-10 shrink-0"
-                            />
-                            <div className="min-w-0">
-                              <div className={`text-xs font-bold truncate ${headingText}`}>
-                                {cp.name}
-                              </div>
-                              <div className={`text-[11px] tabular-nums ${mutedText}`}>
-                                {cp.courseCount} courses · {cp.totalLessons} lessons
-                              </div>
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
-                      {/* Recent Transactions */}
-                      <div className={`rounded-2xl border p-5 sm:p-6 space-y-4 ${cardSurface}`}>
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2.5">
-                            <div
-                              className={`flex h-9 w-9 items-center justify-center rounded-xl border ${
-                                isDark
-                                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
-                                  : 'bg-emerald-50 border-emerald-200/80 text-emerald-600'
-                              }`}
-                            >
-                              <CreditCard className="h-4 w-4" />
-                            </div>
-                            <div>
-                              <h2 className={`font-display text-base font-bold ${headingText}`}>
-                                Recent Transactions
-                              </h2>
-                              <p className={`text-xs ${mutedText}`}>
-                                Latest course enrollments and payments
-                              </p>
-                            </div>
-                          </div>
-                          <span
-                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold border tabular-nums ${subtleSurface} ${mutedText}`}
-                          >
-                            {analytics.recentPayments.length}
-                          </span>
-                        </div>
-
-                        {analytics.recentPayments.length === 0 ? (
-                          <div
-                            className={`rounded-xl border p-8 text-center text-xs ${subtleSurface} ${mutedText}`}
-                          >
-                            No paid transactions recorded yet.
-                          </div>
-                        ) : (
-                          <div className="space-y-2.5 max-h-96 overflow-y-auto pr-1">
-                            {analytics.recentPayments.map((p) => (
-                              <div
-                                key={p.id}
-                                className={`flex items-center justify-between gap-3 rounded-xl border p-3.5 text-xs ${subtleSurface}`}
-                              >
-                                <div className="flex items-center gap-3 min-w-0">
-                                  <div
-                                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-bold text-xs ${
-                                      isDark
-                                        ? 'bg-[#1570EF]/20 text-sky-300'
-                                        : 'bg-sky-100 text-[#1570EF]'
-                                    }`}
-                                  >
-                                    {(p.user.fullName || p.user.email || 'S').charAt(0).toUpperCase()}
-                                  </div>
-                                  <div className="min-w-0">
-                                    <div className={`font-semibold truncate ${headingText}`}>
-                                      {p.course.title}
-                                    </div>
-                                    <div className={`truncate mt-0.5 ${mutedText}`}>{p.user.email}</div>
-                                  </div>
-                                </div>
-                                <div className="text-right shrink-0">
-                                  <div
-                                    className={`font-bold text-sm tabular-nums ${
-                                      isDark ? 'text-emerald-400' : 'text-emerald-600'
-                                    }`}
-                                  >
-                                    {formatPrice(p.finalCents)}
-                                  </div>
-                                  {p.coupon ? (
-                                    <span
-                                      className={`inline-block mt-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
-                                        isDark
-                                          ? 'bg-indigo-500/15 text-indigo-300'
-                                          : 'bg-indigo-50 text-indigo-700'
-                                      }`}
-                                    >
-                                      {p.coupon.code}
-                                    </span>
-                                  ) : (
-                                    <div className={`text-[10px] mt-0.5 ${mutedText}`}>
-                                      {new Date(p.createdAt).toLocaleDateString()}
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Recent Activity */}
-                      <div className={`rounded-2xl border p-5 sm:p-6 space-y-4 ${cardSurface}`}>
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2.5">
-                            <div
-                              className={`flex h-9 w-9 items-center justify-center rounded-xl border ${
-                                isDark
-                                  ? 'bg-sky-500/10 border-sky-500/25 text-sky-400'
-                                  : 'bg-sky-50 border-sky-200/80 text-[#1570EF]'
-                              }`}
-                            >
-                              <Activity className="h-4 w-4" />
-                            </div>
-                            <div>
-                              <h2 className={`font-display text-base font-bold ${headingText}`}>
-                                Recent Activity
-                              </h2>
-                              <p className={`text-xs ${mutedText}`}>Latest lecture playback sessions</p>
-                            </div>
-                          </div>
-                          <span
-                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold border tabular-nums ${subtleSurface} ${mutedText}`}
-                          >
-                            {analytics.recentAccessLogs.length}
-                          </span>
-                        </div>
-
-                        {analytics.recentAccessLogs.length === 0 ? (
-                          <div
-                            className={`rounded-xl border p-8 text-center text-xs ${subtleSurface} ${mutedText}`}
-                          >
-                            No lecture playback activity yet.
-                          </div>
-                        ) : (
-                          <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
-                            {analytics.recentAccessLogs.map((log) => (
-                              <div
-                                key={log.id}
-                                className={`flex items-center justify-between gap-3 rounded-xl border p-3.5 text-xs ${subtleSurface}`}
-                              >
-                                <div className="min-w-0">
-                                  <div className={`font-semibold truncate ${headingText}`}>
-                                    {log.lesson.title}
-                                  </div>
-                                  <div className={`truncate mt-0.5 ${mutedText}`}>
-                                    {log.user?.email || 'Guest'} ·{' '}
-                                    {new Date(log.createdAt).toLocaleTimeString([], {
-                                      hour: '2-digit',
-                                      minute: '2-digit',
-                                    })}
-                                  </div>
-                                </div>
-                                <span
-                                  className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                                    log.granted
-                                      ? isDark
-                                        ? 'bg-emerald-500/15 text-emerald-300'
-                                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                      : isDark
-                                        ? 'bg-rose-500/15 text-rose-300'
-                                        : 'bg-rose-50 text-rose-700 border border-rose-200'
-                                  }`}
-                                >
-                                  {log.granted ? 'Allowed' : 'Restricted'}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
+                  <AdminOverview
+                    isDark={isDark}
+                    metrics={analytics.metrics}
+                    recentPayments={analytics.recentPayments}
+                    recentAccessLogs={analytics.recentAccessLogs}
+                    courses={courses}
+                    teacherCount={teacherEntries.length}
+                    onNavigate={setTab}
+                    onCreateCourse={() => { setTab('courses'); setShowCreateCourse(true); }}
+                  />
                 )}
 
                 {/* TAB 2: COURSES */}
@@ -3622,7 +3101,7 @@ export const AdminDashboardPage: React.FC = () => {
                                 style={active ? { color: '#FFFFFF' } : undefined}
                                 className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold capitalize transition-colors cursor-pointer ${
                                   active
-                                    ? 'bg-[#1570EF] text-white'
+                                    ? 'bg-[#7757D5] text-white'
                                     : isDark
                                       ? 'text-slate-400 hover:text-slate-200'
                                       : 'text-slate-600 hover:text-slate-900'
@@ -3639,7 +3118,7 @@ export const AdminDashboardPage: React.FC = () => {
                         type="button"
                         onClick={() => setShowCreateCourse((prev) => !prev)}
                         style={{ color: '#FFFFFF' }}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1570EF] hover:bg-[#175CD3] px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition-colors cursor-pointer"
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#7757D5] hover:bg-[#6444C0] px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition-colors cursor-pointer"
                       >
                         {showCreateCourse ? (
                           <>
@@ -3684,44 +3163,7 @@ export const AdminDashboardPage: React.FC = () => {
                             </button>
                           </div>
 
-                          <div className={`rounded-xl border p-3.5 space-y-2.5 ${subtleSurface}`}>
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <label className={`flex items-center gap-1.5 text-xs font-semibold ${labelText}`}>
-                            <Sparkles className="h-3.5 w-3.5 text-[#1570EF]" />
-                            <span>Import or Auto-Fill Title &amp; Thumbnail from Video Link (Optional)</span>
-                          </label>
-                          <span className={`text-[11px] ${mutedText}`}>
-                            Auto-extracts video title &amp; thumbnail into R2 on link upload
-                          </span>
-                        </div>
-                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                          <input
-                            placeholder="Paste direct video URL or page link (auto-extracts title & thumbnail)..."
-                            value={videoSourceLink}
-                            onChange={(e) => setVideoSourceLink(e.target.value)}
-                            className={`flex-1 min-w-0 rounded-xl border px-3.5 py-2 text-xs outline-none ${inputClass}`}
-                          />
-                          <button
-                            type="button"
-                            disabled={fetchingLinkMeta || !videoSourceLink.trim()}
-                            onClick={handleExtractVideoLinkMeta}
-                            className={`shrink-0 rounded-xl border px-3 py-2 text-xs font-semibold disabled:opacity-45 cursor-pointer ${secondaryBtn}`}
-                          >
-                            {fetchingLinkMeta ? 'Fetching...' : 'Fetch Title & Thumb'}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={importingVideoLink || !videoSourceLink.trim() || !selectedCourseId}
-                            onClick={handleImportVideoFromLink}
-                            style={{ color: '#FFFFFF' }}
-                            className="shrink-0 rounded-xl bg-[#1570EF] hover:bg-[#175CD3] disabled:opacity-45 px-3.5 py-2 text-xs font-semibold text-white cursor-pointer"
-                          >
-                            {importingVideoLink ? 'Importing to R2...' : 'Server Import Link'}
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                             <div className="lg:col-span-7 space-y-3.5">
                               <div>
                                 <label className={`block text-xs font-semibold mb-1.5 ${labelText}`}>
@@ -3748,7 +3190,7 @@ export const AdminDashboardPage: React.FC = () => {
                                       setShowCreateProfile(true);
                                       setTab('creators');
                                     }}
-                                    className="text-[11px] font-semibold text-[#1570EF] hover:underline cursor-pointer"
+                                    className="text-[11px] font-semibold text-[#7757D5] hover:underline cursor-pointer"
                                   >
                                     + Add / Manage Creators
                                   </button>
@@ -3794,7 +3236,7 @@ export const AdminDashboardPage: React.FC = () => {
                                           }
                                           style={picked ? { color: '#FFFFFF' } : undefined}
                                           className={`inline-flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                                            picked ? 'bg-[#1570EF] text-white shadow-sm' : `border ${secondaryBtn}`
+                                            picked ? 'bg-[#7757D5] text-white shadow-sm' : `border ${secondaryBtn}`
                                           }`}
                                         >
                                           <CreatorAvatarGraphic
@@ -3915,7 +3357,7 @@ export const AdminDashboardPage: React.FC = () => {
                               {/* Thumbnail Upload & Preview */}
                               <div className={`rounded-xl border p-3.5 space-y-2.5 ${subtleSurface}`}>
                                 <label className={`flex items-center gap-1.5 text-xs font-semibold ${labelText}`}>
-                                  <ImageIcon className="h-3.5 w-3.5 text-[#1570EF]" />
+                                  <ImageIcon className="h-3.5 w-3.5 text-[#7757D5]" />
                                   <span>Course Thumbnail</span>
                                 </label>
 
@@ -3989,7 +3431,7 @@ export const AdminDashboardPage: React.FC = () => {
                                       className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium ${
                                         isDark
                                           ? 'border-sky-500/30 bg-sky-500/10 text-sky-200'
-                                          : 'border-sky-200 bg-sky-50 text-[#1570EF]'
+                                          : 'border-sky-200 bg-sky-50 text-[#7757D5]'
                                       }`}
                                     >
                                       <span>{sub}</span>
@@ -4055,7 +3497,7 @@ export const AdminDashboardPage: React.FC = () => {
                             <button
                               type="submit"
                               style={{ color: '#FFFFFF' }}
-                              className="rounded-xl bg-[#1570EF] hover:bg-[#175CD3] px-5 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm transition-colors cursor-pointer"
+                              className="rounded-xl bg-[#7757D5] hover:bg-[#6444C0] px-5 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm transition-colors cursor-pointer"
                             >
                               Create &amp; Publish Course
                             </button>
@@ -4149,7 +3591,7 @@ export const AdminDashboardPage: React.FC = () => {
                                           className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
                                             isDark
                                               ? 'bg-sky-500/12 text-sky-300'
-                                              : 'bg-sky-50 text-[#1570EF] border border-sky-200/70'
+                                              : 'bg-sky-50 text-[#7757D5] border border-sky-200/70'
                                           }`}
                                         >
                                           {c.className}
@@ -4207,7 +3649,7 @@ export const AdminDashboardPage: React.FC = () => {
                                     style={isExpanded ? { color: '#FFFFFF' } : undefined}
                                     className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                                       isExpanded
-                                        ? 'bg-[#1570EF] text-white'
+                                        ? 'bg-[#7757D5] text-white'
                                         : `border ${secondaryBtn}`
                                     }`}
                                   >
@@ -4383,7 +3825,7 @@ export const AdminDashboardPage: React.FC = () => {
                                           setShowCreateProfile(true);
                                           setTab('creators');
                                         }}
-                                        className="text-[11px] font-semibold text-[#1570EF] hover:underline cursor-pointer"
+                                        className="text-[11px] font-semibold text-[#7757D5] hover:underline cursor-pointer"
                                       >
                                         + Add / Manage Creators
                                       </button>
@@ -4429,7 +3871,7 @@ export const AdminDashboardPage: React.FC = () => {
                                               }
                                               style={picked ? { color: '#FFFFFF' } : undefined}
                                               className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                                                picked ? 'bg-[#1570EF] text-white shadow-sm' : `border ${secondaryBtn}`
+                                                picked ? 'bg-[#7757D5] text-white shadow-sm' : `border ${secondaryBtn}`
                                               }`}
                                             >
                                               <CreatorAvatarGraphic
@@ -4453,7 +3895,7 @@ export const AdminDashboardPage: React.FC = () => {
                                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                                     <div className="space-y-2">
                                       <label className={`flex items-center gap-1.5 text-[11px] font-semibold ${labelText}`}>
-                                        <ImageIcon className="h-3.5 w-3.5 text-[#1570EF]" />
+                                        <ImageIcon className="h-3.5 w-3.5 text-[#7757D5]" />
                                         <span>Course Thumbnail</span>
                                       </label>
                                       <div className="flex items-center gap-2">
@@ -4667,7 +4109,7 @@ export const AdminDashboardPage: React.FC = () => {
                                           style={isSubActive ? { color: '#FFFFFF' } : undefined}
                                           className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors ${
                                             isSubActive
-                                              ? 'bg-[#1570EF] text-white shadow-sm'
+                                              ? 'bg-[#7757D5] text-white shadow-sm'
                                               : `border ${secondaryBtn}`
                                           }`}
                                         >
@@ -4836,7 +4278,7 @@ export const AdminDashboardPage: React.FC = () => {
                                               type="button"
                                               onClick={() => handleAddChapterToSubject(c.id, activeSubject.id)}
                                               style={{ color: '#FFFFFF' }}
-                                              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1570EF] hover:bg-[#175CD3] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                                              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#7757D5] hover:bg-[#6444C0] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
                                             >
                                               <FolderPlus className="h-3.5 w-3.5" />
                                               <span>Add Chapter</span>
@@ -4970,7 +4412,7 @@ export const AdminDashboardPage: React.FC = () => {
                                                           setTab('r2-upload');
                                                         }}
                                                         style={{ color: '#FFFFFF' }}
-                                                        className="ml-1 inline-flex items-center gap-1 rounded-lg bg-[#1570EF] hover:bg-[#175CD3] px-2.5 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
+                                                        className="ml-1 inline-flex items-center gap-1 rounded-lg bg-[#7757D5] hover:bg-[#6444C0] px-2.5 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
                                                       >
                                                         <Video className="h-3 w-3" />
                                                         <span>+ Upload</span>
@@ -5026,7 +4468,7 @@ export const AdminDashboardPage: React.FC = () => {
                                                                   className={`rounded-md px-2 py-0.5 text-[11px] font-bold shrink-0 tabular-nums ${
                                                                     isDark
                                                                       ? 'bg-sky-500/15 text-sky-300'
-                                                                      : 'bg-sky-100 text-[#1570EF]'
+                                                                      : 'bg-sky-100 text-[#7757D5]'
                                                                   }`}
                                                                 >
                                                                   L-{l.lectureNumber || lIdx + 1}
@@ -5109,7 +4551,7 @@ export const AdminDashboardPage: React.FC = () => {
                                                                     l.isDemo
                                                                       ? isDark
                                                                         ? 'border-sky-500/30 bg-sky-500/15 text-sky-300'
-                                                                        : 'border-sky-200 bg-sky-50 text-[#1570EF]'
+                                                                        : 'border-sky-200 bg-sky-50 text-[#7757D5]'
                                                                       : secondaryBtn
                                                                   }`}
                                                                 >
@@ -5288,7 +4730,7 @@ export const AdminDashboardPage: React.FC = () => {
                                                                           style={picked ? { color: '#FFFFFF' } : undefined}
                                                                           className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
                                                                             picked
-                                                                              ? 'bg-[#1570EF] text-white'
+                                                                              ? 'bg-[#7757D5] text-white'
                                                                               : `border ${secondaryBtn}`
                                                                           }`}
                                                                         >
@@ -5501,7 +4943,7 @@ export const AdminDashboardPage: React.FC = () => {
                                             <button
                                               type="submit"
                                               style={{ color: '#FFFFFF' }}
-                                              className="sm:col-span-2 rounded-xl bg-[#1570EF] hover:bg-[#175CD3] py-2 text-xs font-semibold text-white cursor-pointer"
+                                              className="sm:col-span-2 rounded-xl bg-[#7757D5] hover:bg-[#6444C0] py-2 text-xs font-semibold text-white cursor-pointer"
                                             >
                                               + Save Note to {activeSubject.name}
                                             </button>
@@ -5718,7 +5160,7 @@ export const AdminDashboardPage: React.FC = () => {
                             style={directoryKind === 'CREATOR' ? { color: '#FFFFFF' } : undefined}
                             className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition-all cursor-pointer ${
                               directoryKind === 'CREATOR'
-                                ? 'bg-[#1570EF] text-white shadow-sm'
+                                ? 'bg-[#7757D5] text-white shadow-sm'
                                 : isDark
                                   ? 'text-slate-300 hover:text-white'
                                   : 'text-slate-600 hover:text-slate-900'
@@ -5750,7 +5192,7 @@ export const AdminDashboardPage: React.FC = () => {
                             style={directoryKind === 'TEACHER' ? { color: '#FFFFFF' } : undefined}
                             className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition-all cursor-pointer ${
                               directoryKind === 'TEACHER'
-                                ? 'bg-[#1570EF] text-white shadow-sm'
+                                ? 'bg-[#7757D5] text-white shadow-sm'
                                 : isDark
                                   ? 'text-slate-300 hover:text-white'
                                   : 'text-slate-600 hover:text-slate-900'
@@ -5795,7 +5237,7 @@ export const AdminDashboardPage: React.FC = () => {
                           setShowCreateProfile((prev) => !prev);
                         }}
                         style={{ color: '#FFFFFF' }}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1570EF] hover:bg-[#175CD3] px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition-colors cursor-pointer"
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#7757D5] hover:bg-[#6444C0] px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition-colors cursor-pointer"
                       >
                         {showCreateProfile ? (
                           <>
@@ -5848,44 +5290,7 @@ export const AdminDashboardPage: React.FC = () => {
                             </button>
                           </div>
 
-                          <div className={`rounded-xl border p-3.5 space-y-2.5 ${subtleSurface}`}>
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <label className={`flex items-center gap-1.5 text-xs font-semibold ${labelText}`}>
-                            <Sparkles className="h-3.5 w-3.5 text-[#1570EF]" />
-                            <span>Import or Auto-Fill Title &amp; Thumbnail from Video Link (Optional)</span>
-                          </label>
-                          <span className={`text-[11px] ${mutedText}`}>
-                            Auto-extracts video title &amp; thumbnail into R2 on link upload
-                          </span>
-                        </div>
-                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                          <input
-                            placeholder="Paste direct video URL or page link (auto-extracts title & thumbnail)..."
-                            value={videoSourceLink}
-                            onChange={(e) => setVideoSourceLink(e.target.value)}
-                            className={`flex-1 min-w-0 rounded-xl border px-3.5 py-2 text-xs outline-none ${inputClass}`}
-                          />
-                          <button
-                            type="button"
-                            disabled={fetchingLinkMeta || !videoSourceLink.trim()}
-                            onClick={handleExtractVideoLinkMeta}
-                            className={`shrink-0 rounded-xl border px-3 py-2 text-xs font-semibold disabled:opacity-45 cursor-pointer ${secondaryBtn}`}
-                          >
-                            {fetchingLinkMeta ? 'Fetching...' : 'Fetch Title & Thumb'}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={importingVideoLink || !videoSourceLink.trim() || !selectedCourseId}
-                            onClick={handleImportVideoFromLink}
-                            style={{ color: '#FFFFFF' }}
-                            className="shrink-0 rounded-xl bg-[#1570EF] hover:bg-[#175CD3] disabled:opacity-45 px-3.5 py-2 text-xs font-semibold text-white cursor-pointer"
-                          >
-                            {importingVideoLink ? 'Importing to R2...' : 'Server Import Link'}
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                             {/* Left: Live Circular Photo Preview & Uploader */}
                             <div className="lg:col-span-4">
                               <div
@@ -5917,7 +5322,7 @@ export const AdminDashboardPage: React.FC = () => {
                                 <div className="flex flex-wrap items-center justify-center gap-2 w-full">
                                   <label
                                     style={{ color: '#FFFFFF' }}
-                                    className="cursor-pointer inline-flex items-center gap-1.5 rounded-xl bg-[#1570EF] hover:bg-[#175CD3] px-3.5 py-2 text-xs font-semibold text-white shadow-sm"
+                                    className="cursor-pointer inline-flex items-center gap-1.5 rounded-xl bg-[#7757D5] hover:bg-[#6444C0] px-3.5 py-2 text-xs font-semibold text-white shadow-sm"
                                   >
                                     <Camera className="h-3.5 w-3.5" />
                                     <span>
@@ -5992,7 +5397,7 @@ export const AdminDashboardPage: React.FC = () => {
                                         }
                                         className={`h-6 w-6 rounded-full border-2 transition-transform cursor-pointer ${
                                           newProfileForm.accentColor === hex
-                                            ? 'scale-110 border-white ring-2 ring-[#1570EF]'
+                                            ? 'scale-110 border-white ring-2 ring-[#7757D5]'
                                             : 'border-black/10'
                                         }`}
                                         style={{ backgroundColor: hex }}
@@ -6015,7 +5420,7 @@ export const AdminDashboardPage: React.FC = () => {
                                             }
                                             className={`h-6 w-6 rounded-full border-2 transition-transform cursor-pointer ${
                                               newProfileForm.badgeBg === hex
-                                                ? 'scale-110 border-white ring-2 ring-[#1570EF]'
+                                                ? 'scale-110 border-white ring-2 ring-[#7757D5]'
                                                 : 'border-black/15'
                                             }`}
                                             style={{ backgroundColor: hex }}
@@ -6118,7 +5523,7 @@ export const AdminDashboardPage: React.FC = () => {
                                             style={selected ? { color: '#FFFFFF' } : undefined}
                                             className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                                               selected
-                                                ? 'bg-[#1570EF] text-white'
+                                                ? 'bg-[#7757D5] text-white'
                                                 : `border ${secondaryBtn}`
                                             }`}
                                           >
@@ -6182,7 +5587,7 @@ export const AdminDashboardPage: React.FC = () => {
                               type="submit"
                               disabled={savingProfile || profileUploadingId === '__new__'}
                               style={{ color: '#FFFFFF' }}
-                              className="rounded-xl bg-[#1570EF] hover:bg-[#175CD3] px-5 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm disabled:opacity-50 cursor-pointer"
+                              className="rounded-xl bg-[#7757D5] hover:bg-[#6444C0] px-5 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm disabled:opacity-50 cursor-pointer"
                             >
                               {savingProfile
                                 ? 'Saving...'
@@ -6229,7 +5634,7 @@ export const AdminDashboardPage: React.FC = () => {
                                     <label
                                       title="Change Photo"
                                       style={{ color: '#FFFFFF' }}
-                                      className="cursor-pointer absolute -bottom-1 -right-1 flex h-7 w-7 items-center justify-center rounded-full bg-[#1570EF] hover:bg-[#175CD3] text-white shadow-md ring-2 ring-white/80 dark:ring-[#0C1221]"
+                                      className="cursor-pointer absolute -bottom-1 -right-1 flex h-7 w-7 items-center justify-center rounded-full bg-[#7757D5] hover:bg-[#6444C0] text-white shadow-md ring-2 ring-white/80 dark:ring-[#0C1221]"
                                     >
                                       <Camera className="h-3.5 w-3.5" />
                                       <input
@@ -6287,13 +5692,13 @@ export const AdminDashboardPage: React.FC = () => {
                                         className={`rounded-md px-2 py-0.5 font-semibold tabular-nums ${
                                           isDark
                                             ? 'bg-sky-500/12 text-sky-300'
-                                            : 'bg-sky-50 text-[#1570EF]'
+                                            : 'bg-sky-50 text-[#7757D5]'
                                         }`}
                                       >
                                         {entry.courseCount} courses · {entry.totalLessons} lessons
                                       </span>
                                       {isPhotoUploading && (
-                                        <span className="text-[#1570EF] font-semibold">
+                                        <span className="text-[#7757D5] font-semibold">
                                           Uploading photo...
                                         </span>
                                       )}
@@ -6340,7 +5745,7 @@ export const AdminDashboardPage: React.FC = () => {
                                     style={isEditing ? { color: '#FFFFFF' } : undefined}
                                     className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                                       isEditing
-                                        ? 'bg-[#1570EF] text-white'
+                                        ? 'bg-[#7757D5] text-white'
                                         : `border ${secondaryBtn}`
                                     }`}
                                   >
@@ -6396,7 +5801,7 @@ export const AdminDashboardPage: React.FC = () => {
                                         <label
                                           className={`cursor-pointer inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${secondaryBtn}`}
                                         >
-                                          <Camera className="h-3.5 w-3.5 text-[#1570EF]" />
+                                          <Camera className="h-3.5 w-3.5 text-[#7757D5]" />
                                           <span>{isPhotoUploading ? 'Uploading...' : 'Upload New Photo'}</span>
                                           <input
                                             type="file"
@@ -6519,7 +5924,7 @@ export const AdminDashboardPage: React.FC = () => {
                                             }
                                             className={`h-5 w-5 rounded-full border cursor-pointer ${
                                               editProfileForm.accentColor === hex
-                                                ? 'ring-2 ring-[#1570EF] scale-110'
+                                                ? 'ring-2 ring-[#7757D5] scale-110'
                                                 : 'border-black/15'
                                             }`}
                                             style={{ backgroundColor: hex }}
@@ -6543,7 +5948,7 @@ export const AdminDashboardPage: React.FC = () => {
                                               }
                                               className={`h-5 w-5 rounded-full border cursor-pointer ${
                                                 editProfileForm.badgeBg === hex
-                                                  ? 'ring-2 ring-[#1570EF] scale-110'
+                                                  ? 'ring-2 ring-[#7757D5] scale-110'
                                                   : 'border-black/15'
                                               }`}
                                               style={{ backgroundColor: hex }}
@@ -6577,7 +5982,7 @@ export const AdminDashboardPage: React.FC = () => {
                                               style={active ? { color: '#FFFFFF' } : undefined}
                                               className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
                                                 active
-                                                  ? 'bg-[#1570EF] text-white'
+                                                  ? 'bg-[#7757D5] text-white'
                                                   : `border ${secondaryBtn}`
                                               }`}
                                             >
@@ -6697,7 +6102,7 @@ export const AdminDashboardPage: React.FC = () => {
                                 setShowAddStorageForm((v) => !v);
                                 setStoragePoolFeedback(null);
                               }}
-                              className="inline-flex items-center gap-1.5 rounded-xl bg-[#1570EF] px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-[#175CD3] transition"
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-[#7757D5] px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-[#6444C0] transition"
                             >
                               <Plus className="h-3.5 w-3.5" />
                               <span>{showAddStorageForm ? 'Close' : 'Add Storage'}</span>
@@ -6834,7 +6239,7 @@ export const AdminDashboardPage: React.FC = () => {
                                         ? 'bg-rose-500'
                                         : b.usedPercent >= 75
                                           ? 'bg-amber-500'
-                                          : 'bg-[#1570EF]'
+                                          : 'bg-[#7757D5]'
                                     }`}
                                     style={{ width: `${Math.min(100, b.usedPercent)}%` }}
                                   />
@@ -6854,7 +6259,7 @@ export const AdminDashboardPage: React.FC = () => {
                             className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${
                               isDark
                                 ? 'bg-sky-500/10 border-sky-500/25 text-sky-400'
-                                : 'bg-sky-50 border-sky-200/80 text-[#1570EF]'
+                                : 'bg-sky-50 border-sky-200/80 text-[#7757D5]'
                             }`}
                           >
                             <UploadCloud className="h-5 w-5" />
@@ -6873,7 +6278,7 @@ export const AdminDashboardPage: React.FC = () => {
                           <div
                             className={`inline-flex self-start sm:self-auto items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold tabular-nums ${subtleSurface}`}
                           >
-                            <Video className="h-3.5 w-3.5 text-[#1570EF]" />
+                            <Video className="h-3.5 w-3.5 text-[#7757D5]" />
                             <span className={headingText}>
                               {selectedCourseObj.stats?.uploadedVideos ?? 0} /{' '}
                               {selectedCourseObj.stats?.totalLessons ?? 0} videos in course
@@ -7059,7 +6464,7 @@ export const AdminDashboardPage: React.FC = () => {
                       <div className={`rounded-xl border p-3.5 space-y-2.5 ${subtleSurface}`}>
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <label className={`flex items-center gap-1.5 text-xs font-semibold ${labelText}`}>
-                            <Sparkles className="h-3.5 w-3.5 text-[#1570EF]" />
+                            <Sparkles className="h-3.5 w-3.5 text-[#7757D5]" />
                             <span>Import or Auto-Fill Title &amp; Thumbnail from Video Link (Optional)</span>
                           </label>
                           <span className={`text-[11px] ${mutedText}`}>
@@ -7086,7 +6491,7 @@ export const AdminDashboardPage: React.FC = () => {
                             disabled={importingVideoLink || !videoSourceLink.trim() || !selectedCourseId}
                             onClick={handleImportVideoFromLink}
                             style={{ color: '#FFFFFF' }}
-                            className="shrink-0 rounded-xl bg-[#1570EF] hover:bg-[#175CD3] disabled:opacity-45 px-3.5 py-2 text-xs font-semibold text-white cursor-pointer"
+                            className="shrink-0 rounded-xl bg-[#7757D5] hover:bg-[#6444C0] disabled:opacity-45 px-3.5 py-2 text-xs font-semibold text-white cursor-pointer"
                           >
                             {importingVideoLink ? 'Importing to R2...' : 'Server Import Link'}
                           </button>
@@ -7120,7 +6525,7 @@ export const AdminDashboardPage: React.FC = () => {
                                   setShowCreateProfile(true);
                                   setTab('creators');
                                 }}
-                                className="text-[11px] font-semibold text-[#1570EF] hover:underline cursor-pointer"
+                                className="text-[11px] font-semibold text-[#7757D5] hover:underline cursor-pointer"
                               >
                                 + Add / Manage Teachers
                               </button>
@@ -7150,7 +6555,7 @@ export const AdminDashboardPage: React.FC = () => {
                                       onClick={() => setVideoTeacherId((prev) => (prev === t.id ? '' : t.id))}
                                       style={picked ? { color: '#FFFFFF' } : undefined}
                                       className={`inline-flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                                        picked ? 'bg-[#1570EF] text-white shadow-sm' : `border ${secondaryBtn}`
+                                        picked ? 'bg-[#7757D5] text-white shadow-sm' : `border ${secondaryBtn}`
                                       }`}
                                     >
                                       <CreatorAvatarGraphic
@@ -7215,7 +6620,7 @@ export const AdminDashboardPage: React.FC = () => {
                           <div className={`rounded-xl border p-3.5 space-y-2.5 h-full ${subtleSurface}`}>
                             <div className="flex items-center justify-between gap-2">
                               <label className={`flex items-center gap-1.5 text-xs font-semibold ${labelText}`}>
-                                <ImageIcon className="h-3.5 w-3.5 text-[#1570EF]" />
+                                <ImageIcon className="h-3.5 w-3.5 text-[#7757D5]" />
                                 <span>Video / Lecture Thumbnail</span>
                               </label>
                               {uploadFile && (
@@ -7304,7 +6709,7 @@ export const AdminDashboardPage: React.FC = () => {
                         }}
                         className={`rounded-2xl border-2 border-dashed p-6 sm:p-8 text-center space-y-3 transition-colors ${
                           isDraggingFile
-                            ? 'border-[#1570EF] bg-[#1570EF]/10'
+                            ? 'border-[#7757D5] bg-[#7757D5]/10'
                             : isDark
                               ? 'border-white/[0.12] bg-[#080D18]'
                               : 'border-slate-300 bg-slate-50/80'
@@ -7314,7 +6719,7 @@ export const AdminDashboardPage: React.FC = () => {
                           className={`mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border ${
                             isDark
                               ? 'bg-[#131C31] border-white/[0.08] text-sky-400'
-                              : 'bg-white border-slate-200 text-[#1570EF]'
+                              : 'bg-white border-slate-200 text-[#7757D5]'
                           }`}
                         >
                           <UploadCloud className="h-6 w-6" />
@@ -7343,7 +6748,7 @@ export const AdminDashboardPage: React.FC = () => {
                             onClick={() => videoFileInputRef.current?.click()}
                             className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition-colors cursor-pointer ${secondaryBtn}`}
                           >
-                            <Video className="h-3.5 w-3.5 text-[#1570EF]" />
+                            <Video className="h-3.5 w-3.5 text-[#7757D5]" />
                             <span>Choose Video File{replaceLessonId ? '' : '(s)'}</span>
                           </button>
                         </div>
@@ -7360,7 +6765,7 @@ export const AdminDashboardPage: React.FC = () => {
                                     className={`rounded-md px-2 py-0.5 text-[10px] font-bold shrink-0 tabular-nums ${
                                       isDark
                                         ? 'bg-sky-500/15 text-sky-300'
-                                        : 'bg-sky-50 text-[#1570EF]'
+                                        : 'bg-sky-50 text-[#7757D5]'
                                     }`}
                                   >
                                     L-{videoLectureNumber + qIdx}
@@ -7412,7 +6817,7 @@ export const AdminDashboardPage: React.FC = () => {
                             }`}
                           >
                             <div
-                              className="h-full rounded-full bg-gradient-to-r from-[#1570EF] via-indigo-500 to-emerald-500 transition-all duration-150"
+                              className="h-full rounded-full bg-gradient-to-r from-[#7757D5] via-indigo-500 to-emerald-500 transition-all duration-150"
                               style={{ width: `${uploadProgress}%` }}
                             />
                           </div>
@@ -7474,7 +6879,7 @@ export const AdminDashboardPage: React.FC = () => {
                             exceedsQuota
                           }
                           style={{ color: '#FFFFFF' }}
-                          className="w-full sm:w-auto rounded-xl bg-[#1570EF] hover:bg-[#175CD3] px-6 py-3 text-xs sm:text-sm font-semibold text-white shadow-sm transition-colors disabled:opacity-40 cursor-pointer"
+                          className="w-full sm:w-auto rounded-xl bg-[#7757D5] hover:bg-[#6444C0] px-6 py-3 text-xs sm:text-sm font-semibold text-white shadow-sm transition-colors disabled:opacity-40 cursor-pointer"
                         >
                           {exceedsQuota
                             ? 'Storage Limit Reached'
@@ -7721,7 +7126,7 @@ export const AdminDashboardPage: React.FC = () => {
                         <button
                           type="submit"
                           style={{ color: '#FFFFFF' }}
-                          className="w-full sm:w-auto rounded-xl bg-[#1570EF] hover:bg-[#175CD3] px-6 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm transition-colors cursor-pointer"
+                          className="w-full sm:w-auto rounded-xl bg-[#7757D5] hover:bg-[#6444C0] px-6 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm transition-colors cursor-pointer"
                         >
                           Create &amp; Publish Exam
                         </button>
@@ -7800,7 +7205,7 @@ export const AdminDashboardPage: React.FC = () => {
                                       onClick={() => toggleManageExamQuestions(ex.id)}
                                       className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold cursor-pointer ${
                                         managingQuestionsExamId === ex.id
-                                          ? 'bg-[#1570EF] text-white border-[#1570EF]'
+                                          ? 'bg-[#7757D5] text-white border-[#7757D5]'
                                           : secondaryBtn
                                       }`}
                                       style={managingQuestionsExamId === ex.id ? { color: '#FFFFFF' } : undefined}
@@ -8202,7 +7607,7 @@ export const AdminDashboardPage: React.FC = () => {
                           className={`flex h-9 w-9 items-center justify-center rounded-xl border ${
                             isDark
                               ? 'bg-sky-500/10 border-sky-500/25 text-sky-400'
-                              : 'bg-sky-50 border-sky-200/80 text-[#1570EF]'
+                              : 'bg-sky-50 border-sky-200/80 text-[#7757D5]'
                           }`}
                         >
                           <Tag className="h-4 w-4" />
@@ -8303,7 +7708,7 @@ export const AdminDashboardPage: React.FC = () => {
                       <button
                         type="submit"
                         style={{ color: '#FFFFFF' }}
-                        className="w-full rounded-xl bg-[#1570EF] hover:bg-[#175CD3] py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm transition-colors cursor-pointer"
+                        className="w-full rounded-xl bg-[#7757D5] hover:bg-[#6444C0] py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm transition-colors cursor-pointer"
                       >
                         Create Coupon
                       </button>
@@ -8334,7 +7739,7 @@ export const AdminDashboardPage: React.FC = () => {
                                       className={`inline-block rounded-lg border border-dashed px-2.5 py-1 font-mono text-sm font-bold ${
                                         isDark
                                           ? 'border-sky-400/40 bg-sky-500/10 text-sky-300'
-                                          : 'border-sky-300 bg-sky-50 text-[#1570EF]'
+                                          : 'border-sky-300 bg-sky-50 text-[#7757D5]'
                                       }`}
                                     >
                                       {cp.code}
@@ -8506,7 +7911,7 @@ export const AdminDashboardPage: React.FC = () => {
                                     }`}
                                   >
                                     <div
-                                      className="h-full rounded-full bg-[#1570EF]"
+                                      className="h-full rounded-full bg-[#7757D5]"
                                       style={{ width: `${usagePct}%` }}
                                     />
                                   </div>
@@ -8551,7 +7956,7 @@ export const AdminDashboardPage: React.FC = () => {
                                 style={active ? { color: '#FFFFFF' } : undefined}
                                 className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
                                   active
-                                    ? 'bg-[#1570EF] text-white'
+                                    ? 'bg-[#7757D5] text-white'
                                     : isDark
                                       ? 'text-slate-400 hover:text-slate-200'
                                       : 'text-slate-600 hover:text-slate-900'
@@ -8607,8 +8012,8 @@ export const AdminDashboardPage: React.FC = () => {
                                         <div
                                           className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-bold text-xs ${
                                             isDark
-                                              ? 'bg-[#1570EF]/20 text-sky-300'
-                                              : 'bg-sky-100 text-[#1570EF]'
+                                              ? 'bg-[#7757D5]/20 text-sky-300'
+                                              : 'bg-sky-100 text-[#7757D5]'
                                           }`}
                                         >
                                           {(s.fullName || s.email || 'U').charAt(0).toUpperCase()}
@@ -8660,7 +8065,7 @@ export const AdminDashboardPage: React.FC = () => {
                                                 className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium ${
                                                   isDark
                                                     ? 'border-sky-500/25 bg-sky-500/10 text-sky-200'
-                                                    : 'border-sky-200 bg-sky-50 text-[#1570EF]'
+                                                    : 'border-sky-200 bg-sky-50 text-[#7757D5]'
                                                 }`}
                                               >
                                                 <span className="truncate max-w-[160px]">
@@ -8710,7 +8115,7 @@ export const AdminDashboardPage: React.FC = () => {
                                                   handleGrantStudentEnrollment(s.id, selectedGrantId)
                                                 }
                                                 style={{ color: '#FFFFFF' }}
-                                                className="inline-flex items-center gap-1 rounded-lg bg-[#1570EF] px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                                                className="inline-flex items-center gap-1 rounded-lg bg-[#7757D5] px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
                                               >
                                                 <UserPlus className="h-3 w-3" />
                                                 <span>Add</span>
@@ -8854,8 +8259,8 @@ export const AdminDashboardPage: React.FC = () => {
                                     <div
                                       className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-bold text-xs ${
                                         isDark
-                                          ? 'bg-[#1570EF]/20 text-sky-300'
-                                          : 'bg-sky-100 text-[#1570EF]'
+                                          ? 'bg-[#7757D5]/20 text-sky-300'
+                                          : 'bg-sky-100 text-[#7757D5]'
                                       }`}
                                     >
                                       {(s.fullName || s.email || 'U').charAt(0).toUpperCase()}
@@ -8891,7 +8296,7 @@ export const AdminDashboardPage: React.FC = () => {
                                         className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium ${
                                           isDark
                                             ? 'border-sky-500/25 bg-sky-500/10 text-sky-200'
-                                            : 'border-sky-200 bg-sky-50 text-[#1570EF]'
+                                            : 'border-sky-200 bg-sky-50 text-[#7757D5]'
                                         }`}
                                       >
                                         <span className="truncate max-w-[170px]">{en.course.title}</span>
@@ -8934,7 +8339,7 @@ export const AdminDashboardPage: React.FC = () => {
                                           handleGrantStudentEnrollment(s.id, selectedGrantId)
                                         }
                                         style={{ color: '#FFFFFF' }}
-                                        className="rounded-lg bg-[#1570EF] px-3 py-1.5 text-xs font-semibold text-white"
+                                        className="rounded-lg bg-[#7757D5] px-3 py-1.5 text-xs font-semibold text-white"
                                       >
                                         Grant
                                       </button>
@@ -9090,7 +8495,7 @@ export const AdminDashboardPage: React.FC = () => {
                             className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
                               isDark
                                 ? 'bg-sky-500/10 border-sky-500/25 text-sky-400'
-                                : 'bg-sky-50 border-sky-200/80 text-[#1570EF]'
+                                : 'bg-sky-50 border-sky-200/80 text-[#7757D5]'
                             }`}
                           >
                             <Smartphone className="h-5 w-5" />
@@ -9266,7 +8671,7 @@ export const AdminDashboardPage: React.FC = () => {
                           type="submit"
                           disabled={savingRelease}
                           style={{ color: '#FFFFFF' }}
-                          className="w-full sm:w-auto rounded-xl bg-[#1570EF] hover:bg-[#175CD3] px-6 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm transition-colors disabled:opacity-60 cursor-pointer"
+                          className="w-full sm:w-auto rounded-xl bg-[#7757D5] hover:bg-[#6444C0] px-6 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm transition-colors disabled:opacity-60 cursor-pointer"
                         >
                           {savingRelease ? 'Publishing...' : 'Publish App Update'}
                         </button>
@@ -9290,7 +8695,7 @@ export const AdminDashboardPage: React.FC = () => {
                                     className={`rounded-lg px-2.5 py-0.5 text-xs font-bold ${
                                       isDark
                                         ? 'bg-sky-500/15 text-sky-300'
-                                        : 'bg-sky-50 text-[#1570EF] border border-sky-200/70'
+                                        : 'bg-sky-50 text-[#7757D5] border border-sky-200/70'
                                     }`}
                                   >
                                     v{item.versionName}
@@ -9320,15 +8725,13 @@ export const AdminDashboardPage: React.FC = () => {
                 )}
               </motion.div>
             </AnimatePresence>
-          </div>
-        </div>
-      </div>
+      </AdminWorkspace>
 
       <AdminImageCropModal
         request={activeCropRequest}
         isDark={isDark}
         onClose={() => setActiveCropRequest(null)}
       />
-    </div>
+    </>
   );
 };
