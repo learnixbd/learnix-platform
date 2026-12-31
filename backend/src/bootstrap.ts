@@ -13,6 +13,7 @@ export async function bootstrapProduction(): Promise<void> {
   const roles = [
     { name: 'STUDENT', description: 'Learnix student account' },
     { name: 'INSTRUCTOR', description: 'Learnix course instructor' },
+    { name: 'VIDEO_MANAGER', description: 'Learnix video uploader (own videos only)' },
     { name: 'ADMIN', description: 'Learnix platform administrator' },
   ];
 

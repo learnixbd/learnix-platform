@@ -30,7 +30,7 @@ export interface UserProfile {
   hasPassword?: boolean;
   authProvider?: string;
   emailVerified: boolean;
-  role: 'STUDENT' | 'ADMIN' | 'INSTRUCTOR';
+  role: 'STUDENT' | 'ADMIN' | 'INSTRUCTOR' | 'VIDEO_MANAGER';
   boundPlatform?: 'WEB' | 'APK' | null;
   boundExpiresAt?: string | null;
   createdAt: string;

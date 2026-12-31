@@ -522,7 +522,9 @@ export const HomePage: React.FC = () => {
             <p className="text-sm sm:text-base text-slate-300 max-w-xl mx-auto leading-relaxed">
               {user?.role === 'ADMIN'
                 ? 'Publish your first course, upload HD videos, or create timed exams from the Admin Studio.'
-                : 'Explore courses, interactive lessons, and live examinations on Learnix.'}
+                : user?.role === 'VIDEO_MANAGER'
+                  ? 'Upload new lecture videos and manage your uploaded videos from the Video Workspace.'
+                  : 'Explore courses, interactive lessons, and live examinations on Learnix.'}
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
               {!user ? (
@@ -538,6 +540,13 @@ export const HomePage: React.FC = () => {
                   className="learnix-gradient-btn rounded-xl px-6 py-3 text-sm font-semibold text-white"
                 >
                   Admin Studio
+                </Link>
+              ) : user.role === 'VIDEO_MANAGER' ? (
+                <Link
+                  to="/admin"
+                  className="learnix-gradient-btn rounded-xl px-6 py-3 text-sm font-semibold text-white"
+                >
+                  Video Workspace
                 </Link>
               ) : (
                 <Link

@@ -9,6 +9,7 @@ const router = Router();
 router.get('/dashboard', requireAuth, async (req: AuthRequest, res, next) => {
   try {
     const userId = req.user!.sub;
+    const isAdminUser = req.user!.role === 'ADMIN';
 
     const referralCode = await ensureUserReferralCode(userId);
 
@@ -105,24 +106,70 @@ router.get('/dashboard', requireAuth, async (req: AuthRequest, res, next) => {
           )
         : 0;
 
+    const allPublishedCoursesForAdmin = isAdminUser
+      ? await prisma.course.findMany({
+          where: { isPublished: true },
+          include: {
+            category: true,
+            chapters: { select: { lessons: { select: { id: true } } } },
+          },
+          orderBy: { createdAt: 'desc' },
+        })
+      : [];
+
+    const existingEnrolledCourseIds = new Set(enrollments.map((e) => e.courseId));
+    const effectiveEnrolledList = [
+      ...enrollments.map((e) => ({
+        enrollmentId: e.id,
+        courseId: e.course.id,
+        slug: e.course.slug,
+        title: e.course.title,
+        thumbnailUrl: e.course.thumbnailUrl,
+        instructorName: e.course.instructorName,
+        categoryName: e.course.category.name,
+        enrollmentTier: 'PREMIUM' as const,
+        progressPercent: e.progressPercent,
+        completedLessons: e.completedLessons,
+        totalLessons: e.course.chapters.reduce((sum, ch) => sum + ch.lessons.length, 0),
+        lastAccessedAt: e.lastAccessedAt,
+      })),
+      ...allPublishedCoursesForAdmin
+        .filter((c) => !existingEnrolledCourseIds.has(c.id))
+        .map((c) => ({
+          enrollmentId: `admin-access-${c.id}`,
+          courseId: c.id,
+          slug: c.slug,
+          title: c.title,
+          thumbnailUrl: c.thumbnailUrl,
+          instructorName: c.instructorName,
+          categoryName: c.category.name,
+          enrollmentTier: 'PREMIUM' as const,
+          progressPercent: 0,
+          completedLessons: 0,
+          totalLessons: c.chapters.reduce((sum, ch) => sum + ch.lessons.length, 0),
+          lastAccessedAt: c.updatedAt,
+        })),
+    ];
+
     const avgProgress =
-      enrollments.length > 0
+      effectiveEnrolledList.length > 0
         ? Math.round(
-            enrollments.reduce((acc, e) => acc + e.progressPercent, 0) / enrollments.length
+            effectiveEnrolledList.reduce((acc, e) => acc + e.progressPercent, 0) /
+              effectiveEnrolledList.length
           )
         : 0;
 
     const paidEnrollments = enrollments.filter((e) => e.accessTier === 'PAID_AD_FREE');
 
-    let activeTier: 'PREMIUM' | 'STANDARD' = 'STANDARD';
-    let planTitle = 'Standard Plan';
+    let activeTier: 'PREMIUM' | 'STANDARD' = isAdminUser ? 'PREMIUM' : 'STANDARD';
+    let planTitle = isAdminUser ? 'Admin All-Access' : 'Standard Plan';
     const remainingDays: number | null = null;
-    let isLifetime = false;
-    let dateISO: string | null = null;
+    let isLifetime = isAdminUser;
+    let dateISO: string | null = isAdminUser ? new Date().toISOString() : null;
 
     if (paidEnrollments.length > 0) {
       activeTier = 'PREMIUM';
-      planTitle = 'Premium Plus';
+      planTitle = isAdminUser ? 'Admin All-Access' : 'Premium Plus';
       isLifetime = true;
       const latestPaid = paidEnrollments[0];
       dateISO = (latestPaid.upgradedAt || latestPaid.enrolledAt).toISOString();
@@ -179,7 +226,7 @@ router.get('/dashboard', requireAuth, async (req: AuthRequest, res, next) => {
         nagadNumber: gatewayNums.nagadNumber,
       },
       stats: {
-        enrolledCourses: enrollments.length,
+        enrolledCourses: effectiveEnrolledList.length,
         completedLessons: completedLessonsCount,
         downloadedLessons: downloads.length,
         examsTaken: examAttempts.length,
@@ -194,23 +241,10 @@ router.get('/dashboard', requireAuth, async (req: AuthRequest, res, next) => {
         remainingDays,
         isLifetime,
         dateISO,
-        paidCount: paidEnrollments.length,
+        paidCount: isAdminUser ? effectiveEnrolledList.length : paidEnrollments.length,
         history: subscriptionHistory,
       },
-      enrolledCourses: enrollments.map((e) => ({
-        enrollmentId: e.id,
-        courseId: e.course.id,
-        slug: e.course.slug,
-        title: e.course.title,
-        thumbnailUrl: e.course.thumbnailUrl,
-        instructorName: e.course.instructorName,
-        categoryName: e.course.category.name,
-        enrollmentTier: 'PREMIUM',
-        progressPercent: e.progressPercent,
-        completedLessons: e.completedLessons,
-        totalLessons: e.course.chapters.reduce((sum, ch) => sum + ch.lessons.length, 0),
-        lastAccessedAt: e.lastAccessedAt,
-      })),
+      enrolledCourses: effectiveEnrolledList,
       downloads: downloads.map((d) => ({
         id: d.id,
         lessonId: d.lessonId,

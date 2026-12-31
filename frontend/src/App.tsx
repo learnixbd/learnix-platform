@@ -103,9 +103,9 @@ const AppShell: React.FC = () => {
     isNotificationsPage ||
     isProfilePage ||
     isStudyPage ||
-    isSecurePayGatewayPage ||
-    isDownloadLandingPage;
-  const needsOnboarding = Boolean(user && user.role !== 'ADMIN' && user.onboardingCompleted === false);
+    isSecurePayGatewayPage;
+  const isStaffManager = Boolean(user && (user.role === 'ADMIN' || user.role === 'VIDEO_MANAGER'));
+  const needsOnboarding = Boolean(user && !isStaffManager && user.onboardingCompleted === false);
   const nativeApp = isNativeMobile();
 
   // Routes on the Website that require an authenticated student/admin account
@@ -153,7 +153,7 @@ const AppShell: React.FC = () => {
       !rawRedirect.startsWith('/signup')
         ? rawRedirect
         : '';
-    return <Navigate to={safeRedirect || (user.role === 'ADMIN' ? '/admin' : '/')} replace />;
+    return <Navigate to={safeRedirect || (isStaffManager ? '/admin' : '/')} replace />;
   }
 
   if (needsOnboarding && !isOnboardingPage && !isPublicDownloadPage) {
@@ -171,11 +171,11 @@ const AppShell: React.FC = () => {
     } catch {
       // ignore storage errors
     }
-    return <Navigate to={postTarget || (user.role === 'ADMIN' ? '/admin' : '/')} replace />;
+    return <Navigate to={postTarget || (isStaffManager ? '/admin' : '/')} replace />;
   }
 
   return (
-      <div className={`min-h-screen transition-colors ${isAuthPage || isJoinGatePage ? 'bg-[#0f0f0f] text-slate-100' : isDark && !isLightFullScreen ? 'bg-[#060918] text-slate-100' : isDark && isProfilePage ? 'bg-[#0B1120] text-[#F8FAFC]' : 'bg-white text-[#0F172A]'} ${!user || isAuthPage || isOnboardingPage || isJoinGatePage || isDownloadLandingPage || isAdminPage ? '' : 'pb-24 md:pb-0'}`}>
+      <div className={`min-h-screen transition-colors ${isAuthPage || isJoinGatePage ? 'bg-[#0f0f0f] text-slate-100' : isDownloadLandingPage ? 'bg-white text-[#0F172A]' : isDark && !isLightFullScreen ? 'bg-[#060918] text-slate-100' : isDark && isProfilePage ? 'bg-[#0B1120] text-[#F8FAFC]' : 'bg-white text-[#0F172A]'} ${!user || isAuthPage || isOnboardingPage || isJoinGatePage || isDownloadLandingPage || isAdminPage ? '' : 'pb-24 md:pb-0'}`}>
       {Boolean(user) && !isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && !isDownloadLandingPage && !isAdminPage && <AnnouncementBanner />}
       {!isDistractionFreeExam && !isLightFullScreen && !isAuthPage && !isJoinGatePage && !isAdminPage && <Navbar />}
       <main>
@@ -216,7 +216,7 @@ const AppShell: React.FC = () => {
       </main>
       <CourseMorphReturnOverlay />
       {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && !isDownloadLandingPage && !isAdminPage && <CommunityJoinModal />}
-      {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isLightFullScreen && !isJoinGatePage && !isAdminPage && <Footer />}
+      {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isLightFullScreen && !isDownloadLandingPage && !isJoinGatePage && !isAdminPage && <Footer />}
       {Boolean(user) && !isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && !isDownloadLandingPage && !isAdminPage && <MobileBottomNav />}
     </div>
   );

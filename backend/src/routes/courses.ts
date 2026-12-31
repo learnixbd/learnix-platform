@@ -388,7 +388,7 @@ router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
       const purchasedCourseIds = new Set<string>();
       for (const e of enrollments) {
         const paidEnrolled = isPaidActiveEnrollment(e);
-        if (paidEnrolled) {
+        if (paidEnrolled || isAdminUser) {
           purchasedCourseIds.add(e.courseId);
         }
         if (!isAdminUser && !paidEnrolled) continue;
@@ -397,6 +397,19 @@ router.get('/home', optionalAuth, async (req: AuthRequest, res, next) => {
           completedLessons: e.completedLessons,
           state: resolveEffectiveEnrollmentState({ accessTier: 'PAID_AD_FREE' }, nowMs),
         });
+      }
+      if (isAdminUser) {
+        const adminState = resolveEffectiveEnrollmentState({ accessTier: 'PAID_AD_FREE' }, nowMs);
+        for (const c of courses) {
+          purchasedCourseIds.add(c.id);
+          if (!enrollmentMap.has(c.id)) {
+            enrollmentMap.set(c.id, {
+              progressPercent: 0,
+              completedLessons: 0,
+              state: adminState,
+            });
+          }
+        }
       }
 
       const lastPlayedByCourse = new Map<
@@ -580,6 +593,18 @@ router.get('/', optionalAuth, async (req: AuthRequest, res, next) => {
           state: resolveEffectiveEnrollmentState({ accessTier: 'PAID_AD_FREE' }, nowMs),
         });
       }
+      if (isAdminUser) {
+        const adminState = resolveEffectiveEnrollmentState({ accessTier: 'PAID_AD_FREE' }, nowMs);
+        for (const c of sortedCourses) {
+          if (!enrollmentMap.has(c.id)) {
+            enrollmentMap.set(c.id, {
+              progressPercent: 0,
+              completedLessons: 0,
+              state: adminState,
+            });
+          }
+        }
+      }
     }
 
     let result = sortedCourses.map((c) =>
@@ -614,7 +639,7 @@ router.get('/', optionalAuth, async (req: AuthRequest, res, next) => {
       { courses: result },
       {
         isPublic: !req.user && !enrolledOnly,
-        browserMaxAgeSec: 25,
+        browserMaxAgeSec: req.user ? 0 : 25,
         edgeMaxAgeSec: 120,
         swrSec: 600,
         cacheHit: baseCatalog.hit,
@@ -760,6 +785,18 @@ router.get('/creators/:creatorSlug', optionalAuth, async (req: AuthRequest, res,
           completedLessons: e.completedLessons,
           state: resolveEffectiveEnrollmentState({ accessTier: 'PAID_AD_FREE' }),
         });
+      }
+      if (isAdminUser) {
+        const adminState = resolveEffectiveEnrollmentState({ accessTier: 'PAID_AD_FREE' });
+        for (const c of courses) {
+          if (!enrollmentMap.has(c.id)) {
+            enrollmentMap.set(c.id, {
+              progressPercent: 0,
+              completedLessons: 0,
+              state: adminState,
+            });
+          }
+        }
       }
     }
 

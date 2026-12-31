@@ -6,7 +6,7 @@ import { Readable } from 'stream';
 import multer from 'multer';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
-import { requireAuth, requireRole } from '../middleware/auth';
+import { requireAuth, requireRole, AuthRequest } from '../middleware/auth';
 import { invalidateSessionCacheByUserId } from '../lib/deviceGuard';
 import { revokeAllBsaTicketsForUser } from '../lib/bsaSecurity';
 import {
@@ -84,7 +84,39 @@ const smallAssetUpload = multer({
   },
 });
 
-router.use(requireAuth, requireRole('ADMIN'));
+router.use(requireAuth, requireRole('ADMIN', 'VIDEO_MANAGER'));
+
+const VIDEO_MANAGER_ALLOWED_ROUTES: ReadonlyArray<{ method: string; pattern: RegExp }> = [
+  { method: 'GET', pattern: /^\/courses$/ },
+  { method: 'GET', pattern: /^\/creators-directory$/ },
+  { method: 'POST', pattern: /^\/uploads\/small-asset$/ },
+  { method: 'POST', pattern: /^\/uploads\/presign$/ },
+  { method: 'POST', pattern: /^\/uploads\/multipart\/(init|part-url|complete|abort)$/ },
+  { method: 'PUT', pattern: /^\/uploads\/local-put$/ },
+  { method: 'POST', pattern: /^\/videos\/(extract-link-meta|publish|import-link)$/ },
+  { method: 'POST', pattern: /^\/chapters\/[^/]+\/lessons$/ },
+  { method: 'POST', pattern: /^\/lessons\/[^/]+\/(attach-video|hls-asset)$/ },
+  { method: 'PATCH', pattern: /^\/lessons\/[^/]+$/ },
+  { method: 'DELETE', pattern: /^\/lessons\/[^/]+(\/video)?$/ },
+];
+
+router.use((req: AuthRequest, res, next) => {
+  if (req.user?.role !== 'VIDEO_MANAGER') {
+    return next();
+  }
+  const method = req.method.toUpperCase();
+  const cleanPath = req.path.replace(/\/+$/, '') || '/';
+  const allowed = VIDEO_MANAGER_ALLOWED_ROUTES.some(
+    (rule) => rule.method === method && rule.pattern.test(cleanPath)
+  );
+  if (!allowed) {
+    return res.status(403).json({
+      error:
+        'Access denied: Video Uploader accounts can only upload videos and edit or delete their own uploaded videos.',
+    });
+  }
+  return next();
+});
 
 // Automatically invalidate hot catalog edge cache after any Admin write mutation
 router.use((req, res, next) => {
@@ -431,8 +463,10 @@ router.delete('/categories/:categoryId', async (req, res, next) => {
   }
 });
 
-router.get('/courses', async (_req, res, next) => {
+router.get('/courses', async (req: AuthRequest, res, next) => {
   try {
+    const isVideoManager = req.user?.role === 'VIDEO_MANAGER';
+    const currentUserId = req.user?.sub || '';
     const courses = await prisma.course.findMany({
       include: {
         category: true,
@@ -544,16 +578,21 @@ router.get('/courses', async (_req, res, next) => {
         };
       };
 
+      const filterOwnLessons = <T extends { uploadedById?: string | null }>(items: T[]): T[] =>
+        isVideoManager ? items.filter((l) => Boolean(currentUserId) && l.uploadedById === currentUserId) : items;
+
       const decoratedSubjects = course.subjects.map((s) => ({
         ...s,
+        notes: isVideoManager ? [] : s.notes,
+        exams: isVideoManager ? [] : s.exams,
         chapters: s.chapters.map((ch) => ({
           ...ch,
-          lessons: ch.lessons.map(decorateLesson),
+          lessons: filterOwnLessons(ch.lessons).map(decorateLesson),
         })),
       }));
       const decoratedChapters = course.chapters.map((ch) => ({
         ...ch,
-        lessons: ch.lessons.map(decorateLesson),
+        lessons: filterOwnLessons(ch.lessons).map(decorateLesson),
       }));
 
       const matchedTeachers = directory.teachers.filter(
@@ -593,6 +632,15 @@ router.get('/courses', async (_req, res, next) => {
 
       return {
         ...course,
+        ...(isVideoManager
+          ? {
+              priceCents: 0,
+              originalCents: null,
+              notes: [],
+              exams: [],
+              _count: { enrollments: 0 },
+            }
+          : {}),
         subjects: decoratedSubjects,
         chapters: decoratedChapters,
         teacherIds,
@@ -609,21 +657,24 @@ router.get('/courses', async (_req, res, next) => {
               accentColor: matchedCreator.accentColor,
             }
           : null,
-        features,
-        tags,
+        features: isVideoManager ? [] : features,
+        tags: isVideoManager ? [] : tags,
         stats: {
           totalSubjects: course.subjects.length,
           totalChapters: course.chapters.length,
           totalLessons,
           uploadedVideos,
           totalVideoBytes,
-          totalNotes: course.notes.length,
-          totalExams: course.exams.length,
+          totalNotes: isVideoManager ? 0 : course.notes.length,
+          totalExams: isVideoManager ? 0 : course.exams.length,
         },
       };
     });
 
-    return res.json({ courses: enrichedCourses });
+    return res.json({
+      courses: enrichedCourses,
+      storageMode: isR2Configured ? 'CLOUDFLARE_R2' : 'LOCAL',
+    });
   } catch (err) {
     next(err);
   }
@@ -1131,7 +1182,7 @@ router.delete('/chapters/:chapterId', async (req, res, next) => {
   }
 });
 
-router.post('/chapters/:chapterId/lessons', async (req, res, next) => {
+router.post('/chapters/:chapterId/lessons', async (req: AuthRequest, res, next) => {
   try {
     const data = z
       .object({
@@ -1159,6 +1210,7 @@ router.post('/chapters/:chapterId/lessons', async (req, res, next) => {
       data: {
         chapterId,
         teacherProfileId: cleanTeacherId,
+        uploadedById: req.user?.sub || null,
         title: data.title.trim(),
         description: data.description?.trim(),
         topic: data.topic?.trim() || null,
@@ -1192,7 +1244,7 @@ router.post('/chapters/:chapterId/lessons', async (req, res, next) => {
 });
 
 // Structured Video Publish (Course -> Subject -> Chapter -> Topic -> Lecture No -> Video Asset)
-router.post('/videos/publish', async (req, res, next) => {
+router.post('/videos/publish', async (req: AuthRequest, res, next) => {
   try {
     const data = z
       .object({
@@ -1291,6 +1343,17 @@ router.post('/videos/publish', async (req, res, next) => {
       data.teacherProfileId !== undefined ? data.teacherProfileId?.trim() || null : undefined;
     let lesson;
     if (data.lessonId) {
+      if (req.user?.role === 'VIDEO_MANAGER') {
+        const targetLesson = await prisma.lesson.findUnique({
+          where: { id: data.lessonId },
+          select: { id: true, uploadedById: true },
+        });
+        if (!targetLesson || targetLesson.uploadedById !== req.user.sub) {
+          return res.status(403).json({
+            error: 'You can only replace or edit videos uploaded from your own account.',
+          });
+        }
+      }
       lesson = await prisma.lesson.update({
         where: { id: data.lessonId },
         data: {
@@ -1311,6 +1374,7 @@ router.post('/videos/publish', async (req, res, next) => {
         data: {
           chapterId,
           teacherProfileId: cleanTeacherId ?? null,
+          uploadedById: req.user?.sub || null,
           title: data.title.trim(),
           description: data.description?.trim() || null,
           topic: data.topic?.trim() || null,
@@ -1392,7 +1456,7 @@ router.post('/videos/extract-link-meta', async (req, res, next) => {
 });
 
 // Import & publish a video directly from a remote video / HLS link with auto-extracted title & thumbnail
-router.post('/videos/import-link', async (req, res, next) => {
+router.post('/videos/import-link', async (req: AuthRequest, res, next) => {
   try {
     const data = z
       .object({
@@ -1536,6 +1600,17 @@ router.post('/videos/import-link', async (req, res, next) => {
       data.teacherProfileId !== undefined ? data.teacherProfileId?.trim() || null : undefined;
     let lesson;
     if (data.lessonId) {
+      if (req.user?.role === 'VIDEO_MANAGER') {
+        const targetLesson = await prisma.lesson.findUnique({
+          where: { id: data.lessonId },
+          select: { id: true, uploadedById: true },
+        });
+        if (!targetLesson || targetLesson.uploadedById !== req.user.sub) {
+          return res.status(403).json({
+            error: 'You can only replace or edit videos uploaded from your own account.',
+          });
+        }
+      }
       lesson = await prisma.lesson.update({
         where: { id: data.lessonId },
         data: {
@@ -1556,6 +1631,7 @@ router.post('/videos/import-link', async (req, res, next) => {
         data: {
           chapterId,
           teacherProfileId: cleanLinkTeacherId ?? null,
+          uploadedById: req.user?.sub || null,
           title: resolvedTitle,
           description: data.description?.trim() || null,
           topic: data.topic?.trim() || null,
@@ -1667,8 +1743,20 @@ router.put('/payment-gateways', async (req, res, next) => {
   }
 });
 
-router.patch('/lessons/:lessonId', async (req, res, next) => {
+router.patch('/lessons/:lessonId', async (req: AuthRequest, res, next) => {
   try {
+    const lessonId = String(req.params.lessonId);
+    if (req.user?.role === 'VIDEO_MANAGER') {
+      const targetLesson = await prisma.lesson.findUnique({
+        where: { id: lessonId },
+        select: { id: true, uploadedById: true },
+      });
+      if (!targetLesson || targetLesson.uploadedById !== req.user.sub) {
+        return res.status(403).json({
+          error: 'You can only edit videos uploaded from your own account.',
+        });
+      }
+    }
     const data = z
       .object({
         title: z.string().min(1).max(180).optional(),
@@ -1733,9 +1821,20 @@ router.post('/chapters/:chapterId/lessons/reorder', async (req, res, next) => {
   }
 });
 
-router.delete('/lessons/:lessonId/video', async (req, res, next) => {
+router.delete('/lessons/:lessonId/video', async (req: AuthRequest, res, next) => {
   try {
     const lessonId = String(req.params.lessonId);
+    if (req.user?.role === 'VIDEO_MANAGER') {
+      const targetLesson = await prisma.lesson.findUnique({
+        where: { id: lessonId },
+        select: { id: true, uploadedById: true },
+      });
+      if (!targetLesson || targetLesson.uploadedById !== req.user.sub) {
+        return res.status(403).json({
+          error: 'You can only remove videos uploaded from your own account.',
+        });
+      }
+    }
     const asset = await prisma.videoAsset.findUnique({ where: { lessonId } });
     if (!asset) {
       return res.status(404).json({ error: 'No video attached to this lesson' });
@@ -1750,9 +1849,20 @@ router.delete('/lessons/:lessonId/video', async (req, res, next) => {
   }
 });
 
-router.delete('/lessons/:lessonId', async (req, res, next) => {
+router.delete('/lessons/:lessonId', async (req: AuthRequest, res, next) => {
   try {
     const lessonId = String(req.params.lessonId);
+    if (req.user?.role === 'VIDEO_MANAGER') {
+      const targetLesson = await prisma.lesson.findUnique({
+        where: { id: lessonId },
+        select: { id: true, uploadedById: true },
+      });
+      if (!targetLesson || targetLesson.uploadedById !== req.user.sub) {
+        return res.status(403).json({
+          error: 'You can only delete videos uploaded from your own account.',
+        });
+      }
+    }
     const asset = await prisma.videoAsset.findUnique({ where: { lessonId } });
     await prisma.lesson.delete({ where: { id: lessonId } });
     if (asset?.r2ObjectKey) {
@@ -1829,13 +1939,16 @@ router.get('/auto-upload-info', (_req, res) => {
   });
 });
 
-router.post('/uploads/small-asset', smallAssetUpload.single('file'), async (req, res, next) => {
+router.post('/uploads/small-asset', smallAssetUpload.single('file'), async (req: AuthRequest, res, next) => {
   try {
     if (!req.file || !req.file.buffer || req.file.buffer.length === 0) {
       return res.status(400).json({ error: 'No file provided for upload' });
     }
 
     const scopeRaw = String(req.body?.scope || 'thumbnail').trim().toLowerCase();
+    if (req.user?.role === 'VIDEO_MANAGER' && scopeRaw !== 'thumbnail') {
+      return res.status(403).json({ error: 'Video Uploader accounts can only upload lecture thumbnails.' });
+    }
     const scope = ['creator', 'teacher', 'thumbnail', 'cover', 'resource'].includes(scopeRaw)
       ? scopeRaw
       : 'thumbnail';
@@ -1888,7 +2001,7 @@ router.post('/uploads/small-asset', smallAssetUpload.single('file'), async (req,
   }
 });
 
-router.post('/uploads/presign', async (req, res, next) => {
+router.post('/uploads/presign', async (req: AuthRequest, res, next) => {
   try {
     const data = z
       .object({
@@ -1900,6 +2013,10 @@ router.post('/uploads/presign', async (req, res, next) => {
         fileSizeBytes: z.number().int().min(1),
       })
       .parse(req.body);
+
+    if (req.user?.role === 'VIDEO_MANAGER' && data.assetType === 'resource') {
+      return res.status(403).json({ error: 'Video Uploader accounts can only upload videos and thumbnails.' });
+    }
 
     const { poolId, usage } = await selectUploadPool(data.fileSizeBytes);
 
@@ -1933,7 +2050,7 @@ router.post('/uploads/presign', async (req, res, next) => {
  * Registers a versioned multi-bitrate HLS/CMAF package stored in Private R2
  * (e.g. hls/v<version>/<lessonId>/master.m3u8) for Cloudflare Edge CDN delivery.
  */
-router.post('/lessons/:lessonId/hls-asset', async (req, res, next) => {
+router.post('/lessons/:lessonId/hls-asset', async (req: AuthRequest, res, next) => {
   try {
     const data = z
       .object({
@@ -1953,6 +2070,11 @@ router.post('/lessons/:lessonId/hls-asset', async (req, res, next) => {
     const lessonId = String(req.params.lessonId);
     const lesson = await prisma.lesson.findUnique({ where: { id: lessonId } });
     if (!lesson) return res.status(404).json({ error: 'Lesson not found' });
+    if (req.user?.role === 'VIDEO_MANAGER' && lesson.uploadedById !== req.user.sub) {
+      return res.status(403).json({
+        error: 'You can only attach video streams to lessons uploaded from your own account.',
+      });
+    }
 
     const asset = await prisma.videoAsset.upsert({
       where: { lessonId },
@@ -2112,8 +2234,20 @@ router.put('/uploads/local-put', async (req, res, next) => {
   }
 });
 
-router.post('/lessons/:lessonId/attach-video', async (req, res, next) => {
+router.post('/lessons/:lessonId/attach-video', async (req: AuthRequest, res, next) => {
   try {
+    const lessonIdCheck = String(req.params.lessonId);
+    if (req.user?.role === 'VIDEO_MANAGER') {
+      const targetLesson = await prisma.lesson.findUnique({
+        where: { id: lessonIdCheck },
+        select: { id: true, uploadedById: true },
+      });
+      if (!targetLesson || targetLesson.uploadedById !== req.user.sub) {
+        return res.status(403).json({
+          error: 'You can only attach video files to lessons uploaded from your own account.',
+        });
+      }
+    }
     const data = z
       .object({
         objectKey: z.string().min(1),
@@ -2255,7 +2389,7 @@ router.patch('/students/:userId', async (req, res, next) => {
       .object({
         fullName: z.string().min(2).max(120).optional(),
         isActive: z.boolean().optional(),
-        role: z.enum(['STUDENT', 'ADMIN']).optional(),
+        role: z.enum(['STUDENT', 'VIDEO_MANAGER', 'ADMIN']).optional(),
         walletBalanceTk: z.number().min(0).max(10_000_000).optional(),
         walletAdjustmentNote: z.string().max(240).optional(),
       })
@@ -2996,8 +3130,25 @@ router.put('/community', async (req, res, next) => {
 // ------------------------------------------------------------
 // 8. Creators, Platforms & Teachers Studio + Edge Cache Control
 // ------------------------------------------------------------
-router.get('/creators-directory', async (_req, res, next) => {
+router.get('/creators-directory', async (req: AuthRequest, res, next) => {
   try {
+    if (req.user?.role === 'VIDEO_MANAGER') {
+      const { teachers } = await getAllCreatorDirectoryEntries(true);
+      return res.json({
+        creators: [],
+        teachers: teachers.map((t) => ({
+          id: t.id,
+          kind: 'TEACHER',
+          name: t.name,
+          slug: t.slug,
+          subtitle: t.subtitle,
+          avatarUrl: t.avatarUrl,
+          badgeBg: t.badgeBg,
+          accentColor: t.accentColor,
+          isActive: t.isActive,
+        })),
+      });
+    }
     const [{ creators, teachers }, courses, storageMeta] = await Promise.all([
       getAllCreatorDirectoryEntries(true),
       prisma.course.findMany({

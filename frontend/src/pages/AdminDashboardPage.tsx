@@ -425,8 +425,15 @@ export const AdminDashboardPage: React.FC = () => {
   const navigate = useNavigate();
   const [theme] = useLearnixTheme();
   const isDark = theme === 'dark';
+  const isVideoManager = user?.role === 'VIDEO_MANAGER';
 
-  const [tab, setTab] = useState<AdminTabId>('analytics');
+  const [tab, setTab] = useState<AdminTabId>(() =>
+    user?.role === 'VIDEO_MANAGER' ? 'r2-upload' : 'analytics'
+  );
+  const [vmLoaded, setVmLoaded] = useState(false);
+  const [detectedStorageMode, setDetectedStorageMode] = useState<string>('CLOUDFLARE_R2');
+  const [uploadedVideosQuery, setUploadedVideosQuery] = useState('');
+  const [uploadedVideosCourseFilter, setUploadedVideosCourseFilter] = useState('ALL');
   const [analytics, setAnalytics] = useState<AdminAnalytics | null>(null);
   const [courses, setCourses] = useState<AdminCourse[]>([]);
   const [categories, setCategories] = useState<Array<{ id: string; name: string; slug?: string }>>([]);
@@ -447,7 +454,7 @@ export const AdminDashboardPage: React.FC = () => {
   const [courseCategoryFilter, setCourseCategoryFilter] = useState('ALL');
   const [courseStatusFilter, setCourseStatusFilter] = useState<'all' | 'published' | 'draft'>('all');
   const [studentQuery, setStudentQuery] = useState('');
-  const [studentFilter, setStudentFilter] = useState<'all' | 'enrolled' | 'active'>('all');
+  const [studentFilter, setStudentFilter] = useState<'all' | 'enrolled' | 'active' | 'uploaders'>('all');
   const [grantCourseByStudent, setGrantCourseByStudent] = useState<Record<string, string>>({});
   const [examQuery, setExamQuery] = useState('');
   const [addingQuestionExamId, setAddingQuestionExamId] = useState<string | null>(null);
@@ -606,7 +613,7 @@ export const AdminDashboardPage: React.FC = () => {
   const [editingStudentId, setEditingStudentId] = useState<string | null>(null);
   const [editStudentForm, setEditStudentForm] = useState({
     fullName: '',
-    role: 'STUDENT' as 'STUDENT' | 'ADMIN',
+    role: 'STUDENT' as 'STUDENT' | 'VIDEO_MANAGER' | 'ADMIN',
     isActive: true,
     walletBalanceTk: 0,
   });
@@ -758,9 +765,43 @@ export const AdminDashboardPage: React.FC = () => {
   const loadAdminData = async (manual = false) => {
     if (manual) setIsRefreshing(true);
     try {
+      if (user?.role === 'VIDEO_MANAGER') {
+        const [co, dir] = await Promise.all([
+          apiFetch<{ courses: AdminCourse[]; storageMode?: string }>('/admin/courses'),
+          apiFetch<{
+            creators?: AdminCreatorEntry[];
+            teachers: AdminCreatorEntry[];
+          }>('/admin/creators-directory').catch(() => null),
+        ]);
+        setCourses(co.courses);
+        if (co.storageMode) setDetectedStorageMode(co.storageMode);
+        if (dir) {
+          setTeacherEntries(dir.teachers || []);
+          setCreatorEntries([]);
+        }
+        if (co.courses[0] && !selectedCourseId) {
+          const firstCourse = co.courses[0];
+          setSelectedCourseId(firstCourse.id);
+          const firstSub = firstCourse.subjects?.[0];
+          if (firstSub) {
+            setSelectedSubjectId(firstSub.id);
+            const firstCh = firstSub.chapters?.[0];
+            if (firstCh) {
+              setSelectedChapterId(firstCh.id);
+              setVideoLectureNumber((firstCh.lessons?.length || 0) + 1);
+            }
+          } else if (firstCourse.chapters?.[0]) {
+            setSelectedChapterId(firstCourse.chapters[0].id);
+            setVideoLectureNumber((firstCourse.chapters[0].lessons?.length || 0) + 1);
+          }
+        }
+        setVmLoaded(true);
+        return;
+      }
+
       const [an, co, cat, cp, st, dir, exList, rel, stg] = await Promise.all([
         apiFetch<AdminAnalytics>('/admin/analytics'),
-        apiFetch<{ courses: AdminCourse[] }>('/admin/courses'),
+        apiFetch<{ courses: AdminCourse[]; storageMode?: string }>('/admin/courses'),
         apiFetch<{ categories: Array<{ id: string; name: string; slug?: string }> }>('/admin/categories'),
         apiFetch<{ coupons: AdminCoupon[] }>('/admin/coupons'),
         apiFetch<{ students: AdminStudent[] }>('/admin/students'),
@@ -828,6 +869,8 @@ export const AdminDashboardPage: React.FC = () => {
       ]);
 
       setAnalytics(an);
+      if (co.storageMode) setDetectedStorageMode(co.storageMode);
+      else if (an.storageMode) setDetectedStorageMode(an.storageMode);
       setCourses(co.courses);
       if (co.courses.length === 0) {
         setShowCreateCourse(true);
@@ -896,11 +939,17 @@ export const AdminDashboardPage: React.FC = () => {
   };
 
   useEffect(() => {
+    if (isVideoManager && tab !== 'r2-upload') {
+      setTab('r2-upload');
+    }
+  }, [isVideoManager, tab]);
+
+  useEffect(() => {
     if (!user) {
       navigate('/auth');
       return;
     }
-    if (user.role !== 'ADMIN') {
+    if (user.role !== 'ADMIN' && user.role !== 'VIDEO_MANAGER') {
       navigate('/dashboard');
       return;
     }
@@ -2240,7 +2289,10 @@ export const AdminDashboardPage: React.FC = () => {
       throw lastErr || new Error('Upload failed after retries');
     };
 
-    if (file.size > MULTIPART_THRESHOLD && analytics?.storageMode === 'CLOUDFLARE_R2') {
+    if (
+      file.size > MULTIPART_THRESHOLD &&
+      (analytics?.storageMode === 'CLOUDFLARE_R2' || detectedStorageMode === 'CLOUDFLARE_R2')
+    ) {
       onProgress(0, file.size, 'Preparing upload...');
       const init = await apiFetch<{ objectKey: string; uploadId: string }>('/admin/uploads/multipart/init', {
         method: 'POST',
@@ -2699,7 +2751,12 @@ export const AdminDashboardPage: React.FC = () => {
     setEditingStudentId(s.id);
     setEditStudentForm({
       fullName: s.fullName,
-      role: s.role === 'ADMIN' ? 'ADMIN' : 'STUDENT',
+      role:
+        s.role === 'ADMIN'
+          ? 'ADMIN'
+          : s.role === 'VIDEO_MANAGER'
+            ? 'VIDEO_MANAGER'
+            : 'STUDENT',
       isActive: s.isActive !== false,
       walletBalanceTk: Math.max(
         0,
@@ -2864,6 +2921,7 @@ export const AdminDashboardPage: React.FC = () => {
     return students.filter((s) => {
       if (studentFilter === 'enrolled' && s.enrollments.length === 0) return false;
       if (studentFilter === 'active' && !s.deviceLock?.locked) return false;
+      if (studentFilter === 'uploaders' && s.role !== 'VIDEO_MANAGER') return false;
       if (!q) return true;
       return (
         s.fullName.toLowerCase().includes(q) ||
@@ -2872,6 +2930,75 @@ export const AdminDashboardPage: React.FC = () => {
       );
     });
   }, [students, studentQuery, studentFilter]);
+
+  const flatVisibleLessons = useMemo(() => {
+    const items: Array<{
+      lesson: AdminLesson;
+      courseId: string;
+      courseTitle: string;
+      subjectId: string;
+      subjectName: string;
+      chapterId: string;
+      chapterTitle: string;
+    }> = [];
+    const seen = new Set<string>();
+    for (const c of courses) {
+      if (c.subjects && c.subjects.length > 0) {
+        for (const sub of c.subjects) {
+          for (const ch of sub.chapters || []) {
+            for (const l of ch.lessons || []) {
+              if (seen.has(l.id)) continue;
+              seen.add(l.id);
+              items.push({
+                lesson: l,
+                courseId: c.id,
+                courseTitle: c.title,
+                subjectId: sub.id,
+                subjectName: sub.name,
+                chapterId: ch.id,
+                chapterTitle: ch.title,
+              });
+            }
+          }
+        }
+      }
+      for (const ch of c.chapters || []) {
+        for (const l of ch.lessons || []) {
+          if (seen.has(l.id)) continue;
+          seen.add(l.id);
+          const matchedSub = c.subjects?.find((s) => s.id === ch.subjectId);
+          items.push({
+            lesson: l,
+            courseId: c.id,
+            courseTitle: c.title,
+            subjectId: matchedSub?.id || ch.subjectId || '',
+            subjectName: matchedSub?.name || 'General',
+            chapterId: ch.id,
+            chapterTitle: ch.title,
+          });
+        }
+      }
+    }
+    return items;
+  }, [courses]);
+
+  const filteredUploadedVideos = useMemo(() => {
+    const q = uploadedVideosQuery.trim().toLowerCase();
+    return flatVisibleLessons.filter((item) => {
+      if (uploadedVideosCourseFilter !== 'ALL' && item.courseId !== uploadedVideosCourseFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        item.lesson.title.toLowerCase().includes(q) ||
+        (item.lesson.topic || '').toLowerCase().includes(q) ||
+        item.courseTitle.toLowerCase().includes(q) ||
+        item.subjectName.toLowerCase().includes(q) ||
+        item.chapterTitle.toLowerCase().includes(q) ||
+        (item.lesson.teacher?.name || '').toLowerCase().includes(q)
+      );
+    });
+  }, [flatVisibleLessons, uploadedVideosQuery, uploadedVideosCourseFilter]);
 
   // Cohesive Flagship Dark & Light Theme Tokens
   const pageBg = isDark ? 'bg-[#060A13] text-slate-100' : 'bg-[#F5F8FC] text-slate-900';
@@ -2896,7 +3023,7 @@ export const AdminDashboardPage: React.FC = () => {
     : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50';
   const dividerBorder = isDark ? 'border-white/[0.07]' : 'border-slate-200/80';
 
-  if (!analytics) {
+  if (isVideoManager ? !vmLoaded : !analytics) {
     return (
       <div
         style={{ colorScheme: isDark ? 'dark' : 'light' }}
@@ -2950,50 +3077,67 @@ export const AdminDashboardPage: React.FC = () => {
     group: 'workspace' | 'growth';
     icon: React.FC<{ className?: string }>;
     count?: number;
-  }> = [
-    { id: 'analytics', label: 'Overview', group: 'workspace', icon: LayoutDashboard },
-    { id: 'courses', label: 'Courses', group: 'workspace', icon: BookOpen, count: courses.length },
-    {
-      id: 'creators',
-      label: 'Creators & Teachers',
-      group: 'workspace',
-      icon: Sparkles,
-      count: creatorEntries.length + teacherEntries.length,
-    },
-    { id: 'r2-upload', label: 'Video Upload', group: 'workspace', icon: UploadCloud },
-    {
-      id: 'exams',
-      label: 'Exams',
-      group: 'growth',
-      icon: ClipboardList,
-      count: adminExams.length || analytics.metrics.totalExams,
-    },
-    { id: 'coupons', label: 'Coupons', group: 'growth', icon: Tag, count: coupons.length },
-    { id: 'students', label: 'Students', group: 'growth', icon: Users, count: students.length },
-    {
-      id: 'platform-settings',
-      label: 'Payments & Features',
-      group: 'growth',
-      icon: CreditCard,
-    },
-    { id: 'app-updates', label: 'App & Links', group: 'growth', icon: Smartphone },
-  ];
+  }> = isVideoManager
+    ? [
+        {
+          id: 'r2-upload',
+          label: 'Video Upload',
+          group: 'workspace',
+          icon: UploadCloud,
+          count: flatVisibleLessons.length,
+        },
+      ]
+    : [
+        { id: 'analytics', label: 'Overview', group: 'workspace', icon: LayoutDashboard },
+        { id: 'courses', label: 'Courses', group: 'workspace', icon: BookOpen, count: courses.length },
+        {
+          id: 'creators',
+          label: 'Creators & Teachers',
+          group: 'workspace',
+          icon: Sparkles,
+          count: creatorEntries.length + teacherEntries.length,
+        },
+        { id: 'r2-upload', label: 'Video Upload', group: 'workspace', icon: UploadCloud },
+        {
+          id: 'exams',
+          label: 'Exams',
+          group: 'growth',
+          icon: ClipboardList,
+          count: adminExams.length || analytics?.metrics.totalExams || 0,
+        },
+        { id: 'coupons', label: 'Coupons', group: 'growth', icon: Tag, count: coupons.length },
+        { id: 'students', label: 'Students', group: 'growth', icon: Users, count: students.length },
+        {
+          id: 'platform-settings',
+          label: 'Payments & Features',
+          group: 'growth',
+          icon: CreditCard,
+        },
+        { id: 'app-updates', label: 'App & Links', group: 'growth', icon: Smartphone },
+      ];
 
   return (
     <>
       <AdminWorkspace
         activeTab={tab}
-        onTabChange={setTab}
+        onTabChange={(nextTab) => {
+          if (isVideoManager) {
+            setTab('r2-upload');
+            return;
+          }
+          setTab(nextTab);
+        }}
         navItems={navItems}
         isDark={isDark}
-        userName={user?.fullName || 'Admin'}
+        userName={user?.fullName || (isVideoManager ? 'Video Manager' : 'Admin')}
         refreshing={isRefreshing}
         onRefresh={() => { void loadAdminData(true); }}
         onUpload={() => setTab('r2-upload')}
-        onCreateCourse={() => { setTab('courses'); setShowCreateCourse(true); }}
+        onCreateCourse={() => { if (!isVideoManager) { setTab('courses'); setShowCreateCourse(true); } }}
         onPurgeCache={handlePurgeEdgeCache}
         purgingCache={purgingCache}
-        storage={storageUsage}
+        storage={isVideoManager ? null : storageUsage}
+        isVideoManager={isVideoManager}
       >
         {/* Feedback Toast Banner */}
         <AnimatePresence>
@@ -3036,7 +3180,7 @@ export const AdminDashboardPage: React.FC = () => {
                 exit={{ opacity: 0, y: -4 }}
                 transition={{ duration: 0.16, ease: 'easeOut' }}
               >
-                {tab === 'analytics' && (
+                {!isVideoManager && tab === 'analytics' && analytics && (
                   <AdminOverview
                     isDark={isDark}
                     metrics={analytics.metrics}
@@ -3050,7 +3194,7 @@ export const AdminDashboardPage: React.FC = () => {
                 )}
 
                 {/* TAB 2: COURSES */}
-                {tab === 'courses' && (
+                {!isVideoManager && tab === 'courses' && (
                   <div className="space-y-5">
                     {/* Courses Toolbar: Search + Platform Filter + Status Filter + Create Toggle */}
                     <div
@@ -5142,7 +5286,7 @@ export const AdminDashboardPage: React.FC = () => {
                 )}
 
                 {/* TAB 3: CREATORS & TEACHERS STUDIO */}
-                {tab === 'creators' && (
+                {!isVideoManager && tab === 'creators' && (
                   <div className="space-y-5">
                     {/* Studio Header & Segmented Switcher */}
                     <div
@@ -6066,7 +6210,7 @@ export const AdminDashboardPage: React.FC = () => {
                 {/* TAB 4: VIDEO UPLOAD */}
                 {tab === 'r2-upload' && (
                   <div className="space-y-5">
-                    {storageUsage && (
+                    {!isVideoManager && storageUsage && (
                       <div className={`rounded-2xl border p-5 space-y-3.5 ${cardSurface}`}>
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2.5">
@@ -6274,16 +6418,27 @@ export const AdminDashboardPage: React.FC = () => {
                           </div>
                         </div>
 
-                        {selectedCourseObj && (
+                        {isVideoManager ? (
                           <div
                             className={`inline-flex self-start sm:self-auto items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold tabular-nums ${subtleSurface}`}
                           >
                             <Video className="h-3.5 w-3.5 text-[#7757D5]" />
                             <span className={headingText}>
-                              {selectedCourseObj.stats?.uploadedVideos ?? 0} /{' '}
-                              {selectedCourseObj.stats?.totalLessons ?? 0} videos in course
+                              {flatVisibleLessons.length} video{flatVisibleLessons.length === 1 ? '' : 's'} uploaded by you
                             </span>
                           </div>
+                        ) : (
+                          selectedCourseObj && (
+                            <div
+                              className={`inline-flex self-start sm:self-auto items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold tabular-nums ${subtleSurface}`}
+                            >
+                              <Video className="h-3.5 w-3.5 text-[#7757D5]" />
+                              <span className={headingText}>
+                                {selectedCourseObj.stats?.uploadedVideos ?? 0} /{' '}
+                                {selectedCourseObj.stats?.totalLessons ?? 0} videos in course
+                              </span>
+                            </div>
+                          )
                         )}
                       </div>
 
@@ -6518,17 +6673,19 @@ export const AdminDashboardPage: React.FC = () => {
                               <label className={`block text-xs font-semibold ${labelText}`}>
                                 Select Existing Teacher ({teacherEntries.length} available)
                               </label>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setDirectoryKind('TEACHER');
-                                  setShowCreateProfile(true);
-                                  setTab('creators');
-                                }}
-                                className="text-[11px] font-semibold text-[#7757D5] hover:underline cursor-pointer"
-                              >
-                                + Add / Manage Teachers
-                              </button>
+                              {!isVideoManager && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDirectoryKind('TEACHER');
+                                    setShowCreateProfile(true);
+                                    setTab('creators');
+                                  }}
+                                  className="text-[11px] font-semibold text-[#7757D5] hover:underline cursor-pointer"
+                                >
+                                  + Add / Manage Teachers
+                                </button>
+                              )}
                             </div>
                             <select
                               value={videoTeacherId}
@@ -6895,11 +7052,349 @@ export const AdminDashboardPage: React.FC = () => {
                         </button>
                       </div>
                     </div>
+
+                    {/* Uploaded Videos Manager (Own Videos Only for VIDEO_MANAGER; Full Catalog for ADMIN) */}
+                    <div className={`rounded-2xl border p-5 sm:p-6 space-y-4 ${cardSurface}`}>
+                      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                        <div>
+                          <h3 className={`font-display text-base sm:text-lg font-bold ${headingText}`}>
+                            {isVideoManager ? 'Your Uploaded Videos' : 'Uploaded Videos'} ({filteredUploadedVideos.length})
+                          </h3>
+                          <p className={`text-xs mt-0.5 ${mutedText}`}>
+                            {isVideoManager
+                              ? 'Edit details, replace video files, or delete only the videos uploaded from your account.'
+                              : 'Quickly edit, replace, or delete uploaded lecture videos right from the upload workspace.'}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                          <select
+                            value={uploadedVideosCourseFilter}
+                            onChange={(e) => setUploadedVideosCourseFilter(e.target.value)}
+                            className={`rounded-xl border px-3 py-2 text-xs font-semibold outline-none ${inputClass}`}
+                          >
+                            <option value="ALL">All Courses</option>
+                            {courses.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.title}
+                              </option>
+                            ))}
+                          </select>
+
+                          <div className="relative w-full sm:w-64">
+                            <Search
+                              className={`pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 ${mutedText}`}
+                            />
+                            <input
+                              value={uploadedVideosQuery}
+                              onChange={(e) => setUploadedVideosQuery(e.target.value)}
+                              placeholder="Search uploaded videos..."
+                              className={`w-full rounded-xl border py-2 pl-8 pr-3 text-xs outline-none ${inputClass}`}
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {filteredUploadedVideos.length === 0 ? (
+                        <div
+                          className={`rounded-xl border p-8 text-center text-xs ${subtleSurface} ${mutedText}`}
+                        >
+                          {isVideoManager
+                            ? 'You have not uploaded any videos from this account yet. Upload a video above to see and manage it here.'
+                            : 'No matching uploaded videos found.'}
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5 max-h-[680px] overflow-y-auto pr-1">
+                          {filteredUploadedVideos.map((entry) => {
+                            const l = entry.lesson;
+                            const isEditingThisLesson = editingLessonId === l.id;
+                            return (
+                              <div
+                                key={l.id}
+                                className={`rounded-xl border p-3.5 space-y-3 ${subtleSurface}`}
+                              >
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                  <div className="flex items-start sm:items-center gap-3 min-w-0">
+                                    {l.thumbnailUrl ? (
+                                      <img
+                                        src={resolveApiUrl(l.thumbnailUrl)}
+                                        alt={l.title}
+                                        className="h-12 w-20 rounded-lg object-cover border border-white/10 shrink-0"
+                                      />
+                                    ) : (
+                                      <div
+                                        className={`flex h-12 w-20 shrink-0 items-center justify-center rounded-lg border text-[11px] font-bold ${nestedSurface} ${mutedText}`}
+                                      >
+                                        L-{l.lectureNumber || 1}
+                                      </div>
+                                    )}
+
+                                    <div className="min-w-0 space-y-1">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span
+                                          className={`rounded-md px-2 py-0.5 text-[10px] font-bold tabular-nums ${
+                                            isDark
+                                              ? 'bg-sky-500/15 text-sky-300'
+                                              : 'bg-sky-50 text-[#7757D5]'
+                                          }`}
+                                        >
+                                          L-{l.lectureNumber || 1}
+                                        </span>
+                                        <h4 className={`text-xs sm:text-sm font-bold truncate ${headingText}`}>
+                                          {l.title}
+                                        </h4>
+                                        {l.isDemo && (
+                                          <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-400">
+                                            Free Demo
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className={`text-[11px] truncate ${mutedText}`}>
+                                        {entry.courseTitle} · {entry.subjectName} · {entry.chapterTitle}
+                                        {l.teacher?.name ? ` · ${l.teacher.name}` : ''}
+                                        {l.durationSec ? ` · ${formatDurationShort(l.durationSec)}` : ''}
+                                        {l.videoAsset?.fileSizeBytes
+                                          ? ` · ${formatBytesShort(l.videoAsset.fileSizeBytes)}`
+                                          : ''}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setReplaceLessonId(l.id);
+                                        setSelectedCourseId(entry.courseId);
+                                        if (entry.subjectId) setSelectedSubjectId(entry.subjectId);
+                                        setSelectedChapterId(entry.chapterId);
+                                        setVideoTitle(l.title);
+                                        setVideoTopic(l.topic || '');
+                                        setVideoTeacherId(l.teacherProfileId || l.teacher?.id || '');
+                                        setVideoLectureNumber(l.lectureNumber || 1);
+                                        setVideoDurationSec(l.durationSec || 0);
+                                        setVideoDescription(l.description || '');
+                                        setVideoThumbnailUrl(l.thumbnailUrl || '');
+                                        setVideoIsDemo(l.isDemo);
+                                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                                      }}
+                                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer ${secondaryBtn}`}
+                                    >
+                                      <RefreshCw className="h-3 w-3" />
+                                      <span>{l.videoAsset ? 'Replace Video' : 'Attach Video'}</span>
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        isEditingThisLesson
+                                          ? setEditingLessonId(null)
+                                          : startEditLesson(l)
+                                      }
+                                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer ${secondaryBtn}`}
+                                    >
+                                      <Pencil className="h-3 w-3" />
+                                      <span>{isEditingThisLesson ? 'Close' : 'Edit'}</span>
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteLesson(l)}
+                                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer ${
+                                        isDark
+                                          ? 'border-rose-500/25 bg-rose-500/10 text-rose-300'
+                                          : 'border-rose-200 bg-rose-50 text-rose-600'
+                                      }`}
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                      <span>Delete</span>
+                                    </button>
+                                  </div>
+                                </div>
+
+                                {isEditingThisLesson && (
+                                  <form
+                                    onSubmit={(e) => {
+                                      e.preventDefault();
+                                      void handleSaveLessonEdit(l.id);
+                                    }}
+                                    className={`rounded-xl border p-3.5 space-y-2.5 ${nestedSurface}`}
+                                  >
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                      <input
+                                        required
+                                        placeholder="Lecture Title"
+                                        value={editLessonForm.title}
+                                        onChange={(e) =>
+                                          setEditLessonForm((p) => ({
+                                            ...p,
+                                            title: e.target.value,
+                                          }))
+                                        }
+                                        className={`sm:col-span-2 rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                      />
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        placeholder="Lecture #"
+                                        value={editLessonForm.lectureNumber}
+                                        onChange={(e) =>
+                                          setEditLessonForm((p) => ({
+                                            ...p,
+                                            lectureNumber: Math.max(1, Number(e.target.value) || 1),
+                                          }))
+                                        }
+                                        className={`rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                      />
+                                    </div>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                      <input
+                                        placeholder="Topic"
+                                        value={editLessonForm.topic}
+                                        onChange={(e) =>
+                                          setEditLessonForm((p) => ({
+                                            ...p,
+                                            topic: e.target.value,
+                                          }))
+                                        }
+                                        className={`rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                      />
+                                      <select
+                                        value={editLessonForm.teacherProfileId}
+                                        onChange={(e) =>
+                                          setEditLessonForm((p) => ({
+                                            ...p,
+                                            teacherProfileId: e.target.value,
+                                          }))
+                                        }
+                                        className={`rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                      >
+                                        <option value="">-- Select Existing Teacher --</option>
+                                        {teacherEntries.map((t) => (
+                                          <option key={t.id} value={t.id}>
+                                            {t.name}
+                                            {t.subtitle ? ` (${t.subtitle})` : ''}
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <input
+                                        type="number"
+                                        min={0}
+                                        placeholder="Duration (seconds)"
+                                        value={editLessonForm.durationSec}
+                                        onChange={(e) =>
+                                          setEditLessonForm((p) => ({
+                                            ...p,
+                                            durationSec: Math.max(0, Number(e.target.value) || 0),
+                                          }))
+                                        }
+                                        className={`rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                      />
+                                    </div>
+
+                                    <textarea
+                                      rows={2}
+                                      placeholder="Description"
+                                      value={editLessonForm.description}
+                                      onChange={(e) =>
+                                        setEditLessonForm((p) => ({
+                                          ...p,
+                                          description: e.target.value,
+                                        }))
+                                      }
+                                      className={`w-full rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                    />
+
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <label
+                                        className={`cursor-pointer shrink-0 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold ${secondaryBtn}`}
+                                      >
+                                        {editLessonThumbUploading ? 'Uploading...' : 'Upload Video Thumb'}
+                                        <input
+                                          type="file"
+                                          accept="image/*"
+                                          className="hidden"
+                                          onChange={(e) => {
+                                            const picked = e.target.files?.[0] || null;
+                                            e.currentTarget.value = '';
+                                            void handleEditLessonThumbnailFile(picked, entry.courseId);
+                                          }}
+                                        />
+                                      </label>
+                                      {editLessonForm.thumbnailUrl && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            void openCropperForExistingUrl({
+                                              imageUrl: editLessonForm.thumbnailUrl,
+                                              title: 'Crop & Position Lecture Thumbnail',
+                                              defaultShape: 'widescreen',
+                                              targetWidth: 1280,
+                                              targetHeight: 720,
+                                              onReadyFile: (cropped) =>
+                                                uploadEditLessonThumbnailDirect(cropped, entry.courseId),
+                                            })
+                                          }
+                                          className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-semibold cursor-pointer ${secondaryBtn}`}
+                                        >
+                                          <Crop className="h-3 w-3" />
+                                          <span>Crop</span>
+                                        </button>
+                                      )}
+                                      <input
+                                        placeholder="Lecture Thumbnail URL (optional)"
+                                        value={editLessonForm.thumbnailUrl}
+                                        onChange={(e) =>
+                                          setEditLessonForm((p) => ({
+                                            ...p,
+                                            thumbnailUrl: e.target.value,
+                                          }))
+                                        }
+                                        className={`flex-1 min-w-[180px] rounded-lg border px-2.5 py-1.5 text-xs outline-none ${inputClass}`}
+                                      />
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <SwitchToggle
+                                        isDark={isDark}
+                                        checked={editLessonForm.isDemo}
+                                        onChange={(v) =>
+                                          setEditLessonForm((p) => ({ ...p, isDemo: v }))
+                                        }
+                                        label="Free Demo Lecture"
+                                      />
+                                      <div className="flex items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => setEditingLessonId(null)}
+                                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${secondaryBtn}`}
+                                        >
+                                          Cancel
+                                        </button>
+                                        <button
+                                          type="submit"
+                                          style={{ color: '#FFFFFF' }}
+                                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                                        >
+                                          <Check className="h-3 w-3" />
+                                          <span>Save Changes</span>
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </form>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
 
                 {/* TAB 5: EXAMS (Create Exam + Published Exams Directory & Quick MCQ Builder) */}
-                {tab === 'exams' && (
+                {!isVideoManager && tab === 'exams' && (
                   <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
                     <form
                       onSubmit={handleCreateExam}
@@ -7596,7 +8091,7 @@ export const AdminDashboardPage: React.FC = () => {
                 )}
 
                 {/* TAB 6: COUPONS */}
-                {tab === 'coupons' && (
+                {!isVideoManager && tab === 'coupons' && (
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                     <form
                       onSubmit={handleCreateCoupon}
@@ -7926,7 +8421,7 @@ export const AdminDashboardPage: React.FC = () => {
                 )}
 
                 {/* TAB 7: STUDENTS (Search + Filter Pills + Grant/Revoke Enrollment + Desktop Table & Mobile Cards) */}
-                {tab === 'students' && (
+                {!isVideoManager && tab === 'students' && (
                   <div className={`rounded-2xl border p-4 sm:p-6 space-y-4 ${cardSurface}`}>
                     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                       <div>
@@ -7945,6 +8440,7 @@ export const AdminDashboardPage: React.FC = () => {
                               { id: 'all', label: 'All' },
                               { id: 'enrolled', label: 'Enrolled' },
                               { id: 'active', label: 'Active Session' },
+                              { id: 'uploaders', label: 'Video Uploaders' },
                             ] as const
                           ).map((f) => {
                             const active = studentFilter === f.id;
@@ -8047,9 +8543,13 @@ export const AdminDashboardPage: React.FC = () => {
                                             ? isDark
                                               ? 'bg-indigo-500/20 text-indigo-300'
                                               : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-                                            : isDark
-                                              ? 'bg-white/[0.07] text-slate-300'
-                                              : 'bg-slate-100 text-slate-700'
+                                            : s.role === 'VIDEO_MANAGER'
+                                              ? isDark
+                                                ? 'bg-amber-500/20 text-amber-300'
+                                                : 'bg-amber-50 text-amber-700 border border-amber-200'
+                                              : isDark
+                                                ? 'bg-white/[0.07] text-slate-300'
+                                                : 'bg-slate-100 text-slate-700'
                                         }`}
                                       >
                                         {s.role}
@@ -8187,12 +8687,16 @@ export const AdminDashboardPage: React.FC = () => {
                                                 onChange={(e) =>
                                                   setEditStudentForm((p) => ({
                                                     ...p,
-                                                    role: e.target.value as 'STUDENT' | 'ADMIN',
+                                                    role: e.target.value as
+                                                      | 'STUDENT'
+                                                      | 'VIDEO_MANAGER'
+                                                      | 'ADMIN',
                                                   }))
                                                 }
                                                 className={`rounded-lg border px-2 py-1.5 text-xs outline-none ${inputClass}`}
                                               >
                                                 <option value="STUDENT">STUDENT</option>
+                                                <option value="VIDEO_MANAGER">VIDEO_MANAGER (Upload Only)</option>
                                                 <option value="ADMIN">ADMIN</option>
                                               </select>
                                               <input
@@ -8279,9 +8783,13 @@ export const AdminDashboardPage: React.FC = () => {
                                         ? isDark
                                           ? 'bg-indigo-500/20 text-indigo-300'
                                           : 'bg-indigo-50 text-indigo-700'
-                                        : isDark
-                                          ? 'bg-white/[0.08] text-slate-300'
-                                          : 'bg-slate-200/80 text-slate-700'
+                                        : s.role === 'VIDEO_MANAGER'
+                                          ? isDark
+                                            ? 'bg-amber-500/20 text-amber-300'
+                                            : 'bg-amber-50 text-amber-700'
+                                          : isDark
+                                            ? 'bg-white/[0.08] text-slate-300'
+                                            : 'bg-slate-200/80 text-slate-700'
                                     }`}
                                   >
                                     {s.role}
@@ -8417,12 +8925,16 @@ export const AdminDashboardPage: React.FC = () => {
                                         onChange={(e) =>
                                           setEditStudentForm((p) => ({
                                             ...p,
-                                            role: e.target.value as 'STUDENT' | 'ADMIN',
+                                            role: e.target.value as
+                                              | 'STUDENT'
+                                              | 'VIDEO_MANAGER'
+                                              | 'ADMIN',
                                           }))
                                         }
                                         className={`rounded-lg border px-2 py-1.5 text-xs outline-none ${inputClass}`}
                                       >
                                         <option value="STUDENT">STUDENT</option>
+                                        <option value="VIDEO_MANAGER">VIDEO_MANAGER (Upload Only)</option>
                                         <option value="ADMIN">ADMIN</option>
                                       </select>
                                       <input
@@ -8476,12 +8988,12 @@ export const AdminDashboardPage: React.FC = () => {
                 )}
 
                 {/* TAB 7.5: PAYMENTS (BKASH/NAGAD NUMBERS & ON/OFF) & ALL SITE/APP FEATURES */}
-                {tab === 'platform-settings' && (
+                {!isVideoManager && tab === 'platform-settings' && (
                   <AdminPlatformFeaturesTab isDark={isDark} onFeedback={setFeedback} />
                 )}
 
                 {/* TAB 8: APP & COMMUNITY LINKS */}
-                {tab === 'app-updates' && (
+                {!isVideoManager && tab === 'app-updates' && (
                   <div className="space-y-5">
                     <AdminCommunitySettingsCard />
 

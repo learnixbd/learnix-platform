@@ -30,7 +30,8 @@ export const MobileBottomNav: React.FC = () => {
     { to: '/exams', label: lang === 'bn' ? 'পরীক্ষা' : 'Exams', icon: AppExamsIcon, exact: false },
   ];
 
-  const profileTarget = user ? (user.role === 'ADMIN' ? '/admin' : '/dashboard') : '/auth';
+  const isStaffManager = Boolean(user && (user.role === 'ADMIN' || user.role === 'VIDEO_MANAGER'));
+  const profileTarget = user ? (isStaffManager ? '/admin' : '/dashboard') : '/auth';
   const profileActive =
     location.pathname.startsWith('/dashboard') ||
     location.pathname.startsWith('/admin') ||
@@ -100,7 +101,13 @@ export const MobileBottomNav: React.FC = () => {
           ) : (
             <AppProfileIcon className="h-[20px] w-[20px]" />
           )}
-          <span>{user?.role === 'ADMIN' ? 'Admin' : 'Profile'}</span>
+          <span>
+            {user?.role === 'ADMIN'
+              ? 'Admin'
+              : user?.role === 'VIDEO_MANAGER'
+                ? 'Manage'
+                : 'Profile'}
+          </span>
         </Link>
       </div>
     </nav>

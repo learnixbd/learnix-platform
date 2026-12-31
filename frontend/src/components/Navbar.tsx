@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Bell, MoonStar, Search, ShieldCheck, Sun, X } from 'lucide-react';
+import { Bell, MoonStar, Search, ShieldCheck, Sun, UploadCloud, X } from 'lucide-react';
 import { LearnixLogo, LearnixWordmark } from './LearnixLogo';
 import {
   AppHomeIcon,
@@ -98,7 +98,9 @@ export const Navbar: React.FC = () => {
     { to: '/download-app', label: lang === 'bn' ? 'অ্যাপ নিন' : 'Get App', icon: AppDownloadIcon, exact: false },
     ...(user?.role === 'ADMIN'
       ? [{ to: '/admin', label: lang === 'bn' ? 'অ্যাডমিন' : 'Admin', icon: ShieldCheck, exact: false }]
-      : []),
+      : user?.role === 'VIDEO_MANAGER'
+        ? [{ to: '/admin', label: lang === 'bn' ? 'ভিডিও ম্যানেজ' : 'Video Manage', icon: UploadCloud, exact: false }]
+        : []),
   ];
 
   const isProfileActive = location.pathname.startsWith('/dashboard');
