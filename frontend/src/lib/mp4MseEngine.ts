@@ -7,9 +7,11 @@ try {
   // ignore
 }
 
-const INITIAL_PROBE_BYTES = 512 * 1024; // 512 KB ultra-fast initial probe for instant moov + first keyframe
-const FIRST_MEDIA_CHUNK_BYTES = 1024 * 1024; // 1 MB second burst
-const CHUNK_BYTES = 2 * 1024 * 1024; // 2 MB steady-state encrypted MessagePort frames
+const FIRST_PROBE_BYTES = 1024 * 1024; // 1 MB fast initial probe (covers ftyp + moov + first keyframe on standard lessons)
+const FIRST_MEDIA_CHUNK_BYTES = 1024 * 1024; // 1 MB first media burst
+const CHUNK_BYTES = 2 * 1024 * 1024; // 2 MB steady-state & large-moov continuation frames
+// IMPORTANT: `mp4box` ISOFile.setSegmentOptions requires identical `nbSamples` across all segmented tracks!
+const SHARED_SEGMENT_NB_SAMPLES = 45;
 const MAX_FORWARD_BUFFER_SEC = 28;
 const RESUME_BUFFER_THRESHOLD_SEC = 18;
 const BACK_BUFFER_KEEP_SEC = 32;
@@ -22,6 +24,12 @@ const nativeRevokeObjectURL =
   typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function'
     ? URL.revokeObjectURL.bind(URL)
     : null;
+
+interface SelectedTrackSpec {
+  track: Track;
+  isVideo: boolean;
+  mime: string;
+}
 
 interface TrackPipeState {
   id: number;
@@ -49,14 +57,13 @@ export interface Mp4MseEngineHandle {
   destroy: () => void;
 }
 
-function getBufferedAheadSec(video: HTMLVideoElement): number {
-  const t = video.currentTime || 0;
+function getBufferedAheadAt(video: HTMLVideoElement, anchorSec: number): number {
   const b = video.buffered;
   for (let i = 0; i < b.length; i++) {
     const s = b.start(i);
     const e = b.end(i);
-    if (t >= s - 0.6 && t <= e + 0.3) {
-      return Math.max(0, e - t);
+    if (anchorSec >= s - 0.8 && anchorSec <= e + 0.3) {
+      return Math.max(0, e - anchorSec);
     }
   }
   return 0;
@@ -65,7 +72,7 @@ function getBufferedAheadSec(video: HTMLVideoElement): number {
 function isTimeBuffered(video: HTMLVideoElement, targetSec: number): boolean {
   const b = video.buffered;
   for (let i = 0; i < b.length; i++) {
-    if (targetSec >= b.start(i) + 0.2 && targetSec + 1.2 <= b.end(i)) {
+    if (targetSec >= b.start(i) + 0.15 && targetSec + 1.0 <= b.end(i)) {
       return true;
     }
   }
@@ -79,9 +86,12 @@ function resolveSupportedTrackMime(track: Track, isVideo: boolean): string | nul
   const base = isVideo ? 'video/mp4' : 'audio/mp4';
   const candidates = [
     `${base}; codecs="${track.codec}"`,
+    isVideo && track.codec.startsWith('avc') ? 'video/mp4; codecs="avc1.640032"' : '',
     isVideo && track.codec.startsWith('avc') ? 'video/mp4; codecs="avc1.640028"' : '',
     isVideo && track.codec.startsWith('avc') ? 'video/mp4; codecs="avc1.42E01E"' : '',
     !isVideo && track.codec.startsWith('mp4a') ? 'audio/mp4; codecs="mp4a.40.2"' : '',
+    !isVideo && track.codec.startsWith('mp4a') ? 'audio/mp4; codecs="mp4a.40.5"' : '',
+    !isVideo && track.codec === 'opus' ? 'audio/mp4; codecs="opus"' : '',
   ].filter(Boolean);
 
   for (const cand of candidates) {
@@ -134,14 +144,19 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
   let maxSequentialContiguousEnd = 0;
   let metadataNotified = false;
   let firstSegmentEmitted = false;
+  let pendingInitialSeekSec = resumePositionSec > 2 ? resumePositionSec : 0;
+  let suppressInternalSeeking = false;
 
   const mediaSource = new MediaSource();
   const trackStates = new Map<number, TrackPipeState>();
-  const mp4file = createFile(false) as ISOFile<TrackPipeState, unknown>;
+  const mp4file = createFile(false) as ISOFile<SelectedTrackSpec, unknown>;
 
   const blobUrl = nativeCreateObjectURL(mediaSource);
   video.removeAttribute('crossorigin');
   video.src = blobUrl;
+
+  const currentAnchorSec = () =>
+    pendingInitialSeekSec > 0 ? pendingInitialSeekSec : video.currentTime || 0;
 
   const failFatal = (msg: string) => {
     if (destroyed) return;
@@ -169,7 +184,7 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
     if (st.queue.length === 0) {
       // Opportunistically evict old back-buffer (>32s behind playhead) to keep RAM footprint tiny
       const cur = video.currentTime || 0;
-      if (cur > BACK_BUFFER_KEEP_SEC + 10 && st.sb.buffered.length > 0) {
+      if (pendingInitialSeekSec <= 0 && cur > BACK_BUFFER_KEEP_SEC + 10 && st.sb.buffered.length > 0) {
         const bStart = st.sb.buffered.start(0);
         const evictTo = cur - BACK_BUFFER_KEEP_SEC;
         if (evictTo - bStart >= 8) {
@@ -196,7 +211,7 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
     } catch (err) {
       const errName = (err as DOMException)?.name || '';
       if (errName === 'QuotaExceededError' && st.sb.buffered.length > 0) {
-        const cur = video.currentTime || 0;
+        const cur = currentAnchorSec();
         const bStart = st.sb.buffered.start(0);
         const evictEnd = Math.max(bStart + 4, cur - 6);
         if (evictEnd > bStart) {
@@ -224,15 +239,21 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
     if (destroyed || moovReady) return;
     moovReady = true;
 
-    if (mediaSource.readyState === 'open' && info.duration > 0 && info.timescale > 0) {
+    const movieDurationSec =
+      info.duration > 0 && info.timescale > 0 ? info.duration / info.timescale : 0;
+    if (mediaSource.readyState === 'open' && movieDurationSec > 0) {
       try {
-        mediaSource.duration = info.duration / info.timescale;
+        mediaSource.duration = movieDurationSec;
       } catch {
         // ignore if updating
       }
     }
 
-    const selectedTracks: Array<{ track: Track; isVideo: boolean; mime: string }> = [];
+    if (pendingInitialSeekSec > 0 && movieDurationSec > 0 && pendingInitialSeekSec >= movieDurationSec - 2) {
+      pendingInitialSeekSec = 0;
+    }
+
+    const selectedTracks: SelectedTrackSpec[] = [];
     if (info.videoTracks && info.videoTracks.length > 0) {
       const vt = info.videoTracks[0];
       const mime = resolveSupportedTrackMime(vt, true);
@@ -250,6 +271,22 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
     }
 
     for (const item of selectedTracks) {
+      mp4file.setSegmentOptions(item.track.id, item, {
+        nbSamples: SHARED_SEGMENT_NB_SAMPLES,
+        rapAlignement: true,
+        normalizeAudioSampleEntriesForMSE: true,
+      });
+    }
+
+    const initSegs = mp4file.initializeSegmentation('per-track');
+    if (!Array.isArray(initSegs) || initSegs.length === 0) {
+      failFatal('Failed to initialize MP4 media tracks.');
+      return;
+    }
+
+    for (const seg of initSegs) {
+      const item = seg.user;
+      if (!item || !seg.buffer) continue;
       try {
         const sb = mediaSource.addSourceBuffer(item.mime);
         const st: TrackPipeState = {
@@ -258,41 +295,32 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
           mime: item.mime,
           sb,
           initDone: false,
-          queue: [],
+          queue: [{ buf: seg.buffer, isInit: true }],
           evicting: false,
         };
         sb.addEventListener('updateend', () => {
           st.evicting = false;
           drainTrackQueue(st);
-          if (!destroyed && getBufferedAheadSec(video) < RESUME_BUFFER_THRESHOLD_SEC) {
+          if (!destroyed && getBufferedAheadAt(video, currentAnchorSec()) < RESUME_BUFFER_THRESHOLD_SEC) {
             void pumpStream();
           }
         });
         trackStates.set(item.track.id, st);
-        mp4file.setSegmentOptions(item.track.id, st, {
-          nbSamples: item.isVideo ? 45 : 72,
-          rapAlignement: true,
-          normalizeAudioSampleEntriesForMSE: true,
-        });
+        drainTrackQueue(st);
       } catch {
         failFatal('Failed to initialize protected media buffer.');
         return;
       }
     }
 
-    const initSegs = mp4file.initializeSegmentation('per-track');
-    for (const seg of initSegs) {
-      const st = seg.user;
-      if (st && seg.buffer) {
-        st.queue.push({ buf: seg.buffer, isInit: true });
-        drainTrackQueue(st);
-      }
+    if (trackStates.size === 0) {
+      failFatal('No compatible media buffers could be created.');
+      return;
     }
 
-    if (resumePositionSec > 2) {
-      const seekRes = mp4file.seek(resumePositionSec, true);
+    if (pendingInitialSeekSec > 0) {
+      const seekRes = mp4file.seek(pendingInitialSeekSec, true);
       nextReadOffset = Math.max(0, Math.floor(seekRes.offset));
-      video.currentTime = resumePositionSec;
     } else if (jumpedForMoov) {
       // We jumped to EOF to read a trailing `moov` atom; now seek back to sample 0 to feed `mdat`
       const seekRes = mp4file.seek(0, true);
@@ -303,15 +331,12 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
     }
 
     mp4file.start();
-    try {
-      mp4file.releaseUsedSamples(selectedTracks[0].track.id, 0);
-    } catch {
-      // ignore
-    }
   };
 
-  mp4file.onSegment = (id, st, buffer, nextSample) => {
-    if (destroyed || !st) return;
+  mp4file.onSegment = (id, item, buffer, nextSample) => {
+    if (destroyed || !item) return;
+    const st = trackStates.get(id);
+    if (!st) return;
     firstSegmentEmitted = true;
     st.queue.push({ buf: buffer, isInit: false });
     try {
@@ -334,13 +359,13 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
           ? 20
           : MAX_FORWARD_BUFFER_SEC;
 
-    if (moovReady && getBufferedAheadSec(video) >= maxForwardHorizonSec) {
+    if (moovReady && getBufferedAheadAt(video, currentAnchorSec()) >= maxForwardHorizonSec) {
       return;
     }
 
     // Prevent unbounded pending queue growth before SourceBuffer drains
     for (const [, st] of trackStates) {
-      if (st.queue.length >= 10) return;
+      if (st.queue.length >= 12) return;
     }
 
     if (totalSize > 0 && nextReadOffset >= totalSize) {
@@ -364,7 +389,9 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
           ? 1024 * 1024
           : CHUNK_BYTES;
     const activeChunkSize = !moovReady
-      ? INITIAL_PROBE_BYTES
+      ? reqStart === 0
+        ? FIRST_PROBE_BYTES
+        : CHUNK_BYTES
       : !firstSegmentEmitted
         ? Math.min(FIRST_MEDIA_CHUNK_BYTES, steadyChunkBytes)
         : steadyChunkBytes;
@@ -462,7 +489,7 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
 
     pumping = false;
     if (!destroyed && !eofReached) {
-      if (!moovReady || getBufferedAheadSec(video) < maxForwardHorizonSec) {
+      if (!moovReady || getBufferedAheadAt(video, currentAnchorSec()) < maxForwardHorizonSec) {
         void pumpStream();
       }
     }
@@ -483,19 +510,38 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
   const onLoadedMetadata = () => {
     if (destroyed || metadataNotified) return;
     metadataNotified = true;
+    if (pendingInitialSeekSec > 0) {
+      const targetResume = pendingInitialSeekSec;
+      pendingInitialSeekSec = 0;
+      suppressInternalSeeking = true;
+      try {
+        video.currentTime = targetResume;
+      } finally {
+        window.setTimeout(() => {
+          suppressInternalSeeking = false;
+        }, 250);
+      }
+    }
     video.playbackRate = playbackRate;
     onMetadataReady?.(video.videoHeight || 0, video.videoWidth || 0);
   };
 
   const onTimeUpdate = () => {
     if (destroyed || !moovReady) return;
-    if (getBufferedAheadSec(video) < RESUME_BUFFER_THRESHOLD_SEC) {
+    if (getBufferedAheadAt(video, currentAnchorSec()) < RESUME_BUFFER_THRESHOLD_SEC) {
       void pumpStream();
     }
   };
 
   const onSeeking = () => {
     if (destroyed || !moovReady) return;
+    if (suppressInternalSeeking) {
+      suppressInternalSeeking = false;
+      return;
+    }
+    if (pendingInitialSeekSec > 0) {
+      pendingInitialSeekSec = 0;
+    }
     const target = Math.max(0, video.currentTime || 0);
     if (isTimeBuffered(video, target)) {
       return;
