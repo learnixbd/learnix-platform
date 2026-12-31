@@ -176,7 +176,74 @@ export const OnboardingPage: React.FC = () => {
     tg_ch: false,
     tg_grp: false,
   });
+  const [pendingUntil, setPendingUntil] = useState<Partial<Record<'wa' | 'tg_ch' | 'tg_grp', number>>>({});
+  const [nowTs, setNowTs] = useState<number>(() => Date.now());
   const [confettiPieces, setConfettiPieces] = useState<ConfettiPiece[]>([]);
+
+  const draftStorageKey = user ? `learnix_ob_draft_${user.id}` : '';
+
+  useEffect(() => {
+    if (!draftStorageKey) return;
+    try {
+      const raw = localStorage.getItem(draftStorageKey);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as {
+        history?: StepKey[];
+        track?: 'jr' | 'ssc' | 'hi' | '';
+        answers?: RawOnboardingAnswers;
+        communityOpen?: boolean;
+        openedChannels?: Record<'wa' | 'tg_ch' | 'tg_grp', boolean>;
+      };
+      if (Array.isArray(parsed.history) && parsed.history.length > 0) {
+        setHistory(parsed.history);
+      }
+      if (parsed.track !== undefined) setTrack(parsed.track);
+      if (parsed.answers) setAnswers(parsed.answers);
+      if (parsed.communityOpen) setCommunityOpen(true);
+      if (parsed.openedChannels) setOpenedChannels(parsed.openedChannels);
+    } catch {
+      // ignore
+    }
+  }, [draftStorageKey]);
+
+  useEffect(() => {
+    if (!draftStorageKey) return;
+    try {
+      localStorage.setItem(
+        draftStorageKey,
+        JSON.stringify({ history, track, answers, communityOpen, openedChannels })
+      );
+    } catch {
+      // ignore
+    }
+  }, [draftStorageKey, history, track, answers, communityOpen, openedChannels]);
+
+  useEffect(() => {
+    const keys = Object.keys(pendingUntil) as Array<'wa' | 'tg_ch' | 'tg_grp'>;
+    if (keys.length === 0) return;
+    const timer = window.setInterval(() => {
+      const ts = Date.now();
+      setNowTs(ts);
+      const matured: Array<'wa' | 'tg_ch' | 'tg_grp'> = [];
+      for (const k of keys) {
+        const due = pendingUntil[k];
+        if (due && ts >= due) matured.push(k);
+      }
+      if (matured.length > 0) {
+        setPendingUntil((prev) => {
+          const copy = { ...prev };
+          for (const k of matured) delete copy[k];
+          return copy;
+        });
+        setOpenedChannels((prev) => {
+          const next = { ...prev };
+          for (const k of matured) next[k] = true;
+          return next;
+        });
+      }
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [pendingUntil]);
 
   const currentStep = history[history.length - 1] || 'intro';
   const studentName = user?.fullName?.trim() || 'শিক্ষার্থী';
@@ -283,6 +350,13 @@ export const OnboardingPage: React.FC = () => {
     try {
       const profile = mapSubmissionToAcademicProfile(answers);
       await completeOnboarding(profile);
+      if (draftStorageKey) {
+        try {
+          localStorage.removeItem(draftStorageKey);
+        } catch {
+          // ignore
+        }
+      }
       if (community.enabled && user) {
         try {
           localStorage.setItem(`learnix_community_done_${user.id}`, '1');
@@ -319,6 +393,9 @@ export const OnboardingPage: React.FC = () => {
     } else {
       setErrorMsg('');
       setCommunityOpen(true);
+      // Persist academic profile immediately so any error on the community sheet never resets back to step 1
+      const profile = mapSubmissionToAcademicProfile(answers);
+      void completeOnboarding(profile).catch(() => {});
     }
   };
 
@@ -740,6 +817,11 @@ export const OnboardingPage: React.FC = () => {
                 <div className="grid gap-2.5 lg:gap-3.5">
                   {channelItems.map((ch) => {
                     const isOpened = openedChannels[ch.key];
+                    const due = pendingUntil[ch.key] || 0;
+                    const remSec =
+                      !isOpened && due > nowTs
+                        ? Math.max(1, Math.min(5, Math.ceil((due - nowTs) / 1000)))
+                        : 0;
                     return (
                       <a
                         key={ch.key}
@@ -750,8 +832,12 @@ export const OnboardingPage: React.FC = () => {
                           e.preventDefault();
                           if (submitting) return;
                           haptic();
-                          setOpenedChannels((prev) => ({ ...prev, [ch.key]: true }));
                           window.open(ch.url, '_blank', 'noopener,noreferrer');
+                          if (!isOpened) {
+                            const targetTs = Date.now() + 5000;
+                            setNowTs(Date.now());
+                            setPendingUntil((prev) => ({ ...prev, [ch.key]: targetTs }));
+                          }
                         }}
                         className={`flex items-center gap-3.5 lg:gap-4 rounded-[22px] lg:rounded-[26px] border p-3.5 lg:p-4 min-[2200px]:p-6 text-left text-[17px] lg:text-[19px] 2xl:text-[22px] min-[2200px]:text-[28px] font-bold text-white transition-all active:scale-[0.98] cursor-pointer ${
                           isOpened
@@ -787,10 +873,12 @@ export const OnboardingPage: React.FC = () => {
                           className={`not-italic rounded-full px-3.5 py-1.5 lg:px-4 lg:py-2 text-[13px] lg:text-sm min-[2200px]:text-lg font-bold ${
                             isOpened
                               ? 'bg-[#f5d477] text-[#24095e]'
-                              : 'bg-white text-[#24095e]'
+                              : remSec > 0
+                                ? 'bg-[#f5d477]/20 text-[#ffe799]'
+                                : 'bg-white text-[#24095e]'
                           }`}
                         >
-                          {isOpened ? '✓' : 'যোগ দাও'}
+                          {isOpened ? '✓' : remSec > 0 ? `${toBn(remSec)} সে.` : 'যোগ দাও'}
                         </em>
                       </a>
                     );

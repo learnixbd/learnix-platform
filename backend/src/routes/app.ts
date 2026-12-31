@@ -45,9 +45,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 57;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.56';
-const LATEST_DEFAULT_SIZE_MB = 8.55;
+const LATEST_DEFAULT_VERSION_CODE = 58;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.57';
+const LATEST_DEFAULT_SIZE_MB = 8.58;
+
+const DEFAULT_V1_0_57_NOTES = [
+  '- Seamless single-device switching: signing in on a new device automatically logs out the previous session without locking',
+  '- True multi-bitrate video streaming & accurate per-quality offline download sizes across 144p, 360p, 480p, 720p, and 1080p',
+  '- Ultra-fast preloaded Community Join screen with direct WhatsApp/Telegram app launch, 5-second join verification, and saved onboarding progress',
+].join('\n');
 
 const DEFAULT_V1_0_56_NOTES = [
   '- Redesigned animated in-app update dialog with circular progress ring, shimmer bar, and instant verified installer',
@@ -621,7 +627,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_56_NOTES,
+        releaseNotes: DEFAULT_V1_0_57_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -657,7 +663,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_56_NOTES,
+                releaseNotes: DEFAULT_V1_0_57_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),

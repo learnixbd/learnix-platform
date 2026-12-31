@@ -215,37 +215,6 @@ async function bindSingleDeviceSession(
     }
 > {
   const now = new Date();
-
-  // Check if user currently has an active bound device lock on a DIFFERENT cryptographic key
-  if (
-    user.boundDeviceKeyHash &&
-    user.boundDeviceKeyHash !== identity.deviceKeyHash &&
-    (!user.boundExpiresAt || user.boundExpiresAt > now)
-  ) {
-    const activeOtherSession = await prisma.userSession.findFirst({
-      where: {
-        userId: user.id,
-        revokedAt: null,
-        expiresAt: { gt: now },
-      },
-      select: { id: true, platform: true, deviceName: true },
-    });
-
-    // Strict single-device lock across every account (APK or Web, never both simultaneously)
-    if (activeOtherSession) {
-      const lockedOn = user.boundPlatform === 'APK' ? 'Android APK' : 'Web Browser';
-      return {
-        ok: false,
-        status: 403,
-        code: 'DEVICE_LOCKED',
-        error: `This account is already locked to another device (${lockedOn}). Sign out from that device first or ask an administrator to reset your device lock.`,
-        boundPlatform: user.boundPlatform,
-        boundDeviceName: user.boundDeviceName,
-        boundExpiresAt: user.boundExpiresAt,
-      };
-    }
-  }
-
   const rawRefresh = generateOpaqueToken(48);
   const refreshHash = sha256(rawRefresh);
   const expiresAt = new Date(Date.now() + env.jwtRefreshExpiresDays * 24 * 60 * 60 * 1000);

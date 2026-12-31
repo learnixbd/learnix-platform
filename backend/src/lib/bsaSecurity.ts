@@ -986,7 +986,7 @@ export function recordAndEnforceWebHlsSegment(ticket: BsaTicket): { ok: boolean;
     ledger.hlsWindow30sCount = 0;
   }
   ledger.hlsWindow30sCount += 1;
-  if (ledger.hlsWindow30sCount > 34) {
+  if (ledger.hlsWindow30sCount > 60) {
     triggerTicketViewerPenaltyLock(ticket);
     return {
       ok: false,
@@ -1434,9 +1434,17 @@ export function registerOpaqueResource(
   ticketId: string,
   targetUrl: string,
   kind: 'MANIFEST' | 'CHUNK' | 'KEY',
-  ttlMs = 300_000,
+  ttlMs = 7200_000,
   r2ObjectKey?: string
 ): string {
+  if (opaqueResources.size > 25_000) {
+    const now = Date.now();
+    for (const [k, v] of opaqueResources.entries()) {
+      if (v.expiresAt < now) {
+        opaqueResources.delete(k);
+      }
+    }
+  }
   const rand = crypto.randomBytes(12).toString('hex');
   const hash = crypto
     .createHmac('sha256', env.videoSigningSecret)

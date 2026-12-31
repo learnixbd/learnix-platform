@@ -75,18 +75,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(null);
     };
     let lastVerifyMs = Date.now();
-    const handleVisibilityOrFocus = () => {
+    const verifyIfActive = (minGapMs: number) => {
       if (document.visibilityState === 'hidden') return;
       if (!user) return;
       const now = Date.now();
-      if (now - lastVerifyMs < 15_000) return;
+      if (now - lastVerifyMs < minGapMs) return;
       lastVerifyMs = now;
       void refreshUser();
     };
+    const handleVisibilityOrFocus = () => verifyIfActive(10_000);
+    const pollId = window.setInterval(() => verifyIfActive(30_000), 35_000);
     window.addEventListener('learnix:auth-expired', handleAuthExpired);
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
     window.addEventListener('focus', handleVisibilityOrFocus);
     return () => {
+      window.clearInterval(pollId);
       window.removeEventListener('learnix:auth-expired', handleAuthExpired);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       window.removeEventListener('focus', handleVisibilityOrFocus);

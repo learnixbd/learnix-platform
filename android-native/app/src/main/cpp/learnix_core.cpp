@@ -43,7 +43,7 @@
 
 namespace {
 
-static constexpr int LX_COMPILED_VERSION_CODE = 57;
+static constexpr int LX_COMPILED_VERSION_CODE = 58;
 
 template <size_t N, uint8_t K>
 struct ObfString {

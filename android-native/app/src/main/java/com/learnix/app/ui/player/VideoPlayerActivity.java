@@ -1035,15 +1035,18 @@ public class VideoPlayerActivity extends AppCompatActivity {
             tvQ.setTypeface(null, Typeface.BOLD);
             qb.addView(tvQ);
 
+            String sizeLabel = "~" + OfflineDownloadService.formatBytes(choice.estimatedBytes);
             String bnHint;
             if (choice.quality.startsWith("1080")) {
-                bnHint = "সবচেয়ে পরিষ্কার, বেশি ডাটা";
+                bnHint = "Full HD · " + sizeLabel;
             } else if (choice.quality.startsWith("720")) {
-                bnHint = "HD · " + OfflineDownloadService.formatBytes(choice.estimatedBytes);
+                bnHint = "HD · " + sizeLabel;
             } else if (choice.quality.startsWith("480")) {
-                bnHint = "মাঝারি, কম ডাটা";
+                bnHint = "Standard · " + sizeLabel;
+            } else if (choice.quality.startsWith("360")) {
+                bnHint = "Saver · " + sizeLabel;
             } else {
-                bnHint = "সবচেয়ে কম ডাটা";
+                bnHint = "Data Saver · " + sizeLabel;
             }
 
             TextView tvRight = new TextView(ctx);
@@ -2441,12 +2444,12 @@ public class VideoPlayerActivity extends AppCompatActivity {
                     .cache(new okhttp3.Cache(new File(getCacheDir(), "learnix_edge_stream_cache"), 120L * 1024L * 1024L))
                     .retryOnConnectionFailure(true)
                     .build();
-            startExoPlayer(edgeClient, auth.playback.directStreamUrl, auth.resumePositionSec);
+            startExoPlayer(edgeClient, auth.playback.directStreamUrl, auth.playback.streamType, auth.resumePositionSec);
             return;
         }
         if (auth.playback.directGatewayPath != null && !auth.playback.directGatewayPath.isEmpty()) {
             OkHttpClient bsaClient = ApiClient.createBsaStreamClient(proofSeed);
-            startExoPlayer(bsaClient, ApiClient.resolveUrl(auth.playback.directGatewayPath), auth.resumePositionSec);
+            startExoPlayer(bsaClient, ApiClient.resolveUrl(auth.playback.directGatewayPath), auth.playback.streamType, auth.resumePositionSec);
             return;
         }
 
@@ -2488,7 +2491,10 @@ public class VideoPlayerActivity extends AppCompatActivity {
                                 .retryOnConnectionFailure(true)
                                 .build()
                             : bsaClient;
-                    ApiClient.runMain(() -> startExoPlayer(streamClient, streamUrl, auth.resumePositionSec));
+                    String resolvedStreamType = (unlocked.streamType != null && !unlocked.streamType.isEmpty())
+                            ? unlocked.streamType
+                            : auth.playback.streamType;
+                    ApiClient.runMain(() -> startExoPlayer(streamClient, streamUrl, resolvedStreamType, auth.resumePositionSec));
                 }
             } catch (Exception e) {
                 ApiClient.runMain(() -> showError("Unable to load video. Please check your connection and try again."));
@@ -2496,7 +2502,7 @@ public class VideoPlayerActivity extends AppCompatActivity {
         });
     }
 
-    private void startExoPlayer(OkHttpClient streamClient, String streamUrl, int resumeSec) {
+    private void startExoPlayer(OkHttpClient streamClient, String streamUrl, String streamType, int resumeSec) {
         releasePlayer();
         DefaultBandwidthMeter bandwidthMeter = getOrCreateBandwidthMeter(this);
         OkHttpDataSource.Factory dataSourceFactory = new OkHttpDataSource.Factory(streamClient)
@@ -2535,7 +2541,13 @@ public class VideoPlayerActivity extends AppCompatActivity {
 
         attachCommonPlayerListener(player, new int[]{0});
 
-        MediaItem mediaItem = MediaItem.fromUri(Uri.parse(streamUrl));
+        MediaItem.Builder mediaBuilder = new MediaItem.Builder().setUri(Uri.parse(streamUrl));
+        if ("HLS".equalsIgnoreCase(streamType) || streamUrl.toLowerCase().contains(".m3u8")) {
+            mediaBuilder.setMimeType(MimeTypes.APPLICATION_M3U8);
+        } else if ("DASH".equalsIgnoreCase(streamType) || streamUrl.toLowerCase().contains(".mpd")) {
+            mediaBuilder.setMimeType(MimeTypes.APPLICATION_MPD);
+        }
+        MediaItem mediaItem = mediaBuilder.build();
         player.setMediaItem(mediaItem);
         player.setPlaybackParameters(new PlaybackParameters(currentSpeed));
         player.setVolume(isMuted ? 0f : 1f);

@@ -61,6 +61,7 @@ public class SplashActivity extends AppCompatActivity {
         settings.setDisplayZoomControls(false);
 
         introWebView.loadUrl("file:///android_asset/splash/intro.html");
+        CommunityJoinGateHelper.prefetchConfigAsync(this);
 
         // Check mandatory APK update before entering the app
         ApiClient.get("/app/version", Models.AppVersionResponse.class, new ApiClient.Callback<Models.AppVersionResponse>() {

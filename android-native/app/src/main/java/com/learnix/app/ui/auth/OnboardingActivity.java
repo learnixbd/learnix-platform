@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.view.HapticFeedbackConstants;
+import android.view.View;
 import android.view.Window;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
@@ -36,8 +37,11 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Exact 1:1 royal-purple & lavender student Onboarding + 3-channel Community Join flow
- * (`assets/onboarding/index.html`), wired to real Learnix student profile & community APIs.
+ * Ultra-lightweight, preloaded student Onboarding + 3-channel Community Join flow
+ * (`assets/onboarding/index.html`):
+ * - Saves step progress & commits academic profile BEFORE entering the Community Join sheet,
+ *   guaranteeing any app switch, background kill, or network error NEVER resets back to step 1.
+ * - Force-opens WhatsApp / Telegram native apps first and enforces a 5-second wait before ticking ✓.
  */
 public class OnboardingActivity extends AppCompatActivity {
     public static final String EXTRA_COMMUNITY_ONLY = "extra_community_only";
@@ -46,6 +50,7 @@ public class OnboardingActivity extends AppCompatActivity {
     private boolean communityOnlyMode = false;
     private boolean communityEnabled = true;
     private boolean pageReady = false;
+    private boolean onboardingSavedInBg = false;
     private int pendingTopInsetCssPx = 0;
     private int pendingBotInsetCssPx = 0;
 
@@ -53,7 +58,7 @@ public class OnboardingActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setupLavenderStatusBars();
+        setupStatusBars();
         UiInsets.enableScreenProtection(this);
         LearnixNativeCore.verifyOrDie(this, BuildConfig.DEBUG);
         ForceUpdateManager.setCurrentActivity(this);
@@ -74,17 +79,38 @@ public class OnboardingActivity extends AppCompatActivity {
             return;
         }
 
+        String uid = cached.id != null ? cached.id.trim() : "";
+        CommunityJoinGateHelper.evaluatePendingTimers(this, uid);
+
+        // If user already reached the Community stage in an earlier session before process restart,
+        // lock straight into Community mode so they NEVER get sent back to the start of Onboarding!
+        if (!communityOnlyMode && !uid.isEmpty() && CommunityJoinGateHelper.hasReachedCommunityStage(this, uid)) {
+            if (!cached.needsOnboarding()) {
+                communityOnlyMode = true;
+            } else {
+                // Restore & silently commit saved academic profile in background while staying on Community page
+                flushSavedDraftProfileInBackground(uid);
+            }
+        }
+
         if (communityOnlyMode) {
             if ("ADMIN".equalsIgnoreCase(cached.role)
                     || Boolean.TRUE.equals(cached.communityJoined)
-                    || CommunityJoinGateHelper.isCompletedLocally(this, cached.id)) {
+                    || CommunityJoinGateHelper.isCompletedLocally(this, uid)
+                    || CommunityJoinGateHelper.areAllThreeOpened(this, uid)) {
                 CommunityJoinGateHelper.markCompletedForUser(this, cached);
                 openMainAndFinish();
                 return;
             }
         } else if (!cached.needsOnboarding()) {
-            openMainAndFinish();
-            return;
+            if (!Boolean.TRUE.equals(cached.communityJoined)
+                    && !CommunityJoinGateHelper.isCompletedLocally(this, uid)
+                    && CommunityJoinGateHelper.getCachedCommunityConfig(this).enabled) {
+                communityOnlyMode = true;
+            } else {
+                openMainAndFinish();
+                return;
+            }
         }
 
         Models.CommunityConfigResponse cachedCfg = CommunityJoinGateHelper.getCachedCommunityConfig(this);
@@ -92,8 +118,12 @@ public class OnboardingActivity extends AppCompatActivity {
 
         setContentView(R.layout.activity_onboarding);
 
+        int rootBg = Color.parseColor(communityOnlyMode ? "#0D0620" : "#F6F3FE");
+        findViewById(R.id.onboardingRoot).setBackgroundColor(rootBg);
+
         webView = findViewById(R.id.onboardingWebView);
-        webView.setBackgroundColor(Color.parseColor("#F6F3FE"));
+        webView.setBackgroundColor(rootBg);
+        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         webView.setVerticalScrollBarEnabled(false);
         webView.setHorizontalScrollBarEnabled(false);
 
@@ -102,6 +132,7 @@ public class OnboardingActivity extends AppCompatActivity {
         settings.setDomStorageEnabled(false);
         settings.setAllowFileAccess(true);
         settings.setAllowContentAccess(false);
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         settings.setSupportZoom(false);
         settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
@@ -152,20 +183,26 @@ public class OnboardingActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        ForceUpdateManager.setCurrentActivity(this);
+        Models.User u = ApiClient.getCachedUser();
+        if (u != null && u.id != null) {
+            CommunityJoinGateHelper.evaluatePendingTimers(this, u.id.trim());
+        }
         if (pageReady) {
             syncLatestStateToWebView();
         }
     }
 
-    private void setupLavenderStatusBars() {
+    private void setupStatusBars() {
         Window window = getWindow();
         WindowCompat.setDecorFitsSystemWindows(window, false);
         window.setStatusBarColor(Color.TRANSPARENT);
         window.setNavigationBarColor(Color.TRANSPARENT);
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
         if (controller != null) {
-            controller.setAppearanceLightStatusBars(true);
-            controller.setAppearanceLightNavigationBars(true);
+            boolean lightIcons = !communityOnlyMode;
+            controller.setAppearanceLightStatusBars(lightIcons);
+            controller.setAppearanceLightNavigationBars(false);
         }
     }
 
@@ -201,11 +238,67 @@ public class OnboardingActivity extends AppCompatActivity {
                 });
     }
 
+    private void flushSavedDraftProfileInBackground(String uid) {
+        if (onboardingSavedInBg) return;
+        String draftStr = CommunityJoinGateHelper.getOnboardingDraft(this, uid);
+        if (draftStr == null || draftStr.isEmpty()) return;
+        try {
+            JSONObject draft = new JSONObject(draftStr);
+            JSONObject ansObj = draft.optJSONObject("ans");
+            if (ansObj != null) {
+                commitAcademicProfileToServer(ansObj, null);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void commitAcademicProfileToServer(JSONObject rawAns, Runnable onDone) {
+        Map<String, Object> submittedBody = mapSelectionsToBackendPayload(rawAns != null ? rawAns : new JSONObject());
+        // Optimistically persist locally first so even an offline hiccup never forces re-onboarding
+        Models.User localUser = ApiClient.getCachedUser();
+        if (localUser != null) {
+            localUser.onboardingCompleted = true;
+            if (localUser.academicProfile == null) {
+                localUser.academicProfile = new Models.AcademicProfile();
+            }
+            localUser.academicProfile.stream = String.valueOf(submittedBody.get("stream"));
+            localUser.academicProfile.level = String.valueOf(submittedBody.get("level"));
+            localUser.academicProfile.version = String.valueOf(submittedBody.get("version"));
+            localUser.academicProfile.batch = String.valueOf(submittedBody.get("batch"));
+            localUser.academicProfile.group = String.valueOf(submittedBody.get("group"));
+            ApiClient.saveSession(localUser, null, null);
+        }
+
+        ApiClient.patch("/auth/onboarding", submittedBody, Models.MeResponse.class,
+                new ApiClient.Callback<Models.MeResponse>() {
+                    @Override
+                    public void onSuccess(Models.MeResponse resp) {
+                        onboardingSavedInBg = true;
+                        Models.User savedUser = (resp != null && resp.user != null)
+                                ? resp.user
+                                : ApiClient.getCachedUser();
+                        if (savedUser != null) {
+                            savedUser.onboardingCompleted = true;
+                            ApiClient.saveSession(savedUser, null, null);
+                        }
+                        if (onDone != null) onDone.run();
+                    }
+
+                    @Override
+                    public void onError(String message, int statusCode) {
+                        // Local profile is already persisted; never bounce the user back to step 1
+                        if (onDone != null) onDone.run();
+                    }
+                });
+    }
+
     private JSONObject buildStateJson() {
         JSONObject obj = new JSONObject();
         try {
             Models.User u = ApiClient.getCachedUser();
             String uid = (u != null && u.id != null) ? u.id.trim() : "";
+            CommunityJoinGateHelper.evaluatePendingTimers(this, uid);
+
             String name = (u != null && u.fullName != null && !u.fullName.trim().isEmpty())
                     ? u.fullName.trim()
                     : "শিক্ষার্থী";
@@ -215,16 +308,27 @@ public class OnboardingActivity extends AppCompatActivity {
             Models.CommunityConfigResponse cfg = CommunityJoinGateHelper.getCachedCommunityConfig(this);
             communityEnabled = cfg.enabled;
 
+            boolean forceCommSheet = communityOnlyMode
+                    || (!uid.isEmpty() && CommunityJoinGateHelper.hasReachedCommunityStage(this, uid));
+
             obj.put("userName", name);
-            obj.put("communityOnly", communityOnlyMode);
+            obj.put("communityOnly", forceCommSheet);
             obj.put("communityEnabled", cfg.enabled);
             obj.put("communityJoined", alreadyJoined);
             obj.put("waOpened", CommunityJoinGateHelper.isWaOpened(this, uid));
             obj.put("tgChOpened", CommunityJoinGateHelper.isTgChOpened(this, uid));
             obj.put("tgGrpOpened", CommunityJoinGateHelper.isTgGrpOpened(this, uid));
+            obj.put("waRemainMs", CommunityJoinGateHelper.getRemainingWaitMs(this, uid, "wa"));
+            obj.put("tgChRemainMs", CommunityJoinGateHelper.getRemainingWaitMs(this, uid, "tg_ch"));
+            obj.put("tgGrpRemainMs", CommunityJoinGateHelper.getRemainingWaitMs(this, uid, "tg_grp"));
             obj.put("whatsappChannelUrl", cfg.whatsappChannelUrl);
             obj.put("telegramChannelUrl", cfg.telegramChannelUrl);
             obj.put("telegramGroupUrl", cfg.telegramGroupUrl);
+
+            String draft = CommunityJoinGateHelper.getOnboardingDraft(this, uid);
+            if (draft != null && !draft.isEmpty()) {
+                obj.put("savedDraft", new JSONObject(draft));
+            }
         } catch (Exception ignored) {
         }
         return obj;
@@ -234,16 +338,6 @@ public class OnboardingActivity extends AppCompatActivity {
         if (!pageReady || webView == null || isFinishing()) return;
         String json = buildStateJson().toString();
         webView.evaluateJavascript("window.__lxHydrateState && window.__lxHydrateState(" + json + ");", null);
-    }
-
-    private void notifyWebSubmitError(String message) {
-        if (webView == null || isFinishing()) return;
-        String quoted = JSONObject.quote(
-                (message != null && !message.trim().isEmpty())
-                        ? message.trim()
-                        : "সেভ করতে সমস্যা হয়েছে, আবার চেষ্টা করো।"
-        );
-        webView.evaluateJavascript("window.__lxOnSubmitError && window.__lxOnSubmitError(" + quoted + ");", null);
     }
 
     private static Map<String, Object> mapSelectionsToBackendPayload(JSONObject raw) {
@@ -332,11 +426,49 @@ public class OnboardingActivity extends AppCompatActivity {
 
         @Keep
         @JavascriptInterface
+        public void saveDraft(String draftJson) {
+            Models.User u = ApiClient.getCachedUser();
+            if (u != null && u.id != null) {
+                CommunityJoinGateHelper.saveOnboardingDraft(OnboardingActivity.this, u.id.trim(), draftJson);
+            }
+        }
+
+        @Keep
+        @JavascriptInterface
+        public void onEnterCommunityStage(String answersJson) {
+            runOnUiThread(() -> {
+                Models.User u = ApiClient.getCachedUser();
+                if (u != null && u.id != null) {
+                    CommunityJoinGateHelper.markReachedCommunityStage(OnboardingActivity.this, u.id.trim(), true);
+                }
+                communityOnlyMode = true;
+                try {
+                    JSONObject parsed = (answersJson != null && !answersJson.trim().isEmpty())
+                            ? new JSONObject(answersJson)
+                            : new JSONObject();
+                    commitAcademicProfileToServer(parsed, null);
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        /**
+         * Step 1 on button click: records pending 5-second verification timer and IMMEDIATELY force-opens
+         * the target native app (WhatsApp / Telegram) without ticking ✓ yet.
+         */
+        @Keep
+        @JavascriptInterface
         public void openCommunityChannel(String channelKey, String url) {
             runOnUiThread(() -> {
                 Models.User u = ApiClient.getCachedUser();
                 if (u != null && u.id != null) {
-                    CommunityJoinGateHelper.markChannelOpened(OnboardingActivity.this, u.id, channelKey);
+                    String uid = u.id.trim();
+                    boolean already = ("wa".equalsIgnoreCase(channelKey) && CommunityJoinGateHelper.isWaOpened(OnboardingActivity.this, uid))
+                            || ("tg_ch".equalsIgnoreCase(channelKey) && CommunityJoinGateHelper.isTgChOpened(OnboardingActivity.this, uid))
+                            || ("tg_grp".equalsIgnoreCase(channelKey) && CommunityJoinGateHelper.isTgGrpOpened(OnboardingActivity.this, uid));
+                    if (!already) {
+                        CommunityJoinGateHelper.markChannelPending(OnboardingActivity.this, uid, channelKey, System.currentTimeMillis());
+                    }
                 }
                 Models.CommunityConfigResponse cfg = CommunityJoinGateHelper.getCachedCommunityConfig(OnboardingActivity.this);
                 String target = url;
@@ -346,6 +478,20 @@ public class OnboardingActivity extends AppCompatActivity {
                     else target = cfg.telegramGroupUrl;
                 }
                 CommunityJoinGateHelper.openChannelLink(OnboardingActivity.this, target);
+            });
+        }
+
+        /**
+         * Step 2 after full 5-second wait completes: persists verified ✓ state for this channel.
+         */
+        @Keep
+        @JavascriptInterface
+        public void confirmChannelAfterWait(String channelKey) {
+            runOnUiThread(() -> {
+                Models.User u = ApiClient.getCachedUser();
+                if (u != null && u.id != null) {
+                    CommunityJoinGateHelper.markChannelOpened(OnboardingActivity.this, u.id.trim(), channelKey);
+                }
             });
         }
 
@@ -363,49 +509,28 @@ public class OnboardingActivity extends AppCompatActivity {
 
         @Keep
         @JavascriptInterface
-        public void submitOnboarding(String payloadJson) {
+        public void submitOnboarding(String answersJson) {
             runOnUiThread(() -> {
-                Map<String, Object> body;
+                JSONObject parsed;
                 try {
-                    JSONObject parsed = (payloadJson != null && !payloadJson.trim().isEmpty())
-                            ? new JSONObject(payloadJson)
+                    parsed = (answersJson != null && !answersJson.trim().isEmpty())
+                            ? new JSONObject(answersJson)
                             : new JSONObject();
-                    body = mapSelectionsToBackendPayload(parsed);
                 } catch (Exception e) {
-                    body = mapSelectionsToBackendPayload(new JSONObject());
+                    parsed = new JSONObject();
                 }
 
-                final Map<String, Object> submittedBody = body;
-                ApiClient.patch("/auth/onboarding", submittedBody, Models.MeResponse.class,
-                        new ApiClient.Callback<Models.MeResponse>() {
-                            @Override
-                            public void onSuccess(Models.MeResponse resp) {
-                                Models.User savedUser = (resp != null && resp.user != null)
-                                        ? resp.user
-                                        : ApiClient.getCachedUser();
-                                if (savedUser != null) {
-                                    savedUser.onboardingCompleted = true;
-                                    if (savedUser.academicProfile == null) {
-                                        savedUser.academicProfile = new Models.AcademicProfile();
-                                        savedUser.academicProfile.stream = String.valueOf(submittedBody.get("stream"));
-                                        savedUser.academicProfile.level = String.valueOf(submittedBody.get("level"));
-                                        savedUser.academicProfile.version = String.valueOf(submittedBody.get("version"));
-                                        savedUser.academicProfile.batch = String.valueOf(submittedBody.get("batch"));
-                                        savedUser.academicProfile.group = String.valueOf(submittedBody.get("group"));
-                                    }
-                                    ApiClient.saveSession(savedUser, null, null);
-                                    if (communityEnabled) {
-                                        CommunityJoinGateHelper.markCompletedForUser(OnboardingActivity.this, savedUser);
-                                    }
-                                }
-                                openMainAndFinish();
-                            }
-
-                            @Override
-                            public void onError(String message, int statusCode) {
-                                notifyWebSubmitError(message);
-                            }
-                        });
+                commitAcademicProfileToServer(parsed, () -> {
+                    Models.User u = ApiClient.getCachedUser();
+                    if (u != null) {
+                        if (communityEnabled) {
+                            CommunityJoinGateHelper.markCompletedForUser(OnboardingActivity.this, u);
+                        } else if (u.id != null) {
+                            CommunityJoinGateHelper.clearOnboardingDraft(OnboardingActivity.this, u.id.trim());
+                        }
+                    }
+                    openMainAndFinish();
+                });
             });
         }
     }

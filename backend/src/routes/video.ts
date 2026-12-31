@@ -44,6 +44,20 @@ import { parseEcP256PublicKey } from '../lib/deviceGuard';
 import { createPresignedPlaybackUrl, isSecondaryPoolKey, stripPoolPrefix } from '../lib/r2';
 import { detectDocumentFormatLabel } from '../lib/secureDocService';
 import { buildSignedCdnStreamUrl, toEdgeCachedMediaUrl } from '../lib/hlsCdn';
+import {
+  buildVirtualHlsManifest,
+  estimateTierFileSizeBytes,
+  findCachedR2Rendition,
+  getOrTranscodeVirtualHlsSegment,
+  isFfmpegAvailable,
+  isVirtualDownloadUrl,
+  isVirtualHlsUrl,
+  makeVirtualDownloadUrl,
+  makeVirtualMasterUrl,
+  parseRequestedQualityHeight,
+  probeSourceMetadata,
+  streamAndCacheQualityDownloadMp4,
+} from '../lib/videoRenditions';
 import { getOrComputeCatalogCache } from '../lib/edgeCache';
 import {
   EffectiveEnrollmentState,
@@ -305,14 +319,23 @@ async function executeLessonAuthorizationCore(
       if (asset?.storageProvider === 'R2' && isR2Configured) {
         sourceMode = 'R2';
         sourceTarget = asset.hlsManifestKey || asset.r2ObjectKey;
-        streamType = sourceTarget.endsWith('.m3u8') ? 'HLS' : 'MP4';
+        streamType = sourceTarget.toLowerCase().endsWith('.m3u8') ? 'HLS' : 'MP4';
       } else if (asset?.storageProvider === 'LOCAL') {
         sourceMode = 'LOCAL';
         sourceTarget = asset.r2ObjectKey;
-        streamType = sourceTarget.endsWith('.m3u8') ? 'HLS' : 'MP4';
+        streamType = sourceTarget.toLowerCase().endsWith('.m3u8') ? 'HLS' : 'MP4';
       } else if (asset?.hlsManifestKey) {
         sourceMode = 'EXTERNAL_HLS';
         sourceTarget = asset.hlsManifestKey;
+        streamType = 'HLS';
+      }
+
+      const useVirtualMultiBitrateHls =
+        streamType === 'MP4' &&
+        Boolean(sourceTarget) &&
+        !sourceTarget.toLowerCase().endsWith('.m3u8') &&
+        isFfmpegAvailable();
+      if (useVirtualMultiBitrateHls) {
         streamType = 'HLS';
       }
 
@@ -439,6 +462,9 @@ async function executeLessonAuthorizationCore(
 
       // Single parallel batch for upstream URL signing + progress + social counters + cached notes
       const resolveUpstreamPromise = (async (): Promise<string | null> => {
+        if (useVirtualMultiBitrateHls) {
+          return makeVirtualMasterUrl(lesson.id);
+        }
         if (ticket.sourceMode === 'R2' && isR2Configured) {
           const internalEdge =
             isCdnEdgeConfigured && !isSecondaryPoolKey(ticket.sourceTarget)
@@ -515,6 +541,8 @@ async function executeLessonAuthorizationCore(
       let nativeDirectGatewayPath: string | undefined;
 
       if (resolvedUpstream) {
+        const upstreamR2Key =
+          !useVirtualMultiBitrateHls && ticket.sourceMode === 'R2' ? ticket.sourceTarget : undefined;
         if (!nativeClient) {
           preUnlockedRootHash =
             ticket.streamType === 'HLS'
@@ -522,10 +550,10 @@ async function executeLessonAuthorizationCore(
                   ticket.ticketId,
                   resolvedUpstream,
                   'MANIFEST',
-                  3600_000,
-                  ticket.sourceMode === 'R2' ? ticket.sourceTarget : undefined
+                  7200_000,
+                  upstreamR2Key
                 )
-              : registerOpaqueResource(ticket.ticketId, resolvedUpstream, 'CHUNK', 3600_000);
+              : registerOpaqueResource(ticket.ticketId, resolvedUpstream, 'CHUNK', 7200_000);
           preUnlockedSalt = activateSingleUseWebSessionSecret(ticket).unlockSalt;
         } else if (Boolean(req.headers['x-learnix-native-sig'])) {
           if (ticket.streamType === 'MP4' && /^https?:\/\//i.test(resolvedUpstream)) {
@@ -536,13 +564,13 @@ async function executeLessonAuthorizationCore(
               ticket.ticketId,
               resolvedUpstream,
               'MANIFEST',
-              3600_000,
-              ticket.sourceMode === 'R2' ? ticket.sourceTarget : undefined
+              7200_000,
+              upstreamR2Key
             );
             nativeDirectDeliveryMode = 'BSA_PROXY';
             nativeDirectGatewayPath = `/api/video/bsa/m/${mh}`;
           } else {
-            const ch = registerOpaqueResource(ticket.ticketId, resolvedUpstream, 'CHUNK', 3600_000);
+            const ch = registerOpaqueResource(ticket.ticketId, resolvedUpstream, 'CHUNK', 7200_000);
             nativeDirectDeliveryMode = 'BSA_PROXY';
             nativeDirectGatewayPath = `/api/video/bsa/c/${ch}`;
           }
@@ -671,7 +699,7 @@ async function executeLessonAuthorizationCore(
               heights.includes(360);
 
             // Expand single-tier MP4 records (e.g. ["Auto","720p"]) or legacy 4-tier defaults to include full 144p..ceiling ladder
-            if (streamType === 'MP4' || heights.length === 1 || isOldFourTierDefault) {
+            if (useVirtualMultiBitrateHls || streamType === 'MP4' || heights.length === 1 || isOldFourTierDefault) {
               return buildLadderUpTo(Math.max(...heights));
             }
 
@@ -879,9 +907,15 @@ router.post('/bsa/unlock', playbackRateLimiter, antiBotStreamGuard, async (req, 
     // NEVER leak raw CDN / R2 / upstream URLs to any client.
     // If Cloudflare Custom Domain Edge is configured, use it strictly as the SERVER-INTERNAL upstream
     // so edge caching still absorbs R2 GET requests while keeping the main URL 100% hidden inside BSA memory.
-    let resolvedUpstream = ticket.sourceTarget;
+    const isTicketVirtualHls =
+      ticket.streamType === 'HLS' &&
+      !ticket.sourceTarget.toLowerCase().endsWith('.m3u8') &&
+      isFfmpegAvailable();
+    let resolvedUpstream = isTicketVirtualHls
+      ? makeVirtualMasterUrl(ticket.lessonId)
+      : ticket.sourceTarget;
 
-    if (ticket.sourceMode === 'R2' && isR2Configured) {
+    if (!isTicketVirtualHls && ticket.sourceMode === 'R2' && isR2Configured) {
       const internalEdge =
         isCdnEdgeConfigured && !isSecondaryPoolKey(ticket.sourceTarget)
           ? buildSignedCdnStreamUrl(ticket.sourceTarget)
@@ -901,12 +935,12 @@ router.post('/bsa/unlock', playbackRateLimiter, antiBotStreamGuard, async (req, 
         ticket.ticketId,
         resolvedUpstream,
         'MANIFEST',
-        3600_000,
-        ticket.sourceMode === 'R2' ? ticket.sourceTarget : undefined
+        7200_000,
+        !isTicketVirtualHls && ticket.sourceMode === 'R2' ? ticket.sourceTarget : undefined
       );
       gatewayPath = `/api/video/bsa/m/${manifestHash}`;
     } else {
-      const chunkHash = registerOpaqueResource(ticket.ticketId, resolvedUpstream, 'CHUNK', 3600_000);
+      const chunkHash = registerOpaqueResource(ticket.ticketId, resolvedUpstream, 'CHUNK', 7200_000);
       gatewayPath = `/api/video/bsa/c/${chunkHash}`;
     }
 
@@ -979,7 +1013,14 @@ router.get('/bsa/m/:hash', bsaChunkRateLimiter, antiBotStreamGuard, async (req, 
     let manifestText = '';
     let baseUrl = entry.targetUrl;
 
-    if (ticket.sourceMode === 'LOCAL' && !entry.targetUrl.startsWith('http')) {
+    if (isVirtualHlsUrl(entry.targetUrl)) {
+      const virtualManifest = await buildVirtualHlsManifest(entry.targetUrl, ticket);
+      if (!virtualManifest) {
+        return res.status(404).json({ error: 'Stream manifest not found' });
+      }
+      manifestText = virtualManifest;
+      baseUrl = entry.targetUrl;
+    } else if (ticket.sourceMode === 'LOCAL' && !entry.targetUrl.startsWith('http')) {
       const localFile = path.join(env.localStorageDir, entry.targetUrl);
       if (!fs.existsSync(localFile)) {
         return res.status(404).json({ error: 'Stream manifest not found' });
@@ -1117,6 +1158,39 @@ router.get('/bsa/c/:hash', bsaChunkRateLimiter, antiBotStreamGuard, async (req, 
     const { ticket } = check;
     const isNativeApp = isNativeAndroidClient(req);
     const reqNonce = String(req.headers['x-learnix-nonce'] || '');
+
+    if (isVirtualDownloadUrl(entry.targetUrl)) {
+      return streamAndCacheQualityDownloadMp4(req, res, entry.targetUrl, ticket);
+    }
+
+    if (isVirtualHlsUrl(entry.targetUrl)) {
+      const segPath = await getOrTranscodeVirtualHlsSegment(entry.targetUrl, ticket);
+      if (!segPath || !fs.existsSync(segPath)) {
+        return res.status(502).json({ error: 'Quality segment unavailable' });
+      }
+      const stat = fs.statSync(segPath);
+      if (req.headers.range) {
+        const parts = String(req.headers.range).replace(/bytes=/i, '').split('-');
+        const start = Math.max(0, parseInt(parts[0], 10) || 0);
+        const end = parts[1] ? Math.min(stat.size - 1, parseInt(parts[1], 10)) : stat.size - 1;
+        const chunkLen = Math.max(0, end - start + 1);
+        res.writeHead(206, {
+          'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+          'Accept-Ranges': 'bytes',
+          'Content-Length': chunkLen,
+          'Content-Type': 'video/mp2t',
+          'Cache-Control': 'no-store, no-cache, private',
+        });
+        return fs.createReadStream(segPath, { start, end }).pipe(res);
+      }
+      res.writeHead(200, {
+        'Accept-Ranges': 'bytes',
+        'Content-Length': stat.size,
+        'Content-Type': 'video/mp2t',
+        'Cache-Control': 'no-store, no-cache, private',
+      });
+      return fs.createReadStream(segPath).pipe(res);
+    }
 
     // Local file storage path
     if (ticket.sourceMode === 'LOCAL' && !entry.targetUrl.startsWith('http')) {
@@ -1341,8 +1415,14 @@ export async function handleEncryptedVideoTelemetry(req: Request, res: Response)
 
     // 1. Single-Use Enclave Unlock (`op === 'U'`)
     if (payload.op === 'U') {
-      let resolvedUpstream = ticket.sourceTarget;
-      if (ticket.sourceMode === 'R2' && isR2Configured) {
+      const isTicketVirtHls =
+        ticket.streamType === 'HLS' &&
+        !ticket.sourceTarget.toLowerCase().endsWith('.m3u8') &&
+        isFfmpegAvailable();
+      let resolvedUpstream = isTicketVirtHls
+        ? makeVirtualMasterUrl(ticket.lessonId)
+        : ticket.sourceTarget;
+      if (!isTicketVirtHls && ticket.sourceMode === 'R2' && isR2Configured) {
         const internalEdge =
           isCdnEdgeConfigured && !isSecondaryPoolKey(ticket.sourceTarget)
             ? buildSignedCdnStreamUrl(ticket.sourceTarget)
@@ -1362,10 +1442,10 @@ export async function handleEncryptedVideoTelemetry(req: Request, res: Response)
               ticket.ticketId,
               resolvedUpstream,
               'MANIFEST',
-              3600_000,
-              ticket.sourceMode === 'R2' ? ticket.sourceTarget : undefined
+              7200_000,
+              !isTicketVirtHls && ticket.sourceMode === 'R2' ? ticket.sourceTarget : undefined
             )
-          : registerOpaqueResource(ticket.ticketId, resolvedUpstream, 'CHUNK', 3600_000);
+          : registerOpaqueResource(ticket.ticketId, resolvedUpstream, 'CHUNK', 7200_000);
 
       const { unlockSalt } = activateSingleUseWebSessionSecret(ticket);
       const bodyJson = JSON.stringify({
@@ -1383,7 +1463,12 @@ export async function handleEncryptedVideoTelemetry(req: Request, res: Response)
       let manifestText = '';
       let baseUrl = entry.targetUrl;
 
-      if (ticket.sourceMode === 'LOCAL' && !entry.targetUrl.startsWith('http')) {
+      if (isVirtualHlsUrl(entry.targetUrl)) {
+        const virtualManifest = await buildVirtualHlsManifest(entry.targetUrl, ticket);
+        if (!virtualManifest) return res.status(404).end();
+        manifestText = virtualManifest;
+        baseUrl = entry.targetUrl;
+      } else if (ticket.sourceMode === 'LOCAL' && !entry.targetUrl.startsWith('http')) {
         const localFile = path.join(env.localStorageDir, entry.targetUrl);
         if (!fs.existsSync(localFile)) return res.status(404).end();
         manifestText = fs.readFileSync(localFile, 'utf8');
@@ -1486,6 +1571,19 @@ export async function handleEncryptedVideoTelemetry(req: Request, res: Response)
         if (!hlsCheck.ok) {
           return res.status(403).end();
         }
+      }
+
+      if (isVirtualHlsUrl(entry.targetUrl)) {
+        const segPath = await getOrTranscodeVirtualHlsSegment(entry.targetUrl, ticket);
+        if (!segPath || !fs.existsSync(segPath)) {
+          return res.status(502).end();
+        }
+        const segBuf = await fs.promises.readFile(segPath);
+        const budgetCheck = recordAndEnforceWebStreamBytes(ticket, 0, segBuf.length);
+        if (!budgetCheck.ok) {
+          return res.status(403).end();
+        }
+        return sendBufferFrame({ m: 'video/mp2t', r: null }, segBuf);
       }
 
       if (ticket.sourceMode === 'LOCAL' && !entry.targetUrl.startsWith('http')) {
@@ -2069,56 +2167,118 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
     }
 
     const isHlsKey = preferredKey.toLowerCase().endsWith('.m3u8');
+    const requestedHeight = parseRequestedQualityHeight(selectedQuality);
     let downloadUrl = '';
     let resolvedStreamType: 'HLS' | 'MP4' = isHlsKey ? 'HLS' : 'MP4';
     let bsaHash = '';
     let proofSeed = '';
+    let resolvedDownloadBytes = Number(asset?.fileSizeBytes || 0);
 
     // 3. Issue opaque BSA gateway URL (NEVER expose raw R2 or CDN URLs even to authenticated devices)
     if (asset.storageProvider === 'R2' && isR2Configured) {
       const targetKey = isHlsKey && hasMp4Object && !useHlsForQuality ? asset.r2ObjectKey : preferredKey;
       const targetIsHls = targetKey.toLowerCase().endsWith('.m3u8');
 
-      let internalUpstream: string | null = null;
-      if (targetIsHls && isCdnEdgeConfigured && !isSecondaryPoolKey(targetKey)) {
-        internalUpstream = buildSignedCdnStreamUrl(targetKey, 7200)?.url || null;
-      }
-      if (!internalUpstream) {
-        internalUpstream = await createPresignedPlaybackUrl(targetKey, 7200);
-      }
-      if (!internalUpstream) {
-        return res.status(503).json({ error: 'Storage temporarily unavailable. Please try again.' });
+      if (!targetIsHls && isFfmpegAvailable()) {
+        const meta = await probeSourceMetadata({
+          lessonId: access.lesson.id,
+          sourceMode: 'R2',
+          sourceTarget: targetKey,
+          knownDurationSec: access.lesson.durationSec || 0,
+          qualitiesJson: asset.qualitiesJson,
+        });
+
+        if (requestedHeight < meta.maxTier) {
+          const cachedRendition = await findCachedR2Rendition(access.lesson.id, requestedHeight);
+          const dlTicket = issueBsaTicket({
+            userId: req.user.sub,
+            sessionId: req.user.sessionId,
+            lessonId: access.lesson.id,
+            deviceId: resolvedDeviceId,
+            req,
+            streamType: 'MP4',
+            sourceMode: 'R2',
+            sourceTarget: targetKey,
+            mimeType: 'video/mp4',
+            durationSec: meta.durationSec,
+            ttlSeconds: 7200,
+            allowOfflineBulk: true,
+          });
+          bsaHash = dlTicket.bsaHash;
+          proofSeed = dlTicket.proofSeed;
+          resolvedStreamType = 'MP4';
+
+          if (cachedRendition) {
+            const signedRenditionUrl = await createPresignedPlaybackUrl(cachedRendition.objectKey, 7200);
+            if (signedRenditionUrl) {
+              const cHash = registerOpaqueResource(dlTicket.ticketId, signedRenditionUrl, 'CHUNK', 7200_000);
+              downloadUrl = `/api/video/bsa/c/${cHash}`;
+              resolvedDownloadBytes = cachedRendition.fileSizeBytes;
+            }
+          }
+
+          if (!downloadUrl) {
+            const virtualDlUrl = makeVirtualDownloadUrl(access.lesson.id, requestedHeight);
+            const qHash = registerOpaqueResource(dlTicket.ticketId, virtualDlUrl, 'CHUNK', 7200_000);
+            downloadUrl = `/api/video/bsa/c/${qHash}`;
+            resolvedDownloadBytes = estimateTierFileSizeBytes({
+              targetHeight: requestedHeight,
+              sourceMaxTier: meta.maxTier,
+              sourceFileSizeBytes: Number(asset.fileSizeBytes || 0),
+              durationSec: meta.durationSec,
+            });
+          }
+        }
       }
 
-      const dlTicket = issueBsaTicket({
-        userId: req.user.sub,
-        sessionId: req.user.sessionId,
-        lessonId: access.lesson.id,
-        deviceId: resolvedDeviceId,
-        req,
-        streamType: targetIsHls ? 'HLS' : 'MP4',
-        sourceMode: 'R2',
-        sourceTarget: targetKey,
-        mimeType: targetIsHls ? 'application/vnd.apple.mpegurl' : asset.mimeType || 'video/mp4',
-        ttlSeconds: 7200,
-        allowOfflineBulk: true,
-      });
-      bsaHash = dlTicket.bsaHash;
-      proofSeed = dlTicket.proofSeed;
-      resolvedStreamType = targetIsHls ? 'HLS' : 'MP4';
+      if (!downloadUrl) {
+        let internalUpstream: string | null = null;
+        if (targetIsHls && isCdnEdgeConfigured && !isSecondaryPoolKey(targetKey)) {
+          internalUpstream = buildSignedCdnStreamUrl(targetKey, 7200)?.url || null;
+        }
+        if (!internalUpstream) {
+          internalUpstream = await createPresignedPlaybackUrl(targetKey, 7200);
+        }
+        if (!internalUpstream) {
+          return res.status(503).json({ error: 'Storage temporarily unavailable. Please try again.' });
+        }
 
-      if (targetIsHls) {
-        const mHash = registerOpaqueResource(
-          dlTicket.ticketId,
-          internalUpstream,
-          'MANIFEST',
-          7200_000,
-          targetKey
-        );
-        downloadUrl = `/api/video/bsa/m/${mHash}`;
-      } else {
-        const cHash = registerOpaqueResource(dlTicket.ticketId, internalUpstream, 'CHUNK', 7200_000);
-        downloadUrl = `/api/video/bsa/c/${cHash}`;
+        const dlTicket = issueBsaTicket({
+          userId: req.user.sub,
+          sessionId: req.user.sessionId,
+          lessonId: access.lesson.id,
+          deviceId: resolvedDeviceId,
+          req,
+          streamType: targetIsHls ? 'HLS' : 'MP4',
+          sourceMode: 'R2',
+          sourceTarget: targetKey,
+          mimeType: targetIsHls ? 'application/vnd.apple.mpegurl' : asset.mimeType || 'video/mp4',
+          ttlSeconds: 7200,
+          allowOfflineBulk: true,
+        });
+        bsaHash = dlTicket.bsaHash;
+        proofSeed = dlTicket.proofSeed;
+        resolvedStreamType = targetIsHls ? 'HLS' : 'MP4';
+
+        if (targetIsHls) {
+          const mHash = registerOpaqueResource(
+            dlTicket.ticketId,
+            internalUpstream,
+            'MANIFEST',
+            7200_000,
+            targetKey
+          );
+          downloadUrl = `/api/video/bsa/m/${mHash}`;
+          resolvedDownloadBytes = estimateTierFileSizeBytes({
+            targetHeight: requestedHeight,
+            sourceMaxTier: 1080,
+            sourceFileSizeBytes: Number(asset.fileSizeBytes || 0),
+            durationSec: access.lesson.durationSec || 0,
+          });
+        } else {
+          const cHash = registerOpaqueResource(dlTicket.ticketId, internalUpstream, 'CHUNK', 7200_000);
+          downloadUrl = `/api/video/bsa/c/${cHash}`;
+        }
       }
     } else if (/^https?:\/\//i.test(preferredKey)) {
       const dlTicket = issueBsaTicket({
@@ -2237,7 +2397,7 @@ router.post('/lessons/:lessonId/native-download', requireAuth, async (req: AuthR
       ...(bsaHash ? { bsaHash } : {}),
       ...(proofSeed ? { proofSeed } : {}),
       expiresAtMs: expiresAt.getTime(),
-      fileSizeBytes: asset?.fileSizeBytes || 0,
+      fileSizeBytes: resolvedDownloadBytes,
       enrollmentTier: access.enrollmentTier,
       paidPriceCents: dlPaidPriceCents,
     });

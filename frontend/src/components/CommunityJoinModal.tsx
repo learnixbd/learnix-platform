@@ -23,7 +23,8 @@ const DEFAULT_COMMUNITY: CommunityLinksConfig = {
 
 type ChannelKey = 'whatsapp' | 'tg_channel' | 'tg_group';
 
-const BN_DIGITS = ['০', '১', '২', '৩'];
+const BN_DIGITS = ['০', '১', '২', '৩', '৪', '৫'];
+const VERIFY_WAIT_MS = 5000;
 
 export const CommunityJoinModal: React.FC = () => {
   const { user, markCommunityJoined } = useAuth();
@@ -34,6 +35,8 @@ export const CommunityJoinModal: React.FC = () => {
     tg_channel: false,
     tg_group: false,
   });
+  const [pendingUntil, setPendingUntil] = useState<Partial<Record<ChannelKey, number>>>({});
+  const [nowTs, setNowTs] = useState<number>(() => Date.now());
   const [completing, setCompleting] = useState(false);
 
   const shouldEvaluate = Boolean(
@@ -89,6 +92,40 @@ export const CommunityJoinModal: React.FC = () => {
     };
   }, [user, shouldEvaluate, markCommunityJoined]);
 
+  useEffect(() => {
+    const keys = Object.keys(pendingUntil) as ChannelKey[];
+    if (keys.length === 0) return;
+    const timer = window.setInterval(() => {
+      const ts = Date.now();
+      setNowTs(ts);
+      const matured: ChannelKey[] = [];
+      for (const k of keys) {
+        const due = pendingUntil[k];
+        if (due && ts >= due) matured.push(k);
+      }
+      if (matured.length > 0) {
+        setPendingUntil((prev) => {
+          const copy = { ...prev };
+          for (const k of matured) delete copy[k];
+          return copy;
+        });
+        setOpened((prev) => {
+          const next = { ...prev };
+          for (const k of matured) next[k] = true;
+          if (user) {
+            try {
+              localStorage.setItem(`learnix_community_progress_${user.id}`, JSON.stringify(next));
+            } catch {
+              // ignore
+            }
+          }
+          return next;
+        });
+      }
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [pendingUntil, user]);
+
   const openedCount =
     (opened.whatsapp ? 1 : 0) + (opened.tg_channel ? 1 : 0) + (opened.tg_group ? 1 : 0);
   const allThreeOpened = openedCount === 3;
@@ -119,17 +156,10 @@ export const CommunityJoinModal: React.FC = () => {
 
   const handleOpenChannel = (key: ChannelKey, url: string) => {
     window.open(url, '_blank', 'noopener,noreferrer');
-    setOpened((prev) => {
-      const next = { ...prev, [key]: true };
-      if (user) {
-        try {
-          localStorage.setItem(`learnix_community_progress_${user.id}`, JSON.stringify(next));
-        } catch {
-          // ignore
-        }
-      }
-      return next;
-    });
+    if (opened[key]) return;
+    const due = Date.now() + VERIFY_WAIT_MS;
+    setNowTs(Date.now());
+    setPendingUntil((prev) => ({ ...prev, [key]: due }));
   };
 
   const channels: Array<{
@@ -234,6 +264,8 @@ export const CommunityJoinModal: React.FC = () => {
             <div className="grid gap-2.5 text-left">
               {channels.map((ch) => {
                 const isDone = opened[ch.key];
+                const due = pendingUntil[ch.key] || 0;
+                const remSec = !isDone && due > nowTs ? Math.max(1, Math.min(5, Math.ceil((due - nowTs) / 1000))) : 0;
                 return (
                   <button
                     key={ch.key}
@@ -263,11 +295,11 @@ export const CommunityJoinModal: React.FC = () => {
                     <span
                       className="shrink-0 rounded-full px-3.5 py-1.5 text-[12.5px] font-extrabold"
                       style={{
-                        backgroundColor: isDone ? '#f5d477' : '#ffffff',
-                        color: '#24095e',
+                        backgroundColor: isDone ? '#f5d477' : remSec > 0 ? 'rgba(245, 212, 119, 0.2)' : '#ffffff',
+                        color: remSec > 0 ? '#ffe799' : '#24095e',
                       }}
                     >
-                      {isDone ? '✓ যুক্ত' : 'যোগ দাও'}
+                      {isDone ? '✓' : remSec > 0 ? `${BN_DIGITS[remSec]} সে.` : 'যোগ দাও'}
                     </span>
                   </button>
                 );

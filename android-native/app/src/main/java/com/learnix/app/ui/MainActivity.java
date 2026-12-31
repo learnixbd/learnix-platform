@@ -43,6 +43,7 @@ public class MainActivity extends AppCompatActivity {
 
     private static final String STATE_SELECTED_TAB = "selected_tab";
     private int currentTab = -1;
+    private long lastSessionVerifyMs = 0L;
 
     private LinearLayout floatingNavBar;
     private LinearLayout tabHome, tabCourses, tabExams, tabDownloads, tabProfile;
@@ -184,6 +185,7 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         checkMandatoryUpdate();
+        verifyActiveDeviceSessionIfNeeded();
         CommunityJoinGateHelper.maybeShow(this);
     }
 
@@ -302,6 +304,25 @@ public class MainActivity extends AppCompatActivity {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         startActivity(intent);
         finish();
+    }
+
+    private void verifyActiveDeviceSessionIfNeeded() {
+        long now = System.currentTimeMillis();
+        if (now - lastSessionVerifyMs < 12_000L) return;
+        lastSessionVerifyMs = now;
+        ApiClient.get("/auth/me", Models.MeResponse.class, new ApiClient.Callback<Models.MeResponse>() {
+            @Override
+            public void onSuccess(Models.MeResponse data) {
+                if (data != null && data.user != null) {
+                    ApiClient.saveSession(data.user, null, null);
+                }
+            }
+
+            @Override
+            public void onError(String message, int statusCode) {
+                // 401 automatically triggers ApiClient.handleRemoteSessionRevoked() -> redirects old device to login
+            }
+        });
     }
 
     private void checkMandatoryUpdate() {
