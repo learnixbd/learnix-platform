@@ -270,7 +270,7 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
         });
         trackStates.set(item.track.id, st);
         mp4file.setSegmentOptions(item.track.id, st, {
-          nbSamples: item.isVideo ? 20 : 32,
+          nbSamples: item.isVideo ? 45 : 72,
           rapAlignement: true,
           normalizeAudioSampleEntriesForMSE: true,
         });
@@ -310,10 +310,17 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
     }
   };
 
-  mp4file.onSegment = (_id, st, buffer) => {
+  mp4file.onSegment = (id, st, buffer, nextSample) => {
     if (destroyed || !st) return;
     firstSegmentEmitted = true;
     st.queue.push({ buf: buffer, isInit: false });
+    try {
+      if (typeof nextSample === 'number' && nextSample > 0) {
+        mp4file.releaseUsedSamples(id, nextSample);
+      }
+    } catch {
+      // ignore
+    }
     drainTrackQueue(st);
   };
 
@@ -455,7 +462,7 @@ export function attachMp4EnclaveMseEngine(opts: Mp4MseEngineOptions): Mp4MseEngi
 
     pumping = false;
     if (!destroyed && !eofReached) {
-      if (!moovReady || getBufferedAheadSec(video) < MAX_FORWARD_BUFFER_SEC) {
+      if (!moovReady || getBufferedAheadSec(video) < maxForwardHorizonSec) {
         void pumpStream();
       }
     }

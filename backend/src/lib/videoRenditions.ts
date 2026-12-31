@@ -507,6 +507,13 @@ async function getReusableFfmpegInputForTicket(ticket: {
   return wrapped.ffmpegInput;
 }
 
+export function getCachedProbedMetadata(lessonId: string): ProbedVideoMeta | null {
+  const cached = probeCache.get(lessonId);
+  if (!cached) return null;
+  const maxAgeMs = cached.playableByFfmpeg ? 6 * 3600_000 : 20_000;
+  return Date.now() - cached.probedAtMs < maxAgeMs ? cached : null;
+}
+
 export async function probeSourceMetadata(params: {
   lessonId: string;
   sourceMode: 'R2' | 'LOCAL' | 'EXTERNAL_HLS';
@@ -1104,7 +1111,6 @@ export async function streamAndCacheQualityDownloadMp4(
     const scaleExpr = portrait
       ? `scale=${evenTier}:-2:flags=fast_bilinear`
       : `scale=-2:${evenTier}:flags=fast_bilinear`;
-    const dlVideoFilter = `fps=${spec.fps},${scaleExpr}`;
 
     const args: string[] = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-threads', '2'];
     if (/^https?:\/\//i.test(inputPath)) {
@@ -1118,17 +1124,17 @@ export async function streamAndCacheQualityDownloadMp4(
       '-map',
       '0:a:0?',
       '-vf',
-      dlVideoFilter,
+      scaleExpr,
+      '-fps_mode',
+      'passthrough',
       '-af',
-      'aresample=async=1:first_pts=0',
+      'aresample=async=1',
       '-c:v',
       'libx264',
       '-preset',
       'ultrafast',
-      '-tune',
-      'zerolatency',
       '-profile:v',
-      'baseline',
+      'main',
       '-pix_fmt',
       'yuv420p',
       '-crf',

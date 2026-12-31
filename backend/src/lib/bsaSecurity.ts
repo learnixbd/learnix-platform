@@ -1061,19 +1061,26 @@ export function recordAndEnforceWebStreamBytes(
     };
   }
 
-  // 3. Automated High-Frequency Contiguous Linear Scraper Detection (< 580ms unpaused sequential 2MB chunks)
+  // 3. Automated High-Frequency Contiguous Linear Scraper Detection (< 320ms unpaused sequential full-size chunks across >75% of file)
   const gapMs = ledger.lastChunkAtMs > 0 ? now - ledger.lastChunkAtMs : 9999;
-  if (rangeStart === ledger.lastContiguousEnd && gapMs < 580) {
+  if (
+    rangeStart === ledger.lastContiguousEnd &&
+    chunkBytes >= 1.5 * 1024 * 1024 &&
+    gapMs < 320
+  ) {
     ledger.fastSequentialStreak += 1;
   } else if (rangeStart !== ledger.lastContiguousEnd) {
     ledger.fastSequentialStreak = 0;
-  } else if (gapMs >= 1400) {
+  } else if (gapMs >= 1100 || chunkBytes < 1024 * 1024) {
     ledger.fastSequentialStreak = Math.max(0, ledger.fastSequentialStreak - 2);
   }
   ledger.lastContiguousEnd = rangeStart + chunkBytes;
   ledger.lastChunkAtMs = now;
 
-  if (ledger.fastSequentialStreak >= 13) {
+  if (
+    ledger.fastSequentialStreak >= 24 &&
+    ledger.cumulativeBytesServed > Math.max(48 * 1024 * 1024, (ticket.fileSizeBytes || 0) * 0.78)
+  ) {
     triggerTicketViewerPenaltyLock(ticket);
     return {
       ok: false,
@@ -1357,7 +1364,7 @@ export function validateLxp1TelemetryRequest(
     }
     ticket.windowCount += 1;
     ticket.chunkRequests += 1;
-    const maxWindow = ticket.streamType === 'MP4' ? 45 : 160;
+    const maxWindow = ticket.streamType === 'MP4' ? 140 : 180;
     if (ticket.windowCount > maxWindow) {
       permanentlyBurnTicket(ticket);
       return { ok: false, status: 403, reason: 'Abnormal stream download velocity — session permanently revoked' };

@@ -48,6 +48,7 @@ import {
   buildVirtualHlsManifest,
   estimateTierFileSizeBytes,
   findCachedR2Rendition,
+  getCachedProbedMetadata,
   getOrTranscodeVirtualHlsSegment,
   isFfmpegAvailable,
   isVirtualDownloadUrl,
@@ -338,19 +339,24 @@ async function executeLessonAuthorizationCore(
         !sourceTarget.toLowerCase().endsWith('.m3u8') &&
         isFfmpegAvailable()
       ) {
-        probedMp4Meta = await probeSourceMetadata({
-          lessonId: lesson.id,
-          sourceMode,
-          sourceTarget,
-          knownDurationSec: lesson.durationSec || 0,
-          qualitiesJson: asset?.qualitiesJson,
-        }).catch(() => null);
+        // Read in-memory cached probe immediately (0ms) and warm uncached lessons asynchronously
+        // so video startup is NEVER delayed by an FFmpeg subprocess.
+        probedMp4Meta = getCachedProbedMetadata(lesson.id);
+        if (!probedMp4Meta) {
+          void probeSourceMetadata({
+            lessonId: lesson.id,
+            sourceMode,
+            sourceTarget,
+            knownDurationSec: lesson.durationSec || 0,
+            qualitiesJson: asset?.qualitiesJson,
+          }).catch(() => null);
+        }
       }
 
-      const useVirtualMultiBitrateHls = Boolean(probedMp4Meta?.playableByFfmpeg);
-      if (useVirtualMultiBitrateHls) {
-        streamType = 'HLS';
-      }
+      // Stream MP4 lessons directly as native MP4 byte-ranges from R2 (`CDN_EDGE` on Android,
+      // encrypted SW Enclave `mp4MseEngine` on Web) instead of on-the-fly 6s FFmpeg `.ts` chunks.
+      // This eliminates Render 0.5-vCPU transcoding stalls on quality changes and preserves 100% native MP4 A/V sync.
+      const useVirtualMultiBitrateHls = false;
       const effectiveLessonDurationSec =
         lesson.durationSec && lesson.durationSec > 0
           ? lesson.durationSec

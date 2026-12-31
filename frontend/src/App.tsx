@@ -88,7 +88,9 @@ const AppShell: React.FC = () => {
     location.pathname === '/privacy' ||
     location.pathname === '/cookies' ||
     location.pathname === '/dmca';
-  const isPublicDownloadPage = location.pathname === '/download-app' || isPublicLegalPage;
+  const isDownloadLandingPage =
+    location.pathname === '/download-app' || location.pathname === '/download';
+  const isPublicDownloadPage = isDownloadLandingPage || isPublicLegalPage;
   const isDistractionFreeExam =
     /\/exams\/[^/]+\/take/.test(location.pathname) || /\/exams\/attempt\/[^/]+/.test(location.pathname);
   const isNotificationsPage = location.pathname === '/notifications';
@@ -96,7 +98,12 @@ const AppShell: React.FC = () => {
   const isStudyPage = /\/exams\/[^/]+\/study/.test(location.pathname);
   const isSecurePayGatewayPage = /^\/enroll\/[^/]+\/pay$/.test(location.pathname);
   const isLightFullScreen =
-    isOnboardingPage || isNotificationsPage || isProfilePage || isStudyPage || isSecurePayGatewayPage;
+    isOnboardingPage ||
+    isNotificationsPage ||
+    isProfilePage ||
+    isStudyPage ||
+    isSecurePayGatewayPage ||
+    isDownloadLandingPage;
   const needsOnboarding = Boolean(user && user.role !== 'ADMIN' && user.onboardingCompleted === false);
   const nativeApp = isNativeMobile();
 
@@ -167,8 +174,8 @@ const AppShell: React.FC = () => {
   }
 
   return (
-      <div className={`min-h-screen transition-colors ${isAuthPage || isJoinGatePage ? 'bg-[#0f0f0f] text-slate-100' : isDark && !isLightFullScreen ? 'bg-[#060918] text-slate-100' : isDark && isProfilePage ? 'bg-[#0B1120] text-[#F8FAFC]' : 'bg-white text-[#0F172A]'} ${!user || isAuthPage || isOnboardingPage || isJoinGatePage ? '' : 'pb-24 md:pb-0'}`}>
-      {Boolean(user) && !isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && <AnnouncementBanner />}
+      <div className={`min-h-screen transition-colors ${isAuthPage || isJoinGatePage ? 'bg-[#0f0f0f] text-slate-100' : isDark && !isLightFullScreen ? 'bg-[#060918] text-slate-100' : isDark && isProfilePage ? 'bg-[#0B1120] text-[#F8FAFC]' : 'bg-white text-[#0F172A]'} ${!user || isAuthPage || isOnboardingPage || isJoinGatePage || isDownloadLandingPage ? '' : 'pb-24 md:pb-0'}`}>
+      {Boolean(user) && !isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && !isDownloadLandingPage && <AnnouncementBanner />}
       {!isDistractionFreeExam && !isLightFullScreen && !isAuthPage && !isJoinGatePage && <Navbar />}
       <main>
         <Suspense fallback={<RouteFallback light={!isDark && !isAuthPage && !isJoinGatePage || isLightFullScreen} />}>
@@ -187,6 +194,7 @@ const AppShell: React.FC = () => {
             <Route path="/enroll/:slug/pay" element={<SecurePaymentGatewayPage />} />
             <Route path="/watch/:lessonId" element={<WatchPage />} />
             <Route path="/download-app" element={<DownloadAppPage />} />
+            <Route path="/download" element={<DownloadAppPage />} />
             <Route path="/help" element={<LegalInfoPage page="help" />} />
             <Route path="/contact" element={<LegalInfoPage page="contact" />} />
             <Route path="/terms" element={<LegalInfoPage page="terms" />} />
@@ -206,9 +214,9 @@ const AppShell: React.FC = () => {
         </Suspense>
       </main>
       <CourseMorphReturnOverlay />
-      {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && <CommunityJoinModal />}
+      {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && !isDownloadLandingPage && <CommunityJoinModal />}
       {!isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isLightFullScreen && !isJoinGatePage && <Footer />}
-      {Boolean(user) && !isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && <MobileBottomNav />}
+      {Boolean(user) && !isDistractionFreeExam && !isAuthPage && !isOnboardingPage && !isJoinGatePage && !isDownloadLandingPage && <MobileBottomNav />}
     </div>
   );
 };
