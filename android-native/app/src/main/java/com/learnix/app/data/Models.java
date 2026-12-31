@@ -258,6 +258,13 @@ public final class Models {
         public String message;
     }
 
+    public static class CheckoutPaymentRef {
+        public String id;
+        public String provider;
+        public String providerPaymentRef;
+        public int finalCents;
+    }
+
     public static class CheckoutResponse {
         public String message;
         public boolean enrolled;
@@ -267,6 +274,7 @@ public final class Models {
         public int gatewayPaidTk;
         public int walletBalanceCents;
         public int walletBalanceTk;
+        public CheckoutPaymentRef payment;
     }
 
     public static class CreatorProfile {

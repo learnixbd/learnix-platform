@@ -1,5 +1,6 @@
 package com.learnix.app.core;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Intent;
@@ -7,21 +8,23 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
-import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -30,6 +33,8 @@ import androidx.core.content.FileProvider;
 import com.learnix.app.BuildConfig;
 import com.learnix.app.R;
 import com.learnix.app.data.Models;
+import com.learnix.app.ui.widget.AnimatedUpdateBarView;
+import com.learnix.app.ui.widget.AnimatedUpdateOrbView;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -49,11 +54,8 @@ import okhttp3.Response;
 import okhttp3.ResponseBody;
 
 /**
- * Unclosable mandatory in-app APK updater with resume support & 3-layer package integrity verification:
- * - Tapping "Update Now" downloads the signed APK directly inside Learnix (never opens an external browser).
- * - Supports automatic HTTP Byte-Range resume (up to 5 retries) against `/api/app/download/Learnix-vX.apk`.
- * - Verifies SHA-256 digest + ZipFile central directory + AndroidManifest.xml/classes.dex + `getPackageArchiveInfo()`
- *   BEFORE invoking Android's system Package Installer — making "There was a problem parsing the package" impossible.
+ * Unclosable mandatory in-app APK updater matching Learnix_update_popup.html 1:1,
+ * with HTTP Byte-Range resume & 3-layer SHA-256 / Zip / PackageManager integrity verification.
  */
 public final class ForceUpdateManager {
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
@@ -65,30 +67,36 @@ public final class ForceUpdateManager {
     private static OkHttpClient apkDownloadClient;
 
     private static final class DialogUi {
+        final AnimatedUpdateOrbView orbView;
+        final TextView tvTitle;
         final TextView tvSubtitle;
         final LinearLayout layoutProgress;
         final TextView tvProgressStatus;
         final TextView tvProgressPercent;
-        final ProgressBar pbDownload;
+        final AnimatedUpdateBarView barDownload;
         final TextView tvProgressBytes;
         final View btnUpdateNow;
         final TextView tvBtnLabel;
 
         DialogUi(
+                AnimatedUpdateOrbView orbView,
+                TextView tvTitle,
                 TextView tvSubtitle,
                 LinearLayout layoutProgress,
                 TextView tvProgressStatus,
                 TextView tvProgressPercent,
-                ProgressBar pbDownload,
+                AnimatedUpdateBarView barDownload,
                 TextView tvProgressBytes,
                 View btnUpdateNow,
                 TextView tvBtnLabel
         ) {
+            this.orbView = orbView;
+            this.tvTitle = tvTitle;
             this.tvSubtitle = tvSubtitle;
             this.layoutProgress = layoutProgress;
             this.tvProgressStatus = tvProgressStatus;
             this.tvProgressPercent = tvProgressPercent;
-            this.pbDownload = pbDownload;
+            this.barDownload = barDownload;
             this.tvProgressBytes = tvProgressBytes;
             this.btnUpdateNow = btnUpdateNow;
             this.tvBtnLabel = tvBtnLabel;
@@ -133,6 +141,12 @@ public final class ForceUpdateManager {
         return apkDownloadClient;
     }
 
+    private static float dp(Activity activity, float value) {
+        return TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, value, activity.getResources().getDisplayMetrics());
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
     public static void showUnclosableDialog(Activity activity, Models.AppReleaseInfo release) {
         MAIN_HANDLER.post(() -> {
             if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
@@ -148,7 +162,7 @@ public final class ForceUpdateManager {
                     : (BuildConfig.VERSION_CODE + 1);
             double expectedMb = (release != null && release.fileSizeMb != null && release.fileSizeMb > 0.5)
                     ? release.fileSizeMb
-                    : 6.66;
+                    : 8.15;
             final String expectedSha256 = (release != null && release.apkSha256 != null)
                     ? release.apkSha256.trim().toLowerCase(Locale.US)
                     : "";
@@ -159,28 +173,58 @@ public final class ForceUpdateManager {
             final String resolvedDownloadUrl = resolveApkDownloadUrl(rawApkUrl, cleanVersion);
 
             View content = LayoutInflater.from(activity).inflate(R.layout.dialog_force_update, null);
+            View cardView = content.findViewById(R.id.updateDialogCard);
+            AnimatedUpdateBarView topStrip = content.findViewById(R.id.viewUpdateTopStrip);
+            AnimatedUpdateOrbView orbView = content.findViewById(R.id.orbUpdateProgress);
             TextView tvPill = content.findViewById(R.id.tvUpdateVersionPill);
             TextView tvTitle = content.findViewById(R.id.tvUpdateTitle);
             TextView tvSubtitle = content.findViewById(R.id.tvUpdateSubtitle);
             LinearLayout layoutProgress = content.findViewById(R.id.layoutUpdateProgress);
             TextView tvProgressStatus = content.findViewById(R.id.tvUpdateProgressStatus);
             TextView tvProgressPercent = content.findViewById(R.id.tvUpdateProgressPercent);
-            ProgressBar pbDownload = content.findViewById(R.id.pbUpdateDownload);
+            AnimatedUpdateBarView barDownload = content.findViewById(R.id.barUpdateDownload);
             TextView tvProgressBytes = content.findViewById(R.id.tvUpdateProgressBytes);
             View btnUpdateNow = content.findViewById(R.id.btnUpdateNow);
+            AnimatedUpdateBarView btnBg = content.findViewById(R.id.viewUpdateBtnBg);
             TextView tvBtnLabel = content.findViewById(R.id.tvUpdateBtnLabel);
-            View cardView = content.findViewById(R.id.updateDialogCard);
 
+            // Force crisp 34dp pure-white card surface (#FFFFFF) regardless of system dark/light theme
+            GradientDrawable cardBg = new GradientDrawable();
+            cardBg.setColor(Color.WHITE);
+            cardBg.setCornerRadius(dp(activity, 34f));
+            cardView.setBackground(cardBg);
+
+            // Version pill (#F0E9FF bg, 30dp radius)
+            GradientDrawable pillBg = new GradientDrawable();
+            pillBg.setColor(0xFFF0E9FF);
+            pillBg.setCornerRadius(dp(activity, 30f));
+            tvPill.setBackground(pillBg);
             tvPill.setText("NEW · " + versionTag);
-            tvTitle.setText("New Version " + versionTag + " Available");
-            tvSubtitle.setText("অনুগ্রহ করে অ্যাপের ভেতরেই সর্বশেষ ভার্সনটি আপডেট করুন।");
+
+            topStrip.configureMode(AnimatedUpdateBarView.MODE_TOP_STRIP, 0f);
+            barDownload.configureMode(AnimatedUpdateBarView.MODE_PROGRESS_BAR, dp(activity, 10f));
+            btnBg.configureMode(AnimatedUpdateBarView.MODE_CTA_BUTTON, dp(activity, 20f));
+
+            // Tactile scale(.97) feedback on button press
+            btnUpdateNow.setOnTouchListener((v, ev) -> {
+                if (!v.isEnabled()) return false;
+                int act = ev.getActionMasked();
+                if (act == MotionEvent.ACTION_DOWN) {
+                    v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90L).start();
+                } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(110L).start();
+                }
+                return false;
+            });
 
             final DialogUi ui = new DialogUi(
+                    orbView,
+                    tvTitle,
                     tvSubtitle,
                     layoutProgress,
                     tvProgressStatus,
                     tvProgressPercent,
-                    pbDownload,
+                    barDownload,
                     tvProgressBytes,
                     btnUpdateNow,
                     tvBtnLabel
@@ -188,7 +232,10 @@ public final class ForceUpdateManager {
 
             final File cachedApk = getTargetApkFile(activity, targetCode, versionTag);
             if (verifyCompleteApkIntegrity(activity, cachedApk, expectedSha256)) {
-                tvBtnLabel.setText("Install Update");
+                double mb = cachedApk.length() / (1024.0 * 1024.0);
+                applyDoneState(ui, mb, false);
+            } else {
+                applyIdleState(ui, versionTag, expectedMb);
             }
 
             btnUpdateNow.setOnClickListener(v -> {
@@ -219,10 +266,10 @@ public final class ForceUpdateManager {
             Window window = dialog.getWindow();
             if (window != null) {
                 window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-                window.setDimAmount(0.68f);
+                window.setDimAmount(0.74f);
                 DisplayMetrics dm = activity.getResources().getDisplayMetrics();
-                int maxPx = (int) (420 * dm.density);
-                int targetWidth = Math.min((int) (dm.widthPixels * 0.92f), maxPx);
+                int maxPx = Math.round(dp(activity, 384f)); // 360dp card + 24dp outer frame padding
+                int targetWidth = Math.min(Math.round(dm.widthPixels * 0.94f), maxPx);
                 WindowManager.LayoutParams lp = window.getAttributes();
                 lp.width = targetWidth;
                 lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
@@ -242,22 +289,53 @@ public final class ForceUpdateManager {
                 });
             }
 
-            if (cardView != null) {
-                cardView.setAlpha(0f);
-                cardView.setScaleX(0.92f);
-                cardView.setScaleY(0.92f);
-                cardView.animate()
-                        .alpha(1f)
-                        .scaleX(1f)
-                        .scaleY(1f)
-                        .setDuration(240)
-                        .setInterpolator(new DecelerateInterpolator())
-                        .start();
-            }
+            // @keyframes pop: from { opacity: 0; transform: scale(.8) translateY(40px) } cubic-bezier(.2,1.4,.4,1)
+            cardView.setAlpha(0f);
+            cardView.setScaleX(0.8f);
+            cardView.setScaleY(0.8f);
+            cardView.setTranslationY(dp(activity, 40f));
+            cardView.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .translationY(0f)
+                    .setDuration(550L)
+                    .setInterpolator(new OvershootInterpolator(1.35f))
+                    .start();
 
             activeDialog = dialog;
             dialog.show();
         });
+    }
+
+    private static void applyIdleState(DialogUi ui, String versionTag, double expectedMb) {
+        ui.orbView.setProgress(0f);
+        ui.orbView.setState(AnimatedUpdateOrbView.STATE_IDLE, false);
+        ui.barDownload.setProgress(0f);
+        ui.layoutProgress.setVisibility(View.INVISIBLE);
+        ui.tvTitle.setText("নতুন ভার্সন এসেছে");
+        ui.tvSubtitle.setText("অ্যাপের ভেতরেই সর্বশেষ ভার্সনটি আপডেট করো।");
+        ui.tvProgressStatus.setText("Downloading " + versionTag);
+        ui.tvProgressPercent.setText("0%");
+        ui.tvProgressBytes.setText(String.format(Locale.US, "0.00 MB / %.2f MB", expectedMb));
+        ui.btnUpdateNow.setEnabled(true);
+        ui.btnUpdateNow.setAlpha(1f);
+        ui.tvBtnLabel.setText("এখনই আপডেট করো");
+    }
+
+    private static void applyDoneState(DialogUi ui, double finalMb, boolean burst) {
+        ui.orbView.setProgress(100f);
+        ui.orbView.setState(AnimatedUpdateOrbView.STATE_DONE, burst);
+        ui.barDownload.setProgress(100f);
+        ui.layoutProgress.setVisibility(View.VISIBLE);
+        ui.tvTitle.setText("আপডেট প্রস্তুত!");
+        ui.tvSubtitle.setText("ডাউনলোড শেষ। এখন ইনস্টল করো।");
+        ui.tvProgressStatus.setText("Download complete");
+        ui.tvProgressPercent.setText("100%");
+        ui.tvProgressBytes.setText(String.format(Locale.US, "%.2f MB / %.2f MB", finalMb, finalMb));
+        ui.btnUpdateNow.setEnabled(true);
+        ui.btnUpdateNow.setAlpha(1f);
+        ui.tvBtnLabel.setText("ইনস্টল করো");
     }
 
     private static String resolveApkDownloadUrl(String rawUrl, String cleanVersion) {
@@ -321,12 +399,6 @@ public final class ForceUpdateManager {
         }
     }
 
-    /**
-     * 3-Layer Package Integrity Verification:
-     * 1. Optional SHA-256 match against server header / release metadata
-     * 2. Full ZipFile central directory + AndroidManifest.xml / classes.dex decompression check
-     * 3. Android PackageManager.getPackageArchiveInfo() pre-flight parse check
-     */
     private static boolean verifyCompleteApkIntegrity(Activity activity, File file, String expectedSha256) {
         if (file == null || !file.exists() || file.length() < 1024 * 1024L) {
             return false;
@@ -347,7 +419,7 @@ public final class ForceUpdateManager {
             byte[] drain = new byte[16 * 1024];
             try (InputStream is = zip.getInputStream(manifest)) {
                 while (is.read(drain) != -1) {
-                    // decompress entire AndroidManifest.xml to guarantee zero 0x00 holes
+                    // verify AndroidManifest.xml stream decompresses cleanly
                 }
             }
             try (InputStream is = zip.getInputStream(dex)) {
@@ -383,15 +455,18 @@ public final class ForceUpdateManager {
         downloadInFlight = true;
         pendingPermissionApkFile = null;
 
+        ui.orbView.setState(AnimatedUpdateOrbView.STATE_BUSY, false);
+        ui.tvTitle.setText("নতুন ভার্সন এসেছে");
+        ui.tvSubtitle.setText("অ্যাপের ভেতরেই সর্বশেষ ভার্সনটি আপডেট করো।");
         ui.layoutProgress.setVisibility(View.VISIBLE);
-        ui.pbDownload.setIndeterminate(true);
-        ui.pbDownload.setProgress(0);
-        ui.tvProgressStatus.setText("Connecting to update server...");
+        ui.barDownload.setProgress(0f);
+        ui.orbView.setProgress(0f);
+        ui.tvProgressStatus.setText("Downloading " + versionTag);
         ui.tvProgressPercent.setText("0%");
-        ui.tvProgressBytes.setText("Starting download...");
+        ui.tvProgressBytes.setText(String.format(Locale.US, "0.00 MB / %.2f MB", expectedMb));
         ui.btnUpdateNow.setEnabled(false);
-        ui.btnUpdateNow.setAlpha(0.72f);
-        ui.tvBtnLabel.setText("Downloading...");
+        ui.btnUpdateNow.setAlpha(0.7f);
+        ui.tvBtnLabel.setText("ডাউনলোড হচ্ছে...");
 
         final File updatesDir = getUpdatesDir(activity);
         final File finalApk = getTargetApkFile(activity, targetCode, versionTag);
@@ -423,7 +498,6 @@ public final class ForceUpdateManager {
                     try (Response response = getApkDownloadClient().newCall(reqBuilder.build()).execute()) {
                         int code = response.code();
                         if (code == 416) {
-                            // Range already satisfied or stale .part size -> verify or reset
                             if (verifyCompleteApkIntegrity(activity, partApk, serverSha256)) {
                                 break;
                             }
@@ -463,20 +537,20 @@ public final class ForceUpdateManager {
                                 downloaded += read;
 
                                 long now = System.currentTimeMillis();
-                                if (now - lastUiTick >= 65L) {
+                                if (now - lastUiTick >= 55L) {
                                     lastUiTick = now;
                                     final long dlSnap = downloaded;
                                     final long totSnap = totalExpectedBytes;
                                     MAIN_HANDLER.post(() -> {
                                         if (activity.isFinishing() || activity.isDestroyed()) return;
-                                        int pct = totSnap > 0
-                                                ? (int) Math.min(99L, (dlSnap * 100L) / totSnap)
-                                                : 0;
-                                        ui.pbDownload.setIndeterminate(false);
-                                        ui.pbDownload.setProgress(pct);
-                                        ui.tvProgressStatus.setText("Downloading " + versionTag + "...");
-                                        ui.tvProgressPercent.setText(pct + "%");
-                                        ui.tvBtnLabel.setText("Downloading " + pct + "%");
+                                        float exactPct = totSnap > 0
+                                                ? Math.min(99.4f, (dlSnap * 100f) / (float) totSnap)
+                                                : 0f;
+                                        int floorPct = (int) Math.floor(exactPct);
+                                        ui.orbView.setProgress(exactPct);
+                                        ui.barDownload.setProgress(exactPct);
+                                        ui.tvProgressStatus.setText("Downloading " + versionTag);
+                                        ui.tvProgressPercent.setText(floorPct + "%");
                                         ui.tvProgressBytes.setText(String.format(
                                                 Locale.US,
                                                 "%.2f MB / %.2f MB",
@@ -491,17 +565,10 @@ public final class ForceUpdateManager {
                         }
                     }
 
-                    MAIN_HANDLER.post(() -> {
-                        if (!activity.isFinishing() && !activity.isDestroyed()) {
-                            ui.tvProgressStatus.setText("Verifying package signature...");
-                        }
-                    });
-
                     if (verifyCompleteApkIntegrity(activity, partApk, serverSha256)) {
                         lastException = null;
                         break;
                     } else {
-                        // Corrupted bytes detected -> delete .part so next retry pulls a clean stream
                         //noinspection ResultOfMethodCallIgnored
                         partApk.delete();
                         lastException = new RuntimeException("Package integrity verification failed");
@@ -509,12 +576,6 @@ public final class ForceUpdateManager {
                 } catch (Exception err) {
                     lastException = err;
                     if (attempt < MAX_RESUME_ATTEMPTS) {
-                        final int retryNum = attempt;
-                        MAIN_HANDLER.post(() -> {
-                            if (!activity.isFinishing() && !activity.isDestroyed()) {
-                                ui.tvProgressStatus.setText("Resuming download (attempt " + (retryNum + 1) + ")...");
-                            }
-                        });
                         try {
                             Thread.sleep(600L * attempt);
                         } catch (InterruptedException ignored) {
@@ -527,12 +588,11 @@ public final class ForceUpdateManager {
                 MAIN_HANDLER.post(() -> {
                     downloadInFlight = false;
                     if (activity.isFinishing() || activity.isDestroyed()) return;
-                    ui.pbDownload.setIndeterminate(false);
-                    ui.tvProgressStatus.setText("Connection interrupted — tap Resume Update");
+                    ui.orbView.setState(AnimatedUpdateOrbView.STATE_IDLE, false);
                     ui.tvSubtitle.setText("নেটওয়ার্ক ধীর গতির কারণে ডাউনলোড থেমে গেছে। আবার চাপলে এখান থেকেই শুরু হবে।");
                     ui.btnUpdateNow.setEnabled(true);
                     ui.btnUpdateNow.setAlpha(1f);
-                    ui.tvBtnLabel.setText("Resume Update");
+                    ui.tvBtnLabel.setText("এখনই আপডেট করো");
                 });
                 return;
             }
@@ -544,34 +604,28 @@ public final class ForceUpdateManager {
             if (!partApk.renameTo(finalApk)) {
                 MAIN_HANDLER.post(() -> {
                     downloadInFlight = false;
+                    ui.orbView.setState(AnimatedUpdateOrbView.STATE_IDLE, false);
                     ui.btnUpdateNow.setEnabled(true);
                     ui.btnUpdateNow.setAlpha(1f);
-                    ui.tvBtnLabel.setText("Retry Update");
+                    ui.tvBtnLabel.setText("এখনই আপডেট করো");
                 });
                 return;
             }
 
-            final long finalBytes = finalApk.length();
+            final double finalMb = finalApk.length() / (1024.0 * 1024.0);
             final String verifiedSha = serverSha256;
             MAIN_HANDLER.post(() -> {
                 downloadInFlight = false;
                 if (activity.isFinishing() || activity.isDestroyed()) return;
 
-                ui.pbDownload.setIndeterminate(false);
-                ui.pbDownload.setProgress(100);
-                ui.tvProgressPercent.setText("100%");
-                ui.tvProgressStatus.setText("Verified · Ready to install");
-                ui.tvProgressBytes.setText(String.format(
-                        Locale.US,
-                        "%.2f MB / %.2f MB",
-                        finalBytes / (1024.0 * 1024.0),
-                        finalBytes / (1024.0 * 1024.0)
-                ));
-                ui.btnUpdateNow.setEnabled(true);
-                ui.btnUpdateNow.setAlpha(1f);
-                ui.tvBtnLabel.setText("Install Update");
+                applyDoneState(ui, finalMb, true);
 
-                promptInstallApk(activity, finalApk, verifiedSha, ui);
+                // Let the self-drawing checkmark + 22-dot confetti burst play smoothly, then launch installer
+                MAIN_HANDLER.postDelayed(() -> {
+                    if (!activity.isFinishing() && !activity.isDestroyed()) {
+                        promptInstallApk(activity, finalApk, verifiedSha, ui);
+                    }
+                }, 650L);
             });
         }, "LearnixInAppUpdater").start();
     }
@@ -581,17 +635,20 @@ public final class ForceUpdateManager {
         if (!verifyCompleteApkIntegrity(activity, apkFile, expectedSha256)) {
             //noinspection ResultOfMethodCallIgnored
             apkFile.delete();
-            ui.tvSubtitle.setText("ফাইলটি পুনরায় যাচাই করা হচ্ছে, অনুগ্রহ করে Update চাপুন।");
-            ui.tvBtnLabel.setText("Update Now");
+            ui.orbView.setState(AnimatedUpdateOrbView.STATE_IDLE, false);
+            ui.orbView.setProgress(0f);
+            ui.barDownload.setProgress(0f);
+            ui.tvTitle.setText("নতুন ভার্সন এসেছে");
+            ui.tvSubtitle.setText("অ্যাপের ভেতরেই সর্বশেষ ভার্সনটি আপডেট করো।");
+            ui.tvBtnLabel.setText("এখনই আপডেট করো");
             return;
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 && !activity.getPackageManager().canRequestPackageInstalls()) {
             pendingPermissionApkFile = apkFile;
-            ui.tvSubtitle.setText("আপডেট ইনস্টল করতে পরের স্ক্রিনে 'Allow from this source' চালু করে ব্যাক করুন।");
-            ui.tvProgressStatus.setText("Permission required to install update");
-            ui.tvBtnLabel.setText("Allow & Install");
+            ui.tvSubtitle.setText("ইনস্টল করতে পরের স্ক্রিনে 'Allow from this source' চালু করে ব্যাক করো।");
+            ui.tvBtnLabel.setText("ইনস্টল করো");
             try {
                 Intent permIntent = new Intent(
                         Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -607,9 +664,9 @@ public final class ForceUpdateManager {
 
         try {
             pendingPermissionApkFile = null;
-            ui.tvSubtitle.setText("ইনস্টলার চালু হয়েছে — এখন 'Update / Install' চাপুন।");
-            ui.tvProgressStatus.setText("Launching Android package installer...");
-            ui.tvBtnLabel.setText("Install Update");
+            ui.tvTitle.setText("আপডেট প্রস্তুত!");
+            ui.tvSubtitle.setText("ডাউনলোড শেষ। এখন ইনস্টল করো।");
+            ui.tvBtnLabel.setText("ইনস্টল করো");
 
             Uri apkUri = FileProvider.getUriForFile(
                     activity,
@@ -624,7 +681,7 @@ public final class ForceUpdateManager {
             installIntent.putExtra(Intent.EXTRA_INSTALLER_PACKAGE_NAME, activity.getPackageName());
             activity.startActivity(installIntent);
         } catch (Exception e) {
-            Toast.makeText(activity, "Unable to launch package installer. Tap Install Update again.", Toast.LENGTH_LONG).show();
+            Toast.makeText(activity, "Unable to launch package installer. Tap ইনস্টল করো again.", Toast.LENGTH_LONG).show();
         }
     }
 }

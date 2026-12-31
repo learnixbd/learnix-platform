@@ -108,6 +108,39 @@ footer p{text-align:center;font-size:12px;color:#e0293f;font-weight:700;margin-t
 .offAltBtn img{width:20px;height:20px;border-radius:6px;object-fit:cover}
 .offAltBtn i{width:20px;height:20px;border-radius:6px;background:#0d9b6c;color:#fff;font-style:normal;font-size:11px;font-weight:900;display:grid;place-items:center}
 #offCloseBtn{margin-top:18px;width:100%;border:0;border-radius:16px;padding:14px;font-size:15px;font-weight:800;color:#fff;background:linear-gradient(110deg,#7c3aed 30%,#b995ff 50%,#4c1bb8 70%) 0/250% 100%;animation:sh 3s linear infinite;cursor:pointer;box-shadow:0 10px 24px #5b21d645}
+
+#lxPayFlow{position:fixed;inset:0;z-index:90;min-height:100vh;background:#fff;color:#1b1238;overflow-x:hidden;overflow-y:auto;color-scheme:light}
+.pfSec{max-width:420px;margin:0 auto;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:calc(32px + var(--sat)) 22px calc(32px + var(--sab));background:radial-gradient(80% 35% at 50% 0,var(--glow),transparent)}
+.pfSec>*{animation:pfUp .55s cubic-bezier(.2,.9,.3,1) both}
+.pfSec>:nth-child(2){animation-delay:.5s}
+.pfSec>:nth-child(3){animation-delay:.62s}
+.pfSec>:nth-child(4){animation-delay:.74s}
+.pfSec>:nth-child(5){animation-delay:.86s}
+.pfSec h1{font-size:25px;font-weight:800;margin-top:22px;color:#1b1238}
+.pfSec p{color:#706a89;font-size:14px;margin-top:6px;line-height:1.7}
+.pfLoad{width:90px;height:90px;border-radius:50%;border:7px solid #efe9fd;border-top-color:#7c3aed;animation:pfSpin .8s linear infinite!important}
+.pfOk{position:relative;width:130px;height:130px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(140deg,var(--a),var(--b));box-shadow:0 18px 40px var(--glow);animation:pfPop .7s cubic-bezier(.2,1.6,.4,1) both!important}
+.pfOk:before,.pfOk:after{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid var(--a);animation:pfRipple 2s ease-out infinite}
+.pfOk:after{animation-delay:1s}
+.pfOk svg{width:66px;height:66px;fill:none;stroke:#fff;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.pfOk path{stroke-dasharray:44;stroke-dashoffset:44;animation:pfDraw .5s .45s ease forwards}
+.pfCard{width:100%;margin-top:24px;padding:8px 20px;border-radius:26px;background:#fff;border:1px solid #eee9f9;box-shadow:0 16px 36px #3b17801c;text-align:left}
+.pfCard div{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:13px 0;font-size:13px;color:#706a89}
+.pfCard div+div{border-top:1.5px dashed #e6e0f5}
+.pfCard b{color:#1b1238;text-align:right;font-weight:800;word-break:break-word}
+.pfCourse{width:100%;margin-top:24px;padding:20px;border-radius:26px;background:linear-gradient(135deg,#3b118f,#160633);color:#fff;border:0;box-shadow:0 16px 36px #3b178029;text-align:left}
+.pfCourse small{display:block;color:#cdb6ff;letter-spacing:2px;font-size:11px;font-weight:800}
+.pfCourse h2{font-size:21px;font-weight:800;margin:6px 0 10px;color:#fff;line-height:1.35}
+.pfCourse span{display:inline-block;font-size:12px;background:#ffffff22;border-radius:20px;padding:5px 12px;margin:0 6px 6px 0}
+.pfBtn{width:100%;margin-top:22px;height:58px;border:0;border-radius:20px;color:#fff;font-weight:800;font-size:16px;cursor:pointer;background:linear-gradient(100deg,#8b46f6,#4c1bb8);box-shadow:0 12px 26px #7c3aed55}
+.pfBtn:active{transform:scale(.97)}
+.pfCf{position:fixed;top:-14px;width:8px;height:14px;border-radius:2px;pointer-events:none;z-index:95;animation:pfFall linear forwards}
+@keyframes pfUp{from{opacity:0;transform:translateY(26px)}}
+@keyframes pfSpin{to{transform:rotate(1turn)}}
+@keyframes pfPop{from{transform:scale(0)}}
+@keyframes pfRipple{from{transform:scale(1);opacity:.6}to{transform:scale(1.7);opacity:0}}
+@keyframes pfDraw{to{stroke-dashoffset:0}}
+@keyframes pfFall{to{transform:translateY(108vh) rotate(720deg);opacity:.6}}
 </style></head><body>
 <main>
   <header>
@@ -168,12 +201,33 @@ footer p{text-align:center;font-size:12px;color:#e0293f;font-weight:700;margin-t
   <p id="note"></p>
 </footer>
 
-<div id="okModal" hidden>
-  <div class="okBox">
-    <div class="okRing">✓</div>
-    <h3>Course Unlocked!</h3>
-    <p id="okSub">Your course is now active with full HD classes, notes &amp; exams.</p>
-  </div>
+<div id="lxPayFlow" hidden>
+  <section class="pfSec" id="pfS0" style="--glow:#8b46f633">
+    <div class="pfLoad"></div>
+    <h1>পেমেন্ট যাচাই হচ্ছে</h1>
+    <p>অ্যাপ বন্ধ করো না</p>
+  </section>
+  <section class="pfSec" id="pfS1" hidden style="--a:#22c55e;--b:#059669;--glow:#22c55e40">
+    <div class="pfOk"><svg viewBox="0 0 24 24"><path d="M4.5 12.5l5 5L19.5 7"/></svg></div>
+    <div><h1>পেমেন্ট সফল!</h1><p>তোমার পেমেন্ট গ্রহণ করা হয়েছে</p></div>
+    <div class="pfCard">
+      <div><span>কোর্স</span><b id="pfRcCourse">Learnix Course</b></div>
+      <div><span>পরিমাণ</span><b id="pfRcAmount">৳০</b></div>
+      <div><span>Transaction ID</span><b id="pfRcTrx">FREE-000000</b></div>
+      <div><span>স্ট্যাটাস</span><b style="color:#059669">● Paid</b></div>
+    </div>
+    <button type="button" class="pfBtn" id="pfBtnNext">এগিয়ে যাও →</button>
+  </section>
+  <section class="pfSec" id="pfS2" hidden style="--a:#9155f7;--b:#4c1bb8;--glow:#8b46f647">
+    <div class="pfOk"><svg viewBox="0 0 24 24"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11.5V16c3 2.6 9 2.6 12 0v-4.500"/></svg></div>
+    <div><h1>Enroll সম্পন্ন!</h1><p>অভিনন্দন! কোর্সটি এখন তোমার</p></div>
+    <div class="pfCourse">
+      <small>✓ ENROLLED</small>
+      <h2 id="pfEnCourse">Learnix Course</h2>
+      <span>লাইভ ও রেকর্ডেড ক্লাস</span><span>লেকচার শিট</span><span>পরীক্ষা</span>
+    </div>
+    <button type="button" class="pfBtn" id="pfBtnLearn">পড়া শুরু করো →</button>
+  </section>
 </div>
 
 <div id="offModal" hidden>
@@ -489,12 +543,75 @@ footer p{text-align:center;font-size:12px;color:#e0293f;font-weight:700;margin-t
     $('note').textContent = errText || '';
   };
 
-  window.__lxShowUnlocked = (courseTitle) => {
-    $('pay').disabled = false;
-    if (courseTitle) {
-      $('okSub').textContent = courseTitle + ' is now active with full HD lectures, notes & exams.';
+  const BN_DIGITS = ['০','১','২','৩','৪','৫','৬','৭','৮','৯'];
+  function fmtBanglaTk(n) {
+    const clean = Math.max(0, Math.round(Number(n) || 0));
+    return '৳' + clean.toLocaleString('en-IN').replace(/\d/g, d => BN_DIGITS[+d] || d);
+  }
+  function clearPfConfetti() {
+    document.querySelectorAll('.pfCf').forEach(el => el.remove());
+  }
+  function spawnPfConfetti() {
+    clearPfConfetti();
+    const cols = ['#7c3aed','#ec4899','#facc15','#22c55e','#38bdf8'];
+    for (let i = 0; i < 70; i++) {
+      const c = document.createElement('i');
+      c.className = 'pfCf';
+      c.style.cssText = `left:${Math.random()*100}vw;background:${cols[i%5]};animation-duration:${2+Math.random()*2}s;animation-delay:${Math.random()*.8}s`;
+      document.body.append(c);
+      setTimeout(() => c.remove(), 5200);
     }
-    $('okModal').hidden = false;
+  }
+  function setPfStage(idx) {
+    ['pfS0','pfS1','pfS2'].forEach((id, i) => {
+      $(id).hidden = i !== idx;
+    });
+    $('lxPayFlow').scrollTop = 0;
+    if (idx === 2) spawnPfConfetti();
+  }
+  function applyPfMeta(d) {
+    if (!d) return;
+    const cTitle = d.courseTitle || state.title || 'Learnix Course';
+    $('pfRcCourse').textContent = cTitle;
+    $('pfEnCourse').textContent = cTitle;
+    if (d.paidTk !== undefined) {
+      $('pfRcAmount').textContent = fmtBanglaTk(d.paidTk);
+    }
+    if (d.transactionId) {
+      $('pfRcTrx').textContent = d.transactionId;
+    }
+  }
+
+  window.__lxStartPayFlow = (d) => {
+    clearPfConfetti();
+    applyPfMeta(d);
+    $('lxPayFlow').hidden = false;
+    setPfStage(0);
+  };
+  window.__lxCompletePayFlow = (d) => {
+    applyPfMeta(d);
+    $('lxPayFlow').hidden = false;
+    setPfStage(1);
+  };
+  window.__lxCancelPayFlow = (errText) => {
+    clearPfConfetti();
+    $('lxPayFlow').hidden = true;
+    renderPrices();
+    $('note').textContent = errText || '';
+  };
+
+  $('pfBtnNext').onclick = () => setPfStage(2);
+  $('pfBtnLearn').onclick = () => {
+    const b = bridge();
+    if (b && b.openCourse) b.openCourse();
+  };
+
+  window.__lxShowUnlocked = (courseTitle) => {
+    window.__lxCompletePayFlow({
+      courseTitle: courseTitle || state.title,
+      paidTk: state.finalTk,
+      transactionId: 'PAID-VERIFIED'
+    });
   };
 
   $('apply').onclick = () => {

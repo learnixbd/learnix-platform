@@ -7,12 +7,14 @@ import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.Keep;
@@ -33,6 +35,7 @@ import com.learnix.app.ui.auth.AuthActivity;
 
 import org.json.JSONObject;
 
+import java.security.SecureRandom;
 import java.text.NumberFormat;
 import java.util.HashMap;
 import java.util.Locale;
@@ -48,6 +51,7 @@ import java.util.Map;
  */
 public class CourseEnrollActivity extends AppCompatActivity {
     private static final String PREFS_OFFER_TIMER = "learnix_offer_timers";
+    private static final long MIN_VERIFY_STAGE_MS = 1350L;
 
     private String slug;
     private Models.CourseDetail course;
@@ -57,6 +61,8 @@ public class CourseEnrollActivity extends AppCompatActivity {
 
     private WebView wvCheckout;
     private boolean pageReady = false;
+    private boolean verifyingFlow = false;
+    private boolean flowCompleted = false;
     private int pendingTopInsetCssPx = 0;
     private int pendingBotInsetCssPx = 0;
 
@@ -71,7 +77,13 @@ public class CourseEnrollActivity extends AppCompatActivity {
     private final ActivityResultLauncher<Intent> gatewayLauncher =
             registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
                 if (result.getResultCode() == RESULT_OK) {
-                    showSuccessCelebration();
+                    boolean alreadyCelebrated = result.getData() != null
+                            && result.getData().getBooleanExtra(SecurePaymentGatewayActivity.EXTRA_ALREADY_CELEBRATED, false);
+                    if (alreadyCelebrated) {
+                        openCourseDetailsAndFinish();
+                    } else {
+                        showSuccessCelebration();
+                    }
                 } else {
                     setPayBusy(false, null);
                 }
@@ -148,6 +160,20 @@ public class CourseEnrollActivity extends AppCompatActivity {
         initOfferDeadline();
         wvCheckout.loadUrl("file:///android_asset/checkout/index.html");
         loadCheckoutData();
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (verifyingFlow) {
+                    return;
+                }
+                if (flowCompleted) {
+                    openCourseDetailsAndFinish();
+                    return;
+                }
+                finish();
+            }
+        });
     }
 
     @Override
@@ -495,11 +521,17 @@ public class CourseEnrollActivity extends AppCompatActivity {
                 return;
             }
 
-            setPayBusy(true, null);
+            final boolean isZeroBalance = discountedPaidPriceCents <= 0;
+            final int paidTkSnap = isZeroBalance ? 0 : payableTk;
+            final String fallbackRef = generateShortUpperRef(isZeroBalance ? "FREE" : "WLT");
+            verifyingFlow = true;
+            UiInsets.setLightStatusBarIcons(this, true);
+            startWebPayFlow(paidTkSnap, fallbackRef);
+            final long startTick = SystemClock.elapsedRealtime();
 
             Map<String, Object> body = new HashMap<>();
             body.put("courseId", course.id);
-            body.put("useWalletBalance", true);
+            body.put("useWalletBalance", !isZeroBalance);
             body.put("paymentMethod", "WALLET");
             if (appliedCouponCode != null) {
                 body.put("couponCode", appliedCouponCode);
@@ -509,12 +541,26 @@ public class CourseEnrollActivity extends AppCompatActivity {
                     new ApiClient.Callback<Models.CheckoutResponse>() {
                         @Override
                         public void onSuccess(Models.CheckoutResponse data) {
-                            showSuccessCelebration();
+                            final String confirmedRef = (data != null && data.payment != null
+                                    && data.payment.providerPaymentRef != null
+                                    && !data.payment.providerPaymentRef.trim().isEmpty())
+                                    ? data.payment.providerPaymentRef.trim()
+                                    : fallbackRef;
+                            long elapsed = SystemClock.elapsedRealtime() - startTick;
+                            long remain = Math.max(0L, MIN_VERIFY_STAGE_MS - elapsed);
+                            new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                                if (isFinishing() || isDestroyed()) return;
+                                verifyingFlow = false;
+                                flowCompleted = true;
+                                completeWebPayFlow(paidTkSnap, confirmedRef);
+                            }, remain);
                         }
 
                         @Override
                         public void onError(String message, int statusCode) {
-                            setPayBusy(false, message != null ? message : "Payment failed");
+                            verifyingFlow = false;
+                            UiInsets.setLightStatusBarIcons(CourseEnrollActivity.this, !isDarkTheme);
+                            cancelWebPayFlow(message != null ? message : "Payment failed");
                         }
                     });
             return;
@@ -532,14 +578,57 @@ public class CourseEnrollActivity extends AppCompatActivity {
         gatewayLauncher.launch(gwIntent);
     }
 
-    private void showSuccessCelebration() {
+    private String generateShortUpperRef(String prefix) {
+        final String letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        SecureRandom rnd = new SecureRandom();
+        StringBuilder sb = new StringBuilder(prefix).append('-');
+        for (int i = 0; i < 6; i++) {
+            sb.append(letters.charAt(rnd.nextInt(letters.length())));
+        }
+        return sb.toString();
+    }
+
+    private void startWebPayFlow(int paidTk, String trxRef) {
         ApiClient.runMain(() -> {
-            if (pageReady && wvCheckout != null && !isFinishing()) {
-                String t = JSONObject.quote(course != null && course.title != null ? course.title : "Course");
-                wvCheckout.evaluateJavascript("window.__lxShowUnlocked && window.__lxShowUnlocked(" + t + ");", null);
+            if (!pageReady || wvCheckout == null || isFinishing()) return;
+            try {
+                JSONObject meta = new JSONObject();
+                meta.put("courseTitle", course != null && course.title != null ? course.title : "Learnix Course");
+                meta.put("paidTk", paidTk);
+                meta.put("transactionId", trxRef);
+                wvCheckout.evaluateJavascript("window.__lxStartPayFlow && window.__lxStartPayFlow(" + meta + ");", null);
+            } catch (Exception ignored) {
             }
-            new Handler(Looper.getMainLooper()).postDelayed(this::openCourseDetailsAndFinish, 1050);
         });
+    }
+
+    private void completeWebPayFlow(int paidTk, String trxRef) {
+        ApiClient.runMain(() -> {
+            if (!pageReady || wvCheckout == null || isFinishing()) return;
+            try {
+                JSONObject meta = new JSONObject();
+                meta.put("courseTitle", course != null && course.title != null ? course.title : "Learnix Course");
+                meta.put("paidTk", paidTk);
+                meta.put("transactionId", trxRef);
+                wvCheckout.evaluateJavascript("window.__lxCompletePayFlow && window.__lxCompletePayFlow(" + meta + ");", null);
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private void cancelWebPayFlow(String errMsg) {
+        ApiClient.runMain(() -> {
+            if (!pageReady || wvCheckout == null || isFinishing()) return;
+            String errLit = errMsg != null ? JSONObject.quote(errMsg) : "''";
+            wvCheckout.evaluateJavascript("window.__lxCancelPayFlow && window.__lxCancelPayFlow(" + errLit + ");", null);
+        });
+    }
+
+    private void showSuccessCelebration() {
+        flowCompleted = true;
+        UiInsets.setLightStatusBarIcons(this, true);
+        int paidTk = Math.max(0, (int) Math.ceil(discountedPaidPriceCents / 100.0));
+        completeWebPayFlow(paidTk, generateShortUpperRef("PAID"));
     }
 
     private void openCourseDetailsAndFinish() {
@@ -576,6 +665,12 @@ public class CourseEnrollActivity extends AppCompatActivity {
         @JavascriptInterface
         public void submitCheckout(String method) {
             ApiClient.runMain(() -> executeCheckout(method));
+        }
+
+        @Keep
+        @JavascriptInterface
+        public void openCourse() {
+            ApiClient.runMain(CourseEnrollActivity.this::openCourseDetailsAndFinish);
         }
 
         @Keep

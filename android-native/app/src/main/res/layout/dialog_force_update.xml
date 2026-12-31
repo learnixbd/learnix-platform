@@ -2,103 +2,106 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:padding="16dp">
+    android:clipChildren="false"
+    android:clipToPadding="false"
+    android:padding="12dp">
 
     <LinearLayout
         android:id="@+id/updateDialogCard"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@drawable/bg_update_dialog_card"
+        android:clipChildren="false"
         android:clipToOutline="true"
-        android:elevation="16dp"
+        android:clipToPadding="false"
+        android:elevation="22dp"
         android:gravity="center_horizontal"
         android:orientation="vertical">
 
-        <!-- Top colourful gradient accent bar -->
-        <View
+        <!-- 6dp animated flowing top gradient strip (#4f46e5 -> #9333ea -> #ec4899 -> #4f46e5) -->
+        <com.learnix.app.ui.widget.AnimatedUpdateBarView
+            android:id="@+id/viewUpdateTopStrip"
             android:layout_width="match_parent"
-            android:layout_height="6dp"
-            android:background="@drawable/bg_update_top_accent" />
+            android:layout_height="6dp" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:clipChildren="false"
+            android:clipToPadding="false"
             android:gravity="center_horizontal"
             android:orientation="vertical"
             android:paddingStart="24dp"
-            android:paddingTop="28dp"
+            android:paddingTop="24dp"
             android:paddingEnd="24dp"
-            android:paddingBottom="26dp">
+            android:paddingBottom="24dp">
 
-            <!-- Vibrant glowing gradient badge -->
-            <FrameLayout
-                android:layout_width="76dp"
-                android:layout_height="76dp"
-                android:background="@drawable/bg_update_icon_orb"
-                android:elevation="10dp">
+            <!-- 150dp x 150dp Animated Progress Ring + Core Ripple + Dropping Arrow / Self-Drawing Checkmark + 22-Dot Burst -->
+            <com.learnix.app.ui.widget.AnimatedUpdateOrbView
+                android:id="@+id/orbUpdateProgress"
+                android:layout_width="150dp"
+                android:layout_height="150dp"
+                android:layout_marginBottom="16dp" />
 
-                <ImageView
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_gravity="center"
-                    android:contentDescription="@null"
-                    android:src="@drawable/ic_update_sparkle" />
-            </FrameLayout>
-
-            <!-- Version pill badge -->
+            <!-- Version pill badge (.tag: #f0e9ff bg, #5b16d0 text, 30dp radius, 12sp ExtraBold) -->
             <TextView
                 android:id="@+id/tvUpdateVersionPill"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="18dp"
-                android:background="@drawable/bg_update_version_pill"
-                android:letterSpacing="0.06"
-                android:paddingStart="14dp"
-                android:paddingTop="5dp"
-                android:paddingEnd="14dp"
-                android:paddingBottom="5dp"
-                android:text="NEW · v1.0.41"
-                android:textColor="@color/update_pill_text"
-                android:textSize="11.5sp"
+                android:fontFamily="@font/plus_jakarta_sans_extrabold"
+                android:includeFontPadding="false"
+                android:letterSpacing="0.04"
+                android:paddingStart="16dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="6dp"
+                android:text="NEW · v1.0.56"
+                android:textColor="#5B16D0"
+                android:textSize="12sp"
                 android:textStyle="bold" />
 
-            <!-- Clean bold title -->
+            <!-- Heading (#h: 22sp ExtraBold #1B1238) -->
             <TextView
                 android:id="@+id/tvUpdateTitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
+                android:fontFamily="@font/hind_siliguri_bold"
                 android:gravity="center"
-                android:lineSpacingExtra="2dp"
-                android:text="New Version Available"
-                android:textColor="@color/text_primary"
+                android:includeFontPadding="false"
+                android:text="নতুন ভার্সন এসেছে"
+                android:textColor="#1B1238"
                 android:textSize="22sp"
                 android:textStyle="bold" />
 
-            <!-- Short polite Bengali prompt -->
+            <!-- Subtitle (#msg: 14sp #655E7E) -->
             <TextView
                 android:id="@+id/tvUpdateSubtitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="8dp"
+                android:fontFamily="@font/hind_siliguri_medium"
                 android:gravity="center"
-                android:lineSpacingExtra="3dp"
-                android:text="অনুগ্রহ করে অ্যাপের ভেতরেই সর্বশেষ ভার্সনটি আপডেট করুন।"
-                android:textColor="@color/text_secondary"
-                android:textSize="15sp" />
+                android:lineSpacingMultiplier="1.15"
+                android:text="অ্যাপের ভেতরেই সর্বশেষ ভার্সনটি আপডেট করো।"
+                android:textColor="#655E7E"
+                android:textSize="14sp" />
 
-            <!-- In-App Download Progress Section (visible while downloading/installing) -->
+            <!-- Download Progress Section (#prog: invisible when idle so card height never jumps) -->
             <LinearLayout
                 android:id="@+id/layoutUpdateProgress"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="18dp"
+                android:layout_marginTop="20dp"
                 android:orientation="vertical"
-                android:visibility="gone">
+                android:visibility="invisible">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginStart="2dp"
+                    android:layout_marginEnd="2dp"
+                    android:layout_marginBottom="8dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
@@ -108,78 +111,73 @@
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:ellipsize="end"
+                        android:fontFamily="@font/plus_jakarta_sans_extrabold"
+                        android:includeFontPadding="false"
                         android:maxLines="1"
-                        android:text="Downloading update..."
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12.5sp"
+                        android:text="Downloading v1.0.56"
+                        android:textColor="#1B1238"
+                        android:textSize="13sp"
                         android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/tvUpdateProgressPercent"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:fontFeatureSettings="tnum"
+                        android:fontFamily="@font/plus_jakarta_sans_extrabold"
+                        android:includeFontPadding="false"
                         android:text="0%"
-                        android:textColor="@color/update_pill_text"
+                        android:textColor="#5B16D0"
                         android:textSize="13sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                <ProgressBar
-                    android:id="@+id/pbUpdateDownload"
-                    style="?android:attr/progressBarStyleHorizontal"
+                <com.learnix.app.ui.widget.AnimatedUpdateBarView
+                    android:id="@+id/barUpdateDownload"
                     android:layout_width="match_parent"
-                    android:layout_height="8dp"
-                    android:layout_marginTop="8dp"
-                    android:indeterminate="false"
-                    android:max="100"
-                    android:progress="0"
-                    android:progressBackgroundTint="#2664748B"
-                    android:progressTint="#2563EB" />
+                    android:layout_height="10dp" />
 
                 <TextView
                     android:id="@+id/tvUpdateProgressBytes"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
+                    android:fontFeatureSettings="tnum"
+                    android:fontFamily="@font/plus_jakarta_sans_medium"
                     android:gravity="end"
-                    android:text="0.00 MB"
-                    android:textColor="@color/text_muted"
-                    android:textSize="11.5sp" />
+                    android:includeFontPadding="false"
+                    android:text="0.00 MB / 8.15 MB"
+                    android:textColor="#8A84A0"
+                    android:textSize="12sp" />
             </LinearLayout>
 
-            <!-- Large colourful premium Update CTA button -->
-            <LinearLayout
+            <!-- 58dp rounded-20dp animated flowing gradient CTA button -->
+            <FrameLayout
                 android:id="@+id/btnUpdateNow"
                 android:layout_width="match_parent"
-                android:layout_height="60dp"
-                android:layout_marginTop="24dp"
-                android:background="@drawable/bg_update_cta_btn"
+                android:layout_height="58dp"
+                android:layout_marginTop="18dp"
                 android:clickable="true"
                 android:elevation="8dp"
-                android:focusable="true"
-                android:gravity="center"
-                android:orientation="horizontal"
-                android:paddingStart="20dp"
-                android:paddingEnd="20dp">
+                android:focusable="true">
 
-                <ImageView
-                    android:id="@+id/ivUpdateBtnIcon"
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:layout_marginEnd="10dp"
-                    android:contentDescription="@null"
-                    android:src="@drawable/ic_update_sparkle" />
+                <com.learnix.app.ui.widget.AnimatedUpdateBarView
+                    android:id="@+id/viewUpdateBtnBg"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent" />
 
                 <TextView
                     android:id="@+id/tvUpdateBtnLabel"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:letterSpacing="0.02"
-                    android:text="Update Now"
+                    android:layout_gravity="center"
+                    android:fontFamily="@font/hind_siliguri_bold"
+                    android:includeFontPadding="false"
+                    android:text="এখনই আপডেট করো"
                     android:textColor="#FFFFFF"
-                    android:textSize="17sp"
+                    android:textSize="16sp"
                     android:textStyle="bold" />
-            </LinearLayout>
+            </FrameLayout>
 
         </LinearLayout>
     </LinearLayout>

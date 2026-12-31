@@ -1,10 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams, Link } from 'react-router-dom';
-import { CheckCircle2, Play } from 'lucide-react';
+import { useNavigate, useParams } from 'react-router-dom';
 import { apiFetch, resolveApiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { useLearnixTheme } from '../lib/theme';
 import { usePlatformConfig } from '../lib/platformConfig';
+import { PaymentFlowStage, PaymentSuccessFlow } from '../components/PaymentSuccessFlow';
+
+function generateShortUpperCode(prefix: string): string {
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  let code = '';
+  for (let i = 0; i < 6; i += 1) {
+    code += letters[Math.floor(Math.random() * 26)];
+  }
+  return `${prefix}-${code}`;
+}
 
 interface EnrollCourseDetail {
   id: string;
@@ -95,7 +104,9 @@ export const CourseEnrollPage: React.FC = () => {
 
   const [enrolling, setEnrolling] = useState(false);
   const [enrollError, setEnrollError] = useState('');
-  const [enrollSuccess, setEnrollSuccess] = useState(false);
+  const [flowStage, setFlowStage] = useState<PaymentFlowStage | null>(null);
+  const [flowPaidTk, setFlowPaidTk] = useState(0);
+  const [flowTrxId, setFlowTrxId] = useState('');
   const [disabledPopupMethod, setDisabledPopupMethod] = useState<
     'ALL' | 'BKASH' | 'NAGAD' | 'WALLET' | null
   >(null);
@@ -295,22 +306,32 @@ export const CourseEnrollPage: React.FC = () => {
     setEnrollError('');
 
     if (afterCouponCents <= 0) {
+      const fallbackRef = generateShortUpperCode('FREE');
       setEnrolling(true);
+      setFlowPaidTk(0);
+      setFlowTrxId(fallbackRef);
+      setFlowStage('verifying');
       try {
-        await apiFetch('/coupons/checkout', {
-          method: 'POST',
-          body: JSON.stringify({
-            courseId: course.id,
-            couponCode: couponResult?.code || undefined,
-            useWalletBalance: false,
-            paymentMethod: 'WALLET',
+        const [checkoutRes] = await Promise.all([
+          apiFetch<{ payment?: { providerPaymentRef?: string } }>('/coupons/checkout', {
+            method: 'POST',
+            body: JSON.stringify({
+              courseId: course.id,
+              couponCode: couponResult?.code || undefined,
+              useWalletBalance: false,
+              paymentMethod: 'WALLET',
+            }),
           }),
-        });
-        setEnrollSuccess(true);
-        window.setTimeout(() => {
-          navigate(`/courses/${course.slug}`, { replace: true });
-        }, 1100);
+          new Promise((resolve) => window.setTimeout(resolve, 1350)),
+        ]);
+        const serverRef = checkoutRes?.payment?.providerPaymentRef;
+        if (serverRef) {
+          setFlowTrxId(serverRef);
+        }
+        setEnrolling(false);
+        setFlowStage('paid');
       } catch (err) {
+        setFlowStage(null);
         setEnrollError(err instanceof Error ? err.message : 'Could not complete enrollment');
         setEnrolling(false);
       }
@@ -342,22 +363,32 @@ export const CourseEnrollPage: React.FC = () => {
         );
         return;
       }
+      const fallbackRef = generateShortUpperCode('WLT');
       setEnrolling(true);
+      setFlowPaidTk(payableTk);
+      setFlowTrxId(fallbackRef);
+      setFlowStage('verifying');
       try {
-        await apiFetch('/coupons/checkout', {
-          method: 'POST',
-          body: JSON.stringify({
-            courseId: course.id,
-            couponCode: couponResult?.code || undefined,
-            useWalletBalance: true,
-            paymentMethod: 'WALLET',
+        const [checkoutRes] = await Promise.all([
+          apiFetch<{ payment?: { providerPaymentRef?: string } }>('/coupons/checkout', {
+            method: 'POST',
+            body: JSON.stringify({
+              courseId: course.id,
+              couponCode: couponResult?.code || undefined,
+              useWalletBalance: true,
+              paymentMethod: 'WALLET',
+            }),
           }),
-        });
-        setEnrollSuccess(true);
-        window.setTimeout(() => {
-          navigate(`/courses/${course.slug}`, { replace: true });
-        }, 1100);
+          new Promise((resolve) => window.setTimeout(resolve, 1350)),
+        ]);
+        const serverRef = checkoutRes?.payment?.providerPaymentRef;
+        if (serverRef) {
+          setFlowTrxId(serverRef);
+        }
+        setEnrolling(false);
+        setFlowStage('paid');
       } catch (err) {
+        setFlowStage(null);
         setEnrollError(err instanceof Error ? err.message : 'Could not complete course purchase');
         setEnrolling(false);
       }
@@ -420,38 +451,18 @@ export const CourseEnrollPage: React.FC = () => {
           </small>
         </header>
 
-        {enrollSuccess ? (
-          <div
-            className="mt-6 rounded-[28px] p-8 text-center space-y-4"
-            style={{
-              backgroundColor: cardHex,
-              border: `1px solid ${lnHex}`,
-              boxShadow: '0 16px 36px rgba(59, 23, 128, 0.14)',
-            }}
-          >
-            <div
-              className="mx-auto flex h-20 w-20 items-center justify-center rounded-full shadow-lg"
-              style={{ backgroundColor: '#12a474', color: '#FFFFFF' }}
-            >
-              <CheckCircle2 className="h-11 w-11" />
-            </div>
-            <h1 className="text-2xl font-extrabold">Course Unlocked!</h1>
-            <p className="text-sm" style={{ color: muHex }}>
-              <b style={{ color: txHex }}>{course.title}</b> is now active with all HD classes,
-              lecture notes, and exams.
-            </p>
-            <div className="pt-2">
-              <Link
-                to={`/courses/${course.slug}`}
-                className="lx-shimmer-pay inline-flex items-center gap-2 rounded-[18px] px-6 py-3.5 text-sm font-extrabold text-white shadow-lg"
-              >
-                <Play className="h-4 w-4 fill-current" />
-                <span>Start Learning Now</span>
-              </Link>
-            </div>
-          </div>
-        ) : (
-          <div className="lg:grid lg:grid-cols-12 lg:gap-10 2xl:gap-14 lg:items-start lg:mt-3">
+        {flowStage && (
+          <PaymentSuccessFlow
+            stage={flowStage}
+            courseTitle={course.title}
+            paidTk={flowPaidTk}
+            transactionId={flowTrxId}
+            onAdvanceToEnrolled={() => setFlowStage('enrolled')}
+            onStartLearning={() => navigate(`/courses/${course.slug}`, { replace: true })}
+          />
+        )}
+
+        <div className="lg:grid lg:grid-cols-12 lg:gap-10 2xl:gap-14 lg:items-start lg:mt-3">
             {/* Left Widescreen Showcase Column (Mobile stays seamless vertical stack) */}
             <div className="lg:col-span-7">
             {/* Hero Cover + Title + Rounded Fee Card */}
@@ -827,7 +838,6 @@ export const CourseEnrollPage: React.FC = () => {
             </div>
             </div>
           </div>
-        )}
       </div>
 
       {/* Modern Royal-Purple Theme Popup when an OFF Payment Method is clicked */}

@@ -1,0 +1,113 @@
+<!doctype html><html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Learnix Payment Verification</title>
+<link rel="stylesheet" href="../fonts/ui-fonts.css">
+<style>
+:root{--sat:0px;--sab:0px}
+*{box-sizing:border-box;margin:0;font-family:'Plus Jakarta Sans','Hind Siliguri',sans-serif;-webkit-tap-highlight-color:transparent}
+body{min-height:100vh;background:#fff;color:#1b1238;overflow-x:hidden;color-scheme:light}
+section{max-width:420px;margin:0 auto;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:calc(32px + var(--sat)) 22px calc(32px + var(--sab));background:radial-gradient(80% 35% at 50% 0,var(--glow),transparent)}
+[hidden]{display:none!important}
+section>*{animation:up .55s cubic-bezier(.2,.9,.3,1) both}
+section>:nth-child(2){animation-delay:.5s}
+section>:nth-child(3){animation-delay:.62s}
+section>:nth-child(4){animation-delay:.74s}
+section>:nth-child(5){animation-delay:.86s}
+h1{font-size:25px;font-weight:800;margin-top:22px;line-height:1.3}
+p{color:#706a89;font-size:14px;margin-top:6px;line-height:1.7}
+.load{width:90px;height:90px;border-radius:50%;border:7px solid #efe9fd;border-top-color:#7c3aed;animation:spin .8s linear infinite!important}
+.ok{position:relative;width:130px;height:130px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(140deg,var(--a),var(--b));box-shadow:0 18px 40px var(--glow);animation:pop .7s cubic-bezier(.2,1.6,.4,1) both!important}
+.ok:before,.ok:after{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid var(--a);animation:ripple 2s ease-out infinite}
+.ok:after{animation-delay:1s}
+.ok svg{width:66px;height:66px;fill:none;stroke:#fff;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.ok path{stroke-dasharray:44;stroke-dashoffset:44;animation:draw .5s .45s ease forwards}
+.card{width:100%;margin-top:24px;padding:8px 20px;border-radius:26px;background:#fff;border:1px solid #eee9f9;box-shadow:0 16px 36px #3b17801c;text-align:left}
+.card div{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:13px 0;font-size:13px;color:#706a89}
+.card div+div{border-top:1.5px dashed #e6e0f5}
+.card b{color:#1b1238;text-align:right;font-weight:800;word-break:break-word}
+.course{padding:20px;background:linear-gradient(135deg,#3b118f,#160633);color:#fff;border:0}
+.course small{display:block;color:#cdb6ff;letter-spacing:2px;font-size:11px;font-weight:800}
+.course h2{font-size:21px;font-weight:800;margin:6px 0 10px;line-height:1.35}
+.course span{display:inline-block;font-size:12px;background:#ffffff22;border-radius:20px;padding:5px 12px;margin:0 6px 6px 0}
+button{width:100%;margin-top:22px;height:58px;border:0;border-radius:20px;color:#fff;font-weight:800;font-size:16px;cursor:pointer;background:linear-gradient(100deg,#8b46f6,#4c1bb8);box-shadow:0 12px 26px #7c3aed55}
+button:active{transform:scale(.97)}
+.cf{position:fixed;top:-14px;width:8px;height:14px;border-radius:2px;pointer-events:none;animation:fall linear forwards}
+@keyframes up{from{opacity:0;transform:translateY(26px)}}
+@keyframes spin{to{transform:rotate(1turn)}}
+@keyframes pop{from{transform:scale(0)}}
+@keyframes ripple{from{transform:scale(1);opacity:.6}to{transform:scale(1.7);opacity:0}}
+@keyframes draw{to{stroke-dashoffset:0}}
+@keyframes fall{to{transform:translateY(108vh) rotate(720deg);opacity:.6}}
+@media (prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01s!important;animation-delay:0s!important;animation-iteration-count:1!important}.cf{display:none}}
+</style></head><body>
+<section id="s0" style="--glow:#8b46f633"><div class="load"></div><h1>পেমেন্ট যাচাই হচ্ছে</h1><p>অ্যাপ বন্ধ করো না</p></section>
+<section id="s1" hidden style="--a:#22c55e;--b:#059669;--glow:#22c55e40">
+<div class="ok"><svg viewBox="0 0 24 24"><path d="M4.5 12.5l5 5L19.5 7"/></svg></div>
+<div><h1>পেমেন্ট সফল!</h1><p>তোমার পেমেন্ট গ্রহণ করা হয়েছে</p></div>
+<div class="card"><div><span>কোর্স</span><b id="rcCourse">Learnix Course</b></div><div><span>পরিমাণ</span><b id="rcAmount">৳০</b></div><div><span>Transaction ID</span><b id="rcTrx">FREE-000000</b></div><div><span>স্ট্যাটাস</span><b style="color:#059669">● Paid</b></div></div>
+<button id="btnNext" type="button">এগিয়ে যাও →</button></section>
+<section id="s2" hidden style="--a:#9155f7;--b:#4c1bb8;--glow:#8b46f647">
+<div class="ok"><svg viewBox="0 0 24 24"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11.5V16c3 2.6 9 2.6 12 0v-4.500"/></svg></div>
+<div><h1>Enroll সম্পন্ন!</h1><p>অভিনন্দন! কোর্সটি এখন তোমার</p></div>
+<div class="card course"><small>✓ ENROLLED</small><h2 id="enCourse">Learnix Course</h2><span>লাইভ ও রেকর্ডেড ক্লাস</span><span>লেকচার শিট</span><span>পরীক্ষা</span></div>
+<button id="learn" type="button">পড়া শুরু করো →</button></section>
+<script>
+(()=>{
+  const BN=['০','১','২','৩','৪','৫','৬','৭','৮','৯'];
+  const S=[0,1,2].map(i=>document.getElementById('s'+i));
+  function toBnTk(n){
+    const clean=Math.max(0,Math.round(Number(n)||0));
+    return '৳'+clean.toLocaleString('en-IN').replace(/\d/g,d=>BN[+d]||d);
+  }
+  function clearConfetti(){
+    document.querySelectorAll('.cf').forEach(el=>el.remove());
+  }
+  function confetti(){
+    clearConfetti();
+    const cols=['#7c3aed','#ec4899','#facc15','#22c55e','#38bdf8'];
+    for(let i=0;i<70;i++){
+      const c=document.createElement('i');
+      c.className='cf';
+      c.style.cssText=`left:${Math.random()*100}vw;background:${cols[i%5]};animation-duration:${2+Math.random()*2}s;animation-delay:${Math.random()*.8}s`;
+      document.body.append(c);
+      setTimeout(()=>c.remove(),5200);
+    }
+  }
+  function go(n){
+    S.forEach((s,i)=>{s.hidden=i!==n});
+    window.scrollTo(0,0);
+    if(n===2)confetti();
+  }
+  function applyData(d){
+    if(!d)return;
+    if(d.courseTitle){
+      document.getElementById('rcCourse').textContent=d.courseTitle;
+      document.getElementById('enCourse').textContent=d.courseTitle;
+    }
+    if(d.paidTk!==undefined){
+      document.getElementById('rcAmount').textContent=toBnTk(d.paidTk);
+    }
+    if(d.transactionId){
+      document.getElementById('rcTrx').textContent=d.transactionId;
+    }
+  }
+  window.__lxSetInsets=(topPx,botPx)=>{
+    document.documentElement.style.setProperty('--sat',Math.max(0,Number(topPx)||0)+'px');
+    document.documentElement.style.setProperty('--sab',Math.max(0,Number(botPx)||0)+'px');
+  };
+  window.__lxStartVerify=(d)=>{
+    clearConfetti();
+    applyData(d);
+    go(0);
+  };
+  window.__lxShowPaid=(d)=>{
+    applyData(d);
+    go(1);
+  };
+  document.getElementById('btnNext').onclick=()=>go(2);
+  document.getElementById('learn').onclick=()=>{
+    if(window.LearnixSuccessBridge&&window.LearnixSuccessBridge.openCourse){
+      window.LearnixSuccessBridge.openCourse();
+    }
+  };
+})();
+</script></body></html>

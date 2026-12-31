@@ -45,9 +45,15 @@ export interface AppReleaseHistoryItem {
   releasedAt: string;
 }
 
-const LATEST_DEFAULT_VERSION_CODE = 56;
-const LATEST_DEFAULT_VERSION_NAME = '1.0.55';
-const LATEST_DEFAULT_SIZE_MB = 8.15;
+const LATEST_DEFAULT_VERSION_CODE = 57;
+const LATEST_DEFAULT_VERSION_NAME = '1.0.56';
+const LATEST_DEFAULT_SIZE_MB = 8.55;
+
+const DEFAULT_V1_0_56_NOTES = [
+  '- Redesigned animated in-app update dialog with circular progress ring, shimmer bar, and instant verified installer',
+  '- Added 3-stage animated payment verification, receipt summary, and confetti enrollment celebration across gateway, wallet, and free/coupon enrollments',
+  '- Updated payment header with full-bleed rounded Learnix app icon, Baloo 2 brand wordmark, and concise 6-letter uppercase invoice ID',
+].join('\n');
 
 const DEFAULT_V1_0_55_NOTES = [
   '- Enabled full multi-quality selector (Auto + 144p, 360p, 480p, 720p, 1080p up to source resolution) across video playback and offline downloads',
@@ -615,7 +621,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
         latestVersionName: LATEST_DEFAULT_VERSION_NAME,
         minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
         forceUpdate: true,
-        releaseNotes: DEFAULT_V1_0_55_NOTES,
+        releaseNotes: DEFAULT_V1_0_56_NOTES,
         websiteDownloadUrl: defaultWebsiteUrl,
         apkDownloadUrl: defaultApkUrl,
         fileSizeMb: LATEST_DEFAULT_SIZE_MB,
@@ -651,7 +657,7 @@ export async function getAndroidReleaseConfig(): Promise<AppReleaseInfo> {
                 latestVersionName: LATEST_DEFAULT_VERSION_NAME,
                 minSupportedVersionCode: LATEST_DEFAULT_VERSION_CODE,
                 forceUpdate: true,
-                releaseNotes: DEFAULT_V1_0_55_NOTES,
+                releaseNotes: DEFAULT_V1_0_56_NOTES,
                 fileSizeMb: LATEST_DEFAULT_SIZE_MB,
               }
             : {}),

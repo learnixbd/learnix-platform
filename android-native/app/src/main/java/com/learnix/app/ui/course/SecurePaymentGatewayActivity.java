@@ -1,12 +1,17 @@
 package com.learnix.app.ui.course;
 
+import android.annotation.SuppressLint;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.text.InputType;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
@@ -16,6 +21,11 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.InputMethodManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
@@ -25,7 +35,13 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.OnBackPressedCallback;
+import androidx.annotation.Keep;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.res.ResourcesCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 import com.learnix.app.BuildConfig;
 import com.learnix.app.LearnixNativeCore;
@@ -35,18 +51,21 @@ import com.learnix.app.core.ForceUpdateManager;
 import com.learnix.app.core.UiInsets;
 import com.learnix.app.data.Models;
 
+import org.json.JSONObject;
+
+import java.security.SecureRandom;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Random;
 
 /**
  * Dedicated Secure Payment Gateway Page for bKash (#E2136E) and Nagad (#EC5A24),
- * matching the reference payment gateway layout:
+ * featuring:
  * - Centered brand logo header
- * - White merchant invoice summary card (LEARNIX + ইনভয়েস আইডিঃ ... + ৳ amount)
+ * - White merchant summary card with full-bleed rounded Learnix app icon, App Home Baloo 2 ExtraBold
+ *   "Learnix" wordmark, concise 6-letter uppercase "ID: XXXXXX", and ৳ amount
  * - Vibrant brand card with "ট্রানজেকশন আইডি দিন" input & 7 highlighted Bangla steps + Copy button
- * - Full-width bottom VERIFY button
+ * - Full-screen 3-stage animated verification & receipt celebration (s0 -> s1 -> s2) upon clicking VERIFY
  */
 public class SecurePaymentGatewayActivity extends AppCompatActivity {
     public static final String EXTRA_COURSE_ID = "courseId";
@@ -56,8 +75,12 @@ public class SecurePaymentGatewayActivity extends AppCompatActivity {
     public static final String EXTRA_PAYABLE_TK = "payableTk";
     public static final String EXTRA_COUPON_CODE = "couponCode";
     public static final String EXTRA_RECEIVER_NUMBER = "receiverNumber";
+    public static final String EXTRA_ALREADY_CELEBRATED = "alreadyCelebrated";
+
+    private static final long MIN_VERIFY_STAGE_MS = 1350L;
 
     private String courseId;
+    private String courseTitle;
     private String gateway;
     private int payableTk;
     private String couponCode;
@@ -67,17 +90,27 @@ public class SecurePaymentGatewayActivity extends AppCompatActivity {
     private EditText etTrxId;
     private TextView tvErrorFeedback;
     private TextView btnVerify;
+    private WebView wvSuccessOverlay;
+    private boolean overlayReady = false;
+    private int topInsetCssPx = 0;
+    private int botInsetCssPx = 0;
     private boolean submitting = false;
+    private boolean paymentCompleted = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         UiInsets.setupEdgeToEdge(this);
         UiInsets.enableScreenProtection(this);
+        UiInsets.setLightStatusBarIcons(this, true);
         LearnixNativeCore.verifyOrDie(this, BuildConfig.DEBUG);
         ForceUpdateManager.setCurrentActivity(this);
 
         courseId = getIntent().getStringExtra(EXTRA_COURSE_ID);
+        courseTitle = getIntent().getStringExtra(EXTRA_COURSE_TITLE);
+        if (courseTitle == null || courseTitle.trim().isEmpty()) {
+            courseTitle = "Learnix Course";
+        }
         gateway = getIntent().getStringExtra(EXTRA_GATEWAY);
         payableTk = getIntent().getIntExtra(EXTRA_PAYABLE_TK, 0);
         couponCode = getIntent().getStringExtra(EXTRA_COUPON_CODE);
@@ -104,18 +137,33 @@ public class SecurePaymentGatewayActivity extends AppCompatActivity {
 
         invoiceId = generateInvoiceId();
         buildGatewayLayout(isBkash);
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (submitting) {
+                    return;
+                }
+                if (paymentCompleted) {
+                    finishWithCelebratedSuccess();
+                    return;
+                }
+                finish();
+            }
+        });
     }
 
     private String generateInvoiceId() {
-        String chars = "abcdefghijklmnopqrstuvwxyz0123456789";
-        Random rnd = new Random();
-        StringBuilder sb = new StringBuilder("sn");
-        for (int i = 0; i < 11; i++) {
-            sb.append(chars.charAt(rnd.nextInt(chars.length())));
+        final String letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        SecureRandom rnd = new SecureRandom();
+        StringBuilder sb = new StringBuilder(6);
+        for (int i = 0; i < 6; i++) {
+            sb.append(letters.charAt(rnd.nextInt(letters.length())));
         }
         return sb.toString();
     }
 
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     private void buildGatewayLayout(boolean isBkash) {
         final int brandColor = Color.parseColor(isBkash ? "#E2136E" : "#EC5A24");
         final int copyBtnColor = Color.parseColor(isBkash ? "#B00E56" : "#BD4418");
@@ -123,7 +171,12 @@ public class SecurePaymentGatewayActivity extends AppCompatActivity {
         final String dialCode = isBkash ? "*247#" : "*167#";
         final String providerUpper = isBkash ? "BKASH" : "NAGAD";
 
+        FrameLayout outerRoot = new FrameLayout(this);
+        outerRoot.setBackgroundColor(Color.parseColor("#F8FAFC"));
+
         LinearLayout root = new LinearLayout(this);
+        root.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.parseColor("#F8FAFC"));
 
@@ -144,10 +197,12 @@ public class SecurePaymentGatewayActivity extends AppCompatActivity {
         btnBack.setPadding(dp(8), dp(8), dp(8), dp(8));
         btnBack.setImageResource(R.drawable.ic_back);
         btnBack.setColorFilter(Color.parseColor("#334155"));
-        btnBack.setOnClickListener(v -> finish());
+        btnBack.setOnClickListener(v -> {
+            if (!submitting) finish();
+        });
         headerBar.addView(btnBack);
 
-        // Centered Brand Header (bKash or নগদ)
+        // Centered Brand Header (bKash or Nagad)
         LinearLayout logoRow = new LinearLayout(this);
         logoRow.setOrientation(LinearLayout.HORIZONTAL);
         logoRow.setGravity(Gravity.CENTER);
@@ -211,47 +266,67 @@ public class SecurePaymentGatewayActivity extends AppCompatActivity {
         LinearLayout invoiceCard = new LinearLayout(this);
         invoiceCard.setOrientation(LinearLayout.HORIZONTAL);
         invoiceCard.setGravity(Gravity.CENTER_VERTICAL);
-        invoiceCard.setPadding(dp(16), dp(16), dp(18), dp(16));
+        invoiceCard.setPadding(dp(14), dp(14), dp(18), dp(14));
         GradientDrawable invBg = new GradientDrawable();
         invBg.setColor(Color.WHITE);
-        invBg.setCornerRadius(dp(10));
+        invBg.setCornerRadius(dp(12));
         invBg.setStroke(dp(1), Color.parseColor("#E2E8F0"));
         invoiceCard.setBackground(invBg);
 
-        FrameLayout logoBox = new FrameLayout(this);
-        LinearLayout.LayoutParams lbLp = new LinearLayout.LayoutParams(dp(46), dp(46));
-        lbLp.setMarginEnd(dp(13));
-        logoBox.setLayoutParams(lbLp);
-        GradientDrawable lbBg = new GradientDrawable();
-        lbBg.setColor(Color.parseColor("#EEF2FF"));
-        lbBg.setCornerRadius(dp(12));
-        lbBg.setStroke(dp(1), Color.parseColor("#E0E7FF"));
-        logoBox.setBackground(lbBg);
-
+        // Full-bleed rounded app logo (fills 100% of the rounded box with zero margin)
         ImageView ivMerchantLogo = new ImageView(this);
-        ivMerchantLogo.setLayoutParams(new FrameLayout.LayoutParams(
-                dp(30), dp(30), Gravity.CENTER));
+        LinearLayout.LayoutParams lbLp = new LinearLayout.LayoutParams(dp(48), dp(48));
+        lbLp.setMarginEnd(dp(13));
+        ivMerchantLogo.setLayoutParams(lbLp);
+        ivMerchantLogo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        GradientDrawable logoClip = new GradientDrawable();
+        logoClip.setCornerRadius(dp(13));
+        ivMerchantLogo.setBackground(logoClip);
+        ivMerchantLogo.setClipToOutline(true);
+        ivMerchantLogo.setElevation(dp(2));
         ivMerchantLogo.setImageResource(R.drawable.ic_learnix_logo);
-        logoBox.addView(ivMerchantLogo);
-        invoiceCard.addView(logoBox);
+        invoiceCard.addView(ivMerchantLogo);
 
         LinearLayout merchantTextCol = new LinearLayout(this);
         merchantTextCol.setOrientation(LinearLayout.VERTICAL);
         merchantTextCol.setLayoutParams(new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        Typeface balooExtraBold = null;
+        try {
+            balooExtraBold = ResourcesCompat.getFont(this, R.font.baloo2_extrabold);
+        } catch (Exception ignored) {
+        }
+        Typeface jakartaBold = null;
+        try {
+            jakartaBold = ResourcesCompat.getFont(this, R.font.plus_jakarta_sans_bold);
+        } catch (Exception ignored) {
+        }
+
         TextView tvMerchantName = new TextView(this);
-        tvMerchantName.setText("LEARNIX");
-        tvMerchantName.setTextColor(Color.parseColor("#1E293B"));
-        tvMerchantName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
-        tvMerchantName.setTypeface(Typeface.DEFAULT_BOLD);
-        tvMerchantName.setLetterSpacing(0.03f);
+        tvMerchantName.setText("Learnix");
+        tvMerchantName.setTextColor(Color.parseColor("#191720"));
+        tvMerchantName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
+        tvMerchantName.setTypeface(balooExtraBold != null ? balooExtraBold : Typeface.DEFAULT_BOLD);
+        tvMerchantName.setLetterSpacing(-0.025f);
+        tvMerchantName.setIncludeFontPadding(false);
         merchantTextCol.addView(tvMerchantName);
 
+        SpannableStringBuilder idSsb = new SpannableStringBuilder("ID: ");
+        int codeStart = idSsb.length();
+        idSsb.append(invoiceId);
+        idSsb.setSpan(new ForegroundColorSpan(Color.parseColor("#334155")), codeStart, idSsb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        idSsb.setSpan(new StyleSpan(Typeface.BOLD), codeStart, idSsb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+
         TextView tvInvoice = new TextView(this);
-        tvInvoice.setText("ইনভয়েস আইডিঃ " + invoiceId);
+        tvInvoice.setText(idSsb);
         tvInvoice.setTextColor(Color.parseColor("#64748B"));
         tvInvoice.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        if (jakartaBold != null) {
+            tvInvoice.setTypeface(jakartaBold);
+        }
+        tvInvoice.setLetterSpacing(0.04f);
+        tvInvoice.setIncludeFontPadding(false);
         tvInvoice.setPadding(0, dp(2), 0, 0);
         merchantTextCol.addView(tvInvoice);
 
@@ -259,9 +334,9 @@ public class SecurePaymentGatewayActivity extends AppCompatActivity {
 
         TextView tvAmount = new TextView(this);
         tvAmount.setText("৳ " + payableTk);
-        tvAmount.setTextColor(Color.parseColor("#334155"));
+        tvAmount.setTextColor(Color.parseColor("#1E293B"));
         tvAmount.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f);
-        tvAmount.setTypeface(Typeface.DEFAULT_BOLD);
+        tvAmount.setTypeface(jakartaBold != null ? jakartaBold : Typeface.DEFAULT_BOLD);
         invoiceCard.addView(tvAmount);
 
         container.addView(invoiceCard);
@@ -390,7 +465,68 @@ public class SecurePaymentGatewayActivity extends AppCompatActivity {
 
         scroll.addView(container);
         root.addView(scroll);
-        setContentView(root);
+        outerRoot.addView(root);
+
+        // 4. Preloaded Full-Screen 3-Stage Animated Verification & Success Overlay
+        wvSuccessOverlay = new WebView(this);
+        wvSuccessOverlay.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        wvSuccessOverlay.setBackgroundColor(Color.WHITE);
+        wvSuccessOverlay.setVerticalScrollBarEnabled(false);
+        wvSuccessOverlay.setHorizontalScrollBarEnabled(false);
+        wvSuccessOverlay.setVisibility(View.GONE);
+
+        WebSettings ws = wvSuccessOverlay.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(false);
+        ws.setAllowFileAccess(true);
+        ws.setAllowContentAccess(false);
+        ws.setSupportZoom(false);
+        ws.setBuiltInZoomControls(false);
+        ws.setDisplayZoomControls(false);
+        ws.setTextZoom(100);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+
+        wvSuccessOverlay.addJavascriptInterface(new LearnixSuccessBridge(), "LearnixSuccessBridge");
+        wvSuccessOverlay.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                overlayReady = true;
+                syncOverlayInsets();
+            }
+        });
+        wvSuccessOverlay.loadUrl("file:///android_asset/checkout/payment_success.html");
+        outerRoot.addView(wvSuccessOverlay);
+
+        ViewCompat.setOnApplyWindowInsetsListener(outerRoot, (v, windowInsets) -> {
+            Insets sysBars = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            float density = Math.max(1f, getResources().getDisplayMetrics().density);
+            topInsetCssPx = Math.round(sysBars.top / density);
+            botInsetCssPx = Math.round(sysBars.bottom / density);
+            syncOverlayInsets();
+            return windowInsets;
+        });
+
+        setContentView(outerRoot);
+    }
+
+    private void syncOverlayInsets() {
+        if (!overlayReady || wvSuccessOverlay == null || isFinishing()) return;
+        wvSuccessOverlay.evaluateJavascript(
+                "window.__lxSetInsets && window.__lxSetInsets(" + topInsetCssPx + "," + botInsetCssPx + ");",
+                null
+        );
+    }
+
+    private void hideKeyboard() {
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null && etTrxId != null) {
+                imm.hideSoftInputFromWindow(etTrxId.getWindowToken(), 0);
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private void highlightYellow(SpannableStringBuilder ssb, int start, int end, int color) {
@@ -487,9 +623,23 @@ public class SecurePaymentGatewayActivity extends AppCompatActivity {
         parent.addView(row);
     }
 
+    private void showOverlayStage(boolean isPaid, String trx) {
+        if (wvSuccessOverlay == null || isFinishing()) return;
+        wvSuccessOverlay.setVisibility(View.VISIBLE);
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("courseTitle", courseTitle);
+            payload.put("paidTk", payableTk);
+            payload.put("transactionId", trx);
+            String fn = isPaid ? "window.__lxShowPaid" : "window.__lxStartVerify";
+            wvSuccessOverlay.evaluateJavascript(fn + " && " + fn + "(" + payload + ");", null);
+        } catch (Exception ignored) {
+        }
+    }
+
     private void submitVerification() {
-        if (submitting) return;
-        String trx = etTrxId.getText().toString().trim().toUpperCase(Locale.US);
+        if (submitting || paymentCompleted) return;
+        final String trx = etTrxId.getText().toString().trim().toUpperCase(Locale.US);
         if (trx.length() < 5 || !trx.matches("^[A-Z0-9_-]{5,32}$")) {
             tvErrorFeedback.setText("অনুগ্রহ করে সঠিক Transaction ID লিখুন।");
             tvErrorFeedback.setVisibility(View.VISIBLE);
@@ -497,10 +647,13 @@ public class SecurePaymentGatewayActivity extends AppCompatActivity {
             return;
         }
 
+        hideKeyboard();
         submitting = true;
         tvErrorFeedback.setVisibility(View.GONE);
         btnVerify.setEnabled(false);
         btnVerify.setText("VERIFYING...");
+        showOverlayStage(false, trx);
+        final long startTick = SystemClock.elapsedRealtime();
 
         Map<String, Object> body = new HashMap<>();
         body.put("courseId", courseId);
@@ -516,14 +669,22 @@ public class SecurePaymentGatewayActivity extends AppCompatActivity {
                 new ApiClient.Callback<Models.CheckoutResponse>() {
                     @Override
                     public void onSuccess(Models.CheckoutResponse data) {
-                        submitting = false;
-                        setResult(RESULT_OK);
-                        finish();
+                        long elapsed = SystemClock.elapsedRealtime() - startTick;
+                        long remain = Math.max(0L, MIN_VERIFY_STAGE_MS - elapsed);
+                        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            submitting = false;
+                            paymentCompleted = true;
+                            showOverlayStage(true, trx);
+                        }, remain);
                     }
 
                     @Override
                     public void onError(String message, int statusCode) {
                         submitting = false;
+                        if (wvSuccessOverlay != null) {
+                            wvSuccessOverlay.setVisibility(View.GONE);
+                        }
                         btnVerify.setEnabled(true);
                         btnVerify.setText("VERIFY");
                         tvErrorFeedback.setText(message != null ? message : "ট্রানজেকশন যাচাই করা যায়নি। আবার চেষ্টা করুন।");
@@ -532,10 +693,37 @@ public class SecurePaymentGatewayActivity extends AppCompatActivity {
                 });
     }
 
+    private void finishWithCelebratedSuccess() {
+        Intent res = new Intent();
+        res.putExtra(EXTRA_ALREADY_CELEBRATED, true);
+        setResult(RESULT_OK, res);
+        finish();
+    }
+
+    @Keep
+    public final class LearnixSuccessBridge {
+        @Keep
+        @JavascriptInterface
+        public void openCourse() {
+            ApiClient.runMain(SecurePaymentGatewayActivity.this::finishWithCelebratedSuccess);
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         ForceUpdateManager.setCurrentActivity(this);
+    }
+
+    @Override
+    protected void onDestroy() {
+        overlayReady = false;
+        if (wvSuccessOverlay != null) {
+            wvSuccessOverlay.removeJavascriptInterface("LearnixSuccessBridge");
+            wvSuccessOverlay.destroy();
+            wvSuccessOverlay = null;
+        }
+        super.onDestroy();
     }
 
     private int dp(float value) {

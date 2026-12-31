@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Check, CheckCircle2, Copy, Play } from 'lucide-react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, Check, Copy } from 'lucide-react';
 import { apiFetch, resolveApiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { usePlatformConfig } from '../lib/platformConfig';
+import brandIconUrl from '../assets/learnix-brand-v27.png';
+import { PaymentFlowStage, PaymentSuccessFlow } from '../components/PaymentSuccessFlow';
 
 interface GatewayCourseDetail {
   id: string;
@@ -26,10 +28,21 @@ interface GatewayWalletSummary {
   };
 }
 
-function generateInvoiceId(seed: string): string {
-  const rand = Math.random().toString(36).slice(2, 9);
-  const cleanSeed = seed.replace(/[^a-z0-9]/gi, '').toLowerCase().slice(-5);
-  return `sn${cleanSeed}${rand}`;
+function generateInvoiceId(): string {
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const randBytes = new Uint8Array(6);
+  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+    window.crypto.getRandomValues(randBytes);
+  } else {
+    for (let i = 0; i < 6; i += 1) {
+      randBytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let out = '';
+  for (let i = 0; i < 6; i += 1) {
+    out += letters[randBytes[i] % 26];
+  }
+  return out;
 }
 
 function BkashTopLogo() {
@@ -89,10 +102,11 @@ export const SecurePaymentGatewayPage: React.FC = () => {
   const [copiedNumber, setCopiedNumber] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [verifiedSuccess, setVerifiedSuccess] = useState(false);
+  const [flowStage, setFlowStage] = useState<PaymentFlowStage | null>(null);
+  const [confirmedTrxId, setConfirmedTrxId] = useState('');
 
   const invoiceId = useMemo(
-    () => generateInvoiceId(`${slug || 'lnx'}${gatewayMethod}`),
+    () => generateInvoiceId(),
     [slug, gatewayMethod]
   );
 
@@ -248,23 +262,27 @@ export const SecurePaymentGatewayPage: React.FC = () => {
 
     setVerifying(true);
     setErrorMsg('');
+    setConfirmedTrxId(cleanTrx);
+    setFlowStage('verifying');
     try {
-      await apiFetch('/coupons/checkout', {
-        method: 'POST',
-        body: JSON.stringify({
-          courseId: course.id,
-          couponCode: couponCode || undefined,
-          useWalletBalance: useWalletParam,
-          paymentMethod: gatewayMethod,
-          transactionId: cleanTrx,
-          invoiceId,
+      await Promise.all([
+        apiFetch('/coupons/checkout', {
+          method: 'POST',
+          body: JSON.stringify({
+            courseId: course.id,
+            couponCode: couponCode || undefined,
+            useWalletBalance: useWalletParam,
+            paymentMethod: gatewayMethod,
+            transactionId: cleanTrx,
+            invoiceId,
+          }),
         }),
-      });
-      setVerifiedSuccess(true);
-      window.setTimeout(() => {
-        navigate(`/courses/${course.slug}`, { replace: true });
-      }, 1100);
+        new Promise((resolve) => window.setTimeout(resolve, 1350)),
+      ]);
+      setVerifying(false);
+      setFlowStage('paid');
     } catch (err) {
+      setFlowStage(null);
       setErrorMsg(
         err instanceof Error
           ? err.message
@@ -291,64 +309,56 @@ export const SecurePaymentGatewayPage: React.FC = () => {
           {isBkash ? <BkashTopLogo /> : <NagadTopLogo />}
         </div>
 
-        {verifiedSuccess ? (
-          <div className="rounded-2xl border border-slate-200 bg-white p-8 sm:p-10 text-center shadow-lg space-y-4">
-            <div
-              className="mx-auto flex h-20 w-20 items-center justify-center rounded-full text-white shadow-md"
-              style={{ backgroundColor: '#059669' }}
-            >
-              <CheckCircle2 className="h-11 w-11" />
-            </div>
-            <h1 className="font-display text-2xl font-extrabold text-slate-900">
-              পেমেন্ট সফল হয়েছে!
-            </h1>
-            <p className="text-sm text-slate-600">
-              <strong className="text-slate-900">{course.title}</strong> কোর্সটি তোমার অ্যাকাউন্টে আনলক হয়ে গেছে।
-            </p>
-            <div className="pt-2">
-              <Link
-                to={`/courses/${course.slug}`}
-                className="inline-flex items-center gap-2 rounded-xl px-6 py-3 text-sm font-extrabold text-white shadow-md"
-                style={{ backgroundColor: brandColor }}
-              >
-                <Play className="h-4 w-4 fill-current" />
-                <span>ক্লাস শুরু করো</span>
-              </Link>
-            </div>
-          </div>
-        ) : (
-          <form
-            onSubmit={handleVerifySubmit}
-            className="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-10 2xl:gap-14 lg:items-start"
-          >
-            {/* Left Widescreen Merchant & Course Summary Column (Mobile renders exact merchant header) */}
-            <div className="lg:col-span-5 space-y-4">
-              {/* White Merchant & Invoice Header Card */}
-              <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/90 bg-white px-4 sm:px-5 py-4 lg:p-6 shadow-[0_2px_10px_rgba(15,23,42,0.04)]">
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-50 border border-indigo-100 p-1.5">
-                    <img
-                      src="/learnix-logo-v27.png"
-                      alt="Learnix"
-                      className="h-full w-full object-contain rounded-lg"
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="font-display text-xs sm:text-[13.5px] font-extrabold uppercase tracking-wide text-[#1E293B] truncate">
-                      LEARNIX
-                    </p>
-                    <p className="text-xs sm:text-[13px] font-medium text-slate-600 truncate mt-0.5">
-                      ইনভয়েস আইডিঃ <span className="font-semibold text-slate-700">{invoiceId}</span>
-                    </p>
-                  </div>
-                </div>
+        {flowStage && (
+          <PaymentSuccessFlow
+            stage={flowStage}
+            courseTitle={course.title}
+            paidTk={payableTk}
+            transactionId={confirmedTrxId || transactionId.trim().toUpperCase()}
+            onAdvanceToEnrolled={() => setFlowStage('enrolled')}
+            onStartLearning={() => navigate(`/courses/${course.slug}`, { replace: true })}
+          />
+        )}
 
-                <div className="shrink-0 text-right">
-                  <span className="font-display text-2xl sm:text-[28px] lg:text-3xl font-extrabold text-[#1E293B] tabular-nums">
-                    ৳ {payableTk}
-                  </span>
+        <form
+          onSubmit={handleVerifySubmit}
+          className="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-10 2xl:gap-14 lg:items-start"
+        >
+          {/* Left Widescreen Merchant & Course Summary Column (Mobile renders exact merchant header) */}
+          <div className="lg:col-span-5 space-y-4">
+            {/* White Merchant & Invoice Header Card */}
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/90 bg-white px-4 sm:px-5 py-3.5 lg:p-5 shadow-[0_2px_10px_rgba(15,23,42,0.04)]">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <img
+                  src={brandIconUrl}
+                  alt="Learnix"
+                  draggable={false}
+                  className="h-12 w-12 shrink-0 rounded-[13px] object-cover select-none shadow-[0_4px_12px_rgba(106,31,232,0.22)]"
+                />
+                <div className="min-w-0">
+                  <p
+                    className="truncate select-none leading-none text-[#191720]"
+                    style={{
+                      fontFamily: "'Baloo 2', 'Plus Jakarta Sans', sans-serif",
+                      fontWeight: 800,
+                      fontSize: '23px',
+                      letterSpacing: '-0.03em',
+                    }}
+                  >
+                    Learnix
+                  </p>
+                  <p className="text-xs sm:text-[12.5px] font-semibold tracking-wider text-slate-500 truncate mt-1">
+                    ID: <span className="font-extrabold text-slate-700">{invoiceId}</span>
+                  </p>
                 </div>
               </div>
+
+              <div className="shrink-0 text-right">
+                <span className="font-display text-2xl sm:text-[28px] lg:text-3xl font-extrabold text-[#1E293B] tabular-nums">
+                  ৳ {payableTk}
+                </span>
+              </div>
+            </div>
 
               {/* Desktop / Large Monitor Order Preview Card (Hidden on small screens so mobile stays 1:1) */}
               <div className="hidden lg:block rounded-2xl border border-slate-200/90 bg-slate-50/70 p-5 space-y-4 shadow-xs">
@@ -502,7 +512,6 @@ export const SecurePaymentGatewayPage: React.FC = () => {
             </button>
             </div>
           </form>
-        )}
       </div>
     </div>
   );
